@@ -1,0 +1,798 @@
+"""三个纯服务函数：整卷识题管道的组装 → 流式解析落库 → 终态对账（risk R1 的修复本体）。
+
+旧系统 `app/api/extract/route.ts`（557 行）把 HTTP 路由与识题业务逻辑焊在一起——
+`lib/extraction-queue.ts:496-508` 甚至 `await import()` 这个路由模块、伪造一个
+`oai-authenticated-user-id` 请求头，把 HTTP 层当成内部函数调用的 ABI 来用。本模块是这个
+问题的唯一修复：三个函数只认 `jianti_domains.ingestion.ports` 的 Protocol
+（`ExtractionRepositoryPort`/`ImageCropPort`）与顶层 `jianti_domains.ports`
+（`ModelPort`/`StoragePort`），不 import 任何 adapters、不认识 FastAPI、不认识 arq。
+以后的 HTTP 路由与 arq 任务都只是这三个函数的两个调用方，彼此不互相调用
+（`docs/rebuild/08` 第一节「正确的分层」）。
+
+## 三个函数各自的边界
+
+- `assemble_extraction_request`：读上下文、判幂等、校验并下载页图字节、拼一次性整卷
+  多模态请求。**幂等短路必须在下载任何页图字节之前发生**——见函数体注释。
+- `run_extraction_stream`：把一次 `ModelPort.stream()` 调用喂给
+  `ExtractionStreamParser`，逐个 `meta`/`question`/`done` 事件落库、节流写进度。
+  **整卷只调用一次 `model.stream()`**——这正是本阶段存在的理由（旧系统的替代方案是逐页
+  调用，是这整个阶段要消灭的错误设计）。
+- `reconcile_document`：识题任务跑到终态（成功/失败/需要重试）时**唯一**的写入点——
+  旧实现 `lib/extraction-queue.ts` 里四段几乎相同的失败 `UPDATE` 在这里合成一处。
+
+## 已知的、有意为之的设计偏离（供后续任务/评审核对）
+
+1. **`reconcile_document` 比 brief 草稿多一个 `storage: StoragePort` 关键字参数。**
+   brief 的函数签名草稿只列了 `repo`/`state`/`failure`，但成功路径的完整设计明确要求
+   「`finish_run()` 返回的 `dropped_crop_keys` 需要 `storage.delete_many()` 清理」——
+   没有 `storage` 参数这件事在结构上做不到。这里判定后者（成功路径必须能清理孤儿裁剪图）
+   是真正的需求，前者（签名草稿）漏列了一个参数，因此把它加回去。
+2. **`assemble_extraction_request` 的 `text_layers` 参数类型是 `Mapping[int, str] | None`**
+   （brief 原文如此），但 `jianti_domains.ingestion.prompts.build_user_text` 实际要的是
+   `Sequence[tuple[int, str]] | None`——本函数在调用前按页码升序转换一次
+   （`sorted(text_layers.items())`），不改 `build_user_text` 的既有签名（08b 的两条解析
+   路径都要调用它，改了它的调用方不止这一处）。
+3. **approved 题目完全跳过 `persist_question`，不只是跳过裁剪。** brief 的「关键用例」
+   一节明确写着「第 3 题既不裁剪也不落库（`FakeCropper.calls` 与 `persist_question`
+   都没有它）」——教师已经审核通过的内容，重新识别时连一次写调用都不该发生（旧系统
+   `status='approved'` 的题目跳过覆盖，这里进一步做成"连写事务都不开"，因为没有任何
+   新内容需要落库）。它仍然计入 `state.completed`，否则题号计数与最终对账的
+   `question_total` 校验会把这道题算作"缺失"。
+4. **`AssetDraft`/`QuestionDraft` 里没有被 Port DTO 显式建模、但落库前必须有值的字段**
+   （`asset_id`/裁剪用的 question 作用域 id、`AssetDraft.label` 的默认值、
+   `QuestionDraft.bbox`/`variant_payload` 留空、`options` 的 `{key, content}` 字典形状）
+   做了保守的具体选择，每处都在对应函数体里有一条注释说明依据；`docs/rebuild/11` 的
+   R3（变式内容哈希）要求 `options` 逐字节保留 `[{key,content}]` 的原始键序
+   （见 `jianti_adapters/db/models/bank.py::Question.options` 的 `ORDERED_JSON` 注释），
+   这里严格按 `key` 在前、`content` 在后的顺序构造。
+"""
+
+from __future__ import annotations
+
+import base64
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import timedelta
+from decimal import Decimal
+from typing import Any, Final
+from uuid import UUID, uuid4
+
+from jianti_core.errors import ConflictError, ExtractionProtocolError, PayloadTooLargeError
+from jianti_core.time import now
+from jianti_domains.enums import (
+    AssetKind,
+    AssetRole,
+    AssetSource,
+    DocumentJobStatus,
+    DocumentStatus,
+    ExtractionAgreement,
+    ExtractionRunStatus,
+)
+from jianti_domains.ingestion.normalize import normalize_question
+from jianti_domains.ingestion.numbering import build_numbering_report
+from jianti_domains.ingestion.ports import (
+    AssetDraft,
+    ExtractionRepositoryPort,
+    ImageCropPort,
+    PercentBox,
+    QuestionDraft,
+    SourcePage,
+    TerminalDecision,
+)
+from jianti_domains.ingestion.prompts import SYSTEM_PROMPT, build_user_text, page_label
+from jianti_domains.ingestion.retry import effective_attempt, retry_delay_seconds, should_pause
+from jianti_domains.ingestion.review import decide_review
+from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedOption, ParsedQuestion, ParsedSection
+from jianti_domains.ingestion.stream_parser import (
+    DoneRecord,
+    ExtractionStreamParser,
+    MetaRecord,
+    QuestionRecord,
+    StreamRecord,
+)
+from jianti_domains.model_calls import (
+    ModelCallRequest,
+    ModelImage,
+    ResolvedModelProfile,
+    UsageContext,
+    UsagePurpose,
+)
+from jianti_domains.ports import ModelPort, StoragePort
+from jianti_domains.storage_keys import LIMITS, Purpose, bucket_for, crop_key, parse_key
+
+# ── 常量 ────────────────────────────────────────────────────────
+
+#: 落进 `extraction_runs.raw_json._pipeline.pipelineVersion`——「整卷一次性请求，
+#: 流式解析，逐题落库」这个管道形态的版本标签，供未来诊断/排障区分不同阶段产出的数据。
+PIPELINE_VERSION: Final[str] = "whole-document-stream-v3"
+
+#: 单页图片大小上限，直接复用 `storage_keys.LIMITS[Purpose.PAGE].max_bytes`（20MB）——
+#: 06 阶段已经把这个数字定为上传时的硬上限，这里不重新声明一个可能漂移的第二份。
+_MAX_PAGE_BYTES: Final[int] = LIMITS[Purpose.PAGE].max_bytes
+
+#: 整卷全部页图累计大小上限。120MB 不是某个上传上限的复用值——20MB/页 × 常见卷子页数，
+#: 是识题请求体本身的上限，与「单页最多多大」是两个不同维度的约束。
+MAX_DOCUMENT_IMAGE_BYTES: Final[int] = 120 * 1024 * 1024
+
+#: 进度写入的节流窗口（秒）——模型每收到几个 token 就可能吐一个 delta，
+#: 没有节流会把 `write_progress`（真实实现里是一次 DB UPDATE + Redis 发布）打爆。
+_PROGRESS_THROTTLE_SECONDS: Final[float] = 1.0
+
+_MEDIA_TYPE_BY_EXTENSION: Final[dict[str, str]] = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+}
+
+
+def extraction_idempotency_key(document_id: UUID) -> str:
+    """整卷识题请求的幂等键。``page:1`` 是历史形状的残留（旧系统按页发请求时以页码
+
+    区分幂等键）——新管道虽然整卷只发一次请求，但沿用同一个键模板可以让
+    `extraction_runs` 表在两套管道并存期间的记录形状保持一致，不需要额外的迁移。
+    """
+    return f"{document_id}:page:1:extract-v4"
+
+
+# ── ExtractionState：本模块唯一的可变 dataclass ──────────────────
+
+
+@dataclass(slots=True)
+class ExtractionState:
+    """一次识题任务从「请求已组装」到「流式解析结束」全程携带的可变状态。
+
+    整个 `jianti_domains` 领域层的惯例是 `@dataclass(frozen=True, slots=True)` 值对象——
+    这是唯一的例外：流式解析必须逐个事件地累积 `completed`/`sections`/`section_ids` 等,
+    做成不可变值对象只会逼着调用方在每个事件之后手写一次「整体替换成新实例」，不会让
+    代码更安全，只会更啰嗦。
+    """
+
+    tenant_id: UUID
+    document_id: UUID
+    run_id: UUID
+    attempt: int
+    idempotency_key: str
+    pages: tuple[SourcePage, ...]
+    #: `(section_id, number)` 复合键集合——已经处于 approved 状态的题目，见
+    #: `ExtractionContext.approved_keys` 的 docstring。
+    approved_keys: frozenset[tuple[UUID, str]]
+    allowed_tags: tuple[str, ...]
+    #: `page_number -> 原始页图字节`，在 `assemble_extraction_request` 组装请求时一次性
+    #: 下载填充，`run_extraction_stream` 裁剪题图时直接复用，不重新访问 `StoragePort`。
+    page_bytes: dict[int, bytes] = field(default_factory=dict)
+    sections: tuple[ParsedSection, ...] = ()
+    #: `label -> document_sections.id`，来自 `meta` 事件触发的 `ensure_sections()`，
+    #: 以及后续 `question` 事件里遇到未声明过的新节时追加的调用。
+    section_ids: dict[str, UUID] = field(default_factory=dict)
+    question_total: int | None = None
+    received_done: bool = False
+    document_meta: ParsedDocumentMeta = field(default_factory=ParsedDocumentMeta)
+    #: `(section_label, number) -> 已成功处理的题目`——键使用节**标签**而不是节 id，
+    #: 因为 `numbering.build_numbering_report` 按 `ParsedSection.label` 分桶。
+    completed: dict[tuple[str, str], ParsedQuestion] = field(default_factory=dict)
+    #: 每道 `question` 事件的原始未归一化 dict，供未来诊断/回放使用；
+    #: 不参与本模块任何一个判定分支。
+    raw_questions: list[Mapping[str, Any]] = field(default_factory=list)
+    last_activity_monotonic: float = 0.0
+
+    @property
+    def completed_markers(self) -> list[dict[str, str]]:
+        """写进 `document_jobs.completed_question_numbers` 的形状——
+
+        带节标签，不是旧系统的扁平字符串数组（题号只在节内唯一，扁平集合会让跨节同号
+        互相吞掉进度计数）。
+        """
+        return [{"section": s, "number": n} for (s, n) in self.completed]
+
+
+# ── assemble_extraction_request ──────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class AssembledExtraction:
+    """`assemble_extraction_request` 的「需要真的发一次模型调用」分支。"""
+
+    request: ModelCallRequest
+    state: ExtractionState
+
+
+@dataclass(frozen=True, slots=True)
+class IdempotentReplay:
+    """`assemble_extraction_request` 的「此前已经跑完，直接复用旧结果」分支。
+
+    命中这个分支时**没有下载过任何页图字节、没有花任何模型调用的钱**——见函数体注释。
+    """
+
+    run_id: UUID
+    provider: str
+    model: str
+
+
+#: 调用方（HTTP 路由 / arq 任务）各自写一次 `isinstance` 收窄，见两个分支各自的 docstring。
+ExtractionPlan = AssembledExtraction | IdempotentReplay
+
+
+async def assemble_extraction_request(
+    *,
+    repo: ExtractionRepositoryPort,
+    storage: StoragePort,
+    profile: ResolvedModelProfile,
+    file_name: str | None = None,
+    text_layers: Mapping[int, str] | None = None,
+    image_hypotheses: Sequence[Any] = (),
+) -> ExtractionPlan:
+    """读上下文 → 幂等短路 → 校验并下载页图字节 → 拼整卷多模态请求 → 激活一次 run。
+
+    ``text_layers``/``image_hypotheses`` 是 08b（双路解析）预留的参数——08 阶段的调用方
+    恒不传，两者都保持完全为空，不出现在拼出的用户文本里（见 ``build_user_text`` 自身
+    的说明）。
+    """
+    ctx = await repo.load_context()
+
+    # 幂等短路必须在这里发生——在读取任何一页的 stat()/get_bytes() 之前。命中幂等键时
+    # 这次调用没有产生任何存储读流量，也没有花一分钱模型调用的成本（验收用例明确要求
+    # `ScriptedModel.calls == []`）。
+    idempotency_key = extraction_idempotency_key(ctx.document_id)
+    existing = await repo.find_completed_run(idempotency_key)
+    if existing is not None:
+        return IdempotentReplay(run_id=existing.run_id, provider=existing.provider, model=existing.model)
+
+    sorted_pages = tuple(sorted(ctx.pages, key=lambda page: page.page_number))
+
+    page_bytes: dict[int, bytes] = {}
+    model_images: list[ModelImage] = []
+    total_bytes = 0
+    for page in sorted_pages:
+        parsed_key = parse_key(page.storage_key)
+        bucket = bucket_for(parsed_key, tenant_id=ctx.tenant_id)
+
+        # `StoragePort.get_bytes(max_bytes=...)` 是**截断**不是拒绝（真实 MinIO 实现里
+        # `effective_length = length if length is not None else max_bytes`）——25MB 的页图
+        # 传 `max_bytes=20MB` 只会截断出前 20MB 字节静默发给模型，不会抛异常。所以大小
+        # 校验必须先用 `stat()`（只读元数据，不搬运任何字节）判断，绝不能靠 `get_bytes`
+        # 的返回值长度反推「是不是超限」。
+        stat = await storage.stat(page.storage_key, bucket=bucket)
+        if stat is None or stat.size > _MAX_PAGE_BYTES:
+            raise PayloadTooLargeError(
+                f"第 {page.page_number} 页图片超过单页 {_MAX_PAGE_BYTES // (1024 * 1024)}MB 上限",
+                page_number=page.page_number,
+            )
+        total_bytes += stat.size
+        if total_bytes > MAX_DOCUMENT_IMAGE_BYTES:
+            raise PayloadTooLargeError(
+                f"整卷图片累计大小超过 {MAX_DOCUMENT_IMAGE_BYTES // (1024 * 1024)}MB 上限",
+                document_id=str(ctx.document_id),
+                page_number=page.page_number,
+            )
+
+        data = await storage.get_bytes(page.storage_key, bucket=bucket, max_bytes=_MAX_PAGE_BYTES)
+        page_bytes[page.page_number] = data
+        model_images.append(
+            ModelImage(
+                label=page_label(page.page_number),
+                media_type=_MEDIA_TYPE_BY_EXTENSION.get(parsed_key.extension, "image/jpeg"),
+                data_base64=base64.b64encode(data).decode("ascii"),
+            )
+        )
+
+    request = ModelCallRequest(
+        profile=profile,
+        system=SYSTEM_PROMPT,
+        text=build_user_text(
+            file_name=file_name or ctx.document_name,
+            page_count=len(sorted_pages),
+            page_sizes=[(page.page_number, page.width, page.height) for page in sorted_pages],
+            # `build_user_text` 要的是 `Sequence[tuple[int, str]] | None`，不是
+            # `Mapping[int, str]`——这个函数自己的参数类型是 Mapping（见模块 docstring
+            # 「已知的设计偏离」第 2 条），这里按页码升序转换一次。
+            text_layers=tuple(sorted(text_layers.items())) if text_layers else None,
+            image_hypotheses=tuple(image_hypotheses),
+        ),
+        images=tuple(model_images),
+        meter=UsageContext(
+            purpose=UsagePurpose.PAGE_EXTRACTION,
+            document_id=ctx.document_id,
+            page_count=len(sorted_pages),
+        ),
+    )
+
+    active = await repo.activate_run(
+        idempotency_key=idempotency_key,
+        page_id=sorted_pages[0].id if sorted_pages else None,
+        page_number=1,
+        profile_id=profile.profile_id,
+        provider=str(profile.protocol),
+        model=profile.model,
+    )
+
+    state = ExtractionState(
+        tenant_id=ctx.tenant_id,
+        document_id=ctx.document_id,
+        run_id=active.run_id,
+        attempt=active.attempt,
+        idempotency_key=idempotency_key,
+        pages=sorted_pages,
+        approved_keys=ctx.approved_keys,
+        allowed_tags=ctx.allowed_tags,
+        page_bytes=page_bytes,
+    )
+    return AssembledExtraction(request=request, state=state)
+
+
+# ── run_extraction_stream ────────────────────────────────────────
+
+
+async def run_extraction_stream(
+    plan: AssembledExtraction,
+    *,
+    model: ModelPort,
+    repo: ExtractionRepositoryPort,
+    storage: StoragePort,
+    cropper: ImageCropPort,
+) -> ExtractionState:
+    """把**恰好一次** ``model.stream()`` 调用喂给流式解析器，逐个事件落库、节流写进度。
+
+    整卷一次请求是本阶段存在的唯一理由（`docs/rebuild/08` 风险 R1）——旧系统的替代方案
+    是逐页调用模型，会丢失跨页关联（例如第 5 页的答案对应第 1 页的题目）。这个函数从头
+    到尾只有一处 `async for delta in model.stream(...)`，不会因为页数或题目数增加而发起
+    第二次模型调用。
+    """
+    state = plan.state
+    parser = ExtractionStreamParser()
+
+    async for delta in model.stream(plan.request):
+        if not delta.text:
+            continue
+        for record in parser.push(delta.text):
+            await _handle_record(record, state=state, repo=repo, storage=storage, cropper=cropper)
+
+        # 进度节流：不管这次 delta 有没有产出完整事件，都可能触发一次进度写入——
+        # 50 个连续小 delta 在 1 秒内应当只换来 1 次 `write_progress`。
+        moment = time.monotonic()
+        if moment - state.last_activity_monotonic >= _PROGRESS_THROTTLE_SECONDS:
+            total = state.question_total if state.question_total is not None else "?"
+            await repo.write_progress(
+                phase="receiving", message=f"已识别 {len(state.completed)}/{total} 题"
+            )
+            state.last_activity_monotonic = moment
+
+    for record in parser.finish():
+        await _handle_record(record, state=state, repo=repo, storage=storage, cropper=cropper)
+
+    await repo.write_progress(phase="finalizing", message="整卷解析完成，正在核对题号与题量")
+    return state
+
+
+async def _handle_record(
+    record: StreamRecord,
+    *,
+    state: ExtractionState,
+    repo: ExtractionRepositoryPort,
+    storage: StoragePort,
+    cropper: ImageCropPort,
+) -> None:
+    if isinstance(record, MetaRecord):
+        await _handle_meta(record, state=state, repo=repo)
+        return
+    if isinstance(record, QuestionRecord):
+        await _handle_question(record, state=state, repo=repo, storage=storage, cropper=cropper)
+        return
+    if isinstance(record, DoneRecord):
+        if state.received_done:
+            raise ExtractionProtocolError("模型重复发送 done 事件")
+        state.received_done = True
+        return
+    raise AssertionError(f"未知的 StreamRecord 变体：{record!r}")  # pragma: no cover
+
+
+async def _handle_meta(record: MetaRecord, *, state: ExtractionState, repo: ExtractionRepositoryPort) -> None:
+    if state.question_total is not None:
+        raise ExtractionProtocolError("模型重复发送 meta 事件")
+    state.question_total = record.question_count
+    state.sections = record.sections
+    state.document_meta = _normalize_document_meta(record.document_meta)
+    state.section_ids = dict(await repo.ensure_sections(record.sections))
+    await repo.write_stream_meta(question_total=record.question_count, meta=state.document_meta)
+
+
+async def _handle_question(
+    record: QuestionRecord,
+    *,
+    state: ExtractionState,
+    repo: ExtractionRepositoryPort,
+    storage: StoragePort,
+    cropper: ImageCropPort,
+) -> None:
+    if state.question_total is None:
+        raise ExtractionProtocolError("question 事件出现在 meta 事件之前")
+    if state.received_done:
+        raise ExtractionProtocolError("question 事件出现在 done 事件之后")
+
+    state.raw_questions.append(record.question)
+
+    # `normalize_question` 的 `sections` 参数就地可变——找不到 `sectionLabel` 对应的节时
+    # 会在这个 list 末尾追加一个新节。用长度差判断是否真的追加了新节，只对新增的那部分
+    # 调 `ensure_sections`（已声明过的节不需要重复请求）。
+    sections_list = list(state.sections)
+    question, _diagnostics = normalize_question(
+        record.question,
+        sections=sections_list,
+        page_count=len(state.pages),
+        allowed_tags=state.allowed_tags,
+    )
+    if len(sections_list) > len(state.sections):
+        new_ids = await repo.ensure_sections(sections_list[len(state.sections) :])
+        state.section_ids = {**state.section_ids, **new_ids}
+    state.sections = tuple(sections_list)
+
+    completed_key = (question.section_label, question.number)
+    if completed_key in state.completed:
+        raise ExtractionProtocolError(
+            f"节「{question.section_label}」内题号 {question.number} 重复",
+            section=question.section_label,
+            number=question.number,
+        )
+    if len(state.completed) + 1 > state.question_total:
+        raise ExtractionProtocolError(
+            "模型输出的题目数量超过 meta 事件自报的 questionCount",
+            question_total=state.question_total,
+        )
+
+    section_id = state.section_ids.get(question.section_label)
+    if section_id is None:
+        # 结构上不应该发生：`_resolve_section` 保证了 `question.section_label` 一定在
+        # `sections_list` 里，而上面已经对新增节调用过 `ensure_sections`。留作防御性断言。
+        raise ExtractionProtocolError(f"无法解析节「{question.section_label}」对应的 section_id")
+
+    if (section_id, question.number) in state.approved_keys:
+        # approved 题目连一次写事务都不开——教师的审核结果永远优先于模型重新识别的输出，
+        # 没有任何新内容需要落库或裁剪（见模块 docstring「已知的设计偏离」第 3 条）。
+        # 仍然计入 `state.completed`，否则最终的题号/数量对账会把它算成缺失。
+        state.completed[completed_key] = question
+        return
+
+    assets, written_crop_keys = await _crop_question_assets(
+        question, state=state, storage=storage, cropper=cropper
+    )
+
+    decision = decide_review(ExtractionAgreement.VISION_SINGLE, question)
+    draft = QuestionDraft(
+        section_id=section_id,
+        number=question.number,
+        type=question.type,
+        stem=question.stem,
+        options=tuple(_option_payload(option) for option in question.options),
+        answer=question.answer,
+        analysis=question.analysis,
+        answer_status=decision.answer_status,
+        page_number=question.page_number,
+        # 提示词明确禁止模型输出题目整体范围（`prompts.py` 的「不要输出题目整体范围...
+        # 也不要输出 regions」）——08 阶段没有任何来源能填出一个有意义的整体 bbox，
+        # 留空对象是唯一诚实的默认值；教师需要时通过「重新识别单题」手工框选。
+        bbox={},
+        status=decision.status,
+        needs_human_review=decision.needs_human_review,
+        confidence=question.confidence,
+        score=Decimal(str(question.score)) if question.score is not None else Decimal("0"),
+        tags=question.tags,
+        assets=tuple(assets),
+        # 变式生成（11 阶段）才会填充这个字段；一道刚从原卷识别出来的题目没有变式来源。
+        variant_payload={},
+        agreement=ExtractionAgreement.VISION_SINGLE,
+    )
+
+    new_marker = {"section": question.section_label, "number": question.number}
+    completed_markers = [*state.completed_markers, new_marker]
+    try:
+        await repo.persist_question(draft, completed=completed_markers)
+    except Exception:
+        # 租约丢失或任何其他失败：这道题这次没有真的落库，已经写出的裁剪图字节必须
+        # 一并撤销，否则会在对象存储里留下没有任何行引用的孤儿（直到 24 小时 GC 宽限期
+        # 之后才会被回收，期间徒然占用容量）。
+        if written_crop_keys:
+            bucket = bucket_for(parse_key(written_crop_keys[0]), tenant_id=state.tenant_id)
+            await storage.delete_many(written_crop_keys, bucket=bucket)
+        raise
+
+    # 只有在 persist_question 真正成功之后才计入 completed——失败路径必须让这道题的
+    # 题号从"已完成"集合里消失，否则重试时的题号计数会错误地认为它已经处理过。
+    state.completed[completed_key] = question
+
+
+async def _crop_question_assets(
+    question: ParsedQuestion,
+    *,
+    state: ExtractionState,
+    storage: StoragePort,
+    cropper: ImageCropPort,
+) -> tuple[list[AssetDraft], list[str]]:
+    """逐个 `ParsedImage` 裁剪、上传，返回 `(草稿列表, 已写出的 crop_key 列表)`。
+
+    第二个返回值专供调用方在 `persist_question` 失败时做裁剪回滚——`crop_key(...)`
+    只依赖调用方传入的 `document_id`/一个题目作用域 id/`asset_id`，不依赖任何数据库
+    生成的主键，所以这个撤销列表在还没写库之前就能完整构造出来。
+    """
+    assets: list[AssetDraft] = []
+    written_crop_keys: list[str] = []
+    # `crop_key()` 需要一个 question_id 位的 UUID 来给裁剪对象分配存储路径，但
+    # `QuestionDraft`（这个 Port 的 DTO 形状）里没有 question_id 字段——真正的
+    # questions.id 要等 `persist_question()` 落库之后才由仓储实现分配。这里生成一个
+    # 独立的、仅用于裁剪对象存储路径命名空间的 UUID：它不需要、也不会被回填成
+    # 数据库那一行的真实主键——`question_assets.crop_key` 只是一个不透明的字符串列，
+    # 没有任何 FK 约束要求它的路径分段等于所属题目的真实 id。
+    question_scope_id = uuid4()
+
+    for position, image in enumerate(question.images):
+        page_bytes = state.page_bytes.get(image.page_number)
+        if page_bytes is None:
+            # 不应该发生：assemble_extraction_request 已经把 ExtractionContext.pages 里
+            # 每一页的字节都下载进了 state.page_bytes；normalize_question 校验过
+            # image.page_number 落在 1..page_count 区间内。留作防御性断言。
+            raise ExtractionProtocolError(f"缺少第 {image.page_number} 页的原始图片字节，无法裁剪题图")
+
+        box = PercentBox(x=image.x, y=image.y, width=image.width, height=image.height)
+        crop_result = await cropper.crop(page_bytes, box)
+
+        asset_id = uuid4()
+        key = crop_key(state.document_id, question_scope_id, asset_id)
+        bucket = bucket_for(parse_key(key), tenant_id=state.tenant_id)
+        await storage.put_bytes(key, crop_result.data, bucket=bucket, content_type=crop_result.content_type)
+        written_crop_keys.append(key)
+
+        page = _page_by_number(state, image.page_number)
+        role = image.role_hint or AssetRole.QUESTION
+        assets.append(
+            AssetDraft(
+                asset_id=asset_id,
+                page_id=page.id if page is not None else None,
+                kind=image.kind or AssetKind.FIGURE,
+                role=role,
+                option_key=image.option_key,
+                # `normalize.py` 刻意不给 label 补默认值（"如实反映模型有没有给出这个
+                # 字段"），但 `question_assets.label` 是 NOT NULL——落库草稿这一层必须
+                # 补上默认值，沿用旧系统"题图"/"答案图"两档默认文案。
+                label=image.label or _default_asset_label(role),
+                source_key=None,
+                crop_key=key,
+                source=AssetSource.RENDERED_CROP,
+                native_width=crop_result.width,
+                native_height=crop_result.height,
+                bbox={"x": image.x, "y": image.y, "width": image.width, "height": image.height},
+                position=position,
+            )
+        )
+
+    return assets, written_crop_keys
+
+
+def _page_by_number(state: ExtractionState, page_number: int) -> SourcePage | None:
+    for page in state.pages:
+        if page.page_number == page_number:
+            return page
+    return None
+
+
+def _default_asset_label(role: AssetRole) -> str:
+    return "答案图" if role is AssetRole.ANSWER else "题图"
+
+
+def _option_payload(option: ParsedOption) -> dict[str, Any]:
+    """`{key, content}` 键序固定——`docs/rebuild/11`（变式内容哈希 R3）要求
+
+    `Question.options`（`ORDERED_JSON` 列）逐字节保留这个顺序，`imageRef` 只在
+    `option.image_ref` 非空时追加在后面，不影响没有图片选项的题目的哈希输入。
+    """
+    payload: dict[str, Any] = {"key": option.key, "content": option.content}
+    if option.image_ref is not None:
+        payload["imageRef"] = option.image_ref
+    return payload
+
+
+def _normalize_document_meta(raw: Mapping[str, Any]) -> ParsedDocumentMeta:
+    """meta 事件 `documentMeta` 原始 dict（camelCase，见 `prompts.py` 的事件示例）→
+
+    `ParsedDocumentMeta`。``content_kind`` 恒为 `None`——08 阶段没有 `detect_content_kind()`
+    的实现（`enums.ContentKind` 的 docstring 点名它是"由 detect_content_kind() 在识题时
+    自动判定"，但这属于 08b 双路交叉校验的产出，08 单路视觉管道没有第二条路径可以互相
+    印证内容类型）。
+    """
+
+    def _text(field_name: str) -> str | None:
+        value = raw.get(field_name)
+        return value if isinstance(value, str) and value else None
+
+    year_raw = raw.get("year")
+    year = year_raw if isinstance(year_raw, int) and not isinstance(year_raw, bool) else None
+    return ParsedDocumentMeta(
+        subject=_text("subject"),
+        grade=_text("grade"),
+        year=year,
+        exam_type=_text("examType"),
+        region=_text("region"),
+        school=_text("school"),
+        content_kind=None,
+    )
+
+
+# ── reconcile_document ───────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractionFailure:
+    """描述一次识题失败——供 `reconcile_document` 决定重试还是判定终态失败。
+
+    ``attempt`` 是 `document_jobs.attempt`（job_attempt）——真正的有效尝试次数由
+    `reconcile_document` 结合 `state.attempt`（run_attempt，若有）用
+    `ingestion.retry.effective_attempt()` 一起算出来，调用方不需要自己算。
+    """
+
+    code: str
+    message: str
+    retryable: bool
+    attempt: int
+    retry_after_seconds: float | None = None
+    rnd: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileResult:
+    decision: TerminalDecision
+    diagnostics: Mapping[str, Any]
+
+
+async def reconcile_document(
+    *,
+    repo: ExtractionRepositoryPort,
+    storage: StoragePort,
+    state: ExtractionState | None = None,
+    failure: ExtractionFailure | None = None,
+) -> ReconcileResult:
+    """识题任务跑到终态时**唯一**的写入点——成功、失败、重试等待三条路径都从这里出。
+
+    三种调用形状：
+
+    - ``failure`` 非空：这次尝试失败了，按 `ingestion.retry` 的退避/熔断规则决定是
+      `retry_wait` 还是 `failed`。
+    - ``failure`` 为空、``state`` 非空：流式解析正常跑完，做题号完整性校验 + 落终态。
+    - 两者都为空：**只读 replay**——worker 已经在更早的一次调用里把这份文档跑到
+      `complete`，这次调用只是重新读出当时落盘的诊断信息，不产生任何新的写入
+      （见 `_reconcile_replay` 的说明）。
+    """
+    if failure is not None:
+        return await _reconcile_failure(failure, state=state, repo=repo)
+    if state is not None:
+        return await _reconcile_success(state, repo=repo, storage=storage)
+    return await _reconcile_replay(repo=repo)
+
+
+async def _reconcile_failure(
+    failure: ExtractionFailure, *, state: ExtractionState | None, repo: ExtractionRepositoryPort
+) -> ReconcileResult:
+    run_attempt = state.attempt if state is not None else failure.attempt
+    eff = effective_attempt(run_attempt, failure.attempt)
+    retry_after = int(failure.retry_after_seconds) if failure.retry_after_seconds is not None else None
+    delay = retry_delay_seconds(eff, retry_after_seconds=retry_after, rnd=failure.rnd)
+
+    # 本阶段裁决 3：有题就不blanket-fail 整份文档。`documents_failed_unapproves`
+    # 触发器（04 阶段）在 `documents.status` 转为 `failed` 时会把这份文档所有已经
+    # approved 的题目级联打回 `needs_attention`——如果这份文档已经有真实识别出的题目
+    # （`state.completed` 非空），重跑失败不该悄悄撤销教师之前的审核工作。这是相对旧
+    # 系统（旧实现无条件把 `documents.status` 设成 `failed`）的一个刻意偏离，不是疏漏。
+    has_partial_content = state is not None and bool(state.completed)
+
+    if should_pause(eff) or not failure.retryable:
+        decision = TerminalDecision(
+            document_status=DocumentStatus.REVIEWING if has_partial_content else DocumentStatus.FAILED,
+            job_status=DocumentJobStatus.FAILED,
+            run_status=ExtractionRunStatus.FAILED,
+            stream_phase="error",
+            stream_message=failure.message,
+            terminal_error=failure.message,
+            error_code=failure.code,
+            next_attempt_at=None,
+            reset_failure_streak=False,
+        )
+    else:
+        decision = TerminalDecision(
+            document_status=DocumentStatus.EXTRACTING,
+            job_status=DocumentJobStatus.RETRY_WAIT,
+            run_status=ExtractionRunStatus.RETRY_WAIT,
+            stream_phase="retry_wait",
+            stream_message=failure.message,
+            terminal_error=failure.message,
+            error_code=failure.code,
+            next_attempt_at=now() + timedelta(seconds=delay),
+            reset_failure_streak=False,
+        )
+
+    await repo.finalize(decision)
+    diagnostics = {
+        "errorCode": failure.code,
+        "attempt": eff,
+        "retryable": failure.retryable,
+        "delaySeconds": delay if decision.next_attempt_at is not None else None,
+    }
+    return ReconcileResult(decision=decision, diagnostics=diagnostics)
+
+
+async def _reconcile_success(
+    state: ExtractionState, *, repo: ExtractionRepositoryPort, storage: StoragePort
+) -> ReconcileResult:
+    if state.question_total is None or not state.received_done:
+        raise ExtractionProtocolError("识别流尚未完整结束（缺少 meta 或 done 事件），无法对账终态")
+
+    # 让它在题号一个都没有、或与 meta 自报的 questionCount 对不上时抛
+    # `ExtractionProtocolError`——这就是"这次识别本身不可信"的正确失败模式，调用方
+    # 应该在自己的 try/except 里捕获后，再发起一次带 `failure=...` 的
+    # `reconcile_document` 调用，不在这个函数内部吞掉。
+    numbering = build_numbering_report(
+        list(state.completed.values()), list(state.sections), declared_total=state.question_total
+    )
+
+    keep = [(state.section_ids[section_label], number) for (section_label, number) in state.completed]
+    raw_json: dict[str, Any] = {
+        "pipelineVersion": PIPELINE_VERSION,
+        "meta": asdict(state.document_meta),
+        "diagnostics": numbering.as_diagnostics(),
+    }
+    dropped_crop_keys = await repo.finish_run(raw_json=raw_json, keep=keep, meta=state.document_meta)
+    if dropped_crop_keys:
+        # `StoragePort.delete_many` 按自己的 Port 契约返回删除失败的 key 列表而不是抛
+        # 异常（见 `jianti_domains.ports.StoragePort.delete_many` 的 docstring）——这里
+        # 不检查返回值，孤儿对象会在 24 小时 GC 宽限期后被 `gc-objects` 清理，不应该让
+        # 一次清理失败连累整卷已经成功的识别对账。
+        bucket = bucket_for(parse_key(dropped_crop_keys[0]), tenant_id=state.tenant_id)
+        await storage.delete_many(dropped_crop_keys, bucket=bucket)
+
+    decision = TerminalDecision(
+        document_status=DocumentStatus.REVIEWING,
+        job_status=DocumentJobStatus.COMPLETE,
+        run_status=ExtractionRunStatus.COMPLETE,
+        stream_phase="complete",
+        stream_message="整卷识别完成，进入人工审核",
+        terminal_error=None,
+        error_code=None,
+        next_attempt_at=None,
+        reset_failure_streak=True,
+    )
+    await repo.finalize(decision)
+    return ReconcileResult(decision=decision, diagnostics=numbering.as_diagnostics())
+
+
+async def _reconcile_replay(*, repo: ExtractionRepositoryPort) -> ReconcileResult:
+    """只读 replay：``state``/``failure`` 都没传，意味着调用方（多半是 HTTP 的 finalize
+
+    路由）只是想重新拿到一次此前已经跑完的终态结果，不是在报告一次新的识别结束。
+
+    这个分支**不写任何东西**——不调用 `repo.finalize()`。`ExtractionRepositoryPort`
+    目前只有 `load_stored_diagnostics()` 这一个只读方法能在没有 in-memory `state` 的
+    情况下告诉我们"这次识别到底有没有跑完"，没有第二个方法能读出当前的
+    `document_status`/`job_status`——这里返回的 `TerminalDecision` 是根据"能读到诊断信息
+    就代表已经 complete"这个前提反推出来的最佳猜测，不是从数据库某一行原样读出来的。
+    真实实现如果需要更精确的状态回放，需要在 `ExtractionRepositoryPort` 上补一个读方法，
+    不在本任务范围内——见任务报告的 concerns 一节。
+    """
+    diagnostics = await repo.load_stored_diagnostics()
+    if diagnostics is None:
+        # 这份文档从未真正跑完过一次识别——调用方在错误的时机发起了只读 replay。
+        # `jianti_core.errors` 里没有一个专门对应"资源存在但还没到能被只读回放的状态"
+        # 的类型；`ConflictError`（409，"操作与当前状态冲突"）是现有类型里语义最贴近的
+        # 结构性父类——资源（这次识题任务）存在，只是当前状态（尚未完成）不允许这个
+        # 只读操作。
+        raise ConflictError("识题任务尚未有已保存的终态诊断，无法执行只读对账")
+
+    decision = TerminalDecision(
+        document_status=DocumentStatus.REVIEWING,
+        job_status=DocumentJobStatus.COMPLETE,
+        run_status=ExtractionRunStatus.COMPLETE,
+        stream_phase="complete",
+        stream_message="整卷识别完成，进入人工审核",
+        terminal_error=None,
+        error_code=None,
+        next_attempt_at=None,
+        # replay 不是一次新的成功——不该在每次重放时都再触发一次"熔断计数清零"的语义。
+        reset_failure_streak=False,
+    )
+    return ReconcileResult(decision=decision, diagnostics=diagnostics)
