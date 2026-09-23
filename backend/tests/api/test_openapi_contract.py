@@ -15,8 +15,10 @@ import pytest
 from jianti_api.main import app
 
 #: SSE 端点的成功响应天然没有一个具名 JSON schema（它是 text/event-stream），
-#: 不受"每个 2xx 都是具名 $ref"这条规则约束。
-_SSE_OPERATIONS = frozenset({"streamHealth"})
+#: 不受"每个 2xx 都是具名 $ref"这条规则约束。08 阶段新增两个：``streamDocumentEvents``
+#: （单文档识题进度）与 ``streamQueueEvents``（租户队列总览），见
+#: ``jianti_api/routers/documents.py``/``queue.py``。
+_SSE_OPERATIONS = frozenset({"streamHealth", "streamDocumentEvents", "streamQueueEvents"})
 
 _OPERATION_ID_PATTERN = re.compile(r"^[a-z][A-Za-z0-9]*$")
 

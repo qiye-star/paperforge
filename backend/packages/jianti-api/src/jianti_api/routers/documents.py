@@ -4,22 +4,30 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
-from pydantic import Field
+from fastapi import APIRouter, Depends, Header
+from pydantic import ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
+from sse_starlette import EventSourceResponse
 
 from jianti_adapters.db.enums import ContentKind, DocumentStatus
-from jianti_adapters.db.models.ingestion import Document, Page
+from jianti_adapters.db.models.ingestion import Document, DocumentJob, Page
 from jianti_adapters.db.repository import TenantRepository
+from jianti_adapters.db.session import session_scope
+from jianti_adapters.ingestion.repository import enqueue_document_extraction
+from jianti_adapters.queue.events import ProgressSnapshot
+from jianti_adapters.queue.progress import ProgressBus, load_snapshot
 from jianti_adapters.storage.validation import confirm_uploaded_image
-from jianti_api.deps import get_session, require, storage
+from jianti_api.deps import get_session, progress_bus, require, storage, task_queue
 from jianti_api.files_acl import authorize_key
 from jianti_api.routers.questions import QuestionOut
 from jianti_api.schemas import CamelModel
+from jianti_api.sse import iter_progress_events, parse_last_event_id
 from jianti_core.errors import (
     InvalidStorageKeyError,
     NotFoundError,
@@ -28,7 +36,7 @@ from jianti_core.errors import (
 )
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
-from jianti_domains.ports import StoragePort
+from jianti_domains.ports import StoragePort, TaskQueuePort
 from jianti_domains.storage_keys import DocumentKey, Purpose, parse_key
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -65,6 +73,191 @@ async def get_document(
     if document is None:
         raise NotFoundError()
     return DocumentOut.model_validate(document)
+
+
+# ── 识题队列：入队 / SSE 进度 / 降级轮询（docs/rebuild/08 stage 08 T15） ─────────────
+
+
+async def _get_document_or_404(session: AsyncSession, ctx: TenantContext, document_id: UUID) -> Document:
+    """租户归属校验：**每一条**新路由的第一步，见 Task 12 review 传下来的规则——
+    ``SqlExtractionRepository`` 对 ``tenant_id``/``document_id`` 没有二次校验，一律信任
+    构造时传入的值，所以在构造任何仓储/发布器/队列调用之前，必须先用
+    ``TenantRepository(session, ctx.tenant_id).get(document_id)`` 确认这份文档确实属于
+    当前租户——不属于就是 404，不是 403，不泄露"这份文档是否存在"。
+    """
+    document = await _DocumentRepository(session, ctx.tenant_id).get(document_id)
+    if document is None:
+        raise NotFoundError()
+    return document
+
+
+async def _assert_job_exists(session: AsyncSession, document_id: UUID) -> None:
+    """``load_snapshot()`` 内部的 ``.one()`` 在没有 ``document_jobs`` 行时会抛
+    ``sqlalchemy.exc.NoResultFound``——在打开 SSE 流/回答轮询请求之前先检查一遍，让
+    "这份文档从未提交过识题任务"也是一个干净的、流打开之前的 404，而不是流建立之后才
+    在生成器内部炸出来的异常。**这是在 ``_get_document_or_404`` 已经确认租户归属之后
+    才做的第二次检查**，不是租户隔离的替代品。
+    """
+    exists = (
+        await session.execute(select(DocumentJob.document_id).where(DocumentJob.document_id == document_id))
+    ).first()
+    if exists is None:
+        raise NotFoundError("该文档尚未提交识题任务")
+
+
+class DocumentProgress(CamelModel):
+    """字段名与 ``jianti_adapters.queue.events.ProgressSnapshot`` 逐字对齐——
+    ``DocumentProgress.model_validate(snapshot, from_attributes=True)`` 直接从那个
+    dataclass 转换,见其 docstring「``seq`` 默认 0」一节。SSE 的 ``snapshot`` 事件与
+    ``getDocumentProgress`` 的响应体共用这一个形状（brief 明确要求"前端可无缝切换"）。
+    """
+
+    document_id: UUID
+    job_status: str
+    document_status: str
+    phase: str | None
+    message: str | None
+    attempt: int
+    max_attempts: int
+    next_attempt_at: datetime | None
+    last_error: str | None
+    question_total: int | None
+    completed_question_numbers: list[dict[str, str]]
+    completed_count: int
+    percent: int
+    lease_expires_at: datetime | None
+    worker_alive: bool
+    paused: bool
+    pause_reason: str | None
+    failure_streak: int
+    seq: int
+    updated_at: datetime
+
+
+def _document_progress_payload(snapshot: ProgressSnapshot) -> dict[str, Any]:
+    """``DocumentProgress`` 的 camelCase JSON dict——SSE ``data`` 字段与轮询响应体共用。"""
+    return DocumentProgress.model_validate(snapshot, from_attributes=True).model_dump(
+        mode="json", by_alias=True
+    )
+
+
+async def _load_document_snapshot(bus: ProgressBus, tenant_id: UUID, document_id: UUID) -> ProgressSnapshot:
+    """SSE 生成器与轮询端点共用的取数函数——每次都开一条独立的短
+    ``session_scope()``，不持有调用方的请求级 ``AsyncSession``（一条 SSE 连接能活好几
+    分钟，50 个标签页就能抽干连接池，见 brief「不要把请求的 AsyncSession 攥在流的整个
+    生命周期里」）。``current_seq()`` 读 Redis 失败时退化成 ``seq=0``——快照本身仍然
+    有效（真相在数据库里），只是展示层的 seq 没有 Redis 的辅助信息，不该因此让整个
+    请求失败。
+    """
+    try:
+        seq = await bus.current_seq(document_id)
+    except Exception:  # Redis 抖动不该让快照读取失败，见函数 docstring
+        seq = 0
+    async with session_scope() as session:
+        try:
+            return await load_snapshot(session, tenant_id, document_id, seq=seq)
+        except NoResultFound as exc:
+            raise NotFoundError("该文档尚未提交识题任务") from exc
+
+
+class QueueDocumentRequest(CamelModel):
+    model_config = ConfigDict(extra="forbid")
+    profile_id: UUID | None = None
+
+
+class QueueDocumentResult(CamelModel):
+    document_id: UUID
+    #: ``TaskQueuePort.enqueue_extraction()`` 的返回值——``False`` 只表示"已经有同一个
+    #: document_id 的任务在队列里/正在跑"，不是失败，调用方不需要特殊处理。
+    queued: bool
+
+
+@router.post(
+    "/{document_id}/queue",
+    response_model=QueueDocumentResult,
+    status_code=202,
+    operation_id="queueDocumentExtraction",
+    summary="提交识题任务入队",
+)
+async def queue_document_extraction(
+    document_id: UUID,
+    payload: QueueDocumentRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.EXTRACTION_START))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    queue: Annotated[TaskQueuePort, Depends(task_queue)],
+) -> QueueDocumentResult:
+    await _get_document_or_404(session, ctx, document_id)
+
+    await enqueue_document_extraction(
+        session, tenant_id=ctx.tenant_id, document_id=document_id, profile_id=payload.profile_id
+    )
+    # 必须先让 document_jobs 那一行落库可见,再去信号任务队列——arq 那一侧几乎立即尝试
+    # claim_job(),worker 走的是另一条数据库连接,看不到本连接尚未提交的行。
+    # jianti_worker.tasks.dispatch.dispatch_tick 的 1Hz 扫描本来就是这条竞态的安全网
+    # （错过这次信号,≤1 秒后自然被重新派发),这里提前 commit 只是省掉那最多 1 秒的尾
+    # 延迟,不是纠正一个否则会丢任务的 bug。
+    await session.commit()
+    queued = await queue.enqueue_extraction(tenant_id=ctx.tenant_id, document_id=document_id)
+    return QueueDocumentResult(document_id=document_id, queued=queued)
+
+
+@router.get(
+    "/{document_id}/events",
+    operation_id="streamDocumentEvents",
+    summary="识题进度 SSE",
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
+async def stream_document_events(
+    document_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.EXTRACTION_START))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    bus: Annotated[ProgressBus, Depends(progress_bus)],
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+) -> EventSourceResponse:
+    """跨租户/不存在一律在**打开流之前**就 404——注入的 ``session`` 只用于这一次鉴权查询，
+    生成器内部（``jianti_api.sse.iter_progress_events``）不会再碰它，见该模块 docstring。
+    """
+    await _get_document_or_404(session, ctx, document_id)
+    await _assert_job_exists(session, document_id)
+
+    tenant_id = ctx.tenant_id
+    after_seq = parse_last_event_id(last_event_id)
+
+    async def _fetch_snapshot() -> tuple[int, dict[str, Any]]:
+        snapshot = await _load_document_snapshot(bus, tenant_id, document_id)
+        return snapshot.seq, _document_progress_payload(snapshot)
+
+    events = iter_progress_events(
+        bus, tenant_id, document_id, after_seq=after_seq, fetch_snapshot=_fetch_snapshot
+    )
+    response = EventSourceResponse(events, ping=15)
+    # 纵深防御：nginx 侧 `proxy_buffering off` 已在 03 阶段配好，这里再发一遍,防的是
+    # "不是我们家的代理"（brief 原话）。
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
+
+
+@router.get(
+    "/{document_id}/progress",
+    response_model=DocumentProgress,
+    operation_id="getDocumentProgress",
+    summary="识题进度（降级轮询）",
+)
+async def get_document_progress(
+    document_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.EXTRACTION_START))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    bus: Annotated[ProgressBus, Depends(progress_bus)],
+) -> DocumentProgress:
+    await _get_document_or_404(session, ctx, document_id)
+    await _assert_job_exists(session, document_id)
+    try:
+        seq = await bus.current_seq(document_id)
+    except Exception:  # 同 _load_document_snapshot，Redis 抖动不阻断轮询
+        seq = 0
+    snapshot = await load_snapshot(session, ctx.tenant_id, document_id, seq=seq)
+    return DocumentProgress.model_validate(snapshot, from_attributes=True)
 
 
 class ConfirmPageUploadRequest(CamelModel):

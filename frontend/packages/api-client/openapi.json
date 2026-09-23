@@ -582,6 +582,174 @@
         "title": "DocumentOut",
         "type": "object"
       },
+      "DocumentProgress": {
+        "description": "字段名与 ``jianti_adapters.queue.events.ProgressSnapshot`` 逐字对齐——\n``DocumentProgress.model_validate(snapshot, from_attributes=True)`` 直接从那个\ndataclass 转换,见其 docstring「``seq`` 默认 0」一节。SSE 的 ``snapshot`` 事件与\n``getDocumentProgress`` 的响应体共用这一个形状（brief 明确要求\"前端可无缝切换\"）。",
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "completedCount": {
+            "title": "Completedcount",
+            "type": "integer"
+          },
+          "completedQuestionNumbers": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Completedquestionnumbers",
+            "type": "array"
+          },
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "documentStatus": {
+            "title": "Documentstatus",
+            "type": "string"
+          },
+          "failureStreak": {
+            "title": "Failurestreak",
+            "type": "integer"
+          },
+          "jobStatus": {
+            "title": "Jobstatus",
+            "type": "string"
+          },
+          "lastError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lasterror"
+          },
+          "leaseExpiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaseexpiresat"
+          },
+          "maxAttempts": {
+            "title": "Maxattempts",
+            "type": "integer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "nextAttemptAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextattemptat"
+          },
+          "pauseReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pausereason"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "integer"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "questionTotal": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questiontotal"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "workerAlive": {
+            "title": "Workeralive",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "documentId",
+          "jobStatus",
+          "documentStatus",
+          "phase",
+          "message",
+          "attempt",
+          "maxAttempts",
+          "nextAttemptAt",
+          "lastError",
+          "questionTotal",
+          "completedQuestionNumbers",
+          "completedCount",
+          "percent",
+          "leaseExpiresAt",
+          "workerAlive",
+          "paused",
+          "pauseReason",
+          "failureStreak",
+          "seq",
+          "updatedAt"
+        ],
+        "title": "DocumentProgress",
+        "type": "object"
+      },
       "DocumentReviewOut": {
         "properties": {
           "document": {
@@ -1532,6 +1700,24 @@
         "title": "PaperSummaryOut",
         "type": "object"
       },
+      "PauseQueueRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "PauseQueueRequest",
+        "type": "object"
+      },
       "PlatformModelProfileIn": {
         "additionalProperties": false,
         "description": "没有 ``scope`` 字段——这条路径只创建 platform scope，不需要用户指定。",
@@ -2008,6 +2194,110 @@
         "title": "QuestionVisibility",
         "type": "string"
       },
+      "QueueActionResult": {
+        "properties": {
+          "affected": {
+            "title": "Affected",
+            "type": "integer"
+          },
+          "overview": {
+            "$ref": "#/components/schemas/QueueOverview"
+          }
+        },
+        "required": [
+          "affected",
+          "overview"
+        ],
+        "title": "QueueActionResult",
+        "type": "object"
+      },
+      "QueueDocumentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "profileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profileid"
+          }
+        },
+        "title": "QueueDocumentRequest",
+        "type": "object"
+      },
+      "QueueDocumentResult": {
+        "properties": {
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "documentId",
+          "queued"
+        ],
+        "title": "QueueDocumentResult",
+        "type": "object"
+      },
+      "QueueOverview": {
+        "description": "队列总览——``GET /queue``（降级轮询）与 ``streamQueueEvents`` 的 ``snapshot``\n事件共用这一个形状，与文档级 ``DocumentProgress`` 是同一套\"SSE 快照与轮询响应体\n同形状\"的约定（brief 明确要求\"前端可无缝切换\"）。\n\n``counts`` 的键是 ``document_jobs.status`` 的字符串取值（``queued``/``processing``/\n``retry_wait``/``paused``/``complete``/``failed``），不是这个模型自己的字段，所以不受\n``alias_generator=to_camel`` 影响——前端按状态字符串直接读，不需要额外映射表。",
+        "properties": {
+          "concurrency": {
+            "title": "Concurrency",
+            "type": "integer"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "failureStreak": {
+            "title": "Failurestreak",
+            "type": "integer"
+          },
+          "pauseReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pausereason"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "concurrency",
+          "paused",
+          "pauseReason",
+          "failureStreak",
+          "counts",
+          "total"
+        ],
+        "title": "QueueOverview",
+        "type": "object"
+      },
       "QuotaBreachOut": {
         "properties": {
           "blocking": {
@@ -2307,6 +2597,22 @@
           "status"
         ],
         "title": "ReviewPageOut",
+        "type": "object"
+      },
+      "SetConcurrencyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Concurrency",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "concurrency"
+        ],
+        "title": "SetConcurrencyRequest",
         "type": "object"
       },
       "SetDefaultModelProfileRequest": {
@@ -3538,6 +3844,102 @@
         ]
       }
     },
+    "/documents/{document_id}/events": {
+      "get": {
+        "description": "跨租户/不存在一律在**打开流之前**就 404——注入的 ``session`` 只用于这一次鉴权查询，\n生成器内部（``jianti_api.sse.iter_progress_events``）不会再碰它，见该模块 docstring。",
+        "operationId": "streamDocumentEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "识题进度 SSE",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/documents/{document_id}/pages": {
       "post": {
         "description": "06 只交付这一条参考确认路由——它正好承载\"实际像素尺寸必须等于客户端声明的宽高\"\n\n这条断言（``question_assets.bbox`` 是百分比，识题时乘回页面像素尺寸；声明尺寸撒谎\n会让整页的裁剪永久错位）。其余资源的确认端点（原卷、裁剪图、变式题图、答题卡照片）\n是资源特定的，留给各自的功能阶段照这个模式各写一条，不在这里长成万能端点。",
@@ -3620,6 +4022,168 @@
           }
         },
         "summary": "确认页面图片上传——承载精确尺寸断言的参考实现，见 jianti_adapters.storage.validation",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/progress": {
+      "get": {
+        "operationId": "getDocumentProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "识题进度（降级轮询）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/queue": {
+      "post": {
+        "operationId": "queueDocumentExtraction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueueDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueDocumentResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "提交识题任务入队",
         "tags": [
           "documents"
         ]
@@ -5501,6 +6065,376 @@
         "summary": "题目详情",
         "tags": [
           "questions"
+        ]
+      }
+    },
+    "/queue": {
+      "get": {
+        "operationId": "getExtractionQueue",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "识题队列总览",
+        "tags": [
+          "queue"
+        ]
+      }
+    },
+    "/queue/concurrency": {
+      "put": {
+        "operationId": "setExtractionConcurrency",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetConcurrencyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "设置识题并发上限",
+        "tags": [
+          "queue"
+        ]
+      }
+    },
+    "/queue/events": {
+      "get": {
+        "description": "租户队列总览是跨文档的，没有单独一条鉴权查询要做（``ctx`` 本身已经证明调用方是\n这个租户的成员），所以不像 ``streamDocumentEvents`` 那样需要一次显式的\n``_get_document_or_404``。\n\n已知限制：``ProgressBus.subscribe()``/``current_seq()`` 的 ``seq`` 是**按文档**递增的\n计数器（见 ``jianti_adapters.queue.events`` 模块 docstring「频道与计数器 key」一节），\n没有一个跨文档的租户级单调序号——队列总览频道上转发的每条事件仍然带着它\"原生\"文档的\nseq 值。``Last-Event-ID`` 去重因此只在\"同一份文档连续发生的事件\"之间精确生效，跨文档\n比较大小没有实际意义；这是 ``ProgressBus``（Task 13，本任务不改动）本身的设计留下的\n限制，不是这个端点能修的，已记入任务报告 concerns 一节。",
+        "operationId": "streamQueueEvents",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "识题队列总览 SSE",
+        "tags": [
+          "queue"
+        ]
+      }
+    },
+    "/queue/pause": {
+      "post": {
+        "operationId": "pauseExtractionQueue",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseQueueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueActionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "暂停识题队列",
+        "tags": [
+          "queue"
+        ]
+      }
+    },
+    "/queue/resume": {
+      "post": {
+        "operationId": "resumeExtractionQueue",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueActionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "恢复识题队列",
+        "tags": [
+          "queue"
         ]
       }
     },

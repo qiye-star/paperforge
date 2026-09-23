@@ -154,6 +154,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 识题进度 SSE
+         * @description 跨租户/不存在一律在**打开流之前**就 404——注入的 ``session`` 只用于这一次鉴权查询，
+         *     生成器内部（``jianti_api.sse.iter_progress_events``）不会再碰它，见该模块 docstring。
+         */
+        get: operations["streamDocumentEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/{document_id}/pages": {
         parameters: {
             query?: never;
@@ -172,6 +193,40 @@ export interface paths {
          *     是资源特定的，留给各自的功能阶段照这个模式各写一条，不在这里长成万能端点。
          */
         post: operations["confirmPageUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 识题进度（降级轮询） */
+        get: operations["getDocumentProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交识题任务入队 */
+        post: operations["queueDocumentExtraction"];
         delete?: never;
         options?: never;
         head?: never;
@@ -637,6 +692,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 识题队列总览 */
+        get: operations["getExtractionQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/queue/concurrency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 设置识题并发上限 */
+        put: operations["setExtractionConcurrency"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/queue/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 识题队列总览 SSE
+         * @description 租户队列总览是跨文档的，没有单独一条鉴权查询要做（``ctx`` 本身已经证明调用方是
+         *     这个租户的成员），所以不像 ``streamDocumentEvents`` 那样需要一次显式的
+         *     ``_get_document_or_404``。
+         *
+         *     已知限制：``ProgressBus.subscribe()``/``current_seq()`` 的 ``seq`` 是**按文档**递增的
+         *     计数器（见 ``jianti_adapters.queue.events`` 模块 docstring「频道与计数器 key」一节），
+         *     没有一个跨文档的租户级单调序号——队列总览频道上转发的每条事件仍然带着它"原生"文档的
+         *     seq 值。``Last-Event-ID`` 去重因此只在"同一份文档连续发生的事件"之间精确生效，跨文档
+         *     比较大小没有实际意义；这是 ``ProgressBus``（Task 13，本任务不改动）本身的设计留下的
+         *     限制，不是这个端点能修的，已记入任务报告 concerns 一节。
+         */
+        get: operations["streamQueueEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/queue/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停识题队列 */
+        post: operations["pauseExtractionQueue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/queue/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复识题队列 */
+        post: operations["resumeExtractionQueue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tenant/settings": {
         parameters: {
             query?: never;
@@ -915,6 +1067,63 @@ export interface components {
             status: components["schemas"]["DocumentStatus"];
             /** Subject */
             subject: string | null;
+        };
+        /**
+         * DocumentProgress
+         * @description 字段名与 ``jianti_adapters.queue.events.ProgressSnapshot`` 逐字对齐——
+         *     ``DocumentProgress.model_validate(snapshot, from_attributes=True)`` 直接从那个
+         *     dataclass 转换,见其 docstring「``seq`` 默认 0」一节。SSE 的 ``snapshot`` 事件与
+         *     ``getDocumentProgress`` 的响应体共用这一个形状（brief 明确要求"前端可无缝切换"）。
+         */
+        DocumentProgress: {
+            /** Attempt */
+            attempt: number;
+            /** Completedcount */
+            completedCount: number;
+            /** Completedquestionnumbers */
+            completedQuestionNumbers: {
+                [key: string]: string;
+            }[];
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Documentstatus */
+            documentStatus: string;
+            /** Failurestreak */
+            failureStreak: number;
+            /** Jobstatus */
+            jobStatus: string;
+            /** Lasterror */
+            lastError: string | null;
+            /** Leaseexpiresat */
+            leaseExpiresAt: string | null;
+            /** Maxattempts */
+            maxAttempts: number;
+            /** Message */
+            message: string | null;
+            /** Nextattemptat */
+            nextAttemptAt: string | null;
+            /** Pausereason */
+            pauseReason: string | null;
+            /** Paused */
+            paused: boolean;
+            /** Percent */
+            percent: number;
+            /** Phase */
+            phase: string | null;
+            /** Questiontotal */
+            questionTotal: number | null;
+            /** Seq */
+            seq: number;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Workeralive */
+            workerAlive: boolean;
         };
         /** DocumentReviewOut */
         DocumentReviewOut: {
@@ -1242,6 +1451,11 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** PauseQueueRequest */
+        PauseQueueRequest: {
+            /** Reason */
+            reason?: string | null;
+        };
         /**
          * PlatformModelProfileIn
          * @description 没有 ``scope`` 字段——这条路径只创建 platform scope，不需要用户指定。
@@ -1419,6 +1633,53 @@ export interface components {
          * @enum {string}
          */
         QuestionVisibility: "private" | "school" | "public";
+        /** QueueActionResult */
+        QueueActionResult: {
+            /** Affected */
+            affected: number;
+            overview: components["schemas"]["QueueOverview"];
+        };
+        /** QueueDocumentRequest */
+        QueueDocumentRequest: {
+            /** Profileid */
+            profileId?: string | null;
+        };
+        /** QueueDocumentResult */
+        QueueDocumentResult: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Queued */
+            queued: boolean;
+        };
+        /**
+         * QueueOverview
+         * @description 队列总览——``GET /queue``（降级轮询）与 ``streamQueueEvents`` 的 ``snapshot``
+         *     事件共用这一个形状，与文档级 ``DocumentProgress`` 是同一套"SSE 快照与轮询响应体
+         *     同形状"的约定（brief 明确要求"前端可无缝切换"）。
+         *
+         *     ``counts`` 的键是 ``document_jobs.status`` 的字符串取值（``queued``/``processing``/
+         *     ``retry_wait``/``paused``/``complete``/``failed``），不是这个模型自己的字段，所以不受
+         *     ``alias_generator=to_camel`` 影响——前端按状态字符串直接读，不需要额外映射表。
+         */
+        QueueOverview: {
+            /** Concurrency */
+            concurrency: number;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Failurestreak */
+            failureStreak: number;
+            /** Pausereason */
+            pauseReason: string | null;
+            /** Paused */
+            paused: boolean;
+            /** Total */
+            total: number;
+        };
         /** QuotaBreachOut */
         QuotaBreachOut: {
             /** Blocking */
@@ -1534,6 +1795,11 @@ export interface components {
             status: string;
             /** Width */
             width: number;
+        };
+        /** SetConcurrencyRequest */
+        SetConcurrencyRequest: {
+            /** Concurrency */
+            concurrency: number;
         };
         /** SetDefaultModelProfileRequest */
         SetDefaultModelProfileRequest: {
@@ -2036,6 +2302,42 @@ export interface operations {
             };
         };
     };
+    streamDocumentEvents: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Last-Event-ID"?: string | null;
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirmPageUpload: {
         parameters: {
             query?: never;
@@ -2061,6 +2363,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfirmPageUploadResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getDocumentProgress: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    queueDocumentExtraction: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueueDocumentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueDocumentResult"];
                 };
             };
             /** @description Validation Error */
@@ -2987,6 +3361,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getExtractionQueue: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setExtractionConcurrency: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetConcurrencyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    streamQueueEvents: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Last-Event-ID"?: string | null;
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pauseExtractionQueue: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseQueueRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resumeExtractionQueue: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueActionResult"];
                 };
             };
             /** @description Validation Error */

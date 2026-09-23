@@ -41,7 +41,7 @@ from jianti_adapters.db.enums import (
 from jianti_adapters.db.models.bank import Question, QuestionAsset
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
-from jianti_adapters.db.models.ingestion import Document, DocumentSection, Page
+from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, Page
 from jianti_adapters.db.models.teaching import Student, Submission, SubmissionAnswer
 from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.storage.memory import InMemoryStorage
@@ -206,6 +206,11 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     usage_records_table = cast(Table, UsageRecord.__table__)
     tenant_quotas_table = cast(Table, TenantQuota.__table__)
     tenant_settings_table = cast(Table, TenantSettings.__table__)
+    # 08 异步任务管道：/documents/{id}/queue、/documents/{id}/events、
+    # /documents/{id}/progress、/queue/* 需要的一张表——document_jobs 的两条
+    # CheckConstraint（processing_has_lease/retry_wait_has_next_attempt）是普通 CHECK
+    # 约束（不是 postgresql_where 局部唯一索引），SQLite 原生支持，不需要摘除。
+    document_jobs_table = cast(Table, DocumentJob.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -238,6 +243,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     usage_records_table,
                     tenant_quotas_table,
                     tenant_settings_table,
+                    document_jobs_table,
                 ],
             )
         yield engine
@@ -249,6 +255,30 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
 @pytest_asyncio.fixture(loop_scope="session")
 async def session_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(bind=db_engine, expire_on_commit=False)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def patch_session_scope(
+    monkeypatch: pytest.MonkeyPatch, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """把 ``jianti_adapters.db.session.session_factory()`` 重定向到这批测试自己的内存
+    SQLite ``session_factory``——供 08 阶段新增的、在 FastAPI 依赖注入之外**直接调用**
+    ``session_scope()`` 的代码路径使用。
+
+    ``client`` 夹具只覆盖了 ``jianti_api.deps.get_session``（FastAPI 依赖）；但
+    ``jianti_api.routers.documents.stream_document_events``/``get_document_progress``
+    与 ``jianti_api.routers.queue.stream_queue_events`` 的 SSE 生成器按 brief 明确要求
+    "不持有请求级 session，生成器内部每次读快照都开一个短 session_scope()"，这些调用
+    完全绕开了 ``get_session()`` 依赖，因此不会被 ``client`` 夹具的
+    ``dependency_overrides`` 覆盖——不打这个补丁，它们会尝试连接
+    ``jianti_core.config.settings.database_url`` 指向的真实 PostgreSQL。
+
+    只有显式请求这个夹具的测试才会生效（不是 ``autouse``），避免悄悄改变其它测试模块里
+    ``session_scope()`` 的行为——``monkeypatch`` 本身在测试结束时自动还原。
+    """
+    import jianti_adapters.db.session as session_module
+
+    monkeypatch.setattr(session_module, "session_factory", lambda: session_factory)
 
 
 @pytest_asyncio.fixture(loop_scope="session")

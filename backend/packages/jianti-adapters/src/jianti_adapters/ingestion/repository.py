@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, delete, select, text, true, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.models.bank import (
     Question,
@@ -829,4 +830,91 @@ class SqlExtractionRepository:
             await lease.release_lease(session, self._document_id, worker_id, now=now())
 
 
-__all__ = ["ProgressPublisher", "SqlExtractionRepository"]
+async def enqueue_document_extraction(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    document_id: UUID,
+    profile_id: UUID | None = None,
+    priority: int = 0,
+) -> None:
+    """把一份原卷排进识题队列——写一行 ``document_jobs``（PK=``document_id``,
+    ``status='queued'``）。docs/rebuild/08 stage 08 T15。
+
+    重复排队（教师手滑点了两次"开始识别"）必须是幂等的——不能覆盖一个可能已经在
+    ``processing``/``retry_wait`` 的任务，第二次调用是全然的 no-op（``document_jobs`` 的
+    PK 本身就是 ``document_id``，见 ``db/models/ingestion.py::DocumentJob``）。用
+    ``session.get(DocumentJob, document_id, with_for_update=True)`` 取行锁后 get-or-create，
+    不用 ``pg_insert(...).on_conflict_do_nothing()``——两个理由：① 照抄
+    ``jianti_api/routers/models.py::_ensure_tenant_settings``/
+    ``jianti_adapters.queue.circuit.pause_tenant`` 已经在用的同一个"PK 已知、单行、
+    get-or-create"惯例，不为这一个函数另起一种写法；② ``postgresql.insert()`` 的
+    ``on_conflict_do_nothing`` 是 PostgreSQL 方言专属语法，编译不出 SQLite——这个函数
+    直接接受调用方传入的 ``session``（不像本文件其余方法各自开 ``session_scope()`` 连生产
+    Postgres），会被 ``tests/api`` 的内存 SQLite 会话直接调用，必须保持跨方言可编译。
+    真实并发下"同一租户同时双击两次"的竞态窗口极窄（且是 UI 层面的误操作，不是常态并发
+    场景）；即使命中，第二次 INSERT 撞 PK 唯一约束会抛 ``IntegrityError``，比静默覆盖一个
+    正在处理中的任务更安全——调用方目前没有捕获它，行为上等价于把这种理论上的竞态
+    降级成一次可诊断的 500 而不是数据错乱，比在 SQLite 上完全不可用更值得接受。
+
+    调用方（``jianti_api/routers/documents.py::queue_document_extraction``）负责在调用前
+    完成租户归属校验；这个函数信任传入的 ``tenant_id``/``document_id`` 组合已经安全，
+    与 ``SqlExtractionRepository`` 同一条纪律（见该类模块 docstring）。
+
+    ## 刻意偏离 brief 字面描述的一点：不预建 ``extraction_runs`` 行
+
+    T15 分派记录的字面描述是"每页一行 extraction_runs（status='queued', attempt=0,
+    idempotency_key=f"{document_id}:page:{page_number}:extract-v4"）"，这里没有照做，
+    理由是它与已经提交并测试过的 Task 8/12/14 代码存在真实冲突，不是漏做：
+
+    1. 真实管道是"整卷一次多模态请求"，不是"逐页一次请求"——``jianti_domains.ingestion.
+       service.extraction_idempotency_key(document_id)`` 恒定返回
+       ``f"{document_id}:page:1:extract-v4"``（该函数 docstring 原话："新管道虽然整卷
+       只发一次请求，但沿用同一个键模板"）。一份文档全程只有**一行** ``extraction_runs``，
+       不是每页一行——按页码循环预建 N 行会在多页文档上产生 N-1 行永远不会被任何代码路径
+       更新的孤儿行。
+    2. 即使只预建 page_number=1 那一行，也会破坏 ``SqlExtractionRepository.activate_run()``
+       的 upsert 假设：它的 ``ON CONFLICT (idempotency_key) DO UPDATE`` 的 ``set_`` 字典
+       刻意不包含 ``provider``/``model``/``model_profile_id``（只更新
+       ``status``/``attempt``/``raw_json``/``error``/``lease_owner``/``lease_expires_at``/
+       ``finished_at``）——这个设计的前提是"第一次真正激活"永远走 INSERT 分支（由
+       ``activate_run`` 自己的 ``.values()`` 首次写入这三列的真实值），ON CONFLICT 分支只
+       处理"同一次任务的重试"。如果这里提前用占位 ``provider=""``/``model=""`` 插入了同一个
+       idempotency_key 的行，worker 第一次真正调用 ``activate_run()`` 时就会落进 ON
+       CONFLICT 分支而不是 INSERT 分支，导致这一行的 ``provider``/``model``/
+       ``model_profile_id`` 永久卡在占位值——这两列在 ``extraction_runs`` 表定义里是
+       ``NOT NULL``（``db/models/ingestion.py::ExtractionRun``），且没有任何后续代码路径
+       会修正它们。
+    3. 派发/领取/回收全部只读写 ``document_jobs``（``jianti_adapters.queue.lease.
+       claim_job``/``jianti_worker.tasks.dispatch.dispatch_tick``），``extraction_runs``
+       从不参与这条路径；``load_snapshot()``（进度快照的唯一数据源，见
+       ``jianti_adapters.queue.progress``）也只读 ``document_jobs``/``documents``/
+       ``tenant_settings``，不读 ``extraction_runs``。所以本函数不预建 ``extraction_runs``
+       行不会让任何下游（HTTP 路由、SSE、轮询、worker）功能缺失——那一行由
+       ``assemble_extraction_request()`` 在 worker 真正开始处理时自己创建，带着真实的
+       provider/model/profile_id。
+
+    这条偏离已在 Task 15 报告的 concerns 一节记录。
+    """
+    existing = await session.get(DocumentJob, document_id, with_for_update=True)
+    if existing is not None:
+        return
+
+    moment = now()
+    session.add(
+        DocumentJob(
+            document_id=document_id,
+            tenant_id=tenant_id,
+            profile_id=profile_id,
+            status=DocumentJobStatus.QUEUED,
+            priority=priority,
+            attempt=0,
+            queued_at=moment,
+            stream_phase="queued",
+            updated_at=moment,
+        )
+    )
+    await session.flush()
+
+
+__all__ = ["ProgressPublisher", "SqlExtractionRepository", "enqueue_document_extraction"]

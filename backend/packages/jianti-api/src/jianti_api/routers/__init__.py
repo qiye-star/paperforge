@@ -10,7 +10,9 @@
 - ``/healthz``（02，06 补齐 response_model/operation_id）
 - ``/auth``、``/platform``（05）
 - ``/questions``（06：``listQuestions``/``getQuestion`` 真实，其余占位）
-- ``/documents``（06：``getDocument``/``confirmPageUpload`` 真实，其余占位）
+- ``/documents``（06：``getDocument``/``confirmPageUpload`` 真实；08 补充
+  ``queueDocumentExtraction``/``streamDocumentEvents``/``getDocumentProgress`` 真实；
+  ``review``/``delete`` 仍占位）
 - ``/bank``（06：占位）
 - ``/paper-library``、``/papers``（06：占位）
 - ``/tenant``（06：占位）
@@ -20,6 +22,10 @@
 - ``/models``、``/usage``（07：模型网关与计量计费，真实端点——``/models`` 全部真实，
   ``/usage`` 全部真实；``/platform/model-profiles``、``/platform/tenants/{id}/quotas``
   也在这个阶段加进 ``platform.py``，两个跨租户账单聚合端点占位见 14）
+
+- ``/queue``（08：识题队列总览与控制，真实端点——``getExtractionQueue``/
+  ``streamQueueEvents``/``pauseExtractionQueue``/``resumeExtractionQueue``/
+  ``setExtractionConcurrency``，见 ``queue.py``）
 
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
 ``question-folders``（11）/ ``paper-folders``、``paper-templates``（12）/ ``classes``、
@@ -38,6 +44,7 @@ from jianti_api.routers import (
     papers,
     platform,
     questions,
+    queue,
     tenant,
     usage,
 )
@@ -54,6 +61,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     files.router,
     models.router,
     usage.router,
+    queue.router,
 )
 
 __all__ = [
@@ -67,6 +75,7 @@ __all__ = [
     "papers",
     "platform",
     "questions",
+    "queue",
     "tenant",
     "usage",
 ]
