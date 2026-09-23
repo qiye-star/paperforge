@@ -99,6 +99,13 @@ async def test_tenant_settings_extraction_concurrency_rejects_boundary_values(se
     )
     await seed.session.flush()
 
+    # Test upper boundary (100) - requires a second tenant since tenant_id is PK
+    bundle2 = await seed.bundle()
+    await seed.session.execute(
+        insert(TenantSettings).values(tenant_id=bundle2.tenant.id, extraction_concurrency=100)
+    )
+    await seed.session.flush()
+
 
 # ── 四条部分索引确实存在 ──────────────────────────────────────────────────
 
