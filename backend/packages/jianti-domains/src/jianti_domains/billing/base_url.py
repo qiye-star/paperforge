@@ -12,7 +12,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 from jianti_core.errors import InsecureModelBaseUrlError, InvalidModelBaseUrlError
 
-_LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+#: 公开（不带下划线前缀）——``jianti_adapters.models.ssrf`` 复用同一个集合：一个主机名
+#: 在这里被判定为"本机例外"（允许 HTTP），SSRF 的私有网段拒绝就不该在后面又把它拦下来，
+#: 两处必须是同一份定义，不能各自维护一份容易失焦的拷贝。
+LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def normalize_base_url(value: str) -> str:
@@ -28,7 +31,7 @@ def normalize_base_url(value: str) -> str:
     hostname = urlsplit(value).hostname
     if not scheme or not netloc or hostname is None:
         raise InvalidModelBaseUrlError()
-    is_local = hostname in _LOCAL_HOSTNAMES
+    is_local = hostname in LOCAL_HOSTNAMES
     if scheme != "https" and not (is_local and scheme == "http"):
         raise InsecureModelBaseUrlError()
     return urlunsplit((scheme, netloc, path.rstrip("/"), query, fragment))
