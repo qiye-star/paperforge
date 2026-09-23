@@ -35,13 +35,16 @@ from jianti_adapters.auth.sync import get_user_by_casdoor_id
 from jianti_adapters.auth.verify import is_ops_organization, verify_token
 from jianti_adapters.db.models.identity import User
 from jianti_adapters.db.session import session_scope
+from jianti_adapters.models.factory import get_model_gateway
+from jianti_adapters.models.metered import MeteredModel
+from jianti_adapters.models.repository import SqlQuotaRepository, SqlUsageRepository
 from jianti_adapters.storage.factory import get_storage
 from jianti_core.errors import ForbiddenError, NotFoundError, UnauthenticatedError
 from jianti_core.logging import tenant_id_var
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action, can
 from jianti_domains.identity.ports import Membership
-from jianti_domains.ports import StoragePort
+from jianti_domains.ports import ModelPort, StoragePort
 
 _BEARER_PREFIX = "Bearer "
 
@@ -59,6 +62,27 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     """每请求一个会话，正常返回提交、异常回滚（见 db/session.py::session_scope 的语义）。"""
     async with session_scope() as session:
         yield session
+
+
+async def model(
+    ctx: Annotated[TenantContext, Depends(current_tenant)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ModelPort:
+    """与 ``storage()`` 同一形状——``get_model_gateway()`` 是唯一实现，测试用
+
+    ``app.dependency_overrides[model]`` 覆盖成 ``ScriptedModel(...)``。
+
+    返回的不是裸网关，而是包了配额检查与用量落库的 ``MeteredModel``——领域服务
+    （08 的识题管道、11 的变式生成）拿到的永远是"计量过的" ``ModelPort``，没有第二条
+    绕开计量的路径。``SqlQuotaRepository`` 用这个请求的 session（纯读取，读失败不会被
+    悄悄吞掉）；``SqlUsageRepository.insert()`` 内部另开短事务，见该类的说明。
+    """
+    return MeteredModel(
+        get_model_gateway(),
+        quota=SqlQuotaRepository(session),
+        sink=SqlUsageRepository(session, ctx.tenant_id),
+        ctx=ctx,
+    )
 
 
 async def current_claims(authorization: Annotated[str | None, Header()] = None) -> TokenClaims:

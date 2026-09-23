@@ -1,0 +1,128 @@
+"""``jianti_domains.billing.ports`` 两个 Protocol 的 SQL 实现：``SqlQuotaRepository``、
+
+``SqlUsageRepository``。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import and_, func, select, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from jianti_adapters.db.models.billing import TenantQuota, UsageRecord
+from jianti_adapters.db.session import session_scope
+from jianti_domains.billing.cost import calculate_cost
+from jianti_domains.billing.ports import UsageRecordDraft
+from jianti_domains.billing.quota import QuotaLimits, QuotaUsage
+from jianti_domains.model_calls import ModelProfileScope, UsagePurpose
+
+
+class SqlQuotaRepository:
+    """实现 ``QuotaPort``。用调用方传入的请求级 ``session`` 就够——这是纯读取，
+
+    读失败不会被谁悄悄吞掉（``ensure_quota`` 不 catch 它），跟请求共用事务没有风险，
+    与 ``SqlUsageRepository.insert()`` 必须独立事务的理由不冲突（那是写路径且异常会被
+    ``record_usage_safe`` 吞掉，见该仓储的说明）。
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def current(self, tenant_id: UUID) -> tuple[QuotaLimits, ...]:
+        stmt = select(TenantQuota).where(TenantQuota.tenant_id == tenant_id)
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return tuple(
+            QuotaLimits(
+                period=row.period,
+                on_exceed=row.on_exceed,
+                max_input_tokens=row.max_input_tokens,
+                max_output_tokens=row.max_output_tokens,
+                max_pages=row.max_pages,
+                max_variations=row.max_variations,
+            )
+            for row in rows
+        )
+
+
+class SqlUsageRepository:
+    """实现 ``UsageSinkPort``。
+
+    ``period_total()`` 用请求级 ``session``（同 ``SqlQuotaRepository`` 的理由）。
+
+    ``insert()`` **必须**开自己的短事务（``session_scope()``），不能借用请求级
+    session——一次失败的 INSERT 会把那个 session 标记为待回滚，异常在
+    ``jianti_adapters.models.metering.record_usage_safe`` 里被吞掉之后，请求剩下的
+    ORM 操作会以 ``PendingRollbackError`` 复活，正是这个仓储要防的失败模式（07 §4.3）。
+    """
+
+    def __init__(self, session: AsyncSession, tenant_id: UUID) -> None:
+        self._session = session
+        self._tenant_id = tenant_id
+
+    async def period_total(self, tenant_id: UUID, start: datetime, end: datetime) -> QuotaUsage:
+        base_filter = and_(
+            UsageRecord.tenant_id == tenant_id,
+            UsageRecord.scope == ModelProfileScope.PLATFORM,  # 07 §5.1：只对平台供给计额
+            UsageRecord.created_at >= start,
+            UsageRecord.created_at < end,
+        )
+        tokens_stmt = select(
+            func.coalesce(func.sum(UsageRecord.input_tokens), 0),
+            func.coalesce(func.sum(UsageRecord.output_tokens), 0),
+        ).where(base_filter)
+        input_tokens, output_tokens = (await self._session.execute(tokens_stmt)).one()
+
+        # 页数按 (document_id, page_number) 去重计数——避免同一页因重试而被算两次
+        # （移植旧 summarizeModelUsage 的语义，见 docs/rebuild/07 执行计划 §5.2）。
+        pages_stmt = select(
+            func.count(func.distinct(tuple_(UsageRecord.document_id, UsageRecord.page_number)))
+        ).where(
+            base_filter,
+            UsageRecord.purpose == UsagePurpose.PAGE_EXTRACTION,
+            UsageRecord.document_id.is_not(None),
+            UsageRecord.page_number.is_not(None),
+        )
+        pages = (await self._session.execute(pages_stmt)).scalar_one()
+
+        variations_stmt = (
+            select(func.count())
+            .select_from(UsageRecord)
+            .where(base_filter, UsageRecord.purpose == UsagePurpose.VARIATION_GENERATION)
+        )
+        variations = (await self._session.execute(variations_stmt)).scalar_one()
+
+        return QuotaUsage(
+            input_tokens=int(input_tokens),
+            output_tokens=int(output_tokens),
+            pages=pages,
+            variations=variations,
+        )
+
+    async def insert(self, draft: UsageRecordDraft) -> None:
+        cost = calculate_cost(draft.usage, draft.prices)
+        async with session_scope() as session:
+            session.add(
+                UsageRecord(
+                    tenant_id=draft.tenant_id,
+                    model_profile_id=draft.model_profile_id,
+                    user_id=draft.user_id,
+                    scope=draft.scope,
+                    document_id=draft.document_id,
+                    page_number=draft.page_number,
+                    page_count=draft.page_count,
+                    purpose=draft.purpose,
+                    provider=draft.provider,
+                    model=draft.model,
+                    input_tokens=draft.usage.input_tokens,
+                    output_tokens=draft.usage.output_tokens,
+                    cached_input_tokens=draft.usage.cached_input_tokens,
+                    cached_output_tokens=draft.usage.cached_output_tokens,
+                    input_price_per_million=draft.prices.input_per_million,
+                    output_price_per_million=draft.prices.output_per_million,
+                    cached_input_price_per_million=draft.prices.cached_input_per_million,
+                    cached_output_price_per_million=draft.prices.cached_output_per_million,
+                    cost_cny=cost,
+                )
+            )
