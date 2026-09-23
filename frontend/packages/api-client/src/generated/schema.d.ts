@@ -278,6 +278,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 模型配置列表 */
+        get: operations["listModelProfiles"];
+        put?: never;
+        /** 新增模型配置 */
+        post: operations["createModelProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 设置本租户默认模型 */
+        put: operations["setDefaultModelProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除模型配置 */
+        delete: operations["deleteModelProfile"];
+        options?: never;
+        head?: never;
+        /** 修改模型配置 */
+        patch: operations["updateModelProfile"];
+        trace?: never;
+    };
+    "/models/{profile_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 连接测试
+         * @description 走真实多模态路径（07 §3.4）。**只接受调用方有权管理的 profile**——platform scope
+         *
+         *     的 id 在这个端点上一律 404，不能让任意教师用平台的 Key 无限点"测试连接"烧 token。
+         *
+         *     ``gateway`` 用注入的 ``Depends(model)``（``MeteredModel``），**不是**裸
+         *     ``get_model_gateway()``——连接测试要计费计额（07 §4.3："连接测试确实写用量"），
+         *     直接调裸网关会绕开配额检查与用量落库这两件事。
+         */
+        post: operations["testModelProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/paper-library": {
         parameters: {
             query?: never;
@@ -437,6 +516,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用量明细 */
+        get: operations["listUsageRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 配额状态
+         * @description **◐ 的显式例外**：教师也能看到租户级 limits/used——配额是租户级事实，教师被
+         *
+         *     ``quota_exceeded`` 拦下时必须能看到"本校本月页数用了多少"才知道找谁；它是聚合值，
+         *     不含任何按人归因的信息（``jianti_domains.billing.access.usage_visibility`` 的
+         *     docstring 已点名这条例外）。
+         */
+        get: operations["getQuotaStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按模型的月度用量汇总
+         * @description 旧接口 ``GET /api/model-usage`` 的替代。**取消了旧接口的 ``timezoneOffset`` query
+         *
+         *     参数**——月边界由服务端按 Asia/Shanghai 固定计算（``docs/rebuild/04`` R4 移交行的
+         *     要求），客户端不再能把账单月份挪走。这是对旧系统的破坏性变更，见 07 执行记录。
+         */
+        get: operations["getUsageSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -576,6 +719,11 @@ export interface components {
          * @enum {string}
          */
         ContentKind: "with_answers" | "questions_only" | "answers_only";
+        /** DefaultModelProfileOut */
+        DefaultModelProfileOut: {
+            /** Profileid */
+            profileId: string | null;
+        };
         /** DeleteDocumentRequest */
         DeleteDocumentRequest: {
             /**
@@ -720,10 +868,161 @@ export interface components {
             /** Tenantname */
             tenantName: string;
         };
+        /** ModelProfileIn */
+        ModelProfileIn: {
+            /** Apikey */
+            apiKey: string;
+            /** Baseurl */
+            baseUrl: string;
+            /** Cachedinputpricepermillion */
+            cachedInputPricePerMillion?: number | null;
+            /** Cachedoutputpricepermillion */
+            cachedOutputPricePerMillion?: number | null;
+            /** Displayname */
+            displayName: string;
+            /** Inputpricepermillion */
+            inputPricePerMillion?: number | null;
+            /**
+             * Ismultimodal
+             * @default true
+             */
+            isMultimodal: boolean;
+            /** Model */
+            model: string;
+            /** Outputpricepermillion */
+            outputPricePerMillion?: number | null;
+            provider: components["schemas"]["ModelProtocol"];
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "tenant" | "personal";
+            /**
+             * Timeoutms
+             * @default 90000
+             */
+            timeoutMs: number;
+        };
+        /** ModelProfileListOut */
+        ModelProfileListOut: {
+            /** Defaultprofileid */
+            defaultProfileId: string | null;
+            /** Items */
+            items: components["schemas"]["ModelProfileOut"][];
+        };
+        /** ModelProfileOut */
+        ModelProfileOut: {
+            /** Apikeymask */
+            apiKeyMask: string | null;
+            /** Baseurl */
+            baseUrl: string;
+            /** Cachedinputpricepermillion */
+            cachedInputPricePerMillion: number | null;
+            /** Cachedoutputpricepermillion */
+            cachedOutputPricePerMillion: number | null;
+            /** Canmanage */
+            canManage: boolean;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Createdby */
+            createdBy: string | null;
+            /** Displayname */
+            displayName: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Inputpricepermillion */
+            inputPricePerMillion: number | null;
+            /** Ismultimodal */
+            isMultimodal: boolean;
+            /** Lasttestmessage */
+            lastTestMessage: string | null;
+            /** Lastteststatus */
+            lastTestStatus: string | null;
+            /** Lasttestedat */
+            lastTestedAt: string | null;
+            /** Model */
+            model: string;
+            /** Outputpricepermillion */
+            outputPricePerMillion: number | null;
+            provider: components["schemas"]["ModelProtocol"];
+            scope: components["schemas"]["ModelProfileScope"];
+            /** Timeoutms */
+            timeoutMs: number;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /**
+         * ModelProfileScope
+         * @description 决策 9「平台供给 + 允许自带 Key」。只有 ``PLATFORM`` 的调用占租户配额（07 §5.1）。
+         * @enum {string}
+         */
+        ModelProfileScope: "platform" | "tenant" | "personal";
+        /**
+         * ModelProfileUpdateIn
+         * @description PATCH——全部字段可选，不传即不改。``api_key`` 传了才重新加密覆盖，不传保留原样
+         *
+         *     （不支持把 API Key 清空成"无"——那样这条配置直接不可用，没有意义）。
+         */
+        ModelProfileUpdateIn: {
+            /** Apikey */
+            apiKey?: string | null;
+            /** Baseurl */
+            baseUrl?: string | null;
+            /** Cachedinputpricepermillion */
+            cachedInputPricePerMillion?: number | null;
+            /** Cachedoutputpricepermillion */
+            cachedOutputPricePerMillion?: number | null;
+            /** Displayname */
+            displayName?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Inputpricepermillion */
+            inputPricePerMillion?: number | null;
+            /** Ismultimodal */
+            isMultimodal?: boolean | null;
+            /** Model */
+            model?: string | null;
+            /** Outputpricepermillion */
+            outputPricePerMillion?: number | null;
+            /** Timeoutms */
+            timeoutMs?: number | null;
+        };
+        /**
+         * ModelProtocol
+         * @description lib/model-protocols.ts 逐字移植。旧系统的 ``openai-compatible`` 别名不带入新系统——
+         *
+         *     ``normalize_model_protocol`` 在旧实现里做了这个归一化，新实现直接要求调用方传规范值。
+         * @enum {string}
+         */
+        ModelProtocol: "openai-chat-completions" | "openai-responses" | "anthropic-messages";
+        /** ModelTestResultOut */
+        ModelTestResultOut: {
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
+        };
         /** Page[QuestionOut] */
         Page_QuestionOut_: {
             /** Items */
             items: components["schemas"]["QuestionOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[UsageRecordOut] */
+        Page_UsageRecordOut_: {
+            /** Items */
+            items: components["schemas"]["UsageRecordOut"][];
             pagination: components["schemas"]["Pagination"];
         };
         /** Pagination */
@@ -946,6 +1245,78 @@ export interface components {
          * @enum {string}
          */
         QuestionVisibility: "private" | "school" | "public";
+        /** QuotaBreachOut */
+        QuotaBreachOut: {
+            /** Blocking */
+            blocking: boolean;
+            /** Limit */
+            limit: number;
+            /** Limitname */
+            limitName: string;
+            /** Used */
+            used: number;
+        };
+        /** QuotaLimitsOut */
+        QuotaLimitsOut: {
+            /** Maxinputtokens */
+            maxInputTokens: number | null;
+            /** Maxoutputtokens */
+            maxOutputTokens: number | null;
+            /** Maxpages */
+            maxPages: number | null;
+            /** Maxvariations */
+            maxVariations: number | null;
+        };
+        /**
+         * QuotaOnExceed
+         * @enum {string}
+         */
+        QuotaOnExceed: "block" | "warn";
+        /**
+         * QuotaPeriod
+         * @enum {string}
+         */
+        QuotaPeriod: "day" | "month";
+        /** QuotaPeriodStatusOut */
+        QuotaPeriodStatusOut: {
+            /** Breaches */
+            breaches: components["schemas"]["QuotaBreachOut"][];
+            limits: components["schemas"]["QuotaLimitsOut"];
+            onExceed: components["schemas"]["QuotaOnExceed"];
+            period: components["schemas"]["QuotaPeriod"];
+            /**
+             * Resetat
+             * Format: date-time
+             */
+            resetAt: string;
+            used: components["schemas"]["QuotaUsedOut"];
+            /**
+             * Windowend
+             * Format: date-time
+             */
+            windowEnd: string;
+            /**
+             * Windowstart
+             * Format: date-time
+             */
+            windowStart: string;
+        };
+        /** QuotaStatusOut */
+        QuotaStatusOut: {
+            /** Quotas */
+            quotas: components["schemas"]["QuotaPeriodStatusOut"][];
+        };
+        /** QuotaUsedOut */
+        QuotaUsedOut: {
+            /** Inputtokens */
+            inputTokens: number;
+            /** Outputtokens */
+            outputTokens: number;
+            /** Pages */
+            pages: number;
+            /** Variations */
+            variations: number;
+        };
         /** RefreshRequest */
         RefreshRequest: {
             app: components["schemas"]["AppKey"];
@@ -974,6 +1345,11 @@ export interface components {
             status: string;
             /** Width */
             width: number;
+        };
+        /** SetDefaultModelProfileRequest */
+        SetDefaultModelProfileRequest: {
+            /** Profileid */
+            profileId: string | null;
         };
         /** TenantListResponse */
         TenantListResponse: {
@@ -1035,6 +1411,103 @@ export interface components {
             size: number;
             /** Submissionid */
             submissionId?: string | null;
+        };
+        /** UsageProfileSummaryOut */
+        UsageProfileSummaryOut: {
+            /** Cachedinputtokens */
+            cachedInputTokens: number;
+            /** Cachedoutputtokens */
+            cachedOutputTokens: number;
+            /** Callcount */
+            callCount: number;
+            /** Costcny */
+            costCny: number | null;
+            /** Inputtokens */
+            inputTokens: number;
+            /** Model */
+            model: string;
+            /** Outputtokens */
+            outputTokens: number;
+            /** Profilekey */
+            profileKey: string;
+            /** Provider */
+            provider: string;
+        };
+        /**
+         * UsagePurpose
+         * @description 一次调用写进 ``usage_records.purpose`` 的用途。取值来自旧系统实测字面量，
+         *
+         *     不是 docs/rebuild/07 §4.3 的速记名——完整取舍见该文档的执行记录。
+         * @enum {string}
+         */
+        UsagePurpose: "page_extraction" | "variation_generation" | "variation_review" | "submission_grading" | "connection_test";
+        /** UsageRecordOut */
+        UsageRecordOut: {
+            /** Cachedinputpricepermillion */
+            cachedInputPricePerMillion: number | null;
+            /** Cachedinputtokens */
+            cachedInputTokens: number;
+            /** Cachedoutputpricepermillion */
+            cachedOutputPricePerMillion: number | null;
+            /** Cachedoutputtokens */
+            cachedOutputTokens: number;
+            /** Costcny */
+            costCny: number | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Documentid */
+            documentId: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Inputpricepermillion */
+            inputPricePerMillion: number | null;
+            /** Inputtokens */
+            inputTokens: number;
+            /** Model */
+            model: string;
+            /** Modelprofileid */
+            modelProfileId: string | null;
+            /** Outputpricepermillion */
+            outputPricePerMillion: number | null;
+            /** Outputtokens */
+            outputTokens: number;
+            /** Pagecount */
+            pageCount: number;
+            /** Pagenumber */
+            pageNumber: number | null;
+            /** Provider */
+            provider: string;
+            purpose: components["schemas"]["UsagePurpose"];
+            scope: components["schemas"]["ModelProfileScope"];
+            /** Userid */
+            userId: string | null;
+        };
+        /** UsageSummaryOut */
+        UsageSummaryOut: {
+            /** Items */
+            items: components["schemas"]["UsageProfileSummaryOut"][];
+            /** Month */
+            month: string;
+            totals: components["schemas"]["UsageTotalsOut"];
+        };
+        /** UsageTotalsOut */
+        UsageTotalsOut: {
+            /** Cachedinputtokens */
+            cachedInputTokens: number;
+            /** Cachedoutputtokens */
+            cachedOutputTokens: number;
+            /** Costcny */
+            costCny: number | null;
+            /** Inputtokens */
+            inputTokens: number;
+            /** Outputtokens */
+            outputTokens: number;
         };
         /** UserOut */
         UserOut: {
@@ -1510,6 +1983,214 @@ export interface operations {
             };
         };
     };
+    listModelProfiles: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelProfileListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createModelProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelProfileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setDefaultModelProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDefaultModelProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefaultModelProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteModelProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateModelProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelProfileUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    testModelProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelTestResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getPaperLibrary: {
         parameters: {
             query?: never;
@@ -1799,6 +2480,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TenantSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listUsageRecords: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                month?: string | null;
+                purpose?: components["schemas"]["UsagePurpose"] | null;
+                modelProfileId?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_UsageRecordOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getQuotaStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getUsageSummary: {
+        parameters: {
+            query: {
+                month: string;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummaryOut"];
                 };
             };
             /** @description Validation Error */

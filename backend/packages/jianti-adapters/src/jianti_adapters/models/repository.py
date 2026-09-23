@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, tuple_
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.models.billing import TenantQuota, UsageRecord
@@ -76,14 +76,22 @@ class SqlUsageRepository:
 
         # 页数按 (document_id, page_number) 去重计数——避免同一页因重试而被算两次
         # （移植旧 summarizeModelUsage 的语义，见 docs/rebuild/07 执行计划 §5.2）。
-        pages_stmt = select(
-            func.count(func.distinct(tuple_(UsageRecord.document_id, UsageRecord.page_number)))
-        ).where(
-            base_filter,
-            UsageRecord.purpose == UsagePurpose.PAGE_EXTRACTION,
-            UsageRecord.document_id.is_not(None),
-            UsageRecord.page_number.is_not(None),
+        # 用"DISTINCT 子查询 + COUNT(*)"而不是 COUNT(DISTINCT (a, b))——后者用
+        # tuple_() 构造的复合 DISTINCT 在 PostgreSQL 上没问题，但 SQLite（tests/api/ 的
+        # 测试替身）编译它会报 "row value misused"；子查询写法两边都能跑，
+        # tests/api/test_usage.py 与 tests/integration/test_usage_window.py 都覆盖到。
+        distinct_pages = (
+            select(UsageRecord.document_id, UsageRecord.page_number)
+            .where(
+                base_filter,
+                UsageRecord.purpose == UsagePurpose.PAGE_EXTRACTION,
+                UsageRecord.document_id.is_not(None),
+                UsageRecord.page_number.is_not(None),
+            )
+            .distinct()
+            .subquery()
         )
+        pages_stmt = select(func.count()).select_from(distinct_pages)
         pages = (await self._session.execute(pages_stmt)).scalar_one()
 
         variations_stmt = (

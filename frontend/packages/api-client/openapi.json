@@ -372,6 +372,27 @@
         "title": "ContentKind",
         "type": "string"
       },
+      "DefaultModelProfileOut": {
+        "properties": {
+          "profileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profileid"
+          }
+        },
+        "required": [
+          "profileId"
+        ],
+        "title": "DefaultModelProfileOut",
+        "type": "object"
+      },
       "DeleteDocumentRequest": {
         "properties": {
           "mode": {
@@ -801,6 +822,493 @@
         "title": "MembershipOut",
         "type": "object"
       },
+      "ModelProfileIn": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "minLength": 1,
+            "title": "Apikey",
+            "type": "string"
+          },
+          "baseUrl": {
+            "minLength": 1,
+            "title": "Baseurl",
+            "type": "string"
+          },
+          "cachedInputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedinputpricepermillion"
+          },
+          "cachedOutputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedoutputpricepermillion"
+          },
+          "displayName": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Displayname",
+            "type": "string"
+          },
+          "inputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpricepermillion"
+          },
+          "isMultimodal": {
+            "default": true,
+            "title": "Ismultimodal",
+            "type": "boolean"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "outputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpricepermillion"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ModelProtocol"
+          },
+          "scope": {
+            "enum": [
+              "tenant",
+              "personal"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "timeoutMs": {
+            "default": 90000,
+            "maximum": 600000.0,
+            "minimum": 1000.0,
+            "title": "Timeoutms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "displayName",
+          "provider",
+          "scope",
+          "baseUrl",
+          "model",
+          "apiKey"
+        ],
+        "title": "ModelProfileIn",
+        "type": "object"
+      },
+      "ModelProfileListOut": {
+        "properties": {
+          "defaultProfileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultprofileid"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelProfileOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "defaultProfileId"
+        ],
+        "title": "ModelProfileListOut",
+        "type": "object"
+      },
+      "ModelProfileOut": {
+        "properties": {
+          "apiKeyMask": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikeymask"
+          },
+          "baseUrl": {
+            "title": "Baseurl",
+            "type": "string"
+          },
+          "cachedInputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedinputpricepermillion"
+          },
+          "cachedOutputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedoutputpricepermillion"
+          },
+          "canManage": {
+            "title": "Canmanage",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdby"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "inputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpricepermillion"
+          },
+          "isMultimodal": {
+            "title": "Ismultimodal",
+            "type": "boolean"
+          },
+          "lastTestMessage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lasttestmessage"
+          },
+          "lastTestStatus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastteststatus"
+          },
+          "lastTestedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lasttestedat"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpricepermillion"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ModelProtocol"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ModelProfileScope"
+          },
+          "timeoutMs": {
+            "title": "Timeoutms",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "provider",
+          "scope",
+          "baseUrl",
+          "model",
+          "apiKeyMask",
+          "isMultimodal",
+          "enabled",
+          "timeoutMs",
+          "inputPricePerMillion",
+          "outputPricePerMillion",
+          "cachedInputPricePerMillion",
+          "cachedOutputPricePerMillion",
+          "lastTestStatus",
+          "lastTestMessage",
+          "lastTestedAt",
+          "createdBy",
+          "canManage",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ModelProfileOut",
+        "type": "object"
+      },
+      "ModelProfileScope": {
+        "description": "决策 9「平台供给 + 允许自带 Key」。只有 ``PLATFORM`` 的调用占租户配额（07 §5.1）。",
+        "enum": [
+          "platform",
+          "tenant",
+          "personal"
+        ],
+        "title": "ModelProfileScope",
+        "type": "string"
+      },
+      "ModelProfileUpdateIn": {
+        "additionalProperties": false,
+        "description": "PATCH——全部字段可选，不传即不改。``api_key`` 传了才重新加密覆盖，不传保留原样\n\n（不支持把 API Key 清空成\"无\"——那样这条配置直接不可用，没有意义）。",
+        "properties": {
+          "apiKey": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikey"
+          },
+          "baseUrl": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseurl"
+          },
+          "cachedInputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedinputpricepermillion"
+          },
+          "cachedOutputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedoutputpricepermillion"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "inputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpricepermillion"
+          },
+          "isMultimodal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ismultimodal"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpricepermillion"
+          },
+          "timeoutMs": {
+            "anyOf": [
+              {
+                "maximum": 600000.0,
+                "minimum": 1000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeoutms"
+          }
+        },
+        "title": "ModelProfileUpdateIn",
+        "type": "object"
+      },
+      "ModelProtocol": {
+        "description": "lib/model-protocols.ts 逐字移植。旧系统的 ``openai-compatible`` 别名不带入新系统——\n\n``normalize_model_protocol`` 在旧实现里做了这个归一化，新实现直接要求调用方传规范值。",
+        "enum": [
+          "openai-chat-completions",
+          "openai-responses",
+          "anthropic-messages"
+        ],
+        "title": "ModelProtocol",
+        "type": "string"
+      },
+      "ModelTestResultOut": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "title": "ModelTestResultOut",
+        "type": "object"
+      },
       "Page_QuestionOut_": {
         "properties": {
           "items": {
@@ -819,6 +1327,26 @@
           "pagination"
         ],
         "title": "Page[QuestionOut]",
+        "type": "object"
+      },
+      "Page_UsageRecordOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UsageRecordOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[UsageRecordOut]",
         "type": "object"
       },
       "Pagination": {
@@ -1395,6 +1923,200 @@
         "title": "QuestionVisibility",
         "type": "string"
       },
+      "QuotaBreachOut": {
+        "properties": {
+          "blocking": {
+            "title": "Blocking",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "limitName": {
+            "title": "Limitname",
+            "type": "string"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limitName",
+          "used",
+          "limit",
+          "blocking"
+        ],
+        "title": "QuotaBreachOut",
+        "type": "object"
+      },
+      "QuotaLimitsOut": {
+        "properties": {
+          "maxInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxinputtokens"
+          },
+          "maxOutputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxoutputtokens"
+          },
+          "maxPages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxpages"
+          },
+          "maxVariations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxvariations"
+          }
+        },
+        "required": [
+          "maxInputTokens",
+          "maxOutputTokens",
+          "maxPages",
+          "maxVariations"
+        ],
+        "title": "QuotaLimitsOut",
+        "type": "object"
+      },
+      "QuotaOnExceed": {
+        "enum": [
+          "block",
+          "warn"
+        ],
+        "title": "QuotaOnExceed",
+        "type": "string"
+      },
+      "QuotaPeriod": {
+        "enum": [
+          "day",
+          "month"
+        ],
+        "title": "QuotaPeriod",
+        "type": "string"
+      },
+      "QuotaPeriodStatusOut": {
+        "properties": {
+          "breaches": {
+            "items": {
+              "$ref": "#/components/schemas/QuotaBreachOut"
+            },
+            "title": "Breaches",
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/QuotaLimitsOut"
+          },
+          "onExceed": {
+            "$ref": "#/components/schemas/QuotaOnExceed"
+          },
+          "period": {
+            "$ref": "#/components/schemas/QuotaPeriod"
+          },
+          "resetAt": {
+            "format": "date-time",
+            "title": "Resetat",
+            "type": "string"
+          },
+          "used": {
+            "$ref": "#/components/schemas/QuotaUsedOut"
+          },
+          "windowEnd": {
+            "format": "date-time",
+            "title": "Windowend",
+            "type": "string"
+          },
+          "windowStart": {
+            "format": "date-time",
+            "title": "Windowstart",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "onExceed",
+          "windowStart",
+          "windowEnd",
+          "resetAt",
+          "limits",
+          "used",
+          "breaches"
+        ],
+        "title": "QuotaPeriodStatusOut",
+        "type": "object"
+      },
+      "QuotaStatusOut": {
+        "properties": {
+          "quotas": {
+            "items": {
+              "$ref": "#/components/schemas/QuotaPeriodStatusOut"
+            },
+            "title": "Quotas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quotas"
+        ],
+        "title": "QuotaStatusOut",
+        "type": "object"
+      },
+      "QuotaUsedOut": {
+        "properties": {
+          "inputTokens": {
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "outputTokens": {
+            "title": "Outputtokens",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "variations": {
+            "title": "Variations",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inputTokens",
+          "outputTokens",
+          "pages",
+          "variations"
+        ],
+        "title": "QuotaUsedOut",
+        "type": "object"
+      },
       "RefreshRequest": {
         "properties": {
           "app": {
@@ -1462,6 +2184,28 @@
           "status"
         ],
         "title": "ReviewPageOut",
+        "type": "object"
+      },
+      "SetDefaultModelProfileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "profileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profileid"
+          }
+        },
+        "required": [
+          "profileId"
+        ],
+        "title": "SetDefaultModelProfileRequest",
         "type": "object"
       },
       "TenantListResponse": {
@@ -1664,6 +2408,317 @@
           "size"
         ],
         "title": "UploadTicketRequest",
+        "type": "object"
+      },
+      "UsageProfileSummaryOut": {
+        "properties": {
+          "cachedInputTokens": {
+            "title": "Cachedinputtokens",
+            "type": "integer"
+          },
+          "cachedOutputTokens": {
+            "title": "Cachedoutputtokens",
+            "type": "integer"
+          },
+          "callCount": {
+            "title": "Callcount",
+            "type": "integer"
+          },
+          "costCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costcny"
+          },
+          "inputTokens": {
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outputTokens": {
+            "title": "Outputtokens",
+            "type": "integer"
+          },
+          "profileKey": {
+            "title": "Profilekey",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profileKey",
+          "provider",
+          "model",
+          "inputTokens",
+          "outputTokens",
+          "cachedInputTokens",
+          "cachedOutputTokens",
+          "callCount",
+          "costCny"
+        ],
+        "title": "UsageProfileSummaryOut",
+        "type": "object"
+      },
+      "UsagePurpose": {
+        "description": "一次调用写进 ``usage_records.purpose`` 的用途。取值来自旧系统实测字面量，\n\n不是 docs/rebuild/07 §4.3 的速记名——完整取舍见该文档的执行记录。",
+        "enum": [
+          "page_extraction",
+          "variation_generation",
+          "variation_review",
+          "submission_grading",
+          "connection_test"
+        ],
+        "title": "UsagePurpose",
+        "type": "string"
+      },
+      "UsageRecordOut": {
+        "properties": {
+          "cachedInputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedinputpricepermillion"
+          },
+          "cachedInputTokens": {
+            "title": "Cachedinputtokens",
+            "type": "integer"
+          },
+          "cachedOutputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedoutputpricepermillion"
+          },
+          "cachedOutputTokens": {
+            "title": "Cachedoutputtokens",
+            "type": "integer"
+          },
+          "costCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costcny"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "documentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Documentid"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "inputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpricepermillion"
+          },
+          "inputTokens": {
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "modelProfileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelprofileid"
+          },
+          "outputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpricepermillion"
+          },
+          "outputTokens": {
+            "title": "Outputtokens",
+            "type": "integer"
+          },
+          "pageCount": {
+            "title": "Pagecount",
+            "type": "integer"
+          },
+          "pageNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pagenumber"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/UsagePurpose"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ModelProfileScope"
+          },
+          "userId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userid"
+          }
+        },
+        "required": [
+          "id",
+          "modelProfileId",
+          "userId",
+          "scope",
+          "documentId",
+          "pageNumber",
+          "pageCount",
+          "purpose",
+          "provider",
+          "model",
+          "inputTokens",
+          "outputTokens",
+          "cachedInputTokens",
+          "cachedOutputTokens",
+          "inputPricePerMillion",
+          "outputPricePerMillion",
+          "cachedInputPricePerMillion",
+          "cachedOutputPricePerMillion",
+          "costCny",
+          "createdAt"
+        ],
+        "title": "UsageRecordOut",
+        "type": "object"
+      },
+      "UsageSummaryOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UsageProfileSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/UsageTotalsOut"
+          }
+        },
+        "required": [
+          "month",
+          "items",
+          "totals"
+        ],
+        "title": "UsageSummaryOut",
+        "type": "object"
+      },
+      "UsageTotalsOut": {
+        "properties": {
+          "cachedInputTokens": {
+            "title": "Cachedinputtokens",
+            "type": "integer"
+          },
+          "cachedOutputTokens": {
+            "title": "Cachedoutputtokens",
+            "type": "integer"
+          },
+          "costCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costcny"
+          },
+          "inputTokens": {
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "outputTokens": {
+            "title": "Outputtokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inputTokens",
+          "outputTokens",
+          "cachedInputTokens",
+          "cachedOutputTokens",
+          "costCny"
+        ],
+        "title": "UsageTotalsOut",
         "type": "object"
       },
       "UserOut": {
@@ -2551,6 +3606,452 @@
         ]
       }
     },
+    "/models": {
+      "get": {
+        "operationId": "listModelProfiles",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProfileListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "模型配置列表",
+        "tags": [
+          "models"
+        ]
+      },
+      "post": {
+        "operationId": "createModelProfile",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProfileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新增模型配置",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/default": {
+      "put": {
+        "operationId": "setDefaultModelProfile",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDefaultModelProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultModelProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "设置本租户默认模型",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/{profile_id}": {
+      "delete": {
+        "operationId": "deleteModelProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除模型配置",
+        "tags": [
+          "models"
+        ]
+      },
+      "patch": {
+        "operationId": "updateModelProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProfileUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "修改模型配置",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/{profile_id}/test": {
+      "post": {
+        "description": "走真实多模态路径（07 §3.4）。**只接受调用方有权管理的 profile**——platform scope\n\n的 id 在这个端点上一律 404，不能让任意教师用平台的 Key 无限点\"测试连接\"烧 token。\n\n``gateway`` 用注入的 ``Depends(model)``（``MeteredModel``），**不是**裸\n``get_model_gateway()``——连接测试要计费计额（07 §4.3：\"连接测试确实写用量\"），\n直接调裸网关会绕开配额检查与用量落库这两件事。",
+        "operationId": "testModelProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTestResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "连接测试",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/paper-library": {
       "get": {
         "operationId": "getPaperLibrary",
@@ -3226,6 +4727,305 @@
         "summary": "当前租户设置（契约占位，实现见 10）",
         "tags": [
           "tenant"
+        ]
+      }
+    },
+    "/usage": {
+      "get": {
+        "operationId": "listUsageRecords",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/UsagePurpose"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Purpose"
+            }
+          },
+          {
+            "in": "query",
+            "name": "modelProfileId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Modelprofileid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_UsageRecordOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "用量明细",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
+    "/usage/quota": {
+      "get": {
+        "description": "**◐ 的显式例外**：教师也能看到租户级 limits/used——配额是租户级事实，教师被\n\n``quota_exceeded`` 拦下时必须能看到\"本校本月页数用了多少\"才知道找谁；它是聚合值，\n不含任何按人归因的信息（``jianti_domains.billing.access.usage_visibility`` 的\ndocstring 已点名这条例外）。",
+        "operationId": "getQuotaStatus",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "配额状态",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
+    "/usage/summary": {
+      "get": {
+        "description": "旧接口 ``GET /api/model-usage`` 的替代。**取消了旧接口的 ``timezoneOffset`` query\n\n参数**——月边界由服务端按 Asia/Shanghai 固定计算（``docs/rebuild/04`` R4 移交行的\n要求），客户端不再能把账单月份挪走。这是对旧系统的破坏性变更，见 07 执行记录。",
+        "operationId": "getUsageSummary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}$",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "按模型的月度用量汇总",
+        "tags": [
+          "usage"
         ]
       }
     }

@@ -20,6 +20,7 @@ import jwt as pyjwt
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import Table
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -42,6 +43,7 @@ from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantS
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import Document, DocumentSection, Page
 from jianti_adapters.db.models.teaching import Student, Submission, SubmissionAnswer
+from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_api.deps import get_session, storage
 from jianti_api.main import app
@@ -78,6 +80,22 @@ def _configure_casdoor_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[Non
     )
     yield
     jwks_module.reset_jwks_cache()
+
+
+@pytest.fixture(autouse=True)
+def _configure_model_key_encryption_secret(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """07 起：``jianti_adapters.models.config.load_model_gateway_config()`` 在密钥缺失/
+
+    过短时大声 ``ValueError``（进程启动期配置错误，不是业务 422）。测试环境没有真实
+    ``deploy/.env``，不设置这个哨兵值的话，任何触碰 ``/models`` 的测试都会在
+    ``encrypt_secret``/``decrypt_secret`` 这一步炸掉——不是被测代码的 bug。
+    """
+    monkeypatch.setattr(
+        settings, "model_key_encryption_secret", SecretStr("test-only-encryption-secret-32chars")
+    )
+    load_model_gateway_config.cache_clear()
+    yield
+    load_model_gateway_config.cache_clear()
 
 
 MintTokenFn = Callable[..., str]
