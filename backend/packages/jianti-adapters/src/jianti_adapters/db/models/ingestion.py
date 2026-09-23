@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -129,6 +129,18 @@ class ExtractionRun(UUIDPrimaryKey, TenantScoped, Base):
     __table_args__ = (
         Index("ix_extraction_runs_document_id_created_at", "document_id", "created_at"),
         Index("ix_extraction_runs_status_next_attempt_at", "status", "next_attempt_at"),
+        # 迁移 0005：running 时租约字段绝不为 NULL——把上面 docstring 描述的应用层双重
+        # 防御结构性地钉进数据库（docs/rebuild/08 T9）。
+        CheckConstraint(
+            "status <> 'running' OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)",
+            name="running_has_lease",
+        ),
+        # 派发/租约回收 SQL 的索引支撑：running 行只占全表极小一部分，部分索引足够小。
+        Index(
+            "ix_extraction_runs_active_leases",
+            "lease_expires_at",
+            postgresql_where=text("status = 'running'"),
+        ),
     )
 
 
@@ -168,6 +180,36 @@ class DocumentJob(TenantScoped, Base):
     __table_args__ = (
         Index("ix_document_jobs_status_next_attempt_at_queued_at", "status", "next_attempt_at", "queued_at"),
         Index("ix_document_jobs_tenant_id_status", "tenant_id", "status"),
+        # 迁移 0005：这两条 CHECK 就是上面 docstring 说的"这里用 CHECK 结构性排除掉那个
+        # 需要防御的状态"（docs/rebuild/08 T9）。
+        CheckConstraint(
+            "status <> 'processing' OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)",
+            name="processing_has_lease",
+        ),
+        CheckConstraint(
+            "status <> 'retry_wait' OR next_attempt_at IS NOT NULL",
+            name="retry_wait_has_next_attempt",
+        ),
+        # 三条非唯一部分索引，给 09 起的派发/租约回收 SQL 用——排队中/处理中/待重试的行
+        # 各自只占全表极小一部分。
+        Index(
+            "ix_document_jobs_dispatch",
+            "tenant_id",
+            text("priority DESC"),
+            "queued_at",
+            postgresql_where=text("status = 'queued'"),
+        ),
+        Index(
+            "ix_document_jobs_active_leases",
+            "tenant_id",
+            "lease_expires_at",
+            postgresql_where=text("status = 'processing'"),
+        ),
+        Index(
+            "ix_document_jobs_due_retry",
+            "next_attempt_at",
+            postgresql_where=text("status = 'retry_wait'"),
+        ),
     )
 
 

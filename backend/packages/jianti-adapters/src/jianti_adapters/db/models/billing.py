@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -196,3 +196,12 @@ class TenantSettings(TenantScoped, Base):
     preferred_textbook: Mapped[str | None]
     preferred_grades: Mapped[list[Any]] = mapped_column(default=list)
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+    #: 迁移 0005（docs/rebuild/08 T9）：1..100 此前只写在文档里，没有任何东西真正拦住
+    #: 越界值。
+    __table_args__ = (
+        CheckConstraint(
+            "extraction_concurrency BETWEEN 1 AND 100",
+            name="extraction_concurrency_range",
+        ),
+    )
