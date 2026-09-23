@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
@@ -51,11 +52,12 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from pydantic import SecretStr
-from sqlalchemy import select, text
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.engine import get_engine
-from jianti_adapters.db.models.billing import ModelProfile
+from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, UsageRecord
 from jianti_adapters.db.models.ingestion import Document, DocumentJob, ExtractionRun
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.models.config import load_model_gateway_config
@@ -64,8 +66,11 @@ from jianti_adapters.models.secret_box import encrypt_secret
 from jianti_adapters.queue.progress import ProgressBus
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_core.config import settings as app_settings
+from jianti_core.time import now
+from jianti_core.types import PLATFORM_TENANT_ID
+from jianti_domains.billing.quota import QuotaOnExceed, QuotaPeriod
 from jianti_domains.enums import DocumentJobStatus, DocumentStatus
-from jianti_domains.model_calls import ModelProfileScope, ModelProtocol
+from jianti_domains.model_calls import ModelProfileScope, ModelProtocol, TokenUsage
 from jianti_domains.ports import ModelDelta
 from jianti_domains.storage_keys import bucket_for, page_key, parse_key
 from jianti_worker.tasks import extraction as extraction_module
@@ -109,6 +114,17 @@ async def committed_seed(
                 await cleanup.execute(text("DELETE FROM documents WHERE tenant_id = ANY(:ids)"), {"ids": ids})
                 await cleanup.execute(
                     text("DELETE FROM model_profiles WHERE tenant_id = ANY(:ids)"), {"ids": ids}
+                )
+                # tenant_quotas.tenant_id/usage_records.tenant_id 对 tenants 都是
+                # RESTRICT（TenantScoped 默认）——Finding 3（fix round 1）的配额拦截/
+                # 用量落库场景会分别往这两张表插行,不先删掉它们,下面的
+                # DELETE FROM tenants 会被这两条 FK 挡住。其它测试从不建这两张表的行,
+                # 这两条 DELETE 对它们是零行匹配的无害 no-op。
+                await cleanup.execute(
+                    text("DELETE FROM tenant_quotas WHERE tenant_id = ANY(:ids)"), {"ids": ids}
+                )
+                await cleanup.execute(
+                    text("DELETE FROM usage_records WHERE tenant_id = ANY(:ids)"), {"ids": ids}
                 )
                 await cleanup.execute(
                     text("DELETE FROM tenant_settings WHERE tenant_id = ANY(:ids)"), {"ids": ids}
@@ -172,6 +188,58 @@ async def _ready_document(
     return tenant.id, document.id, profile
 
 
+@asynccontextmanager
+async def _platform_scope_document(
+    committed_seed: _TrackingSeedFactory,
+) -> AsyncIterator[tuple[UUID, UUID]]:
+    """Finding 3（fix round 1）：跟 ``_ready_document`` 一样建一份可以被立刻领取的单页
+
+    文档，但 ``document_jobs.profile_id`` 指向一条 **platform-scope** 的 model profile
+    （``visible_profiles()`` 要求 platform-scope 行的 ``tenant_id`` 是
+    ``PLATFORM_TENANT_ID`` 本身，不是发起请求的租户——见 ``jianti_adapters.models.
+    registry.visible_profiles``）。只有这样 ``MeteredModel.ensure_quota()`` 里
+    ``request.profile.scope is not ModelProfileScope.PLATFORM: return`` 这一行短路才不会
+    命中，``ScopedQuotaRepository.current()`` 才会被真的调用——这正是 finding 3 描述的
+    覆盖缺口。
+
+    这条 platform-scope 的 ``ModelProfile`` 行挂在 ``PLATFORM_TENANT_ID`` 下面，不在
+    ``committed_seed`` 按 ``factory.tenant_ids`` 做的清理范围内（那套清理只认发起测试的
+    租户自己的 id）——用完必须自己删，否则会污染其它测试对 ``visible_profiles()``
+    platform union 的可见集合。
+    """
+    tenant = await committed_seed.tenant()
+    document = await committed_seed.document(tenant.id, status=DocumentStatus.EXTRACTING, page_count=1)
+    storage_key = page_key(document.id, 1, "0" * 64, "jpg")
+    await committed_seed.page(document, 1, storage_key=storage_key)
+
+    ciphertext, iv = encrypt_secret("sk-platform-test-key", load_model_gateway_config())
+    profile = ModelProfile(
+        tenant_id=PLATFORM_TENANT_ID,
+        display_name="T14 fix round 1 平台模型",
+        provider=ModelProtocol.ANTHROPIC_MESSAGES,
+        scope=ModelProfileScope.PLATFORM,
+        base_url="https://example.invalid/v1",
+        model="claude-test",
+        api_key_ciphertext=ciphertext,
+        api_key_iv=iv,
+        api_key_mask="sk-••••••••test",
+        is_multimodal=True,
+        enabled=True,
+    )
+    committed_seed.session.add(profile)
+    await committed_seed.session.flush()
+    profile_id = profile.id
+
+    await committed_seed.document_job(document, status="queued", profile_id=profile_id)
+    await committed_seed.session.commit()
+
+    try:
+        yield tenant.id, document.id
+    finally:
+        async with session_scope() as cleanup:
+            await cleanup.execute(sa_delete(ModelProfile).where(ModelProfile.id == profile_id))
+
+
 def _meta_event(question_count: int, sections: list[dict[str, Any]]) -> str:
     return json.dumps(
         {"event": "meta", "questionCount": question_count, "sections": sections}, ensure_ascii=False
@@ -201,6 +269,22 @@ def _happy_path_deltas() -> list[ModelDelta]:
         _DONE_EVENT,
     ]
     return [ModelDelta(text=event) for event in events]
+
+
+def _happy_path_deltas_with_final_usage_frame() -> list[ModelDelta]:
+    """Finding 3（fix round 1）：``_happy_path_deltas()`` 的每一帧都只带
+
+    ``text``——那是识题协议自己的 meta/question/done JSON 事件，跟 ``ModelPort`` 传输层
+    的"这是最后一帧、usage 已经归一化挂好"完全是两回事（见 `ModelDelta` 的 docstring）。
+    `MeteredModel._stream_impl` 只在 `delta.done is True` 时才调用
+    `record_usage_safe()`——`_happy_path_deltas()` 从来没有一帧 `done=True`，
+    `ScopedUsageRepository.insert()` 因此从未被真正触发过，这正是 finding 3 描述的
+    第二个覆盖缺口。这里在原有事件序列末尾追加一帧纯粹的传输层终帧（`text=None`，
+    `run_extraction_stream` 的 `if not delta.text: continue` 会跳过它，不影响协议解析），
+    带上非空 usage，让 `record_usage_safe()` 真的执行一次 `insert()`。
+    """
+    final_frame = ModelDelta(done=True, usage=TokenUsage(input_tokens=120, output_tokens=45))
+    return [*_happy_path_deltas(), final_frame]
 
 
 def _install_fakes(
@@ -328,3 +412,118 @@ async def test_lease_lost_mid_flow_writes_nothing_further(
     assert job_row.attempt == 1
     assert job_row.lease_owner == "w-lease-lost"
     assert len(run_count) == 0
+
+
+# ── 4/5：Finding 3（fix round 1）—— ScopedQuotaRepository/ScopedUsageRepository 的
+# 零运行时覆盖缺口。前 3 条测试全部绑定 TENANT-scope profile，`ensure_quota` 第一行
+# `if request.profile.scope is not ModelProfileScope.PLATFORM: return` 短路，
+# `ScopedQuotaRepository.current()` 从未被调用；`_happy_path_deltas()` 也从来没有一帧
+# `done=True`，`ScopedUsageRepository.insert()` 同样从未被调用——这两个 T14 自己新增的
+# 类因此是全仓库唯一一处「写了但没有任何一次真实调用」的代码。
+
+
+async def test_platform_scope_profile_records_usage_via_scoped_usage_repository(
+    committed_seed: _TrackingSeedFactory, progress_bus: ProgressBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 3 的最低要求：PLATFORM-scope profile（真正跑一次 `ensure_quota()` 里
+
+    `ScopedQuotaRepository.current()` 那次查询，即便没有配额行、查完立刻放行）+ 一帧
+    `done=True` 的传输层终帧（真正触发 `ScopedUsageRepository.insert()`），断言
+    `usage_records` 表里真的多出一行——不是只看 `outcome`/`model.calls` 这类间接信号。
+    """
+    async with _platform_scope_document(committed_seed) as (tenant_id, document_id):
+        storage = InMemoryStorage()
+        storage_key = page_key(document_id, 1, "0" * 64, "jpg")
+        await _seed_page_bytes(storage, tenant_id=tenant_id, storage_key=storage_key)
+        model = ScriptedModel(deltas=_happy_path_deltas_with_final_usage_frame())
+        _install_fakes(monkeypatch, model=model, storage=storage)
+
+        ctx = _ctx(progress_bus)
+        outcome = await extraction_module.extract_document(ctx, str(document_id))
+
+        assert outcome == DocumentJobStatus.COMPLETE.value
+        assert ctx["active"] == {}
+        assert len(model.calls) == 1
+
+        async with session_scope() as session:
+            document_status = (
+                await session.execute(select(Document.status).where(Document.id == document_id))
+            ).scalar_one()
+            usage_row = (
+                await session.execute(
+                    select(UsageRecord).where(
+                        UsageRecord.tenant_id == tenant_id, UsageRecord.document_id == document_id
+                    )
+                )
+            ).scalar_one()
+
+        assert document_status == DocumentStatus.REVIEWING
+        # ScopedUsageRepository.insert() 真的走了一遍 SqlUsageRepository.insert() 的
+        # 完整落库路径——scope/purpose/token 数都是从 request/delta 原样传下来的，不是
+        # 这条测试自己伪造的默认值。
+        assert usage_row.scope is ModelProfileScope.PLATFORM
+        assert usage_row.input_tokens == 120
+        assert usage_row.output_tokens == 45
+
+
+async def test_platform_scope_profile_with_tight_quota_blocks_before_the_model_and_writes_no_usage(
+    committed_seed: _TrackingSeedFactory, progress_bus: ProgressBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 3 的加分场景：不只是"技术上被调用了一次"，而是证明
+    `ScopedQuotaRepository.current()` 读到的配额行真的驱动了拦截——把 `max_pages` 压到
+    0，`ensure_quota()` 必须在联系模型之前就抛 `QuotaExceededError`，`extract_document`
+    把它当一次普通的 `JiantiError` 走 `_report_failure` 对账成 failed，且没有任何一行
+    `usage_records` 被写入（配额拦截发生在 `record_usage_safe` 之前）。
+    """
+    async with _platform_scope_document(committed_seed) as (tenant_id, document_id):
+        async with session_scope() as session:
+            session.add(
+                TenantQuota(
+                    tenant_id=tenant_id,
+                    period=QuotaPeriod.MONTH,
+                    max_pages=0,
+                    max_input_tokens=None,
+                    max_output_tokens=None,
+                    max_variations=None,
+                    reset_at=now(),
+                    on_exceed=QuotaOnExceed.BLOCK,
+                )
+            )
+            await session.commit()
+
+        storage = InMemoryStorage()
+        storage_key = page_key(document_id, 1, "0" * 64, "jpg")
+        await _seed_page_bytes(storage, tenant_id=tenant_id, storage_key=storage_key)
+        # 一调用模型就该被配额拦截挡在前面——不该被真的调用一次。
+        model = ScriptedModel(deltas=_happy_path_deltas_with_final_usage_frame())
+        _install_fakes(monkeypatch, model=model, storage=storage)
+
+        ctx = _ctx(progress_bus)
+        outcome = await extraction_module.extract_document(ctx, str(document_id))
+
+        assert outcome == DocumentJobStatus.FAILED.value
+        assert ctx["active"] == {}
+        assert model.calls == ()
+
+        async with session_scope() as session:
+            document_status = (
+                await session.execute(select(Document.status).where(Document.id == document_id))
+            ).scalar_one()
+            run_row = (
+                await session.execute(
+                    select(ExtractionRun).where(
+                        ExtractionRun.document_id == document_id, ExtractionRun.page_number == 1
+                    )
+                )
+            ).scalar_one()
+            usage_count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(UsageRecord)
+                    .where(UsageRecord.tenant_id == tenant_id, UsageRecord.document_id == document_id)
+                )
+            ).scalar_one()
+
+        assert document_status == DocumentStatus.FAILED
+        assert run_row.error_code == "quota_exceeded"
+        assert usage_count == 0

@@ -602,7 +602,14 @@ async def test_reconcile_document_failure_with_partial_content_keeps_reviewing()
     assert result.decision.terminal_error == "网络错误"
 
 
-async def test_reconcile_document_replay_reads_stored_diagnostics() -> None:
+async def test_reconcile_document_replay_finalizes_with_the_success_decision() -> None:
+    """fix round 1 finding 1：这条测试此前断言 replay **不**调用 `finalize()` —— 那正是
+
+    被修复的 bug 本身（worker 在 `finish_run()` 提交之后、`finalize()` 提交之前被杀掉，
+    replay 分支从不落终态，document_jobs 永远卡在 processing）。断言已更新为反映修复后
+    的行为：replay 必须真的调用一次 `repo.finalize()`，用跟 `_reconcile_success` 完全
+    相同的成功决定（含 `reset_failure_streak=True`）。
+    """
     diagnostics = {"acceptedTotal": 3}
     repo = FakeExtractionRepository(stored_diagnostics=diagnostics)
     storage = InMemoryStorage()
@@ -612,9 +619,20 @@ async def test_reconcile_document_replay_reads_stored_diagnostics() -> None:
     assert result.diagnostics == diagnostics
     assert result.decision.document_status is DocumentStatus.REVIEWING
     assert result.decision.job_status is DocumentJobStatus.COMPLETE
-    # 只读——没有调用 finalize()。
-    assert repo.finalized is None
-    assert "finalize" not in [name for name, _ in repo.calls]
+    assert result.decision.run_status is ExtractionRunStatus.COMPLETE
+    assert result.decision.reset_failure_streak is True
+    assert repo.finalized is result.decision
+    assert [name for name, _ in repo.calls].count("finalize") == 1
+
+    # 幂等安全：对一份"已经 finalize 过"的文档再来一次 replay 不应该报错，也应该
+    # 产出同一个终态决定——真实 SqlExtractionRepository 层面的租约/UPDATE 幂等性由
+    # tests/integration/test_extraction_repository.py::
+    # test_reconcile_document_replay_finalizes_a_job_stuck_between_finish_run_and_finalize
+    # 用真实 PostgreSQL 验证；这里只确认服务函数这一层不会因为"被调用了第二次"而抛错
+    # 或者产出不同的决定。
+    second_result = await reconcile_document(repo=repo, storage=storage)
+    assert second_result.decision == result.decision
+    assert [name for name, _ in repo.calls].count("finalize") == 2
 
 
 async def test_reconcile_document_replay_without_prior_completion_raises() -> None:

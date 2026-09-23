@@ -40,6 +40,7 @@ from jianti_adapters.db.session import session_scope
 from jianti_adapters.ingestion.repository import ProgressPublisher, SqlExtractionRepository
 from jianti_adapters.queue.events import ProgressEvent, queue_channel
 from jianti_adapters.queue.progress import ProgressBus
+from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_core.config import settings as app_settings
 from jianti_core.errors import LeaseLostError
 from jianti_core.time import now
@@ -62,6 +63,7 @@ from jianti_domains.ingestion.ports import (
     TerminalDecision,
 )
 from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedSection
+from jianti_domains.ingestion.service import reconcile_document
 from tests.integration._seed import Bundle, SeedFactory
 
 # 静态一致性检查（mypy 可验证）：SqlExtractionRepository 必须原样满足
@@ -708,6 +710,89 @@ async def test_finalize_writes_document_job_run_status_and_resets_failure_streak
         )
     ).scalar_one()
     assert settings_row.extraction_failure_streak == 0
+
+
+# ── finding 1（fix round 1，T8/T14 联合）—— replay 必须真的 finalize 一个卡在
+# finish_run()/finalize() 两次提交之间的任务 ─────────────────────────────────────
+#
+# 旧实现的 `_reconcile_replay`（`jianti_domains.ingestion.service`）只读一遍
+# `load_stored_diagnostics()` 就返回，从不调用 `repo.finalize()`。worker 如果恰好在
+# `finish_run()` 提交之后、`finalize()` 提交之前被杀掉，`extraction_runs` 已经是
+# complete（`raw_json` 已写），但 `document_jobs` 永远卡在 processing——租约自然过期后
+# 被回收、提升回 queued，下一个接手的 worker 走到 replay 分支时同样只读一遍就返回，
+# `attempt` 一路涨到 `MAX_ATTEMPTS` 后被误判成 failed，即使整卷识别本身早就彻底成功。
+
+
+async def test_reconcile_document_replay_finalizes_a_job_stuck_between_finish_run_and_finalize(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """崩溃发生在 `finish_run()` 提交之后、`finalize()` 提交之前的确定性复现：
+
+    直接把 `extraction_runs` 驱动行摆成 complete（`raw_json` 已写），`document_jobs`
+    留在 processing、租约属于"下一个真正接手的 worker"（这里不需要真的经过
+    `dispatch_tick` 的回收/重新入队循环——那是 T10/T11 的职责，不在本任务改动范围内；
+    构造一个 `lease_owner` 与数据库当前持有者一致的 repo，就是在模拟"这个 worker 刚刚
+    `claim_job()` 成功"这一刻）。`reconcile_document(repo=repo)`（没有 `state`/`failure`，
+    即 replay 分支）必须真的把这份文档终结掉。
+    """
+    bundle = await _bundle(committed_seed)
+    idempotency_key = f"{bundle.document.id}:page:1:extract-v4"
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner="worker-new",
+        lease_expires_at=now() + timedelta(seconds=90),
+        attempt=3,
+    )
+    await committed_seed.extraction_run(
+        bundle.document,
+        1,
+        status="complete",
+        idempotency_key=idempotency_key,
+        raw_json={"pipelineVersion": "whole-document-stream-v3", "diagnostics": {"acceptedTotal": 1}},
+    )
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle, lease_owner="worker-new")
+    result = await reconcile_document(repo=repo, storage=InMemoryStorage())
+
+    assert result.decision.job_status is DocumentJobStatus.COMPLETE
+    assert result.decision.run_status is ExtractionRunStatus.COMPLETE
+    assert result.decision.document_status is DocumentStatus.REVIEWING
+    assert result.decision.reset_failure_streak is True
+
+    doc_row = (
+        await committed_seed.session.execute(select(Document).where(Document.id == bundle.document.id))
+    ).scalar_one()
+    job_row = (
+        await committed_seed.session.execute(
+            select(DocumentJob).where(DocumentJob.document_id == bundle.document.id)
+        )
+    ).scalar_one()
+    assert doc_row.status == DocumentStatus.REVIEWING
+    # 这才是这条测试真正要证明的事：卡了三次尝试的 processing 状态被真正终结掉了，
+    # 不再是"读一遍诊断信息就默默返回"——租约也被清空，不会再有下一次 90 秒的空等。
+    assert job_row.status == DocumentJobStatus.COMPLETE
+    assert job_row.lease_owner is None
+    assert job_row.lease_expires_at is None
+
+    # 幂等安全：对一份"已经彻底终结"的文档再来一次 replay——这次模拟没有持有租约的
+    # 调用方（比如 HTTP 的 finalize 路由重新拉取一次结果，见 `_reconcile_replay` 的
+    # 说明）。不能报错，也不能把状态改坏；`SqlExtractionRepository.finalize()` 是一条
+    # 按 document_id 做的无条件 UPDATE，`lease_owner=None` 的调用方会让 `assert_lease`
+    # 整体跳过，不受 document_jobs 当前已经是 complete（不是 processing）这件事影响。
+    replay_repo = _repo(bundle, lease_owner=None)
+    second_result = await reconcile_document(repo=replay_repo, storage=InMemoryStorage())
+
+    assert second_result.decision.job_status is DocumentJobStatus.COMPLETE
+    assert second_result.decision.document_status is DocumentStatus.REVIEWING
+
+    job_row_after_second_call = (
+        await committed_seed.session.execute(
+            select(DocumentJob).where(DocumentJob.document_id == bundle.document.id)
+        )
+    ).scalar_one()
+    assert job_row_after_second_call.status == DocumentJobStatus.COMPLETE
 
 
 # ── finalize() 转发终态字段给 ProgressPublisher（Task 13 review 修复轮 1，finding 1）──

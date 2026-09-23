@@ -674,15 +674,38 @@ async def reconcile_document(
     - ``failure`` 非空：这次尝试失败了，按 `ingestion.retry` 的退避/熔断规则决定是
       `retry_wait` 还是 `failed`。
     - ``failure`` 为空、``state`` 非空：流式解析正常跑完，做题号完整性校验 + 落终态。
-    - 两者都为空：**只读 replay**——worker 已经在更早的一次调用里把这份文档跑到
-      `complete`，这次调用只是重新读出当时落盘的诊断信息，不产生任何新的写入
-      （见 `_reconcile_replay` 的说明）。
+    - 两者都为空：**replay**——``find_completed_run()``/``load_stored_diagnostics()``
+      证明了这份文档此前已经有一次识别真的跑完过。**这次调用仍然会写**（`repo.
+      finalize()`，fix round 1 finding 1）——旧实现这里曾经是纯只读的,导致"worker
+      在 `finish_run()` 提交之后、`finalize()` 提交之前被杀掉"这种崩溃永远无法自愈
+      （document_jobs 卡在 processing,租约反复过期/回收,`attempt` 涨到上限后被误判成
+      failed,即使题目早就全部正确落库）。对一份早就 finalize 过的文档重复调用这里是
+      天然幂等的安全操作,不会报错也不会把状态改坏——见 `_reconcile_replay` 的说明。
     """
     if failure is not None:
         return await _reconcile_failure(failure, state=state, repo=repo)
     if state is not None:
         return await _reconcile_success(state, repo=repo, storage=storage)
     return await _reconcile_replay(repo=repo)
+
+
+def _success_decision() -> TerminalDecision:
+    """成功终态的规范决定——``_reconcile_success``（真的跑完一次流式解析）与
+
+    ``_reconcile_replay``（发现一次已经完成的 run，直接复用同一个决定，fix round 1
+    finding 1）共用同一份字段，不允许两处各自维护一份、后续改一处忘了改另一处。
+    """
+    return TerminalDecision(
+        document_status=DocumentStatus.REVIEWING,
+        job_status=DocumentJobStatus.COMPLETE,
+        run_status=ExtractionRunStatus.COMPLETE,
+        stream_phase="complete",
+        stream_message="整卷识别完成，进入人工审核",
+        terminal_error=None,
+        error_code=None,
+        next_attempt_at=None,
+        reset_failure_streak=True,
+    )
 
 
 async def _reconcile_failure(
@@ -779,33 +802,52 @@ async def _reconcile_success(
         except Exception:
             logger.exception("清理已完成识别丢弃的孤儿裁剪对象失败，已忽略，等待 GC 兜底回收")
 
-    decision = TerminalDecision(
-        document_status=DocumentStatus.REVIEWING,
-        job_status=DocumentJobStatus.COMPLETE,
-        run_status=ExtractionRunStatus.COMPLETE,
-        stream_phase="complete",
-        stream_message="整卷识别完成，进入人工审核",
-        terminal_error=None,
-        error_code=None,
-        next_attempt_at=None,
-        reset_failure_streak=True,
-    )
+    decision = _success_decision()
     await repo.finalize(decision)
     return ReconcileResult(decision=decision, diagnostics=numbering.as_diagnostics())
 
 
 async def _reconcile_replay(*, repo: ExtractionRepositoryPort) -> ReconcileResult:
-    """只读 replay：``state``/``failure`` 都没传，意味着调用方（多半是 HTTP 的 finalize
+    """replay：``state``/``failure`` 都没传，意味着调用方看到的是一次已经跑完的识别。
 
-    路由）只是想重新拿到一次此前已经跑完的终态结果，不是在报告一次新的识别结束。
+    两种真实调用方各自路过这里：
 
-    这个分支**不写任何东西**——不调用 `repo.finalize()`。`ExtractionRepositoryPort`
-    目前只有 `load_stored_diagnostics()` 这一个只读方法能在没有 in-memory `state` 的
-    情况下告诉我们"这次识别到底有没有跑完"，没有第二个方法能读出当前的
-    `document_status`/`job_status`——这里返回的 `TerminalDecision` 是根据"能读到诊断信息
-    就代表已经 complete"这个前提反推出来的最佳猜测，不是从数据库某一行原样读出来的。
-    真实实现如果需要更精确的状态回放，需要在 `ExtractionRepositoryPort` 上补一个读方法，
-    不在本任务范围内——见任务报告的 concerns 一节。
+    1. **worker 自己的"崩溃-between-commits 自愈"路径**（fix round 1 finding 1）：
+       `_reconcile_success` 把 `repo.finish_run()`（把结果写进 extraction_runs、题目
+       落库）与 `repo.finalize()`（把 document_jobs/documents 推进终态）拆成两个独立
+       事务——如果 worker 进程恰好在两次提交之间被杀掉，`extraction_runs` 已经是
+       complete（`raw_json` 已写），但 `document_jobs` 还停在 processing，租约自然
+       过期后被回收、提升回 queued，下一个真正接手的 worker 跑
+       `assemble_extraction_request` 时会命中 `find_completed_run()`，返回
+       `IdempotentReplay`，最终以 `state=None`/`failure=None` 调用到这里。这份文档的
+       document_jobs **从未被真正 finalize 过**——旧实现这个分支只读一遍诊断信息就
+       返回，document_jobs 永远卡在 processing，租约再次自然过期、再次被回收，
+       `attempt` 一路涨到 `MAX_ATTEMPTS`，最终被误判成 failed，即使整卷识别本身早就
+       彻底成功、每一道题都已经正确落库。**修复：这个分支能走到本身就证明了
+       `find_completed_run()`/`load_stored_diagnostics()` 已经读到一次成功完成的
+       run，这里必须像 `_reconcile_success` 一样真正调用一次 `repo.finalize()`**，
+       让这份文档自愈到 complete/reviewing，不再需要"重新跑一次流式解析"才能终结。
+    2. **只读的 HTTP 重新拉取**（这份文档早就被 finalize 过，调用方只是想重新读一次
+       终态结果）：这次 `repo.finalize()` 调用因此是对同一批终值的重复写入——
+       `SqlExtractionRepository.finalize()` 是一条按 `document_id`/`page_number=1`
+       做的无条件 UPDATE（不检查"当前状态必须是 X 才允许"），且这类只读调用方不持有
+       租约（构造 `repo` 时 `lease_owner=None`）会让 `assert_lease` 整体跳过——对同一批
+       终值重复执行是天然幂等的安全操作，不会报错，也不会把状态改坏（见
+       `tests/integration/test_extraction_repository.py::
+       test_reconcile_document_replay_finalizes_a_job_stuck_between_finish_run_and_finalize`
+       用真实 PostgreSQL 验证的第二次调用）。
+
+    两种场景没法、也不需要从 `repo`/`diagnostics` 本身区分开：`decision` 的取值完全
+    一样（复用 `_reconcile_success` 同一个 `_success_decision()`），区别只在于调用方
+    构造 `repo` 时有没有绑定 `lease_owner`（有没有真的持有这把租约）。
+
+    ``document_status`` 恒为 `REVIEWING`，不像 `_reconcile_failure` 那样再区分"有没有
+    题目"——`ExtractionRepositoryPort` 目前没有一个能在 replay 场景下廉价读出"这次
+    识别到底出了几道题"的方法（`diagnostics` 只是 `load_stored_diagnostics()` 读到的、
+    结构未经 Port 约束的 `raw_json`），而这个分支能走到本身就已经证明
+    `finish_run()` 曾经成功提交过——一次成功提交的 run 几乎不可能是"零题"
+    （`_reconcile_success` 在调用 `finish_run()` 之前已经用 `build_numbering_report`
+    校验过题号完整性），`REVIEWING` 是这里唯一合理、不需要额外查询的默认值。
     """
     diagnostics = await repo.load_stored_diagnostics()
     if diagnostics is None:
@@ -816,16 +858,6 @@ async def _reconcile_replay(*, repo: ExtractionRepositoryPort) -> ReconcileResul
         # 只读操作。
         raise ConflictError("识题任务尚未有已保存的终态诊断，无法执行只读对账")
 
-    decision = TerminalDecision(
-        document_status=DocumentStatus.REVIEWING,
-        job_status=DocumentJobStatus.COMPLETE,
-        run_status=ExtractionRunStatus.COMPLETE,
-        stream_phase="complete",
-        stream_message="整卷识别完成，进入人工审核",
-        terminal_error=None,
-        error_code=None,
-        next_attempt_at=None,
-        # replay 不是一次新的成功——不该在每次重放时都再触发一次"熔断计数清零"的语义。
-        reset_failure_streak=False,
-    )
+    decision = _success_decision()
+    await repo.finalize(decision)
     return ReconcileResult(decision=decision, diagnostics=diagnostics)
