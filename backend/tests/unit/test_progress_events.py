@@ -103,6 +103,43 @@ def test_progress_bus_satisfies_progress_publisher() -> None:
     assert _check is not None
 
 
+async def test_publish_through_the_protocol_type_populates_phase_and_message_by_name() -> None:
+    """Task 13 review 修复轮 1，finding 2：mypy 的 ``_check: ProgressPublisher =
+
+    ProgressBus(...)`` 只能防"新增/删掉一个必需参数"这类结构性错误——``phase``/
+    ``message`` 两个具名参数在 ``ProgressPublisher.publish``/``ProgressBus.publish``
+    的签名里都跟着一个 ``**extra: Any`` 收尾，未来如果有人把其中一个改了名字（比如
+    ``phase`` 改成 ``stage``），mypy 类型检查**不会报错**——调用方原样传 ``phase=...``
+    会被新签名的 ``**extra: Any`` 悄悄吸收，值就再也进不了 ``ProgressEvent.phase``，
+    这是一个纯运行时才能抓到的回归,静态检查对它没有防御力。
+
+    这条测试特意经过一个声明成 ``ProgressPublisher`` Protocol 类型的变量去调用
+    ``publish()``（不是直接用 ``ProgressBus`` 具体类），确保测的是"调用方只知道
+    Protocol 形状,IDE 不会用具体类的参数名提示帮忙对齐"这个真实使用场景——
+    ``SqlExtractionRepository._publish()``（``repository.py``）正是通过这个 Protocol
+    类型持有 ``self._progress`` 的，不是直接依赖 ``ProgressBus``。
+    """
+    client = _FakeRedisClient()
+    publisher: ProgressPublisher = ProgressBus(client)
+    tenant_id, document_id = uuid4(), uuid4()
+
+    await publisher.publish(
+        tenant_id=tenant_id, document_id=document_id, phase="receiving", message="第 3 题"
+    )
+
+    events = _events_on(client, doc_channel(tenant_id, document_id))
+    assert len(events) == 1
+    # 这两条是这条测试真正要抓的回归：phase/message 改名之后，这两个值会变成 None
+    # （落进了 **extra 而不是命中同名的具名参数），下面的等值断言会失败。
+    assert events[0].phase == "receiving"
+    assert events[0].message == "第 3 题"
+    # 附带断言：只传了 phase/message，没有任何 job/question 触发字段，kind 理应落在
+    # "phase" 分支——如果 phase/message 意外滑进了 **extra，这条断言本身还是会通过
+    # （extra 里的 "phase"/"message" 两个 key 不在 _JOB_KWARGS/_QUESTION_KWARGS 里），
+    # 所以不能替代上面两条值相等的断言，只作为这条测试语义的补充说明。
+    assert events[0].kind == "phase"
+
+
 # ── seq 单调递增 ─────────────────────────────────────────────────────────
 
 

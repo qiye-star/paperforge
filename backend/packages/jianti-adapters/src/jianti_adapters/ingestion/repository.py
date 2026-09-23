@@ -787,7 +787,30 @@ class SqlExtractionRepository:
             if decision.reset_failure_streak:
                 await reset_extraction_failure_streak(session, self._tenant_id, now=moment)
 
-        await self._publish(phase=decision.stream_phase, message=decision.stream_message)
+        # Task 13 review 修复轮 1，finding 1：把 TerminalDecision 的 job_status/
+        # next_attempt_at/terminal_error 转发给 ProgressBus，否则 progress.py::_infer_kind()
+        # 永远判不出 kind="job"/"done"——finalize() 是 reconcile_document() 唯一的终态写入点
+        # （见模块顶部 docstring 与 docs/rebuild/08 §2），之前这里只传 phase/message，导致
+        # 租户维度的队列总览频道对每一次终态转换（成功/失败/进 retry_wait）都保持沉默,
+        # 即使 document_jobs 已经真的写到了新状态。kwarg 名字必须跟 _infer_kind() 实际读的
+        # 名字逐字对齐：status/next_attempt_at/last_error（不是 error/errorMessage 这类
+        # 近似名）。``TerminalDecision``（Task 7 的 DTO）没有 attempt 字段——不在这里发明
+        # 一个假值,_infer_kind() 的 job 判定规则本身就允许单靠 status 一个字段命中。
+        #
+        # next_attempt_at/last_error 只在真的有值时才作为关键字传入,不是无条件传 None：
+        # _infer_kind() 按"这个 key 有没有出现在 kwargs 里"而不是"值是不是 None"来判定
+        # has_job_suffix（见该函数 docstring 与 test_progress_events.py::
+        # test_terminal_status_without_job_suffix_fields_is_done）——无条件传
+        # next_attempt_at=None/last_error=None 会让这两个 key 永远"出现",结果是真正干净
+        # 成功的终态（没有重试、没有报错）也会被误判成 kind="job" 而不是 kind="done",
+        # 丢失"这份文档已经彻底结束"这个更准确的信号。
+        job_extra: dict[str, Any] = {"status": decision.job_status.value}
+        if decision.next_attempt_at is not None:
+            job_extra["next_attempt_at"] = decision.next_attempt_at
+        if decision.terminal_error is not None:
+            job_extra["last_error"] = decision.terminal_error
+
+        await self._publish(phase=decision.stream_phase, message=decision.stream_message, **job_extra)
 
     async def renew_lease(self) -> bool:
         worker_id = self._require_lease_owner("renew_lease")

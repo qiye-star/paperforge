@@ -19,6 +19,7 @@ test_connection_test_purpose_bypasses_quota_and_writes_usage`` 的写法是本�
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -37,6 +38,8 @@ from jianti_adapters.db.models.billing import TenantSettings
 from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, ExtractionRun
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.ingestion.repository import ProgressPublisher, SqlExtractionRepository
+from jianti_adapters.queue.events import ProgressEvent, queue_channel
+from jianti_adapters.queue.progress import ProgressBus
 from jianti_core.config import settings as app_settings
 from jianti_core.errors import LeaseLostError
 from jianti_core.time import now
@@ -705,3 +708,171 @@ async def test_finalize_writes_document_job_run_status_and_resets_failure_streak
         )
     ).scalar_one()
     assert settings_row.extraction_failure_streak == 0
+
+
+# ── finalize() 转发终态字段给 ProgressPublisher（Task 13 review 修复轮 1，finding 1）──
+#
+# 修复前 finalize() 只转发 phase/message，导致 progress.py::_infer_kind() 永远判不出
+# kind="job"/"done"——租户维度的队列总览频道对每一次终态转换都保持沉默,即使
+# document_jobs 已经真的写到了新状态（成功/失败/进 retry_wait 三条路径都是）。下面三个
+# 测试各自驱动一遍真正的 ProgressBus（用一个只实现 incr/expire/publish/get 四个命令的
+# 假 Redis 客户端，跟 tests/unit/test_progress_events.py 的做法同构），断言 finalize()
+# 转发的字段经过 ProgressBus 真实的 _infer_kind() 之后，确实落到了 queue 频道——而不是
+# 只断言"kwargs 里有几个看起来相关的 key"这种间接推断。
+
+
+class _MinimalFakeRedis:
+    """``ProgressBus`` 用到的四个命令的最小假实现；``pubsub()`` 不会被 ``publish()``
+
+    调用，这里只声明满足结构类型、真调用则报错，避免这几个测试意外依赖到订阅路径。
+    """
+
+    def __init__(self) -> None:
+        self._counters: dict[str, int] = {}
+        self.channels: dict[str, list[str]] = defaultdict(list)
+
+    async def incr(self, name: str) -> int:
+        self._counters[name] = self._counters.get(name, 0) + 1
+        return self._counters[name]
+
+    async def expire(self, name: str, time: int) -> bool:
+        return True
+
+    async def publish(self, channel: str, message: str) -> int:
+        self.channels[channel].append(message)
+        return 1
+
+    async def get(self, name: str) -> str | None:
+        value = self._counters.get(name)
+        return None if value is None else str(value)
+
+    def pubsub(self) -> Any:
+        raise NotImplementedError("finalize() 不订阅，这几个测试不该走到这里")
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def _seed_finalizable_job(
+    committed_seed: _TrackingSeedFactory, bundle: Bundle, *, worker: str = "worker-1"
+) -> None:
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner=worker,
+        lease_expires_at=now() + timedelta(seconds=90),
+    )
+    await committed_seed.extraction_run(
+        bundle.document,
+        1,
+        status="running",
+        idempotency_key=f"{bundle.document.id}:page:1:extract-v4",
+        lease_owner=worker,
+        lease_expires_at=now() + timedelta(seconds=90),
+    )
+    await committed_seed.session.commit()
+
+
+def _queue_events(fake_redis: _MinimalFakeRedis, tenant_id: UUID) -> list[ProgressEvent]:
+    return [ProgressEvent.from_json(raw) for raw in fake_redis.channels[queue_channel(tenant_id)]]
+
+
+async def test_finalize_success_reaches_the_queue_channel_as_a_done_event(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """成功终态（无重试、无报错）只转发 ``status``，不无条件转发
+
+    ``next_attempt_at``/``last_error``——``_infer_kind()`` 因此判定为 ``kind="done"``,
+    租户队列总览频道收到它（修复前完全收不到任何事件，这正是 finding 1 的核心问题）。
+    """
+    bundle = await _bundle(committed_seed)
+    await _seed_finalizable_job(committed_seed, bundle)
+
+    fake_redis = _MinimalFakeRedis()
+    decision = TerminalDecision(
+        document_status=DocumentStatus.REVIEWING,
+        job_status=DocumentJobStatus.COMPLETE,
+        run_status=ExtractionRunStatus.COMPLETE,
+        stream_phase="complete",
+        stream_message="整卷识别完成，进入人工审核",
+        terminal_error=None,
+        error_code=None,
+        next_attempt_at=None,
+        reset_failure_streak=True,
+    )
+
+    await _repo(bundle, lease_owner="worker-1", progress=ProgressBus(fake_redis)).finalize(decision)
+
+    events = _queue_events(fake_redis, bundle.tenant.id)
+    assert [event.kind for event in events] == ["done"]
+    assert events[0].status == "complete"
+    assert events[0].next_attempt_at is None
+    assert events[0].last_error is None
+
+
+async def test_finalize_failure_reaches_the_queue_channel_as_a_job_event(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """失败终态（带 ``terminal_error``）转发 ``status`` + ``last_error``——
+
+    ``_infer_kind()`` 判定为 ``kind="job"``（不是 ``"done"``：``status`` 落在终态集合但
+    同时出现了 ``last_error`` 这个 job-suffix 字段，见 progress.py::_infer_kind 与
+    test_progress_events.py::test_terminal_status_without_job_suffix_fields_is_done 的
+    第二个场景）——仍然到达队列频道，这正是 finding 1 要求的"job 或 done 都算修复"。
+    """
+    bundle = await _bundle(committed_seed)
+    await _seed_finalizable_job(committed_seed, bundle)
+
+    fake_redis = _MinimalFakeRedis()
+    decision = TerminalDecision(
+        document_status=DocumentStatus.FAILED,
+        job_status=DocumentJobStatus.FAILED,
+        run_status=ExtractionRunStatus.FAILED,
+        stream_phase="error",
+        stream_message="模型返回错误",
+        terminal_error="上游模型返回 500",
+        error_code="upstream_error",
+        next_attempt_at=None,
+        reset_failure_streak=False,
+    )
+
+    await _repo(bundle, lease_owner="worker-1", progress=ProgressBus(fake_redis)).finalize(decision)
+
+    events = _queue_events(fake_redis, bundle.tenant.id)
+    assert [event.kind for event in events] == ["job"]
+    assert events[0].status == "failed"
+    assert events[0].last_error == "上游模型返回 500"
+
+
+async def test_finalize_retry_wait_reaches_the_queue_channel_as_a_job_event(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """retry_wait 终态转发 ``status`` + ``next_attempt_at`` + ``last_error``——三者都是
+
+    job-suffix 字段，``_infer_kind()`` 判定为 ``kind="job"``（任务还在队列里，只是进了
+    退避等待，不是彻底结束）。
+    """
+    bundle = await _bundle(committed_seed)
+    await _seed_finalizable_job(committed_seed, bundle)
+
+    fake_redis = _MinimalFakeRedis()
+    next_attempt_at = now() + timedelta(seconds=30)
+    decision = TerminalDecision(
+        document_status=DocumentStatus.EXTRACTING,
+        job_status=DocumentJobStatus.RETRY_WAIT,
+        run_status=ExtractionRunStatus.RETRY_WAIT,
+        stream_phase="retry_wait",
+        stream_message="等待重试",
+        terminal_error="上游超时",
+        error_code="timeout",
+        next_attempt_at=next_attempt_at,
+        reset_failure_streak=False,
+    )
+
+    await _repo(bundle, lease_owner="worker-1", progress=ProgressBus(fake_redis)).finalize(decision)
+
+    events = _queue_events(fake_redis, bundle.tenant.id)
+    assert [event.kind for event in events] == ["job"]
+    assert events[0].status == "retry_wait"
+    assert events[0].next_attempt_at is not None
+    assert events[0].last_error == "上游超时"
