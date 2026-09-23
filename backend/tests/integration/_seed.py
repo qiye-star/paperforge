@@ -12,12 +12,14 @@ from uuid import UUID, uuid4
 
 from jianti_adapters.db.models import (
     Document,
+    DocumentJob,
     DocumentSection,
     ExtractionRun,
     Page,
     Question,
     Tenant,
     TenantMember,
+    TenantSettings,
     User,
 )
 from jianti_adapters.db.models.bank import QuestionAsset
@@ -99,6 +101,35 @@ class SeedFactory:
         }
         defaults.update(overrides)
         obj = ExtractionRun(**defaults)
+        self.session.add(obj)
+        await self.session.flush()
+        return obj
+
+    async def document_job(self, document: Document | None = None, **overrides: Any) -> DocumentJob:
+        """T10 租约测试专用：默认自建一份租户 + 文档，测试只需要关心
+
+        status/lease_owner/lease_expires_at/attempt 这些租约字段本身。传入已有
+        ``document`` 可以把任务挂到某个特定租户/文档上（例如同一租户下测试容量）。
+        """
+        if document is None:
+            tenant = await self.tenant()
+            document = await self.document(tenant.id)
+        defaults: dict[str, Any] = {
+            "document_id": document.id,
+            "tenant_id": document.tenant_id,
+            "status": "queued",
+            "attempt": 0,
+        }
+        defaults.update(overrides)
+        obj = DocumentJob(**defaults)
+        self.session.add(obj)
+        await self.session.flush()
+        return obj
+
+    async def tenant_settings(self, tenant: Tenant, **overrides: Any) -> TenantSettings:
+        defaults: dict[str, Any] = {"tenant_id": tenant.id}
+        defaults.update(overrides)
+        obj = TenantSettings(**defaults)
         self.session.add(obj)
         await self.session.flush()
         return obj
