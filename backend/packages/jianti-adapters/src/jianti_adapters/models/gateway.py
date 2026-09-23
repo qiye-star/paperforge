@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 
-from jianti_adapters.models.errors import provider_error, wrap_transport_error
+from jianti_adapters.models.errors import provider_error, redact_secrets, wrap_transport_error
 from jianti_adapters.models.sse import iter_deltas_with_idle_timeout
 from jianti_adapters.models.ssrf import ResolveFn, assert_response_not_redirected_to_private_network
 from jianti_adapters.models.ssrf import resolve_hostname as _default_resolve
@@ -131,11 +131,20 @@ class HttpModelGateway:
         timeout: float,  # noqa: ASYNC109 -- 同上，透传超时
         stream: bool,
         scope: ModelProfileScope,
+        secret: str,
     ) -> httpx.Response:
-        """07 §2.4 第一/二级 + §3.3 的重定向后复查，``stream()``/``complete()`` 共用。"""
+        """07 §2.4 第一/二级 + §3.3 的重定向后复查，``stream()``/``complete()`` 共用。
+
+        ``secret``——这条 profile 解密出的真实 API Key，只用来在下面几处
+        ``logger.warning`` 里脱敏（见 ``jianti_adapters.models.errors.redact_secrets``），
+        判定 thinking 不兼容仍然读**未脱敏**的原始响应体，两者不能共用同一份文本。
+        """
         response = await self._send(initial_spec, timeout=timeout, stream=stream)
         if response.status_code == 400:
             first_detail = (await response.aread())[:1200].decode("utf-8", errors="replace")
+            logger.warning(
+                "模型网关：上游返回 400，尝试兼容重发。detail=%s", redact_secrets(first_detail, secret)
+            )
             await response.aclose()
             fallback_spec = replace(initial_spec, body=compatibility_body(initial_spec.body))
             response = await self._send(fallback_spec, timeout=timeout, stream=stream)
@@ -147,11 +156,19 @@ class HttpModelGateway:
                 # 第一次里（07 §2.4 原文强调）。
                 if thinking_incompatible(first_detail):
                     raise ThinkingModeIncompatibleError()
+                logger.warning(
+                    "模型网关：兼容重发后仍失败。status=%s detail=%s",
+                    response.status_code,
+                    redact_secrets(retry_detail, secret),
+                )
                 retry_after = parse_retry_after(response.headers.get("retry-after"), now=now())
                 raise provider_error(response.status_code, retry_detail, retry_after_seconds=retry_after)
         elif response.status_code >= 400:
             detail = (await response.aread())[:1200].decode("utf-8", errors="replace")
             await response.aclose()
+            logger.warning(
+                "模型网关：上游返回 %s。detail=%s", response.status_code, redact_secrets(detail, secret)
+            )
             retry_after = parse_retry_after(response.headers.get("retry-after"), now=now())
             raise provider_error(response.status_code, detail, retry_after_seconds=retry_after)
 
@@ -171,6 +188,7 @@ class HttpModelGateway:
             timeout=request.profile.timeout_seconds,
             stream=True,
             scope=request.profile.scope,
+            secret=request.profile.api_key.get_secret_value(),
         )
         raw = _raw_deltas(response, request.profile.protocol)
         last_usage = None
@@ -196,6 +214,7 @@ class HttpModelGateway:
             timeout=request.profile.timeout_seconds,
             stream=False,
             scope=request.profile.scope,
+            secret=request.profile.api_key.get_secret_value(),
         )
         try:
             body = await response.aread()

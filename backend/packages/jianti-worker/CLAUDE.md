@@ -2,14 +2,20 @@
 
 **arq 后台任务进程。** 与 API 进程完全独立。
 
-> 当前状态：骨架。实施见 [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)。
+> 当前状态：arq 任务队列（本文件主体描述的租约状态机）仍是骨架，08 未开始。
+> `admin_cli.py`（`jianti-admin` 命令的唯一入口）已随 04/05/06/07 逐阶段长出
+> `repair`/`seed-demo`/`gc-objects`/`reprice` 四个子命令——这个文件跟 arq 任务
+> 队列无关，只是恰好也放在这个包里（`pyproject.toml` 的 `[project.scripts]`）。
+> 实施见 [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)。
 
 ## 结构
 
 ```
 src/jianti_worker/
-├─ settings.py   arq WorkerSettings
-└─ tasks/
+├─ admin_cli.py  jianti-admin 入口：repair（04）/seed-demo（05）/gc-objects（06）/
+│                reprice（07）四个子命令，实现体都在 jianti_adapters.admin.*
+├─ settings.py   arq WorkerSettings（骨架，08 落地）
+└─ tasks/        识题 / AI 批改任务（骨架，08 落地）
    ├─ extraction.py   识题
    └─ grading.py      AI 批改（复用同一套租约状态机）
 ```

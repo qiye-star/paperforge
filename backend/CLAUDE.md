@@ -3,7 +3,7 @@
 Python 后端，uv workspace，5 个可独立安装的包。
 
 > **当前状态：02（仓库骨架）、04（数据模型与迁移）、05（认证与多租户）、
-> 06（后端骨架与 API 契约）已执行。**
+> 06（后端骨架与 API 契约）、07（模型网关与计量计费）已执行。**
 > `jianti_core`/`jianti_domains`/`jianti_adapters.db`（40 张表 + 3 个 Alembic 迁移 +
 > 触发器与视图）均已落地；05 新增 `jianti_adapters/auth/`（Casdoor JWT 校验、JWKS 缓存、
 > OIDC token 交换/刷新、用户镜像同步）、`jianti_domains/identity/policy.py`（27 个
@@ -20,7 +20,17 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 的 `MinioStorage`/`InMemoryStorage`/图片校验、`/files` 预签名端点、对象回收
 > `jianti-admin gc-objects`）。执行记录见 `docs/rebuild/06` 文末。
 >
-> 07 起的阶段（模型网关与计量计费……）尚未开始。
+> 07 新增：`jianti_domains/model_calls.py`（三协议枚举 + 值对象，`ports.ModelPort`
+> 补全）+ `jianti_domains/billing/`（协议构建、SSE 解帧、用量归一化、成本计算、
+> Asia/Shanghai 计费周期、配额规则、重试/降级判定、base_url 校验、细粒度授权，全部
+> 零 IO）+ `jianti_adapters/models/`（`HttpModelGateway` 真实网关：空闲超时、400
+> 三级降级阶梯、假流式回退；`MeteredModel` 计量装饰器；AES-GCM 密钥加密；SSRF 防护；
+> `ScriptedModel` 假实现）+ `jianti_api/routers/{models,usage}.py`（六个租户域端点 +
+> 三个用量端点）+ `/platform/*` 增量（model-profile CRUD、租户配额 upsert，重算/
+> 跨租户用量汇总仍是 14 阶段占位）+ `jianti-admin reprice`（历史用量重算 CLI，`docs/rebuild/07`
+> §4.4/§7）。执行记录见 `docs/rebuild/07` 文末。
+>
+> 08 起的阶段（异步任务与识题管道……）尚未开始。
 
 ## 依赖方向（由工具强制，不靠自觉）
 
@@ -60,6 +70,7 @@ uv run pytest -m "not integration" -q        # 只跑断网可用的部分
 uv run alembic upgrade head                  # 迁移，读 jianti_core.config.settings.database_url
 uv run jianti-admin repair --list            # 运维修复命令（docs/rebuild/04 §4.6）
 uv run jianti-admin gc-objects --dry-run     # 对象回收，mark-sweep（docs/rebuild/06 §4.6）
+uv run jianti-admin reprice --profile-id <id> --dry-run   # 历史用量重算（docs/rebuild/07 §4.4）
 uv run uvicorn jianti_api.main:app --reload --port 8000
 uv run arq jianti_worker.settings.WorkerSettings
 ```

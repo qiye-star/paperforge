@@ -2,9 +2,10 @@
 
 **实现 `jianti-domains` 定义的 Port。** 所有与外部世界打交道的代码都在这里。
 
-> **当前状态：`db/`（04）、`auth/`（05）、`storage/`（06）已执行**；`models/`（07）、
+> **当前状态：`db/`（04）、`auth/`（05）、`storage/`（06）、`models/`（07）已执行**；
 > `queue/`（08）仍是骨架。实施见
-> [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)。
+> [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)、
+> [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)。
 
 ## 结构
 
@@ -12,8 +13,8 @@
 src/jianti_adapters/
 ├─ db/         SQLAlchemy 模型、会话、仓储实现
 ├─ storage/    MinIO（真实）与内存（测试替身），实现 StoragePort ——已执行
-├─ admin/      运维命令：repairs.py（04）、seed_demo.py（05）、gc_objects.py（06）
-├─ models/     三协议模型网关，实现 ModelPort ——骨架
+├─ admin/      运维命令：repairs.py（04）、seed_demo.py（05）、gc_objects.py（06）、reprice.py（07）
+├─ models/     三协议模型网关，实现 ModelPort ——已执行（07）
 ├─ queue/      arq，实现 TaskQueuePort ——骨架
 └─ auth/       Casdoor JWKS 校验
 ```
@@ -42,11 +43,29 @@ src/jianti_adapters/
 
 对照 `lib/model-protocols.ts` 逐字段移植三种协议。三个容易丢的细节：
 
-1. **空闲超时不是总超时**（90 秒，收到任意 delta 就重置，含 thinking）。httpx 没有内置，要用 `asyncio.wait_for` 包住每次 `__anext__`
-2. **400 降级三级阶梯**：去掉 `temperature`/`response_format` 重发 → 识别 thinking 不兼容 → 假流式网关回退非流式
-3. **图文顺序按协议不同**：Responses 是文本在前，另两个是图在前
+1. **空闲超时不是总超时**（90 秒，收到任意 delta 就重置，含 thinking）。httpx 没有内置，要用 `asyncio.wait_for` 包住每次 `__anext__`（`sse.py::iter_deltas_with_idle_timeout`）
+2. **400 降级三级阶梯**：去掉 `temperature`/`response_format` 重发 → 识别 thinking 不兼容（**用第一次响应体判定，不是重发那次的**）→ 假流式网关回退非流式（`gateway.py::HttpModelGateway`）
+3. **图文顺序按协议不同**：Responses 是文本在前，另两个是图在前（`jianti_domains.billing.protocols`）
 
-Token 用量归一化要区分「缓存 token 含在总数内」与「单独上报」两种语义，照搬 `lib/model-usage.ts`。
+Token 用量归一化要区分「缓存 token 含在总数内」与「单独上报」两种语义，照搬 `lib/model-usage.ts`
+（落在 `jianti_domains.billing.usage`，不在这里——这里只有 IO）。
+
+其余文件：`config.py`（`MODEL_KEY_ENCRYPTION_SECRET` 加载，< 16 位大声 `ValueError`）、
+`secret_box.py`（AES-GCM，字节级对齐旧 `lib/secret-box.ts`）、`ssrf.py`（DNS 解析 +
+私有网段判定，解析函数可注入以保持单测断网可跑）、`errors.py`（上游错误 → 固定 code，
+**不用动态 `provider_http_{status}`**，上游状态码进 `extra.providerStatus`）、
+`registry.py`（三级优先序 + platform union 可见性 + 解密）、`repository.py`
+（`SqlModelProfileRepository`/`SqlUsageRepository`/`SqlQuotaRepository`）、
+`metering.py`+`metered.py`（`ensure_quota()`/`record_usage_safe()` 组成的
+`MeteredModel` 装饰器——领域服务只认识 `ModelPort`，`billing` 这个名字不出现在它的
+import 里）、`probe.py`（256×256 探针图 + 连接测试）、`fake.py`（`ScriptedModel`，
+`ModelPort` 唯一假实现）、`factory.py`（`get_model_gateway()`）。
+
+`admin/reprice.py`（`jianti-admin reprice` 的实现体，07 §4.4/§7）：改了某条 profile
+的单价之后，把它已有的 `usage_records` 按当前单价重新快照 + 重算 `cost_cny`，
+`build_reprice_plan()`/`apply_reprice_plan()` 两段式，同 `admin/gc_objects.py` 的
+"纯计划 + 薄应用" 形状。**这个命令刻意不带 production 环境禁令**——存在的理由就是
+「运营在生产改价后需要重算真实账单」。
 
 ### auth/
 
