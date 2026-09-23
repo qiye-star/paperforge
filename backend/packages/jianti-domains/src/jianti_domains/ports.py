@@ -236,3 +236,13 @@ class ModelPort(Protocol):
 
 class TaskQueuePort(Protocol):
     """见 docs/rebuild/08：arq 任务入队，租约状态机由 domains 定义、adapters 实现。"""
+
+    async def enqueue_extraction(
+        self, *, tenant_id: UUID, document_id: UUID, delay_seconds: float = 0.0
+    ) -> bool:
+        """入队一次识题任务信号。返回是否成功入队（False 表示已有同一 document_id 的
+
+        任务在队列中或正在运行，调用方不需要处理这个信号为失败——它只是意味着
+        无需重复入队）。
+        """
+        ...
