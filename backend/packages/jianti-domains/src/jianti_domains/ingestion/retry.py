@@ -22,7 +22,7 @@ LEASE_INTERRUPTED_MESSAGE: Final = "工作进程中断，等待自动恢复"
 
 _CIRCUIT_TEMPLATE: Final = (
     "连续 {threshold} 次识别请求失败，已暂停全部任务。"
-    '请检查网络或模型 API 后点击"全部开始"。最近错误：{message}'
+    '请检查网络或模型 API 后点击“全部开始”。最近错误：{message}'
 )
 
 
@@ -33,7 +33,7 @@ def retry_delay_seconds(attempt: int, *, retry_after_seconds: int | None, rnd: f
     照它写会让第一次重试从 5 秒变成 15 秒，验收的「逐值一致」直接不过。
     rnd 由调用方传入而不是这里 random()：保持纯函数，也绕开 ruff S311。
     """
-    if retry_after_seconds is not None:
+    if retry_after_seconds is not None and retry_after_seconds > 0:
         return float(min(retry_after_seconds, RETRY_AFTER_CAP_SECONDS))
     base = BACKOFF_SECONDS[min(max(attempt - 1, 0), len(BACKOFF_SECONDS) - 1)]
     return base + rnd * min(5.0, base * 0.2)
