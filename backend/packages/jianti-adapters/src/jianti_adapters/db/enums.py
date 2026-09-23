@@ -16,6 +16,20 @@ from enum import StrEnum
 
 from jianti_domains.billing.quota import QuotaOnExceed as QuotaOnExceed
 from jianti_domains.billing.quota import QuotaPeriod as QuotaPeriod
+from jianti_domains.enums import AnswerSource as AnswerSource
+from jianti_domains.enums import AnswerStatus as AnswerStatus
+from jianti_domains.enums import AssetKind as AssetKind
+from jianti_domains.enums import AssetRole as AssetRole
+from jianti_domains.enums import AssetSource as AssetSource
+from jianti_domains.enums import ContentKind as ContentKind
+from jianti_domains.enums import DocumentJobStatus as DocumentJobStatus
+from jianti_domains.enums import DocumentStatus as DocumentStatus
+from jianti_domains.enums import ExtractionAgreement as ExtractionAgreement
+from jianti_domains.enums import ExtractionRunStatus as ExtractionRunStatus
+from jianti_domains.enums import ExtractionVariantSource as ExtractionVariantSource
+from jianti_domains.enums import QuestionStatus as QuestionStatus
+from jianti_domains.enums import QuestionType as QuestionType
+from jianti_domains.enums import QuestionVisibility as QuestionVisibility
 from jianti_domains.model_calls import ModelProfileScope as ModelProfileScope
 from jianti_domains.model_calls import ModelProtocol as ModelProtocol
 from jianti_domains.model_calls import UsagePurpose as UsagePurpose
@@ -64,46 +78,6 @@ class MembershipStatus(StrEnum):
 
 
 # ── ingestion ───────────────────────────────────────────────────────────
-class DocumentStatus(StrEnum):
-    """lib/types.ts:66 逐字移植。"""
-
-    UPLOADING = "uploading"
-    EXTRACTING = "extracting"
-    REVIEWING = "reviewing"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
-class ContentKind(StrEnum):
-    """docs/rebuild/08b：决策 21。由 detect_content_kind() 在识题时自动判定。"""
-
-    WITH_ANSWERS = "with_answers"
-    QUESTIONS_ONLY = "questions_only"
-    ANSWERS_ONLY = "answers_only"
-
-
-class ExtractionRunStatus(StrEnum):
-    """lib/extraction-run.ts + lib/extraction-queue.ts 实测的 extraction_runs.status 取值。"""
-
-    QUEUED = "queued"
-    RUNNING = "running"
-    RETRY_WAIT = "retry_wait"
-    PAUSED = "paused"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
-class DocumentJobStatus(StrEnum):
-    """lib/extraction-queue.ts + lib/document-finalization.ts 实测的 document_jobs.status 取值。"""
-
-    QUEUED = "queued"
-    PROCESSING = "processing"
-    RETRY_WAIT = "retry_wait"
-    PAUSED = "paused"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
 class AnswerImportStatus(StrEnum):
     """db/schema.ts 默认值 'processing'；db/bootstrap.ts 崩溃修复 #13 处理卡在
     processing 的行——三态与 extraction_runs 系同构。"""
@@ -114,92 +88,12 @@ class AnswerImportStatus(StrEnum):
 
 
 # ── bank ────────────────────────────────────────────────────────────────
-class QuestionType(StrEnum):
-    """lib/types.ts:13 逐字移植。"""
-
-    SINGLE = "single"
-    MULTIPLE = "multiple"
-    FILL = "fill"
-    ANSWER = "answer"
-
-
-class QuestionStatus(StrEnum):
-    """lib/types.ts:57 逐字移植。"""
-
-    PENDING = "pending"
-    APPROVED = "approved"
-    NEEDS_ATTENTION = "needs_attention"
-
-
-class QuestionVisibility(StrEnum):
-    """docs/rebuild/01 §2.2：个人题库 / 校本题库 / 平台公共题库三层。"""
-
-    PRIVATE = "private"
-    SCHOOL = "school"
-    PUBLIC = "public"
-
-
-class AnswerStatus(StrEnum):
-    """决策 21：questions_only 文档入库的题目标记 missing，答案补录后翻正。"""
-
-    PRESENT = "present"
-    MISSING = "missing"
-
-
 class VariationReviewStatus(StrEnum):
     """lib/types.ts:17，双 Agent 审校（生成器 → 规则检查 → 独立审校模型）的结论。"""
 
     RULES_PASSED = "rules_passed"
     PASSED = "passed"
     REVISED = "revised"
-
-
-class AssetKind(StrEnum):
-    """lib/types.ts:25 逐字移植。"""
-
-    FIGURE = "figure"
-    TABLE = "table"
-    GRAPH = "graph"
-
-
-class AssetRole(StrEnum):
-    """决策 20：从 question|answer 扩展为 question|option|answer，支撑图片选项。"""
-
-    QUESTION = "question"
-    OPTION = "option"
-    ANSWER = "answer"
-
-
-class AssetSource(StrEnum):
-    """docs/rebuild/08b：决策 19。优先从 PDF 的 XObject 直接提取，矢量图走渲染裁剪回退。"""
-
-    PDF_XOBJECT = "pdf_xobject"
-    RENDERED_CROP = "rendered_crop"
-
-
-class ExtractionVariantSource(StrEnum):
-    """docs/rebuild/08b：决策 17 双路解析的两条路径。"""
-
-    TEXT = "text"
-    VISION = "vision"
-
-
-class ExtractionAgreement(StrEnum):
-    """docs/rebuild/08b：双路交叉校验的一致性结论，both_agree 才自动入库。"""
-
-    BOTH_AGREE = "both_agree"
-    CONFLICT = "conflict"
-    VISION_ONLY = "vision_only"
-    TEXT_ONLY = "text_only"
-    VISION_SINGLE = "vision_single"
-
-
-class AnswerSource(StrEnum):
-    """docs/rebuild/08b：路径 A 从解析文字里反推出的答案标记为 inferred，
-    权重低于路径 B 从图形标注直接读出的答案。"""
-
-    ORIGINAL = "original"
-    INFERRED = "inferred"
 
 
 class VariationQualityMode(StrEnum):
