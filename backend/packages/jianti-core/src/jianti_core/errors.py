@@ -152,6 +152,20 @@ class ModelRateLimitedError(ModelError):
             self.retry_after_seconds = retry_after_seconds
 
 
+class ExtractionProtocolError(ModelError):
+    """模型流事件违反 meta/question/done 协议（重复 meta、done 后来题、收尾残留……）。
+
+    继承 ModelError 而不是 ValidationError：worker 的重试驱动写成
+    ``except ModelError as exc: ... if exc.retryable``，协议违约是典型的
+    「换一次调用就好了」，必须落在这一支里。
+
+    ``status=502`` / ``retryable=True`` 从 ``ModelError`` 继承，不重复声明。
+    """
+
+    code = "extraction_protocol_error"
+    default_message = "模型流事件违反了提取协议"
+
+
 # ── 模型网关（docs/rebuild/07）────────────────────────────────────────
 #
 # 全部继承 ModelError 家族而不是散落到 ValidationError/ConflictError，是为了 08 阶段的

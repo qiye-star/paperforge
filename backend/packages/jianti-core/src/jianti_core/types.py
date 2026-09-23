@@ -41,4 +41,7 @@ class TenantContext:
 
     tenant_id: UUID
     role: Role
-    user_id: UUID
+    user_id: UUID | None
+    #: worker 没有登录用户，取 ``documents.created_by``，而该列是 ``ON DELETE SET NULL``；
+    #: 下游 ``UsageRecordDraft.user_id`` 本来就可空，``jianti_api.deps.current_tenant``
+    #: 永远给真值（对 API 请求），代价为零。
