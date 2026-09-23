@@ -30,7 +30,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from jianti_domains.enums import AssetRole, ContentKind, ExtractionVariantSource, QuestionType
+from jianti_domains.enums import (
+    AssetKind,
+    AssetRole,
+    ContentKind,
+    ExtractionVariantSource,
+    QuestionType,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +60,13 @@ class ParsedImage:
     与旧提示词 ``asset.bbox`` 的约定完全一致，模块顶部的硬约束 1 详细说明了为什么不允许
     第二套坐标系。``native_width``/``native_height`` 是该图片来源（PDF 页面渲染或
     XObject 提取）的像素尺寸，供裁剪时挑选合适分辨率的源图，与坐标系无关，可以为 ``None``
-    （尚未确定来源时）。
+    （尚未确定来源时）。``kind`` 是 figure/table/graph 分类，``label`` 是简短的中文说明
+    （如「几何图」「选项B配图」）——``SYSTEM_PROMPT`` 的五字段强约束（role、kind、label、
+    page、bbox）要求模型对每个 asset 都输出这两个字段，``jianti_adapters.db.models.bank.
+    QuestionAsset`` 的 ``kind``/``label`` 列都是 NOT NULL，落库前必须由这里的字段带出模型
+    的原始输出，否则会静默丢失（``kind`` 误判、``label`` 全部退化成默认值「题图」）。两个
+    字段都保持 Optional——与 ``role_hint`` 同样的处理：尚未规整的原始解析结果不保证已经
+    填充，交给后续（08b）落库前的校验层去强制非空。
     """
 
     image_id: str
@@ -67,6 +79,8 @@ class ParsedImage:
     native_height: int | None = None
     role_hint: AssetRole | None = None
     option_key: str | None = None
+    kind: AssetKind | None = None
+    label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
