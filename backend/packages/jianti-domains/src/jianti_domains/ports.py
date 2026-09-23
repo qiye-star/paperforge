@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from jianti_domains.model_calls import ModelCallRequest, TokenUsage
 from jianti_domains.storage_keys import PRESIGN_GET_TTL_SECONDS, PRESIGN_PUT_TTL_SECONDS, Bucket
 
 
@@ -130,8 +131,107 @@ class StoragePort(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ModelDelta:
+    """三家 SSE 事件归一化后的一帧。
+
+    **没有 ``error`` 字段**——这是对 docs/rebuild/07 §2.3 的刻意偏离（该文档给的是一个带
+    ``error: str | None`` 的 ``BaseModel``）。两条理由：
+
+    1. ``backend/CLAUDE.md`` 的全局硬规则是"用类型化异常"。一个 ``error`` 字段意味着每个
+       消费者都必须记得 ``if delta.error: raise``——忘了检查的后果是"内容为空但流程成功"，
+       是最难查的一类静默失败。旧实现 ``callVisionModelStream`` 拿到 ``event.error`` 的
+       第一件事就是 ``throw``，这个字段在旧代码里从来没有真正流出过解析函数。这里让
+       ``jianti_domains.billing.stream_events.extract_delta()`` 直接抛 ``ProviderStreamError``。
+    2. 形状用 ``@dataclass(frozen=True, slots=True)`` 不用 ``BaseModel``——与 ``ObjectStat``/
+       ``PresignedUpload`` 一致。Port DTO 不做校验、不做序列化，pydantic 的能力一样都用不上，
+       只多一层元类与一次运行时校验开销。
+
+    ``done=True`` 的那一帧是**终帧**：``HttpModelGateway`` 保证成功路径上恰好产出一帧
+    ``done=True``，且 ``usage`` 已经归一化完毕挂在它上面。这条保证让计量装饰器
+    （``jianti_adapters.models.metered.MeteredModel``）能在**正常控制流里**写用量，而不是
+    在 ``finally`` 里——异步生成器被调用方提前 ``break`` 时抛的是 ``GeneratorExit``，
+    在那之后任何 ``await`` 都会变成 "async generator ignored GeneratorExit" 的
+    ``RuntimeError``（教师中途关掉页面就会复现）。
+    """
+
+    text: str | None = None
+    thinking: str | None = None
+    done: bool = False
+    usage: TokenUsage | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCallResult:
+    """非流式调用的结果。``profile_id``/``model`` 冗余带出来，是因为 11 阶段要求变式运行
+
+    可追溯"命题模型 / 审校模型"，而调用方那时手里往往只剩一个 result。
+    """
+
+    text: str
+    usage: TokenUsage
+    profile_id: UUID
+    model: str
+
+
 class ModelPort(Protocol):
-    """见 docs/rebuild/07：三协议适配（Chat Completions / Responses / Anthropic Messages）。"""
+    """见 docs/rebuild/07：三协议适配（Chat Completions / Responses / Anthropic Messages）。
+
+    ## 两个方法，分界是"流式与否"，不是"视觉与否"
+
+    旧系统分成 ``callVisionModelStream`` / ``callVisionModel`` / ``callTextModel`` 三个函数，
+    但 ``callTextModel`` 只是 ``buildVisionHttpRequest({images: []})`` 的一个副本——把
+    "视觉 vs 文本"当成分界线，代价是三份几乎相同的错误处理，而旧系统已经为此付过账：
+    ``text-model.ts`` 漏掉了 ``vision-model.ts`` 里包住用量写入的 try/catch（07 §4.3 点名的
+    已知不一致），也漏掉了 400 阶梯里的 thinking 识别。真正的分界线是**响应怎么读**：
+    流式要 SSE 解析 + 空闲超时 + 假流式回退，非流式要 ``json.loads`` + 一次性取文本。
+    ``images`` 只是 ``ModelCallRequest`` 的一个字段，为空就是纯文本。
+
+    也没有做成"一个方法 + ``stream: bool``"：返回类型会变成
+    ``AsyncIterator[ModelDelta] | ModelCallResult``，mypy strict 下每个调用方都要写一次
+    ``isinstance`` 收窄，而两个调用方（08 要流、11 要整段）各自只用其中一个分支。
+
+    ## 谁用哪个
+
+    - ``stream``：08 的识题管道。整卷一次请求，边收边喂流式 JSON 解析器、边写进度、
+      边刷租约心跳——必须拿到增量，拿不到就退化成"90 秒内看不到任何动静"。
+    - ``complete``：11 的命题/审校 Agent（两次调用，各自可用不同 profile 与不同
+      ``temperature``/``max_output_tokens``），以及 07 §3.4 的连接测试（走真实多模态路径）。
+      这两处都要整段 JSON 才能继续，逐 token 收下来只会多出一份 SSE 依赖，还会把空闲超时
+      的语义套到"推理模型先沉默两分钟再一次性吐出来"这种非流式里完全正常的行为上。
+
+    ## 为什么 ``stream`` 是 ``def`` 而不是 ``async def``
+
+    与 ``StoragePort.list_objects`` 同一条理由：声明成 ``def ... -> AsyncIterator[X]`` 时，
+    实现方写一个 ``async def`` + ``yield`` 的异步生成器即可满足；写成
+    ``async def ... -> AsyncIterator[X]`` 会变成"先 await 拿到一个迭代器再 async for"的两段式，
+    调用方多一层 ``await``，且无法用最自然的生成器语法实现。
+
+    ## 这个 Port **不碰数据库**
+
+    旧实现 ``callVisionModel`` 在函数体里 ``recordModelUsage(getSqlite(), ...)``。
+    新实现把用量原样返回（流式挂在终帧、非流式挂在结果上），由
+    ``jianti_adapters.models.metered.MeteredModel`` 这个同样实现 ``ModelPort`` 的装饰器去写库。
+    直接收益是 08 阶段验收要求的那个假实现能真的手写出来：签名里没有一个类型来自
+    ``jianti_adapters``，``tests/unit/`` 不需要库、不需要网络就能替换掉整个模型层。
+    """
+
+    def stream(self, request: ModelCallRequest) -> AsyncIterator[ModelDelta]:
+        """流式调用。成功路径以恰好一帧 ``done=True``（且带 ``usage``）结束。
+
+        空闲超时在**帧**这一层而不是**字节**这一层生效：包装的是"取下一个 ModelDelta"
+        这个 await，不是 ``aiter_bytes()`` 的每一次 ``__anext__``。旧实现的计时器也只在
+        ``textDelta``/``thinkingDelta`` 上重置——按字节重置会让一个每 10 秒吐一帧心跳注释
+        的死流永远活着，而心跳帧恰恰是这套网关最常见的行为（07 §2.2）。
+        """
+        ...
+
+    async def complete(self, request: ModelCallRequest) -> ModelCallResult:
+        """非流式调用。没有可解析内容时抛 ``EmptyModelResponseError``（可重试），
+        不返回一个空字符串——空内容在旧系统就是靠一句 ``if (!content) throw`` 挡住的，
+        把它留给调用方判断等于把同一个 if 抄 N 遍。
+        """
+        ...
 
 
 class TaskQueuePort(Protocol):

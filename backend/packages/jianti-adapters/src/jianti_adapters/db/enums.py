@@ -3,11 +3,22 @@
 
 取值全部从旧系统实测（见各枚举的来源注释），不是照 docs/rebuild/04 的描述臆造——
 文档给的是"新增字段"清单，具体取值要去 lib/*.ts 的实际字符串字面量里找。
+
+``ModelProtocol``/``ModelProfileScope``/``UsagePurpose``/``QuotaPeriod``/``QuotaOnExceed``
+（billing 一节）是本文件里从别处 re-export 而不是本地定义的五个——见该节注释的详细理由。
+``as`` 自我别名（``X as X``）是 mypy/ruff 公认的"这是一次有意的 re-export"写法，效果等价于
+给整个模块维护一份 ``__all__``，但不需要把其余三十多个本地定义的类名也罗列进去。
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
+
+from jianti_domains.billing.quota import QuotaOnExceed as QuotaOnExceed
+from jianti_domains.billing.quota import QuotaPeriod as QuotaPeriod
+from jianti_domains.model_calls import ModelProfileScope as ModelProfileScope
+from jianti_domains.model_calls import ModelProtocol as ModelProtocol
+from jianti_domains.model_calls import UsagePurpose as UsagePurpose
 
 
 # ── identity ────────────────────────────────────────────────────────────
@@ -272,22 +283,9 @@ class GradedBy(StrEnum):
 
 
 # ── billing ─────────────────────────────────────────────────────────────
-class ModelProtocol(StrEnum):
-    """lib/model-protocols.ts 逐字移植。旧系统的 'openai-compatible' 别名
-    （normalizeModelProtocol 里归一化为 openai-chat-completions）不带入新系统，
-    存量数据不迁移（决策 3），新写入一律用这三个规范值。"""
-
-    OPENAI_CHAT_COMPLETIONS = "openai-chat-completions"
-    OPENAI_RESPONSES = "openai-responses"
-    ANTHROPIC_MESSAGES = "anthropic-messages"
-
-
-class ModelProfileScope(StrEnum):
-    """docs/rebuild/04 §2.6：决策 9「平台统一供给 + 允许自带 Key」的数据层落点。"""
-
-    PLATFORM = "platform"
-    TENANT = "tenant"
-    PERSONAL = "personal"
+#
+# ModelProtocol / ModelProfileScope / UsagePurpose 是文件顶部 re-export 的三个名字
+# （见模块 docstring）；这里只放这一节剩下的本地定义。
 
 
 class ModelTestStatus(StrEnum):
@@ -297,35 +295,11 @@ class ModelTestStatus(StrEnum):
     FAILED = "failed"
 
 
-class UsagePurpose(StrEnum):
-    """lib/model-usage.ts 实测 page_extraction/variation_generation/variation_review；
-    submission_grading 是本阶段为 13 阶段 AI 批改预留的列值，本阶段不产生该值的行。
-
-    ``CONNECTION_TEST``——07 阶段新增（迁移 0004），字面量取自旧系统
-    ``app/api/model-profiles/test/route.ts:36`` 的 ``purpose: "connection_test"``，
-    不是 docs/rebuild/07 §4.3 文档里的速记名 ``probe``。连接测试确实写用量：它是一次真实
-    花钱的多模态调用，且 07 是唯一一个同时有用量生产者（这里）和消费者
-    （``/usage``、``reprice``）的阶段——不写的话本阶段交付的计量管线没有真实数据可用。
-    ``answer_import``/``question_reextract``（文档同一节列出的另外两个）推迟到实际产生
-    这两类用量的 08b/11 阶段各自加一条迁移；旧系统的 ``other`` 兜底值永不加入——新实现
-    调用处传的是类型化的 ``UsagePurpose``，兜底值只会让这条 CHECK 约束形同虚设。
-    """
-
-    PAGE_EXTRACTION = "page_extraction"
-    VARIATION_GENERATION = "variation_generation"
-    VARIATION_REVIEW = "variation_review"
-    SUBMISSION_GRADING = "submission_grading"
-    CONNECTION_TEST = "connection_test"
-
-
-class QuotaPeriod(StrEnum):
-    DAY = "day"
-    MONTH = "month"
-
-
-class QuotaOnExceed(StrEnum):
-    BLOCK = "block"
-    WARN = "warn"
+# QuotaPeriod/QuotaOnExceed 是本文件顶部 re-export 的另外两个名字（见模块 docstring）；
+# 定义在 jianti_domains.billing.quota，不在顶层 model_calls.py——它们不出现在 ModelPort
+# 的签名里，不需要顶层放置，billing 子包内部就是自然归属；adapters 可以合法 import 任意
+# 一个具体领域子包，不受 domain-isolation 契约约束（那条契约只管六个 jianti_domains.<domain>
+# 互不 import，不管 jianti_adapters 单向 import 它们）。
 
 
 class TeacherMode(StrEnum):
