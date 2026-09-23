@@ -55,12 +55,19 @@ class FakeExtractionRepository:
         stored_diagnostics: Mapping[str, Any] | None = None,
         claim_outcome: ClaimOutcome | None = None,
         raise_lease_lost_on: set[str] | None = None,
+        finish_run_dropped_keys: Sequence[str] = (),
     ) -> None:
         self._context = context
         self._completed_run = completed_run
         self._integrity = integrity
         self._stored_diagnostics = stored_diagnostics
         self._claim_outcome = claim_outcome or ClaimOutcome(claimed=True, attempt=1, reason="claimed")
+
+        #: `finish_run()` 返回的、`keep` 之外被判定为孤儿的 crop key 列表——默认空
+        #: 元组（跟 Task 7 的原始假实现行为一致，不破坏任何已有测试）。测试可以在构造时
+        #: 传入，也可以构造之后直接赋值 `repo.finish_run_dropped_keys = (...)`，用来演练
+        #: `_reconcile_success` 清理孤儿裁剪对象、以及该清理调用失败时的兜底路径。
+        self.finish_run_dropped_keys: Sequence[str] = tuple(finish_run_dropped_keys)
 
         #: 公开、可变——测试可以在构造之后随时 ``.add(...)``/``.discard(...)`` 来模拟
         #: "某次写调用时租约刚好丢了"。只要方法名留在这个集合里，该方法的每一次调用都会抛
@@ -178,7 +185,7 @@ class FakeExtractionRepository:
         meta: ParsedDocumentMeta,
     ) -> Sequence[str]:
         self._note_write("finish_run", raw_json=raw_json, keep=tuple(keep), meta=meta)
-        return ()
+        return self.finish_run_dropped_keys
 
     async def finalize(self, decision: TerminalDecision) -> None:
         self._note_write("finalize", decision=decision)
@@ -195,9 +202,21 @@ class FakeExtractionRepository:
 
 
 class FakeCropper:
-    """``ImageCropPort`` 的内存假实现：返回固定的 ``CropResult``，记录每次调用。"""
+    """``ImageCropPort`` 的内存假实现：返回固定的 ``CropResult``，记录每次调用。
 
-    def __init__(self, *, result: CropResult | None = None) -> None:
+    ``fail_on_call``（1-based，即第几次 ``crop()`` 调用）配合 ``fail_error`` 用来演练
+    "一道题多张图，裁到中间一张失败"的场景——`FakeExtractionRepository` 的
+    ``raise_lease_lost_on`` 只能模拟 ``persist_question`` 本身失败，覆盖不到裁剪循环
+    内部中途失败这条路径。计数器跨整个 cropper 实例的生命周期累加，不按题目重置。
+    """
+
+    def __init__(
+        self,
+        *,
+        result: CropResult | None = None,
+        fail_on_call: int | None = None,
+        fail_error: Exception | None = None,
+    ) -> None:
         self.result = result or CropResult(
             data=b"\x89PNG\r\n\x1a\n-fake-crop-bytes-",
             content_type="image/png",
@@ -205,7 +224,11 @@ class FakeCropper:
             height=10,
         )
         self.calls: list[tuple[bytes, PercentBox]] = []
+        self._fail_on_call = fail_on_call
+        self._fail_error = fail_error or RuntimeError("FakeCropper: 模拟裁剪失败")
 
     async def crop(self, page_image: bytes, box: PercentBox) -> CropResult:
         self.calls.append((page_image, box))
+        if self._fail_on_call is not None and len(self.calls) == self._fail_on_call:
+            raise self._fail_error
         return self.result

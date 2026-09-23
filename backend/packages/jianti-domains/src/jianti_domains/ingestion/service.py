@@ -50,6 +50,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -100,6 +101,12 @@ from jianti_domains.model_calls import (
 )
 from jianti_domains.ports import ModelPort, StoragePort
 from jianti_domains.storage_keys import LIMITS, Purpose, bucket_for, crop_key, parse_key
+
+#: 跟 `jianti_adapters.models.metering`/`jianti_adapters.storage.validation` 同一套
+#: `"jianti.<子系统>"` 命名惯例——本模块是 `jianti_domains` 里第一个需要落日志的文件
+#: （`record_usage_safe` 那类"绝不能因为兜底清理失败就打断已经成功的业务路径"场景，
+#: 见 `_reconcile_success` 里 `storage.delete_many` 的 try/except）。
+logger = logging.getLogger("jianti.ingestion")
 
 # ── 常量 ────────────────────────────────────────────────────────
 
@@ -453,44 +460,52 @@ async def _handle_question(
         state.completed[completed_key] = question
         return
 
-    assets, written_crop_keys = await _crop_question_assets(
-        question, state=state, storage=storage, cropper=cropper
-    )
-
-    decision = decide_review(ExtractionAgreement.VISION_SINGLE, question)
-    draft = QuestionDraft(
-        section_id=section_id,
-        number=question.number,
-        type=question.type,
-        stem=question.stem,
-        options=tuple(_option_payload(option) for option in question.options),
-        answer=question.answer,
-        analysis=question.analysis,
-        answer_status=decision.answer_status,
-        page_number=question.page_number,
-        # 提示词明确禁止模型输出题目整体范围（`prompts.py` 的「不要输出题目整体范围...
-        # 也不要输出 regions」）——08 阶段没有任何来源能填出一个有意义的整体 bbox，
-        # 留空对象是唯一诚实的默认值；教师需要时通过「重新识别单题」手工框选。
-        bbox={},
-        status=decision.status,
-        needs_human_review=decision.needs_human_review,
-        confidence=question.confidence,
-        score=Decimal(str(question.score)) if question.score is not None else Decimal("0"),
-        tags=question.tags,
-        assets=tuple(assets),
-        # 变式生成（11 阶段）才会填充这个字段；一道刚从原卷识别出来的题目没有变式来源。
-        variant_payload={},
-        agreement=ExtractionAgreement.VISION_SINGLE,
-    )
-
-    new_marker = {"section": question.section_label, "number": question.number}
-    completed_markers = [*state.completed_markers, new_marker]
+    # 声明在 try 块之前、传引用给 `_crop_question_assets`——裁剪循环内部每写出一个
+    # 对象就立刻 append，所以即使这道题的裁剪在中途（例如 3 张图里的第 3 张）失败，
+    # 这个列表也已经拿到前两张成功写出的 key，不会因为异常从 `_crop_question_assets`
+    # 内部抛出、函数根本没跑到 `return` 语句而把它们弄丢。之前的实现把裁剪调用放在
+    # try 块外面，一道题只要不是"裁剪全部成功、只有 persist_question 失败"这一种
+    # 情形，就完全没有回滚——这是本轮修复的 Finding 3。
+    written_crop_keys: list[str] = []
     try:
+        assets = await _crop_question_assets(
+            question, state=state, storage=storage, cropper=cropper, written_crop_keys=written_crop_keys
+        )
+
+        decision = decide_review(ExtractionAgreement.VISION_SINGLE, question)
+        draft = QuestionDraft(
+            section_id=section_id,
+            number=question.number,
+            type=question.type,
+            stem=question.stem,
+            options=tuple(_option_payload(option) for option in question.options),
+            answer=question.answer,
+            analysis=question.analysis,
+            answer_status=decision.answer_status,
+            page_number=question.page_number,
+            # 提示词明确禁止模型输出题目整体范围（`prompts.py` 的「不要输出题目整体范围...
+            # 也不要输出 regions」）——08 阶段没有任何来源能填出一个有意义的整体 bbox，
+            # 留空对象是唯一诚实的默认值；教师需要时通过「重新识别单题」手工框选。
+            bbox={},
+            status=decision.status,
+            needs_human_review=decision.needs_human_review,
+            confidence=question.confidence,
+            score=Decimal(str(question.score)) if question.score is not None else Decimal("0"),
+            tags=question.tags,
+            assets=tuple(assets),
+            # 变式生成（11 阶段）才会填充这个字段；一道刚从原卷识别出来的题目没有变式来源。
+            variant_payload={},
+            agreement=ExtractionAgreement.VISION_SINGLE,
+        )
+
+        new_marker = {"section": question.section_label, "number": question.number}
+        completed_markers = [*state.completed_markers, new_marker]
         await repo.persist_question(draft, completed=completed_markers)
     except Exception:
-        # 租约丢失或任何其他失败：这道题这次没有真的落库，已经写出的裁剪图字节必须
-        # 一并撤销，否则会在对象存储里留下没有任何行引用的孤儿（直到 24 小时 GC 宽限期
-        # 之后才会被回收，期间徒然占用容量）。
+        # 裁剪中途失败、或裁剪全部成功但 persist_question 失败（租约丢失等）：不管是
+        # 哪一种，这道题这次都没有真的落库，已经写出的裁剪图字节必须一并撤销，否则会在
+        # 对象存储里留下没有任何行引用的孤儿（直到 `UPLOAD_GRACE_HOURS` 宽限期之后才会
+        # 被 GC 回收，期间徒然占用容量）。
         if written_crop_keys:
             bucket = bucket_for(parse_key(written_crop_keys[0]), tenant_id=state.tenant_id)
             await storage.delete_many(written_crop_keys, bucket=bucket)
@@ -507,15 +522,18 @@ async def _crop_question_assets(
     state: ExtractionState,
     storage: StoragePort,
     cropper: ImageCropPort,
-) -> tuple[list[AssetDraft], list[str]]:
-    """逐个 `ParsedImage` 裁剪、上传，返回 `(草稿列表, 已写出的 crop_key 列表)`。
+    written_crop_keys: list[str],
+) -> list[AssetDraft]:
+    """逐个 `ParsedImage` 裁剪、上传，返回草稿列表。
 
-    第二个返回值专供调用方在 `persist_question` 失败时做裁剪回滚——`crop_key(...)`
-    只依赖调用方传入的 `document_id`/一个题目作用域 id/`asset_id`，不依赖任何数据库
-    生成的主键，所以这个撤销列表在还没写库之前就能完整构造出来。
+    ``written_crop_keys`` 由调用方在 try 块之前声明、传引用进来，每写出一个裁剪对象就
+    立刻 `append`（不是攒够了在函数末尾一次性返回）——这样即使这一题的第 3 张图裁剪/
+    上传失败，调用方也能看到第 1、2 张已经成功写出的 key 并回滚，不会因为异常从函数中间
+    抛出、根本没走到 `return` 语句而把这两个 key 弄丢（`crop_key(...)` 只依赖调用方传入
+    的 `document_id`/一个题目作用域 id/`asset_id`，不依赖任何数据库生成的主键，所以这个
+    撤销列表在还没写库之前就能完整构造出来）。
     """
     assets: list[AssetDraft] = []
-    written_crop_keys: list[str] = []
     # `crop_key()` 需要一个 question_id 位的 UUID 来给裁剪对象分配存储路径，但
     # `QuestionDraft`（这个 Port 的 DTO 形状）里没有 question_id 字段——真正的
     # questions.id 要等 `persist_question()` 落库之后才由仓储实现分配。这里生成一个
@@ -564,7 +582,7 @@ async def _crop_question_assets(
             )
         )
 
-    return assets, written_crop_keys
+    return assets
 
 
 def _page_by_number(state: ExtractionState, page_number: int) -> SourcePage | None:
@@ -670,7 +688,13 @@ async def reconcile_document(
 async def _reconcile_failure(
     failure: ExtractionFailure, *, state: ExtractionState | None, repo: ExtractionRepositoryPort
 ) -> ReconcileResult:
-    run_attempt = state.attempt if state is not None else failure.attempt
+    # `state is None` 意味着这次失败发生在 run 被激活之前（例如凭据解密失败）——
+    # `ingestion.retry.effective_attempt` 自己的 docstring 说得很明确：这种情况下
+    # run_attempt 停在 0，只有 job_attempt（`failure.attempt`）在走。这里曾经错误地拿
+    # `failure.attempt` 本身当 run_attempt 传进去，等价于对同一次尝试计了两遍
+    # （`effective_attempt` 内部还会 `+1`），会让"尚未激活过 run 的失败"比真实情况多算
+    # 一次尝试，提前一次触发 `should_pause` 熔断。
+    run_attempt = state.attempt if state is not None else 0
     eff = effective_attempt(run_attempt, failure.attempt)
     retry_after = int(failure.retry_after_seconds) if failure.retry_after_seconds is not None else None
     delay = retry_delay_seconds(eff, retry_after_seconds=retry_after, rnd=failure.rnd)
@@ -740,11 +764,20 @@ async def _reconcile_success(
     dropped_crop_keys = await repo.finish_run(raw_json=raw_json, keep=keep, meta=state.document_meta)
     if dropped_crop_keys:
         # `StoragePort.delete_many` 按自己的 Port 契约返回删除失败的 key 列表而不是抛
-        # 异常（见 `jianti_domains.ports.StoragePort.delete_many` 的 docstring）——这里
-        # 不检查返回值，孤儿对象会在 24 小时 GC 宽限期后被 `gc-objects` 清理，不应该让
-        # 一次清理失败连累整卷已经成功的识别对账。
-        bucket = bucket_for(parse_key(dropped_crop_keys[0]), tenant_id=state.tenant_id)
-        await storage.delete_many(dropped_crop_keys, bucket=bucket)
+        # 异常（见 `jianti_domains.ports.StoragePort.delete_many` 的 docstring），但真实
+        # `MinioStorage.delete_many` 在系统性故障（连接中断之类的 `S3Error`）时会
+        # wrap-and-raise，不只是把失败的 key 塞进返回值——docstring 描述的是"每个 key
+        # 各自成败"的正常情形，没有覆盖"整个请求都发不出去"的情形。这里必须用
+        # try/except 兜住：这一步已经在 `repo.finish_run()`（题号完整性已校验通过、
+        # 所有题目已落库）之后，一次纯粹的存储层抖动绝不能让下面的 `repo.finalize()`
+        # 跑不到——那会把一份已经彻底成功的识别，卡在 EXTRACTING 状态出不来。清理失败
+        # 遗留的孤儿裁剪对象由 `UPLOAD_GRACE_HOURS`（`storage_keys.py`，24 小时）之后的
+        # `gc-objects` 兜底回收，不需要这次调用同步保证清理成功。
+        try:
+            bucket = bucket_for(parse_key(dropped_crop_keys[0]), tenant_id=state.tenant_id)
+            await storage.delete_many(dropped_crop_keys, bucket=bucket)
+        except Exception:
+            logger.exception("清理已完成识别丢弃的孤儿裁剪对象失败，已忽略，等待 GC 兜底回收")
 
     decision = TerminalDecision(
         document_status=DocumentStatus.REVIEWING,

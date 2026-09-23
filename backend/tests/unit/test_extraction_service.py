@@ -44,7 +44,7 @@ from jianti_domains.ingestion.service import (
 )
 from jianti_domains.model_calls import ModelPrices, ModelProfileScope, ModelProtocol, ResolvedModelProfile
 from jianti_domains.ports import ModelDelta, ObjectStat
-from jianti_domains.storage_keys import Bucket, bucket_for, page_key, parse_key
+from jianti_domains.storage_keys import Bucket, bucket_for, crop_key, page_key, parse_key
 from tests.unit._extraction_factories import parsed_question, parsed_section
 from tests.unit._fake_extraction import FakeCropper, FakeExtractionRepository
 
@@ -158,6 +158,28 @@ class _StatLiesStorage(InMemoryStorage):
         if key == self._lie_key:
             raise AssertionError("get_bytes 不应该在 stat() 已经判定超限之后还被调用")
         return await super().get_bytes(key, bucket=bucket, max_bytes=max_bytes, offset=offset, length=length)
+
+
+class _DeleteManyRecordingStorage(InMemoryStorage):
+    """测试专用：记录每次 ``delete_many`` 调用的 ``(keys, bucket)``；``fail=True`` 时在
+
+    记录之后直接抛异常、不执行任何真实删除——模拟真实 ``MinioStorage.delete_many`` 在
+    系统性存储故障（连接中断之类会被包成 ``S3Error`` 再包一层业务异常重新抛出）时的行为，
+    而不是按 ``StoragePort.delete_many`` 契约把失败的 key 放进返回值——`_reconcile_success`
+    必须把这种"整个批量删除请求都发不出去"的情形当成异常来兜底，不能假设 `delete_many`
+    永远只用返回值报告失败。
+    """
+
+    def __init__(self, *, fail: bool = False) -> None:
+        super().__init__()
+        self.fail = fail
+        self.delete_many_calls: list[tuple[tuple[str, ...], Bucket]] = []
+
+    async def delete_many(self, keys: Sequence[str], *, bucket: Bucket) -> Sequence[str]:
+        self.delete_many_calls.append((tuple(keys), bucket))
+        if self.fail:
+            raise RuntimeError("模拟对象存储系统性故障（对应真实 MinioStorage 的 S3Error）")
+        return await super().delete_many(keys, bucket=bucket)
 
 
 async def _plan_and_run(
@@ -645,3 +667,171 @@ async def test_progress_writes_are_throttled(monkeypatch: pytest.MonkeyPatch) ->
         if name == "write_progress" and kwargs.get("phase") == "receiving"
     ]
     assert len(receiving_writes) == 1
+
+
+# ── fix round 1 — Finding 1: `_reconcile_success` 的孤儿裁剪清理必须异常安全 ──────
+
+
+def _success_state_with_one_completed_question() -> tuple[ExtractionState, UUID]:
+    """Finding 1/2 的两个成功对账测试共用的最小「已经成功跑完一道题」状态。"""
+    section_id = uuid4()
+    state = ExtractionState(
+        tenant_id=uuid4(),
+        document_id=uuid4(),
+        run_id=uuid4(),
+        attempt=1,
+        idempotency_key="k",
+        pages=(),
+        approved_keys=frozenset(),
+        allowed_tags=(),
+    )
+    state.question_total = 1
+    state.received_done = True
+    state.sections = (parsed_section(1, "第一部分"),)
+    state.section_ids = {"第一部分": section_id}
+    state.completed[("第一部分", "1")] = parsed_question(section_label="第一部分", number="1")
+    return state, section_id
+
+
+async def test_reconcile_success_swallows_delete_many_failure_and_still_finalizes() -> None:
+    """`finish_run` 报告了需要清理的孤儿 crop key，且 `storage.delete_many` 本身抛异常
+
+    （模拟真实 `MinioStorage.delete_many` 在系统性存储故障时 wrap-and-raise，而不是像
+    `StoragePort.delete_many` 的正常契约那样把失败的 key 放进返回值）——这次清理失败
+    绝不能拖累一次已经通过题号校验、已经全部落库的成功识别：`repo.finalize(...)` 必须
+    照常被调用恰好一次，返回值必须是正常的成功 `ReconcileResult`，异常不能从
+    `reconcile_document` 传出去。这是 Finding 1 的核心断言——修复之前这里会直接让
+    `RuntimeError` 冒出来，document 永远卡在 EXTRACTING。
+    """
+    state, _section_id = _success_state_with_one_completed_question()
+    dropped_key = crop_key(state.document_id, uuid4(), uuid4())
+    repo = FakeExtractionRepository(finish_run_dropped_keys=(dropped_key,))
+    storage = _DeleteManyRecordingStorage(fail=True)
+
+    result = await reconcile_document(repo=repo, storage=storage, state=state)
+
+    assert result.decision.document_status is DocumentStatus.REVIEWING
+    assert result.decision.job_status is DocumentJobStatus.COMPLETE
+    assert result.decision.run_status is ExtractionRunStatus.COMPLETE
+    assert repo.finalized is result.decision
+    assert [name for name, _ in repo.calls].count("finalize") == 1
+    # delete_many 确实被尝试过一次（不是被短路跳过），只是它的异常被吞掉了。
+    assert len(storage.delete_many_calls) == 1
+
+
+async def test_reconcile_success_deletes_dropped_crop_keys_in_correct_bucket() -> None:
+    """没有存储层故障时，`_reconcile_success` 必须真的把 `finish_run` 报告的孤儿 crop
+
+    key 一个不多一个不少地传给 `storage.delete_many`，且 bucket 是按这个 key 自己解析出
+    来的（不是随手传个默认桶）——这条断言此前完全没有测试覆盖，Finding 1 的修复顺带补上。
+    """
+    state, _section_id = _success_state_with_one_completed_question()
+    dropped_key = crop_key(state.document_id, uuid4(), uuid4())
+    expected_bucket = bucket_for(parse_key(dropped_key), tenant_id=state.tenant_id)
+    repo = FakeExtractionRepository(finish_run_dropped_keys=(dropped_key,))
+    storage = _DeleteManyRecordingStorage()
+
+    result = await reconcile_document(repo=repo, storage=storage, state=state)
+
+    assert storage.delete_many_calls == [((dropped_key,), expected_bucket)]
+    assert result.decision.job_status is DocumentJobStatus.COMPLETE
+
+
+# ── fix round 1 — Finding 2: state=None 时 effective_attempt 的 run_attempt 必须是 0 ──
+
+
+async def test_reconcile_failure_pre_activation_uses_zero_run_attempt_not_job_attempt() -> None:
+    """`state=None`（凭据解密失败等发生在 run 被激活之前的失败）时，
+
+    `ingestion.retry.effective_attempt(run_attempt, job_attempt)` 的 `run_attempt` 入参
+    必须是 `0`，不是 `failure.attempt` 本身——`effective_attempt` 自己的 docstring 明确
+    「run_attempt 停在 0，只有 job_attempt 在走」。用 `job_attempt = MAX_ATTEMPTS - 1 = 7`
+    复现审校报告给出的例子：错误实现算出
+    `eff = effective_attempt(7, 7) = max(7+1, 7) = 8`，`should_pause(8)` 为真，
+    会被误判为 `FAILED`；正确实现算出
+    `eff = effective_attempt(0, 7) = max(0+1, 7) = 7`，`should_pause(7)` 为假，
+    应该判定成 `RETRY_WAIT`。`job_status`/`run_status` 是否为 `RETRY_WAIT`（而不是
+    `FAILED`）直接暴露这个 off-by-one；`diagnostics["attempt"]` 再从数值上把
+    `eff == 7`（不是 8）钉死。
+    """
+    failure = ExtractionFailure(
+        code="model_network_error", message="网络错误", retryable=True, attempt=MAX_ATTEMPTS - 1
+    )
+    repo = FakeExtractionRepository()
+    storage = InMemoryStorage()
+
+    result = await reconcile_document(repo=repo, storage=storage, failure=failure)
+
+    assert result.decision.job_status is DocumentJobStatus.RETRY_WAIT
+    assert result.decision.run_status is ExtractionRunStatus.RETRY_WAIT
+    assert result.decision.document_status is DocumentStatus.EXTRACTING
+    assert result.decision.next_attempt_at is not None
+    assert result.diagnostics["attempt"] == MAX_ATTEMPTS - 1
+
+
+# ── fix round 1 — Finding 3: 一题多图，中途裁剪失败必须回滚这道题此前所有的裁剪 ──
+
+
+async def test_mid_question_crop_failure_rolls_back_all_prior_crops_for_same_question() -> None:
+    """一道题带 3 张图，第 3 张裁剪失败——前两张已经裁剪、上传成功的 crop 对象必须被撤销，
+
+    这道题也不能进入 `state.completed`、不能被 `persist_question` 落库。修复之前
+    `_crop_question_assets` 在函数中途抛异常时，调用方压根拿不到已经写出的
+    `written_crop_keys`（那个列表只在函数末尾的 `return` 语句里才交出去），前两张图的
+    crop 对象会永久成为孤儿。
+    """
+    tenant_id, document_id = uuid4(), uuid4()
+    pages = _pages(document_id, 1)
+    storage = InMemoryStorage()
+    await _seed_pages(storage, tenant_id, pages)
+    ctx = _context(tenant_id=tenant_id, document_id=document_id, pages=pages)
+    repo = FakeExtractionRepository(context=ctx)
+
+    events = [
+        _meta_event(1, [{"ordinal": 1, "label": "第一部分"}]),
+        _question_event(
+            sectionLabel="第一部分",
+            number="1",
+            stem="三张图的题",
+            answer="A",
+            assets=[
+                {
+                    "role": "question",
+                    "kind": "figure",
+                    "label": "图1",
+                    "page": 1,
+                    "bbox": {"x": 1, "y": 1, "width": 5, "height": 5},
+                },
+                {
+                    "role": "question",
+                    "kind": "figure",
+                    "label": "图2",
+                    "page": 1,
+                    "bbox": {"x": 10, "y": 10, "width": 5, "height": 5},
+                },
+                {
+                    "role": "question",
+                    "kind": "figure",
+                    "label": "图3",
+                    "page": 1,
+                    "bbox": {"x": 20, "y": 20, "width": 5, "height": 5},
+                },
+            ],
+        ),
+        _DONE_EVENT,
+    ]
+    model = ScriptedModel(deltas=[ModelDelta(text=event) for event in events])
+    # 第 3 次 crop() 调用失败——前两张图已经裁剪、上传成功；persist_question 根本不应该
+    # 有机会被调用到。
+    cropper = FakeCropper(fail_on_call=3)
+
+    plan = await assemble_extraction_request(repo=repo, storage=storage, profile=_profile())
+    assert isinstance(plan, AssembledExtraction)
+
+    with pytest.raises(RuntimeError):
+        await run_extraction_stream(plan, model=model, repo=repo, storage=storage, cropper=cropper)
+
+    assert len(cropper.calls) == 3
+    assert not any("/crops/" in key for _bucket, key in storage.raw_objects())
+    assert ("第一部分", "1") not in plan.state.completed
+    assert repo.persisted_questions == []
