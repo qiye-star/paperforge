@@ -1,6 +1,21 @@
 """``jianti_domains.billing.ports`` 两个 Protocol 的 SQL 实现：``SqlQuotaRepository``、
 
-``SqlUsageRepository``。
+``SqlUsageRepository``——外加供 ``jianti_worker``（stage 08 T14）使用的
+``ScopedQuotaRepository``/``ScopedUsageRepository``。
+
+## 为什么 worker 不能直接复用 ``SqlQuotaRepository``/``SqlUsageRepository``
+
+两者的构造函数都要求调用方传入一个**请求级** ``AsyncSession``（``SqlQuotaRepository.
+current()``、``SqlUsageRepository.period_total()`` 都直接用它）——这在 ``jianti_api``
+里没问题：一次 HTTP 请求生命周期很短，请求级 session 撑得住。但 ``jianti_worker`` 的
+``extract_document`` 任务是一次可能跑几分钟的整卷流式识别，没有、也不应该有一个贯穿
+全程的"请求级" session——像 ``SqlUsageRepository.insert()`` 自己的 docstring 说的那样，
+借用一个长期持有的 session 做偶发的小查询/小写入，会让那条连接在整个多分钟的流式调用期间
+处于 idle-in-transaction 状态。``ScopedQuotaRepository``/``ScopedUsageRepository`` 就是
+把同一条"每次调用自开一个短 ``session_scope()``"的纪律套在 ``QuotaPort``/``UsageSinkPort``
+上，供没有请求级 session 的调用方（``jianti_worker`` 的装配根）使用——不重新实现任何
+配额/用量逻辑，只是各自内部转发给一个临时构造的 ``SqlQuotaRepository``/
+``SqlUsageRepository`` 实例。
 """
 
 from __future__ import annotations
@@ -17,6 +32,13 @@ from jianti_domains.billing.cost import calculate_cost
 from jianti_domains.billing.ports import UsageRecordDraft
 from jianti_domains.billing.quota import QuotaLimits, QuotaUsage
 from jianti_domains.model_calls import ModelProfileScope, UsagePurpose
+
+__all__ = [
+    "ScopedQuotaRepository",
+    "ScopedUsageRepository",
+    "SqlQuotaRepository",
+    "SqlUsageRepository",
+]
 
 
 class SqlQuotaRepository:
@@ -134,3 +156,38 @@ class SqlUsageRepository:
                     cost_cny=cost,
                 )
             )
+
+
+class ScopedQuotaRepository:
+    """``QuotaPort`` 实现，供没有请求级 session 的调用方（``jianti_worker``）使用。
+
+    见模块 docstring「为什么 worker 不能直接复用」一节——每次调用自开一个短
+    ``session_scope()``，转发给一个临时的 ``SqlQuotaRepository``，不重新实现读取逻辑。
+    """
+
+    async def current(self, tenant_id: UUID) -> tuple[QuotaLimits, ...]:
+        async with session_scope() as session:
+            return await SqlQuotaRepository(session).current(tenant_id)
+
+
+class ScopedUsageRepository:
+    """``UsageSinkPort`` 实现，同上一条理由,供 ``jianti_worker`` 使用。
+
+    构造时绑定 ``tenant_id``（与 ``SqlUsageRepository`` 一致）。``period_total()`` 是纯
+    读取,每次调用自开一个短事务；``insert()`` 本来就已经自开短事务、完全不借用构造时
+    传入的 session（见 ``SqlUsageRepository.insert()`` 的 docstring),这里同样只是转发,
+    不重新实现那段逻辑——这次调用期间因此会短暂出现两个各自独立、都极短命的
+    session_scope()（一个用来满足 ``SqlUsageRepository.__init__`` 的类型签名,一个是它
+    内部真正用来写这一行的），不是长期占用。
+    """
+
+    def __init__(self, tenant_id: UUID) -> None:
+        self._tenant_id = tenant_id
+
+    async def period_total(self, tenant_id: UUID, start: datetime, end: datetime) -> QuotaUsage:
+        async with session_scope() as session:
+            return await SqlUsageRepository(session, self._tenant_id).period_total(tenant_id, start, end)
+
+    async def insert(self, draft: UsageRecordDraft) -> None:
+        async with session_scope() as session:
+            await SqlUsageRepository(session, self._tenant_id).insert(draft)
