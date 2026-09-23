@@ -280,6 +280,7 @@ async def test_deleting_document_sets_usage_record_document_id_null(seed) -> Non
     record = UsageRecord(
         tenant_id=bundle.tenant.id,
         document_id=bundle.document.id,
+        scope="platform",
         purpose="page_extraction",
         provider="anthropic-messages",
         model="claude",

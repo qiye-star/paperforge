@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -24,17 +24,23 @@ from jianti_adapters.db.enums import (
     TeacherMode,
     UsagePurpose,
 )
-from jianti_adapters.db.mixins import TenantScoped, TimestampMixin, UUIDPrimaryKey
+from jianti_adapters.db.mixins import CreatedByMixin, TenantScoped, TimestampMixin, UUIDPrimaryKey
 from jianti_adapters.db.types import MONEY, PRICE, enum_col
 from jianti_core.time import now
 
 
-class ModelProfile(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+class ModelProfile(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Base):
     """模型连接配置，API Key 在 secret-box 层加密后存 ciphertext，这里只留密文与掩码。
 
     ``scope`` 支撑「平台供给 + 允许自带 Key」（决策 9）：platform 行挂在
     jianti_core.types.PLATFORM_TENANT_ID 这个租户下（决策 1：tenant_id 没有 NULL 例外），
     由运营维护，所有租户可用；tenant 行由学校管理员配置，全校可用；personal 行仅教师自己可用。
+
+    ``created_by``（07 阶段新增，迁移 0004）——``scope='personal'`` 的语义就是「仅本人可用」，
+    没有这一列就没有任何地方记录「这是哪位教师的个人配置」，教师的 ◐ 细粒度权限判定
+    （``jianti_domains.billing.access``）在数据层无从落地。约定：``scope='personal'`` 时
+    应用层要求非空；``scope`` 是 ``tenant``/``platform`` 时允许为空（记录创建者仅供参考，
+    授权判定不看它）。不加 CHECK 约束校验这条约定，避免与下面两条部分唯一索引的谓词纠缠。
     """
 
     __tablename__ = "model_profiles"
@@ -64,7 +70,27 @@ class ModelProfile(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
 
     __table_args__ = (
         Index("ix_model_profiles_tenant_id_enabled", "tenant_id", "enabled"),
-        UniqueConstraint("tenant_id", "display_name"),
+        # 原来的 UniqueConstraint("tenant_id", "display_name")（迁移 0001）在有了 personal
+        # scope 之后立刻是 bug：同校两位教师都想把自己的配置叫"默认视觉模型"，第二位会撞 409。
+        # 拆成两条部分唯一索引，谓词按 created_by 是否为空二选一，互不重叠：
+        # platform/tenant scope（没有个人创建者）在同租户内仍要求 display_name 唯一；
+        # personal scope 则要求 (tenant_id, created_by, display_name) 唯一——同一位教师不能
+        # 建两条同名配置，但不同教师可以重名。
+        Index(
+            "uq_model_profiles_tenant_id_display_name_shared",
+            "tenant_id",
+            "display_name",
+            unique=True,
+            postgresql_where=text("created_by IS NULL"),
+        ),
+        Index(
+            "uq_model_profiles_tenant_id_created_by_display_name",
+            "tenant_id",
+            "created_by",
+            "display_name",
+            unique=True,
+            postgresql_where=text("created_by IS NOT NULL"),
+        ),
     )
 
 
@@ -73,6 +99,17 @@ class UsageRecord(UUIDPrimaryKey, TenantScoped, Base):
 
     防止历史账单因为教师事后改价而改变）。``document_id`` SET NULL——删原卷不影响账单
     （docs/rebuild/04 §4.4）。新增 ``user_id``——多用户场景下需要知道具体是谁产生的用量。
+
+    ``scope``（07 阶段新增，迁移 0004）——快照调用当时 ``model_profiles.scope`` 的值，
+    不是外键指回 profile 再 JOIN 读：``model_profile_id`` 故意没有外键（下方注释），
+    profile 被删除后 JOIN 会丢行，导致配额的"只对 scope='platform' 计费计额"
+    （docs/rebuild/07 §5.1）被静默低估；而且 profile 的 scope 本身可变，JOIN 读到的是
+    **当前**值而不是**调用当时**的值，与同表四个单价列、``provider``、``model``
+    全部快照的设计自相矛盾。补上之后 ``usage_records`` 是完全自描述的账单行。
+
+    ``tenant_id`` 是**消费方租户**，不是 profile 所属租户——用 platform scope 的 profile
+    时 profile 挂在 ``PLATFORM_TENANT_ID`` 下，但用量必须记在发起调用的租户名下，
+    否则配额无法按租户计算（docs/rebuild/07 执行记录）。
     """
 
     __tablename__ = "usage_records"
@@ -80,6 +117,7 @@ class UsageRecord(UUIDPrimaryKey, TenantScoped, Base):
     model_profile_id: Mapped[UUID | None]
     document_id: Mapped[UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    scope: Mapped[ModelProfileScope] = mapped_column(enum_col(ModelProfileScope, "usage_records_scope"))
     page_number: Mapped[int | None]
     page_count: Mapped[int] = mapped_column(default=1)
     purpose: Mapped[UsagePurpose] = mapped_column(enum_col(UsagePurpose, "usage_records_purpose"))
@@ -106,7 +144,16 @@ class UsageRecord(UUIDPrimaryKey, TenantScoped, Base):
 class TenantQuota(UUIDPrimaryKey, TenantScoped, Base):
     """新表：租户的 token / 页数 / 题数配额与周期（决策 9）。只约束平台供给的那一侧——
 
-    自带 Key 的调用走租户自己的账号额度，不消耗这里的配额。
+    自带 Key 的调用走租户自己的账号额度，不消耗这里的配额。``UNIQUE(tenant_id, period)``
+    允许同一租户同时有 day 与 month 两行，``jianti_domains.billing.quota`` 的配额检查
+    要两行都查，不能假定只有一行。四个上限列 ``NULL`` 表示无限，不是 0。
+
+    ``reset_at``——**纯展示字段，不参与配额检查**。真实的配额窗口一律由
+    ``jianti_domains.billing.periods.period_bounds(period, now())`` 现算（半开区间，
+    固定 Asia/Shanghai 偏移），不读这一列：存一个会与真实窗口静默漂移的冗余事实，正是
+    docs/rebuild/04 R4「时间戳整体审计」那一类 bug 的标准配方。写配额的端点在保存时用
+    ``period_bounds(period, now())[1]`` 算好写进来，`GET /usage/quota` 单纯回显它，
+    给前端一个"下次几号刷新"的提示，不承担任何计算职责。
     """
 
     __tablename__ = "tenant_quotas"

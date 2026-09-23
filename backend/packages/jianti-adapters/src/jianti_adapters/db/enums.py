@@ -299,12 +299,23 @@ class ModelTestStatus(StrEnum):
 
 class UsagePurpose(StrEnum):
     """lib/model-usage.ts 实测 page_extraction/variation_generation/variation_review；
-    submission_grading 是本阶段为 13 阶段 AI 批改预留的列值，本阶段不产生该值的行。"""
+    submission_grading 是本阶段为 13 阶段 AI 批改预留的列值，本阶段不产生该值的行。
+
+    ``CONNECTION_TEST``——07 阶段新增（迁移 0004），字面量取自旧系统
+    ``app/api/model-profiles/test/route.ts:36`` 的 ``purpose: "connection_test"``，
+    不是 docs/rebuild/07 §4.3 文档里的速记名 ``probe``。连接测试确实写用量：它是一次真实
+    花钱的多模态调用，且 07 是唯一一个同时有用量生产者（这里）和消费者
+    （``/usage``、``reprice``）的阶段——不写的话本阶段交付的计量管线没有真实数据可用。
+    ``answer_import``/``question_reextract``（文档同一节列出的另外两个）推迟到实际产生
+    这两类用量的 08b/11 阶段各自加一条迁移；旧系统的 ``other`` 兜底值永不加入——新实现
+    调用处传的是类型化的 ``UsagePurpose``，兜底值只会让这条 CHECK 约束形同虚设。
+    """
 
     PAGE_EXTRACTION = "page_extraction"
     VARIATION_GENERATION = "variation_generation"
     VARIATION_REVIEW = "variation_review"
     SUBMISSION_GRADING = "submission_grading"
+    CONNECTION_TEST = "connection_test"
 
 
 class QuotaPeriod(StrEnum):
