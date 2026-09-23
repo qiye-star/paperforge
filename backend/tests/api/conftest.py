@@ -38,6 +38,7 @@ from jianti_adapters.db.enums import (
     UserStatus,
 )
 from jianti_adapters.db.models.bank import Question, QuestionAsset
+from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import Document, DocumentSection, Page
 from jianti_adapters.db.models.teaching import Student, Submission, SubmissionAnswer
@@ -126,9 +127,15 @@ def mint_token() -> MintTokenFn:
 #: 同样是 ``postgresql_where=text("option_key IS NOT NULL")`` 声明的局部唯一索引，SQLite 会把
 #: 它降级成无条件唯一索引，导致两个 ``option_key IS NULL`` 的资产插不进去。06 的存储层测试
 #: 第一次用到 question_assets 表，撞上同一个坑，按同一个办法处理。
+#:
+#: ``model_profiles`` 的两条 ``uq_model_profiles_tenant_id_..._display_name_*``（07 阶段，
+#: 迁移 0004）是第三例——``created_by IS NULL`` / ``IS NOT NULL`` 分别圈出 platform/tenant
+#: scope 与 personal scope 两个互不重叠的子集，各自要求组合唯一。同一个降级问题，同一个办法。
 _SQLITE_INCOMPATIBLE_INDEXES = {
     "uq_tenants_platform_singleton",
     "uq_question_assets_question_id_option_key",
+    "uq_model_profiles_tenant_id_display_name_shared",
+    "uq_model_profiles_tenant_id_created_by_display_name",
 }
 
 
@@ -137,6 +144,22 @@ def _discard_sqlite_incompatible_indexes(table: Table) -> list[Any]:
     for index in removed:
         table.indexes.discard(index)
     return removed
+
+
+def _restore_sqlite_incompatible_indexes(removed_indexes: list[Any]) -> None:
+    """把 ``_discard_sqlite_incompatible_indexes`` 摘掉的索引原样放回各自的 ``Table.indexes``。
+
+    按 ``idx.table`` 分组还原，而不是每加一张表就手写一段按名字匹配的 ``update(...)``——
+    07 阶段在 ``uq_tenants_platform_singleton``/``uq_question_assets_question_id_option_key``
+    之外再添两条 model_profiles 的部分唯一索引后，硬编码的写法会变成四段几乎相同的样板，
+    且每次新增都要记得同步改这里，忘改的后果是索引"还原"了却挂在错的表对象上——
+    因为不同测试模块各自 import 同一个 ``Table.__table__``，共享同一份可变 ``indexes`` 集合。
+    """
+    by_table: dict[Table, list[Any]] = {}
+    for index in removed_indexes:
+        by_table.setdefault(index.table, []).append(index)
+    for table, indexes in by_table.items():
+        table.indexes.update(indexes)
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -160,6 +183,11 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     students_table = cast(Table, Student.__table__)
     submissions_table = cast(Table, Submission.__table__)
     submission_answers_table = cast(Table, SubmissionAnswer.__table__)
+    # 07 模型网关：/models、/usage、/platform/model-profiles 与 /platform/.../quotas 需要的四张表。
+    model_profiles_table = cast(Table, ModelProfile.__table__)
+    usage_records_table = cast(Table, UsageRecord.__table__)
+    tenant_quotas_table = cast(Table, TenantQuota.__table__)
+    tenant_settings_table = cast(Table, TenantSettings.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -167,9 +195,11 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # tests/integration/test_migration.py::test_autogenerate_produces_no_diff——它拿
     # Base.metadata 和真实 Postgres 的 schema 比对，会把这次摘除误判成一次真实的 schema 漂移。
     # 这个坑是实测出来的：整仓一起跑 `pytest` 时会复现，分开跑两个目录不会。
-    removed_indexes = _discard_sqlite_incompatible_indexes(
-        tenants_table
-    ) + _discard_sqlite_incompatible_indexes(question_assets_table)
+    removed_indexes = (
+        _discard_sqlite_incompatible_indexes(tenants_table)
+        + _discard_sqlite_incompatible_indexes(question_assets_table)
+        + _discard_sqlite_incompatible_indexes(model_profiles_table)
+    )
     try:
         async with engine.begin() as conn:
             await conn.run_sync(
@@ -186,17 +216,16 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     students_table,
                     submissions_table,
                     submission_answers_table,
+                    model_profiles_table,
+                    usage_records_table,
+                    tenant_quotas_table,
+                    tenant_settings_table,
                 ],
             )
         yield engine
     finally:
         await engine.dispose()
-        tenants_table.indexes.update(
-            idx for idx in removed_indexes if idx.name == "uq_tenants_platform_singleton"
-        )
-        question_assets_table.indexes.update(
-            idx for idx in removed_indexes if idx.name == "uq_question_assets_question_id_option_key"
-        )
+        _restore_sqlite_incompatible_indexes(removed_indexes)
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -277,6 +306,68 @@ async def seeded_teacher(session_factory: async_sessionmaker[AsyncSession]) -> S
         )
         await session.commit()
         return SeededTeacher(user=user, home_tenant=home, other_tenant=other)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def seeded_school_admin(
+    session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
+) -> User:
+    """``seeded_teacher.home_tenant`` 里的一位校管——07 起的测试需要区分「校管 vs 教师」
+
+    （``MODEL_KEY_CONFIGURE``/``USAGE_VIEW`` 两个 Action 校管是 ``●`` 而教师是 ``◐``），
+    现有的 ``seeded_teacher`` 只提供教师角色，测不出这条区分。
+    """
+    async with session_factory() as session:
+        admin = User(
+            casdoor_id="u-school-admin-demo",
+            email="admin@example.com",
+            display_name="示例校管",
+            pool=UserPool.BIZ,
+            status=UserStatus.ACTIVE,
+        )
+        session.add(admin)
+        await session.flush()
+        session.add(
+            TenantMember(
+                tenant_id=seeded_teacher.home_tenant.id,
+                user_id=admin.id,
+                role=MembershipRole.SCHOOL_ADMIN,
+                status=MembershipStatus.ACTIVE,
+            )
+        )
+        await session.commit()
+        return admin
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def seeded_second_teacher(
+    session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
+) -> User:
+    """``seeded_teacher.home_tenant`` 里的另一位教师——测「校管不能动别人的 personal 行」
+
+    「教师看不到同校其他教师的 personal 配置」这两条规则，都需要**同一租户内**至少两个
+    教师身份；``seeded_teacher`` 单独提供不了第二个身份。
+    """
+    async with session_factory() as session:
+        teacher = User(
+            casdoor_id="u-teacher-second-demo",
+            email="teacher2@example.com",
+            display_name="示例教师二",
+            pool=UserPool.BIZ,
+            status=UserStatus.ACTIVE,
+        )
+        session.add(teacher)
+        await session.flush()
+        session.add(
+            TenantMember(
+                tenant_id=seeded_teacher.home_tenant.id,
+                user_id=teacher.id,
+                role=MembershipRole.TEACHER,
+                status=MembershipStatus.ACTIVE,
+            )
+        )
+        await session.commit()
+        return teacher
 
 
 class SeededQuestions(NamedTuple):
