@@ -30,6 +30,22 @@
     uv run jianti-admin gc-objects --dry-run
     uv run jianti-admin gc-objects --bucket documents --grace-hours 24 --dry-run
     uv run jianti-admin gc-objects --apply --yes --max-delete 500
+
+``jianti-admin reprice``：docs/rebuild/07 §4.4 / §7 的历史用量重算，见
+``jianti_adapters.admin.reprice`` 模块文档字符串。改了某条 model profile 的单价之后，
+把它已有的 ``usage_records`` 按**当前**单价重新快照并重算 ``cost_cny``。默认
+``--dry-run`` 只报告每条 profile 命中行数与旧→新合计差额，``--apply --yes`` 才真正写库。
+
+⚠️ **与另外三个命令刻意不同：这个命令不加 production 环境禁令**——它存在的全部理由
+就是「运营在生产环境改了单价，需要重算真实账单」，禁掉等于交付一个永远用不上的命令。
+护栏改为：默认 dry-run、``--apply`` 必须配 ``--yes``、``--max-rows`` 命中即中止、
+``--apply`` 前打印目标库 host/dbname。
+
+用法::
+
+    uv run jianti-admin reprice --profile-id <id> --dry-run
+    uv run jianti-admin reprice --profile-id <id> --from 2026-01-01 --to 2026-01-31 --dry-run
+    uv run jianti-admin reprice --profile-id <id> --profile-id <id2> --apply --yes
 """
 
 from __future__ import annotations
@@ -37,9 +53,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from urllib.parse import urlsplit
+from uuid import UUID
 
 from jianti_adapters.admin.gc_objects import apply_gc_plan, build_gc_plan
 from jianti_adapters.admin.repairs import REGISTRY, Repair
+from jianti_adapters.admin.reprice import apply_reprice_plan, build_reprice_plan
 from jianti_adapters.admin.seed_demo import (
     DEMO_ROLES,
     TENANT_HOME_NAME,
@@ -49,6 +68,7 @@ from jianti_adapters.admin.seed_demo import (
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.storage.factory import get_storage
 from jianti_core.config import settings
+from jianti_domains.billing.periods import reprice_window
 from jianti_domains.storage_keys import UPLOAD_GRACE_HOURS, Bucket
 
 
@@ -187,6 +207,60 @@ async def _run_gc_objects(
     return 0
 
 
+def _target_db_summary() -> str:
+    """``--apply`` 真正写库之前打印的目标库身份——只给 host/port/dbname，不带账号密码。
+
+    这条护栏跟 ``--max-rows`` 中止是同一类事故预防：CLI 读的 DSN 来自环境变量，
+    一次 shell 里忘了切 profile 就可能对着错误的库跑 reprice。
+    """
+    parsed = urlsplit(settings.database_url)
+    dbname = parsed.path.lstrip("/")
+    return f"{parsed.hostname}:{parsed.port}/{dbname}"
+
+
+async def _run_reprice(
+    raw_profile_ids: list[str],
+    *,
+    from_date: str | None,
+    to_date: str | None,
+    max_rows: int,
+    apply_changes: bool,
+) -> int:
+    window = reprice_window(from_date, to_date)
+
+    if apply_changes:
+        print(f"目标库：{_target_db_summary()}")
+
+    async with session_scope() as session:
+        plans = []
+        aborted = False
+        for raw_id in raw_profile_ids:
+            profile_id = UUID(raw_id)
+            plan = await build_reprice_plan(session, profile_id, window=window, max_rows=max_rows)
+            plans.append(plan)
+            if plan.aborted_reason is not None:
+                print(f"[{profile_id}] 中止：{plan.aborted_reason}", file=sys.stderr)
+                aborted = True
+                continue
+            delta = plan.new_total - plan.old_total
+            print(
+                f"[{profile_id}] 命中 {plan.row_count} 行，旧合计 {plan.old_total} → "
+                f"新合计 {plan.new_total}（差额 {delta:+}）"
+            )
+
+        if aborted:
+            print("存在中止的 profile，本次未应用任何改动。", file=sys.stderr)
+            return 2
+
+        if apply_changes:
+            total_changed = 0
+            for plan in plans:
+                total_changed += await apply_reprice_plan(session, plan)
+            print(f"合计已重算 {total_changed} 行")
+
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="jianti-admin")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -218,6 +292,22 @@ def build_parser() -> argparse.ArgumentParser:
     gc_objects.add_argument("--max-delete", type=int, default=1000, help="孤儿数上限，超过则中止，默认 1000")
     gc_objects.add_argument("--apply", action="store_true", help="实际执行删除，默认只是 --dry-run 报告")
     gc_objects.add_argument("--yes", action="store_true", help="配合 --apply，确认真的要删")
+
+    reprice = subparsers.add_parser("reprice", help="历史用量重算（docs/rebuild/07 §4.4）")
+    reprice.add_argument(
+        "--profile-id", action="append", required=True, help="要重算的 model profile id，可重复传多次"
+    )
+    reprice.add_argument(
+        "--from", dest="from_date", metavar="YYYY-MM-DD", help="窗口起点（含当天），不传则不设下界"
+    )
+    reprice.add_argument(
+        "--to", dest="to_date", metavar="YYYY-MM-DD", help="窗口终点（含当天），不传则不设上界"
+    )
+    reprice.add_argument(
+        "--max-rows", type=int, default=100_000, help="命中行数上限，超过则中止，默认 100000"
+    )
+    reprice.add_argument("--apply", action="store_true", help="实际写库，默认只是 --dry-run 报告")
+    reprice.add_argument("--yes", action="store_true", help="配合 --apply，确认真的要写库")
     return parser
 
 
@@ -242,6 +332,20 @@ def main(argv: list[str] | None = None) -> int:
                 args.bucket,
                 grace_hours=args.grace_hours,
                 max_delete=args.max_delete,
+                apply_changes=args.apply,
+            )
+        )
+
+    if args.command == "reprice":
+        if args.apply and not args.yes:
+            print("--apply 必须配合 --yes 一起传，防止手滑。", file=sys.stderr)
+            return 2
+        return asyncio.run(
+            _run_reprice(
+                args.profile_id,
+                from_date=args.from_date,
+                to_date=args.to_date,
+                max_rows=args.max_rows,
                 apply_changes=args.apply,
             )
         )
