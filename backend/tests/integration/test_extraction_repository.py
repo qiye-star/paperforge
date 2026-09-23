@@ -1,0 +1,707 @@
+"""``SqlExtractionRepository``（stage 08 T12）打真实 PostgreSQL。
+
+## 为什么不能直接用 ``db_session``/``seed``
+
+``SqlExtractionRepository`` 的每个方法都是独立事务：自己 ``session_scope()`` 开一条
+**全新的、绑定在 ``jianti_core.config.settings.database_url`` 指向的引擎上**的连接，
+不接受调用方传入的 ``Session``（见 ``jianti_domains.ingestion.ports`` 模块 docstring
+「领域层永远拿不到 Session」一节）。``db_session`` 则是绑在外层事务 + SAVEPOINT 上、
+测试结束时整体回滚、从不真正 COMMIT 的连接（见 conftest.py）——两者是完全独立的物理
+连接，Postgres 的 MVCC 隔离意味着仓储那条连接永远看不到 ``db_session`` 里尚未提交的行。
+
+这条限制已经在 07 阶段出现过一次：``SqlUsageRepository.insert()`` 同样自己开
+``session_scope()``，``tests/integration/test_quota_enforcement.py::
+test_connection_test_purpose_bypasses_quota_and_writes_usage`` 的写法是本文件的直接
+先例——``monkeypatch.setattr(settings, "database_url", pg_dsn); get_engine.cache_clear()``
+让仓储的独立连接指向与 ``pg_dsn`` 相同的库，再用一条**真正 COMMIT** 的种子会话
+（``committed_seed`` fixture，下面定义）建数据、事后按 tenant_id 精确清理。
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from jianti_adapters.db.engine import get_engine
+from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionTag, Tag
+from jianti_adapters.db.models.billing import TenantSettings
+from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, ExtractionRun
+from jianti_adapters.db.session import session_scope
+from jianti_adapters.ingestion.repository import ProgressPublisher, SqlExtractionRepository
+from jianti_core.config import settings as app_settings
+from jianti_core.errors import LeaseLostError
+from jianti_core.time import now
+from jianti_domains.enums import (
+    AnswerStatus,
+    AssetKind,
+    AssetRole,
+    AssetSource,
+    DocumentJobStatus,
+    DocumentStatus,
+    ExtractionAgreement,
+    ExtractionRunStatus,
+    QuestionStatus,
+    QuestionType,
+)
+from jianti_domains.ingestion.ports import (
+    AssetDraft,
+    ExtractionRepositoryPort,
+    QuestionDraft,
+    TerminalDecision,
+)
+from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedSection
+from tests.integration._seed import Bundle, SeedFactory
+
+# 静态一致性检查（mypy 可验证）：SqlExtractionRepository 必须原样满足
+# ExtractionRepositoryPort 的全部 14 个方法、逐一签名匹配——照抄 Task 7
+# tests/unit/test_ingestion_port_conformance.py 的写法。
+_port_check: ExtractionRepositoryPort = SqlExtractionRepository(
+    tenant_id=uuid4(), document_id=uuid4(), lease_owner=None
+)
+
+
+# ── committed_seed：真正 COMMIT 的种子数据 + 事后清理 ────────────────
+
+
+@dataclass
+class _TrackingSeedFactory(SeedFactory):
+    """``SeedFactory`` 的薄包装——记下每次 ``tenant()`` 建出的 id，供 fixture 收尾清理。"""
+
+    tenant_ids: list[UUID] = field(default_factory=list)
+
+    async def tenant(self, **overrides: Any) -> Any:
+        obj = await super().tenant(**overrides)
+        self.tenant_ids.append(obj.id)
+        return obj
+
+
+@pytest_asyncio.fixture
+async def committed_seed(
+    pg_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[_TrackingSeedFactory]:
+    monkeypatch.setattr(app_settings, "database_url", pg_dsn)
+    get_engine.cache_clear()
+
+    session = AsyncSession(get_engine(), expire_on_commit=False)
+    factory = _TrackingSeedFactory(session)
+    try:
+        yield factory
+    finally:
+        await session.rollback()
+        await session.close()
+        if factory.tenant_ids:
+            async with session_scope() as cleanup:
+                ids = factory.tenant_ids
+                await cleanup.execute(text("DELETE FROM documents WHERE tenant_id = ANY(:ids)"), {"ids": ids})
+                # tags 是租户级实体（不挂在某一份 document 下），documents 级联删除不会
+                # 带走它——tags.tenant_id 对 tenants 是 RESTRICT（TenantScoped 默认），
+                # 不先删这一张表，下面的 DELETE FROM tenants 会被这条 FK 挡住。
+                await cleanup.execute(text("DELETE FROM tags WHERE tenant_id = ANY(:ids)"), {"ids": ids})
+                await cleanup.execute(
+                    text("DELETE FROM tenant_settings WHERE tenant_id = ANY(:ids)"), {"ids": ids}
+                )
+                await cleanup.execute(text("DELETE FROM tenants WHERE id = ANY(:ids)"), {"ids": ids})
+        get_engine.cache_clear()
+
+
+async def _bundle(committed_seed: _TrackingSeedFactory, **document_overrides: Any) -> Bundle:
+    tenant = await committed_seed.tenant()
+    document = await committed_seed.document(tenant.id, **document_overrides)
+    section = await committed_seed.section(document)
+    page = await committed_seed.page(document, 1)
+    await committed_seed.session.commit()
+    return Bundle(tenant=tenant, document=document, section=section, page=page)
+
+
+class _RecordingProgress:
+    """``ProgressPublisher`` 的假实现，记录每次 publish 调用——用于断言
+
+    "事务回滚时一次都没发过"。
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def publish(
+        self,
+        *,
+        tenant_id: UUID,
+        document_id: UUID,
+        phase: str | None = None,
+        message: str | None = None,
+        **extra: Any,
+    ) -> None:
+        self.calls.append(
+            {"tenant_id": tenant_id, "document_id": document_id, "phase": phase, "message": message, **extra}
+        )
+
+
+def _draft(
+    *,
+    section_id: UUID,
+    number: str,
+    stem: str = "新题干（来自本次识别）",
+    assets: tuple[AssetDraft, ...] = (),
+) -> QuestionDraft:
+    return QuestionDraft(
+        section_id=section_id,
+        number=number,
+        type=QuestionType.SINGLE,
+        stem=stem,
+        options=({"key": "A", "content": "选项 A"}, {"key": "B", "content": "选项 B"}),
+        answer="B",
+        analysis="新解析（来自本次识别）",
+        answer_status=AnswerStatus.PRESENT,
+        page_number=1,
+        bbox={},
+        status=QuestionStatus.PENDING,
+        needs_human_review=True,
+        confidence=0.75,
+        score=Decimal("5"),
+        tags=("新标签",),
+        assets=assets,
+        variant_payload={"raw": "vision-output"},
+        agreement=ExtractionAgreement.VISION_SINGLE,
+    )
+
+
+def _repo(
+    bundle: Bundle, *, lease_owner: str | None = None, progress: ProgressPublisher | None = None
+) -> SqlExtractionRepository:
+    return SqlExtractionRepository(
+        tenant_id=bundle.tenant.id, document_id=bundle.document.id, lease_owner=lease_owner, progress=progress
+    )
+
+
+async def _question_row(session: AsyncSession, document_id: UUID) -> Any:
+    return (
+        await session.execute(select(Question).where(Question.document_id == document_id))
+    ).scalar_one()
+
+
+# ── 1/2：approved 题目的内容与 assets/tags 不被覆盖 ──────────────────
+
+
+async def test_approved_question_text_is_never_overwritten(committed_seed: _TrackingSeedFactory) -> None:
+    bundle = await _bundle(committed_seed)
+    approved = await committed_seed.question(
+        bundle.document,
+        bundle.section,
+        "1",
+        status="approved",
+        stem="原始题干（教师已审核）",
+        answer="A",
+        analysis="原始解析（教师已审核）",
+    )
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle)
+    draft = _draft(section_id=bundle.section.id, number="1", stem="模型这次给出的不同题干")
+
+    result = await repo.persist_question(draft, completed=[{"section": "default", "number": "1"}])
+
+    assert result.skipped_because_approved is True
+    assert result.question_id == approved.id
+
+    row = await _question_row(committed_seed.session, bundle.document.id)
+    assert row.stem == "原始题干（教师已审核）"
+    assert row.answer == "A"
+    assert row.analysis == "原始解析（教师已审核）"
+    assert row.status == QuestionStatus.APPROVED
+
+
+async def test_approved_question_assets_and_tags_are_not_rebuilt(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    approved = await committed_seed.question(bundle.document, bundle.section, "1", status="approved")
+    asset_1 = await committed_seed.question_asset(
+        approved, crop_key="documents/x/crops/q/aaaa.jpg", position=0
+    )
+    asset_2 = await committed_seed.question_asset(
+        approved, crop_key="documents/x/crops/q/bbbb.jpg", position=1
+    )
+    old_tag = Tag(tenant_id=bundle.tenant.id, name="旧标签")
+    committed_seed.session.add(old_tag)
+    await committed_seed.session.flush()
+    committed_seed.session.add(
+        QuestionTag(tenant_id=bundle.tenant.id, question_id=approved.id, tag_id=old_tag.id)
+    )
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle)
+    new_asset = AssetDraft(
+        asset_id=uuid4(),
+        page_id=bundle.page.id,
+        kind=AssetKind.FIGURE,
+        role=AssetRole.QUESTION,
+        option_key=None,
+        label="题图",
+        source_key=None,
+        crop_key="documents/x/crops/q/cccc.jpg",
+        source=AssetSource.RENDERED_CROP,
+        native_width=100,
+        native_height=100,
+        bbox={"x": 0.0, "y": 0.0, "width": 10.0, "height": 10.0},
+        position=0,
+    )
+    draft = _draft(section_id=bundle.section.id, number="1", assets=(new_asset,))
+
+    await repo.persist_question(draft, completed=[{"section": "default", "number": "1"}])
+
+    asset_rows = (
+        await committed_seed.session.execute(
+            select(QuestionAsset)
+            .where(QuestionAsset.question_id == approved.id)
+            .order_by(QuestionAsset.position)
+        )
+    ).scalars().all()
+    assert [a.crop_key for a in asset_rows] == [asset_1.crop_key, asset_2.crop_key]
+
+    tag_rows = (
+        await committed_seed.session.execute(
+            select(Tag.name)
+            .join(QuestionTag, QuestionTag.tag_id == Tag.id)
+            .where(QuestionTag.question_id == approved.id)
+        )
+    ).scalars().all()
+    assert list(tag_rows) == ["旧标签"]
+
+
+# ── 3/4：finish_run 的 stale-delete 分支 ─────────────────────────────
+
+
+async def test_finish_run_keeps_approved_questions_out_of_the_stale_delete(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    approved = await committed_seed.question(bundle.document, bundle.section, "1", status="approved")
+    pending = await committed_seed.question(bundle.document, bundle.section, "2", status="pending")
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle)
+    # keep 里只有一个完全不相关的题号——既不含 approved 的 "1"，也不含 pending 的 "2"。
+    dropped = await repo.finish_run(
+        raw_json={"pipelineVersion": "test"}, keep=[(bundle.section.id, "999")], meta=ParsedDocumentMeta()
+    )
+
+    remaining_ids = set(
+        (
+            await committed_seed.session.execute(
+                select(Question.id).where(Question.document_id == bundle.document.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert approved.id in remaining_ids
+    assert pending.id not in remaining_ids
+    assert dropped == []  # pending 题目本身没有任何 asset
+
+
+async def test_finish_run_with_empty_keep_deletes_only_non_approved(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    approved = await committed_seed.question(bundle.document, bundle.section, "1", status="approved")
+    pending = await committed_seed.question(bundle.document, bundle.section, "2", status="pending")
+    await committed_seed.question_asset(pending, crop_key="documents/x/crops/q/dead.jpg")
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle)
+    # keep=[] 不能生成语法非法/语义空转的 `NOT IN ()`——必须显式走"删除全部非 approved"。
+    dropped = await repo.finish_run(raw_json={"pipelineVersion": "test"}, keep=[], meta=ParsedDocumentMeta())
+
+    remaining_ids = set(
+        (
+            await committed_seed.session.execute(
+                select(Question.id).where(Question.document_id == bundle.document.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert remaining_ids == {approved.id}
+    assert dropped == ["documents/x/crops/q/dead.jpg"]
+
+
+# ── 5：多页文档，raw_json 只写驱动行，但全部 run 行都 complete ────────
+
+
+async def test_finish_run_completes_every_run_row_but_writes_raw_json_only_to_the_driver(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed, page_count=5)
+    for page_number in range(2, 6):
+        await committed_seed.page(bundle.document, page_number)
+    for page_number in range(1, 6):
+        # status='running' 的 CHECK 约束要求 lease_owner/lease_expires_at 非空——用
+        # 'queued' 规避（finish_run 本来就无条件把全部行覆盖成 complete，起始状态无关）。
+        await committed_seed.extraction_run(bundle.document, page_number, status="queued")
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle)
+    await repo.finish_run(
+        raw_json={"pipelineVersion": "test", "diagnostics": {}}, keep=[], meta=ParsedDocumentMeta()
+    )
+
+    run_rows = (
+        await committed_seed.session.execute(
+            select(ExtractionRun.page_number, ExtractionRun.status, ExtractionRun.raw_json)
+            .where(ExtractionRun.document_id == bundle.document.id)
+            .order_by(ExtractionRun.page_number)
+        )
+    ).all()
+    assert len(run_rows) == 5
+    assert {row.status for row in run_rows} == {"complete"}
+    driver = next(row for row in run_rows if row.page_number == 1)
+    others = [row for row in run_rows if row.page_number != 1]
+    assert driver.raw_json is not None
+    assert driver.raw_json["pipelineVersion"] == "test"
+    assert all(row.raw_json is None for row in others)
+
+    integrity_row = (
+        await committed_seed.session.execute(
+            text("SELECT page_count, complete_pages FROM document_integrity WHERE document_id = :id"),
+            {"id": str(bundle.document.id)},
+        )
+    ).mappings().one()
+    assert integrity_row["complete_pages"] == integrity_row["page_count"] == 5
+
+
+# ── 6：租约丢失整体回滚，且不发进度事件 ───────────────────────────────
+
+
+async def test_lease_loss_rolls_back_the_whole_transaction_and_emits_no_progress(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner="worker-A",
+        lease_expires_at=now() + timedelta(seconds=90),
+        attempt=1,
+    )
+    await committed_seed.session.commit()
+
+    progress = _RecordingProgress()
+    # 构造时绑定的 lease_owner 跟数据库里实际持有租约的 worker 不一致——assert_lease
+    # 必须在写入任何东西之前就抛 LeaseLostError。
+    repo = SqlExtractionRepository(
+        tenant_id=bundle.tenant.id, document_id=bundle.document.id, lease_owner="worker-B", progress=progress
+    )
+    draft = _draft(section_id=bundle.section.id, number="1")
+
+    with pytest.raises(LeaseLostError):
+        await repo.persist_question(draft, completed=[{"section": "default", "number": "1"}])
+
+    count = (
+        await committed_seed.session.execute(
+            select(Question.id).where(Question.document_id == bundle.document.id)
+        )
+    ).all()
+    assert count == []
+    assert progress.calls == []
+
+
+# ── 7：ensure_sections 幂等 ──────────────────────────────────────────
+
+
+async def test_ensure_sections_is_idempotent_across_reruns(committed_seed: _TrackingSeedFactory) -> None:
+    bundle = await _bundle(committed_seed)
+
+    repo = _repo(bundle)
+    sections = [
+        ParsedSection(
+            ordinal=5, label="新的一节", subject="数学", is_question_section=True, page_from=1, page_to=2
+        )
+    ]
+
+    first = await repo.ensure_sections(sections)
+    second = await repo.ensure_sections(sections)
+
+    assert first == second
+    assert first["新的一节"] is not None
+
+    rows = (
+        await committed_seed.session.execute(
+            select(DocumentSection.id).where(
+                DocumentSection.document_id == bundle.document.id, DocumentSection.ordinal == 5
+            )
+        )
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0] == first["新的一节"]
+
+
+# ── 8：documents 元数据仅空值回填 ─────────────────────────────────────
+
+
+async def test_document_metadata_backfill_never_overwrites(committed_seed: _TrackingSeedFactory) -> None:
+    bundle = await _bundle(committed_seed, source_region="上海")
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle)
+    await repo.finish_run(
+        raw_json={"pipelineVersion": "test"},
+        keep=[],
+        meta=ParsedDocumentMeta(region="北京", year=2020, exam_type="期中考试", school="示例中学"),
+    )
+
+    doc_row = (
+        await committed_seed.session.execute(select(Document).where(Document.id == bundle.document.id))
+    ).scalar_one()
+    assert doc_row.source_region == "上海"  # 已有值，不被覆盖
+    assert doc_row.source_year == 2020  # 原本为空，写入
+    assert doc_row.source_exam_type == "期中考试"
+    assert doc_row.source_school == "示例中学"
+
+
+async def test_document_metadata_backfill_rejects_out_of_range_year(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    too_old = await _bundle(committed_seed)
+    repo_old = SqlExtractionRepository(
+        tenant_id=too_old.tenant.id, document_id=too_old.document.id, lease_owner=None
+    )
+    await repo_old.finish_run(raw_json={}, keep=[], meta=ParsedDocumentMeta(year=1899))
+
+    too_new = await _bundle(committed_seed)
+    repo_new = SqlExtractionRepository(
+        tenant_id=too_new.tenant.id, document_id=too_new.document.id, lease_owner=None
+    )
+    await repo_new.finish_run(raw_json={}, keep=[], meta=ParsedDocumentMeta(year=2201))
+
+    old_row = (
+        await committed_seed.session.execute(select(Document).where(Document.id == too_old.document.id))
+    ).scalar_one()
+    new_row = (
+        await committed_seed.session.execute(select(Document).where(Document.id == too_new.document.id))
+    ).scalar_one()
+    assert old_row.source_year is None
+    assert new_row.source_year is None
+
+
+# ── 补充覆盖：其余方法（claim/activate_run/renew_lease/release_lease/load_context/
+# find_completed_run/load_stored_diagnostics/write_stream_meta/write_progress/finalize）
+# 不在 brief 列出的 8 条必需用例里，但 Port 有 14 个方法，逐一跑通才算真的实现了整个契约。
+
+
+async def test_claim_then_activate_run_then_renew_then_release_lease(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(bundle.document, status="queued", attempt=0)
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle, lease_owner="worker-1")
+    outcome = await repo.claim()
+    assert outcome.claimed is True
+    assert outcome.reason == "claimed"
+    assert outcome.attempt == 1
+
+    active = await repo.activate_run(
+        idempotency_key=f"{bundle.document.id}:page:1:extract-v4",
+        page_id=bundle.page.id,
+        page_number=1,
+        profile_id=uuid4(),
+        provider="anthropic-messages",
+        model="claude",
+    )
+    assert active.attempt == 1
+
+    run_row = (
+        await committed_seed.session.execute(
+            select(ExtractionRun).where(ExtractionRun.document_id == bundle.document.id)
+        )
+    ).scalar_one()
+    assert run_row.status == ExtractionRunStatus.RUNNING
+    assert run_row.lease_owner == "worker-1"
+
+    assert await repo.renew_lease() is True
+
+    await repo.release_lease()
+    job_row = (
+        await committed_seed.session.execute(
+            select(DocumentJob).where(DocumentJob.document_id == bundle.document.id)
+        )
+    ).scalar_one()
+    assert job_row.status == DocumentJobStatus.QUEUED
+    assert job_row.lease_owner is None
+
+
+async def test_claim_reports_not_queued_when_job_already_processing(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner="someone-else",
+        lease_expires_at=now() + timedelta(seconds=90),
+        attempt=1,
+    )
+    await committed_seed.session.commit()
+
+    outcome = await _repo(bundle, lease_owner="worker-2").claim()
+
+    assert outcome.claimed is False
+    assert outcome.reason == "not_queued"
+
+
+async def test_load_context_returns_pages_sections_profile_and_approved_keys(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    await committed_seed.page(bundle.document, 2)
+    profile_id = uuid4()
+    await committed_seed.document_job(bundle.document, status="queued", profile_id=profile_id)
+    await committed_seed.question(bundle.document, bundle.section, "1", status="approved")
+    await committed_seed.session.commit()
+
+    ctx = await _repo(bundle).load_context()
+
+    assert ctx.document_id == bundle.document.id
+    assert ctx.page_count == bundle.document.page_count
+    assert {p.page_number for p in ctx.pages} == {1, 2}
+    assert ctx.sections[0].label == bundle.section.label
+    assert (bundle.section.id, "1") in ctx.approved_keys
+    assert ctx.profile_id == profile_id
+
+
+async def test_find_completed_run_returns_none_then_the_row_once_marked_complete(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    key = f"{bundle.document.id}:page:1:extract-v4"
+    assert await _repo(bundle).find_completed_run(key) is None
+
+    await committed_seed.extraction_run(
+        bundle.document,
+        1,
+        status="complete",
+        idempotency_key=key,
+        provider="anthropic-messages",
+        model="claude",
+        raw_json={"a": 1},
+    )
+    await committed_seed.session.commit()
+
+    found = await _repo(bundle).find_completed_run(key)
+    assert found is not None
+    assert found.provider == "anthropic-messages"
+    assert found.raw_json == {"a": 1}
+
+
+async def test_load_stored_diagnostics_reads_the_driver_rows_raw_json(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    assert await _repo(bundle).load_stored_diagnostics() is None
+
+    await committed_seed.extraction_run(bundle.document, 1, raw_json={"diagnostics": {"x": 1}})
+    await committed_seed.session.commit()
+
+    diagnostics = await _repo(bundle).load_stored_diagnostics()
+    assert diagnostics == {"diagnostics": {"x": 1}}
+
+
+async def test_write_stream_meta_and_write_progress_update_document_job(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner="worker-1",
+        lease_expires_at=now() + timedelta(seconds=90),
+    )
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle, lease_owner="worker-1")
+    await repo.write_stream_meta(question_total=12, meta=ParsedDocumentMeta(subject="数学"))
+    await repo.write_progress(phase="receiving", message="已识别 3/12 题")
+
+    job_row = (
+        await committed_seed.session.execute(
+            select(DocumentJob).where(DocumentJob.document_id == bundle.document.id)
+        )
+    ).scalar_one()
+    assert job_row.question_total == 12
+    assert job_row.stream_phase == "receiving"
+    assert job_row.stream_message == "已识别 3/12 题"
+
+
+async def test_finalize_writes_document_job_run_status_and_resets_failure_streak(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner="worker-1",
+        lease_expires_at=now() + timedelta(seconds=90),
+    )
+    await committed_seed.extraction_run(
+        bundle.document,
+        1,
+        status="running",
+        idempotency_key=f"{bundle.document.id}:page:1:extract-v4",
+        lease_owner="worker-1",
+        lease_expires_at=now() + timedelta(seconds=90),
+    )
+    await committed_seed.tenant_settings(bundle.tenant, extraction_failure_streak=2)
+    await committed_seed.session.commit()
+
+    decision = TerminalDecision(
+        document_status=DocumentStatus.REVIEWING,
+        job_status=DocumentJobStatus.COMPLETE,
+        run_status=ExtractionRunStatus.COMPLETE,
+        stream_phase="complete",
+        stream_message="整卷识别完成，进入人工审核",
+        terminal_error=None,
+        error_code=None,
+        next_attempt_at=None,
+        reset_failure_streak=True,
+    )
+    await _repo(bundle, lease_owner="worker-1").finalize(decision)
+
+    doc_row = (
+        await committed_seed.session.execute(select(Document).where(Document.id == bundle.document.id))
+    ).scalar_one()
+    assert doc_row.status == DocumentStatus.REVIEWING
+    assert doc_row.error is None
+
+    job_row = (
+        await committed_seed.session.execute(
+            select(DocumentJob).where(DocumentJob.document_id == bundle.document.id)
+        )
+    ).scalar_one()
+    assert job_row.status == DocumentJobStatus.COMPLETE
+    assert job_row.lease_owner is None
+    assert job_row.finished_at is not None
+
+    run_row = (
+        await committed_seed.session.execute(
+            select(ExtractionRun).where(ExtractionRun.document_id == bundle.document.id)
+        )
+    ).scalar_one()
+    assert run_row.status == ExtractionRunStatus.COMPLETE
+    assert run_row.lease_owner is None
+
+    settings_row = (
+        await committed_seed.session.execute(
+            select(TenantSettings).where(TenantSettings.tenant_id == bundle.tenant.id)
+        )
+    ).scalar_one()
+    assert settings_row.extraction_failure_streak == 0
