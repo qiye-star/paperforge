@@ -75,6 +75,19 @@ class ModelProfileOut(CamelModel):
     @classmethod
     def from_row(cls, row: ModelProfile, *, ctx: TenantContext) -> ModelProfileOut:
         ownership = ProfileOwnership(tenant_id=row.tenant_id, scope=row.scope, created_by=row.created_by)
+        return cls._build(row, can_manage=can_manage_profile(ctx, ownership))
+
+    @classmethod
+    def from_platform_row(cls, row: ModelProfile) -> ModelProfileOut:
+        """``/platform/model-profiles`` 专用——运营请求没有业务池的 ``TenantContext``,
+
+        且 ``can_manage_profile()`` 对 platform scope 恒返回 False（那是给业务池
+        角色判断的规则）。能走到这个路由就是运营，恒为 True。
+        """
+        return cls._build(row, can_manage=True)
+
+    @classmethod
+    def _build(cls, row: ModelProfile, *, can_manage: bool) -> ModelProfileOut:
         return cls(
             id=row.id,
             display_name=row.display_name,
@@ -94,7 +107,7 @@ class ModelProfileOut(CamelModel):
             last_test_message=row.last_test_message,
             last_tested_at=row.last_tested_at,
             created_by=row.created_by,
-            can_manage=can_manage_profile(ctx, ownership),
+            can_manage=can_manage,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )

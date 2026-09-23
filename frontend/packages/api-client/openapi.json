@@ -926,35 +926,6 @@
         "title": "ModelProfileIn",
         "type": "object"
       },
-      "ModelProfileListOut": {
-        "properties": {
-          "defaultProfileId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defaultprofileid"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ModelProfileOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items",
-          "defaultProfileId"
-        ],
-        "title": "ModelProfileListOut",
-        "type": "object"
-      },
       "ModelProfileOut": {
         "properties": {
           "apiKeyMask": {
@@ -1561,6 +1532,120 @@
         "title": "PaperSummaryOut",
         "type": "object"
       },
+      "PlatformModelProfileIn": {
+        "additionalProperties": false,
+        "description": "没有 ``scope`` 字段——这条路径只创建 platform scope，不需要用户指定。",
+        "properties": {
+          "apiKey": {
+            "minLength": 1,
+            "title": "Apikey",
+            "type": "string"
+          },
+          "baseUrl": {
+            "minLength": 1,
+            "title": "Baseurl",
+            "type": "string"
+          },
+          "cachedInputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedinputpricepermillion"
+          },
+          "cachedOutputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedoutputpricepermillion"
+          },
+          "displayName": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Displayname",
+            "type": "string"
+          },
+          "inputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpricepermillion"
+          },
+          "isMultimodal": {
+            "default": true,
+            "title": "Ismultimodal",
+            "type": "boolean"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "outputPricePerMillion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpricepermillion"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ModelProtocol"
+          },
+          "timeoutMs": {
+            "default": 90000,
+            "maximum": 600000.0,
+            "minimum": 1000.0,
+            "title": "Timeoutms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "displayName",
+          "provider",
+          "baseUrl",
+          "model",
+          "apiKey"
+        ],
+        "title": "PlatformModelProfileIn",
+        "type": "object"
+      },
+      "PlatformUsageSummaryOut": {
+        "description": "契约占位——14 §2.4 的\"按租户 × 月 × 模型聚合\"核心屏幕，本阶段只定形状。",
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PlatformUsageSummaryOut",
+        "type": "object"
+      },
       "PrintAssetOut": {
         "properties": {
           "id": {
@@ -2147,6 +2232,44 @@
         "title": "RefreshResponse",
         "type": "object"
       },
+      "RepriceResultOut": {
+        "description": "契约占位的 response model——07 §4.4 说重算是\"一条命令\"，验收用的是\n\n``jianti-admin reprice``（``jianti_adapters/admin/reprice.py``），HTTP 入口本身\n留给 14 阶段的运营后台 UI。这里只把形状定下来，进 OpenAPI 供前端预先对接。",
+        "properties": {
+          "newTotalCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newtotalcny"
+          },
+          "oldTotalCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldtotalcny"
+          },
+          "rowCount": {
+            "title": "Rowcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rowCount",
+          "oldTotalCny",
+          "newTotalCny"
+        ],
+        "title": "RepriceResultOut",
+        "type": "object"
+      },
       "ReviewPageOut": {
         "properties": {
           "height": {
@@ -2251,6 +2374,147 @@
           "status"
         ],
         "title": "TenantOut",
+        "type": "object"
+      },
+      "TenantQuotaIn": {
+        "additionalProperties": false,
+        "properties": {
+          "maxInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxinputtokens"
+          },
+          "maxOutputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxoutputtokens"
+          },
+          "maxPages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxpages"
+          },
+          "maxVariations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxvariations"
+          },
+          "onExceed": {
+            "$ref": "#/components/schemas/QuotaOnExceed",
+            "default": "block"
+          }
+        },
+        "title": "TenantQuotaIn",
+        "type": "object"
+      },
+      "TenantQuotaListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantQuotaOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TenantQuotaListOut",
+        "type": "object"
+      },
+      "TenantQuotaOut": {
+        "properties": {
+          "maxInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxinputtokens"
+          },
+          "maxOutputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxoutputtokens"
+          },
+          "maxPages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxpages"
+          },
+          "maxVariations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxvariations"
+          },
+          "onExceed": {
+            "$ref": "#/components/schemas/QuotaOnExceed"
+          },
+          "period": {
+            "$ref": "#/components/schemas/QuotaPeriod"
+          },
+          "resetAt": {
+            "format": "date-time",
+            "title": "Resetat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "onExceed",
+          "maxInputTokens",
+          "maxOutputTokens",
+          "maxPages",
+          "maxVariations",
+          "resetAt"
+        ],
+        "title": "TenantQuotaOut",
         "type": "object"
       },
       "TenantSettingsOut": {
@@ -2795,6 +3059,51 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "jianti_api__routers__models__ModelProfileListOut": {
+        "properties": {
+          "defaultProfileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultprofileid"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelProfileOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "defaultProfileId"
+        ],
+        "title": "ModelProfileListOut",
+        "type": "object"
+      },
+      "jianti_api__routers__platform__ModelProfileListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelProfileOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ModelProfileListOut",
         "type": "object"
       }
     }
@@ -3649,7 +3958,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelProfileListOut"
+                  "$ref": "#/components/schemas/jianti_api__routers__models__ModelProfileListOut"
                 }
               }
             },
@@ -4270,6 +4579,351 @@
         ]
       }
     },
+    "/platform/model-profiles": {
+      "get": {
+        "operationId": "listPlatformModelProfiles",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/jianti_api__routers__platform__ModelProfileListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "平台模型池列表",
+        "tags": [
+          "platform"
+        ]
+      },
+      "post": {
+        "description": "platform scope 由运营负责，07 §3.3 的 SSRF 私有网段拒绝不对这条路径生效——\n\n运营配的 base URL 默认可信，不像业务池那样可能来自任意教师的输入。",
+        "operationId": "createPlatformModelProfile",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformModelProfileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新增平台模型池配置",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/model-profiles/{profile_id}": {
+      "delete": {
+        "operationId": "deletePlatformModelProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除平台模型池配置",
+        "tags": [
+          "platform"
+        ]
+      },
+      "patch": {
+        "operationId": "updatePlatformModelProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProfileUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "修改平台模型池配置",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/model-profiles/{profile_id}/reprice": {
+      "post": {
+        "operationId": "repricePlatformModelProfileUsage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepriceResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "按当前单价重算历史用量（契约占位，实现见 14；验收用的是 jianti-admin reprice 命令）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/model-profiles/{profile_id}/test": {
+      "post": {
+        "description": "走真实多模态路径（07 §3.4），与 ``routers/models.py::test_model_profile`` 同一套\n\n``run_connection_test``。运营端点不经过 ``MeteredModel``——平台池的连接测试不计\n租户配额（配额只约束租户对平台池的**使用**，不约束运营自己校验一条新配置能不能用）。",
+        "operationId": "testPlatformModelProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTestResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "平台模型池连接测试",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
     "/platform/tenants": {
       "get": {
         "operationId": "listPlatformTenantsProbe",
@@ -4314,6 +4968,192 @@
           }
         },
         "summary": "List Tenants",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tenants/{tenant_id}/quotas": {
+      "get": {
+        "operationId": "listTenantQuotas",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantQuotaListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "租户配额列表",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tenants/{tenant_id}/quotas/{period}": {
+      "put": {
+        "description": "``reset_at`` 服务端算，不接受客户端传值——纯展示字段，真实的配额窗口一律由\n\n``period_bounds()`` 现算（见 ``jianti_domains.billing.quota.TenantQuota`` 的\n模型注释）。这里只是给前端一个\"下次几号刷新\"的提示。",
+        "operationId": "upsertTenantQuota",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "period",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/QuotaPeriod"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantQuotaIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantQuotaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "设置租户配额",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/usage": {
+      "get": {
+        "operationId": "getPlatformUsageSummary",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformUsageSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "跨租户账单聚合（契约占位，实现见 14）",
         "tags": [
           "platform"
         ]

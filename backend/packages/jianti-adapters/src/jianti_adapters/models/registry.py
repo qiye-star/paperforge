@@ -42,7 +42,14 @@ async def tenant_default_profile_id(session: AsyncSession, tenant_id: UUID) -> U
     return row.selected_model_profile_id if row is not None else None
 
 
-def _to_resolved_profile(row: ModelProfile) -> ResolvedModelProfile:
+def resolved_profile_from_row(row: ModelProfile) -> ResolvedModelProfile:
+    """把一条已经拿到手的 ``ModelProfile`` 行解密成 ``ResolvedModelProfile``。
+
+    公开函数（不带下划线前缀）——``resolve_profile()`` 内部用它，
+    ``jianti_api.routers.platform``（运营端点已经按 id 精确查到 row，不需要
+    ``resolve_profile()`` 的三级优先序/租户可见性过滤那一整套）也直接复用它，
+    避免同一段"解密 + 拼 ResolvedModelProfile"逻辑写两遍。
+    """
     if not row.api_key_ciphertext or not row.api_key_iv:
         raise ModelKeyMissingError()
     config = load_model_gateway_config()
@@ -98,4 +105,4 @@ async def resolve_profile(
         requires_vision=requires_vision,
     )
     row = next(r for r in rows if r.id == chosen.id)
-    return _to_resolved_profile(row)
+    return resolved_profile_from_row(row)
