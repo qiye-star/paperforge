@@ -1,0 +1,55 @@
+# 拣题 · 本地开发环境（docs/rebuild/03）。
+#
+# ⚠️ 本机复用宿主已有的 PostgreSQL（D:\postgresql\18_6，:5432）与 MinIO
+#    （C:\minio.exe，:9000/:9001）——本文档标称的这两个端口在这台机器上
+#    都已被占用。因此这里【没有】 postgres / minio 服务，容器经
+#    host.docker.internal 访问宿主实例。换到没有现成 PG/MinIO 的机器时，
+#    需要额外起这两个服务并把 .env 里的 host.docker.internal 换成服务名。
+#
+# ⚠️ 本阶段不起 worker：jianti_worker.settings.WorkerSettings 尚未实现
+#    （属于 docs/rebuild/08），提前起了也是立刻崩溃重启。
+
+name: jianti
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:16379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file: [.env]
+    environment:
+      # docker compose 网络内部地址；.env 里的默认值是给宿主机跑本地 dev 用的。
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis: { condition: service_healthy }
+    # api 不发布宿主端口，只有 nginx（web 服务）能连到它。
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+
+volumes:
+  redisdata:

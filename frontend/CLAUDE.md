@@ -1,0 +1,92 @@
+# frontend/
+
+pnpm workspace：3 个 SPA + 3 个共享包。
+
+> **当前状态：骨架 + 生产构建配置（docs/rebuild/03）+ 登录壳（docs/rebuild/05）。**
+> `packages/api-client/src/auth/` 已落地并接了**教师端**（`/auth/callback` +
+> `<RequireAuth>`），学生端/管理后台仍是纯骨架占位——05 只接一个 app 验证登录壳，
+> 09 落地那两个 app 的真实页面时直接复用 `auth/`，参照
+> `apps/teacher/src/auth/CallbackPage.tsx` 接线，**不要用 `window.location.assign()`
+> 做回调后跳转**（会清空内存里的 session，见该文件与
+> `packages/api-client/CLAUDE.md` 的说明）。其余页面内容仍是骨架占位，实施见
+> [`docs/rebuild/09-前端骨架与设计系统.md`](../docs/rebuild/09-前端骨架与设计系统.md)。
+> 三个 `vite.config.ts` 的 `base` 已按 03 阶段的 Nginx 路由表配好，见下表。
+
+## 结构与端口
+
+| 包 | 名称 | 使用者 | dev 端口 | 生产 `base` |
+|---|---|---|---|---|
+| `apps/teacher` | `@jianti/teacher` | 教师 | 5173（根路径） | `/` |
+| `apps/student` | `@jianti/student` | 学生 | 5174（`/student/` 下） | `/student/` |
+| `apps/admin` | `@jianti/admin` | 平台运营 + 学校管理员 | 5175（`/admin/` 下） | `/admin/` |
+| `packages/ui` | `@jianti/ui` | — | — | — |
+| `packages/api-client` | `@jianti/api-client` | — | — | — |
+| `packages/domain` | `@jianti/domain` | — | — | — |
+
+`base` 必须是绝对路径且带尾斜杠（`/student/`，不是 `/student` 或 `./`）——
+产物里的资源 URL 要与 nginx 的 `try_files` 回退路径对齐，相对路径在深层
+路由刷新时会按当前 URL 解析出错误的资源地址。dev server 入口也跟着变成
+带前缀的地址（如 `http://localhost:5174/student/`），裸 `/` 会 404。
+
+后端 API 在 8000（`make api` 本地开发）/ 经 Nginx 的 `/api`（容器，见
+`deploy/nginx/conf.d/jianti.conf`）。
+
+## 依赖方向
+
+```
+apps/*  ──→  @jianti/ui  ──→  @jianti/domain
+   │                              ▲
+   └────→  @jianti/api-client ────┘
+```
+
+三条硬规则，由 `eslint-plugin-boundaries` 强制：
+
+1. `apps/*` **之间不得互相 import**
+2. `packages/*` **不得 import `apps/*`**
+3. `@jianti/ui` 与 `@jianti/api-client` **不得互相 import**（UI 不直接取数，数据由 app 层注入）
+
+## 技术选型
+
+| 关注点 | 选择 |
+|---|---|
+| 构建 | Vite 6 |
+| 路由 | React Router 7（data router，不做 SSR） |
+| 数据层 | **TanStack Query** |
+| 状态 | Query 缓存 + Context + useState（不引入 Redux/Zustand） |
+| 样式 | **搬运旧的 `app/globals.css`**，见下 |
+| 图标 / 公式 | `lucide-react` / `katex` |
+
+## 两条容易踩的规则
+
+**1. 不引入 Tailwind。** 旧系统装了但一个工具类都没用，1075 行全是手写语义化 CSS。跟着装只会带来两套并存的样式体系。CI 检查 `package.json` 无 tailwind 依赖。
+
+**2. 业务代码只准判断 `error.code`，禁止匹配 `error.detail` 文案。** 旧系统用中文错误消息做正则来决定 HTTP 语义，是明确要消灭的技术债。
+
+## 类型不手写
+
+全部从后端 OpenAPI 生成：
+
+```bash
+make contract   # 导出 schema → 生成 TS 类型 → tsc 校验
+```
+
+CI 用 `git diff --exit-code frontend/packages/api-client/` 卡住契约漂移。
+
+旧组件里有 `import type { ... } from "../lib/school-workflow"` 这类**从 server-only 模块引类型**的写法，一律改为从 `@jianti/api-client` 引入，**不要手抄**。
+
+## 常用命令
+
+```bash
+pnpm install
+pnpm -r build
+pnpm lint                        # ⚠️ 不是 pnpm -r lint，见下
+pnpm --filter @jianti/teacher dev
+```
+
+**`pnpm lint`，不是 `pnpm -r lint`。** boundaries 插件的 pattern 是相对
+`boundaries/root-path`（frontend 根目录）匹配的；`pnpm -r lint` 会进到每个
+子包目录里各跑一次自己的 `lint` 脚本——但三个 `apps/*` 根本没有声明 `lint`
+脚本，会被静默跳过，而 `packages/*` 里跑起来的 eslint 又因为 cwd 不对，
+`apps/*` 一个都匹配不上，all import 变成 `unknown`。`pnpm lint`（= 根
+`package.json` 的 `eslint .`）从 frontend 根目录一次性跑全部文件，才是
+boundaries 规则实际生效的跑法。

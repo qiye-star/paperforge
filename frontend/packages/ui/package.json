@@ -1,0 +1,20 @@
+{
+  "name": "@jianti/ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles/globals.css": "./src/styles/globals.css"
+  },
+  "scripts": {
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@jianti/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "react": "^19.0.0",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,288 @@
+"""bank：题目、标签、文件夹、变式生成工作流。移植自 db/schema.ts 的 questions /
+question_folders / question_regions / question_assets / tags / question_tags /
+tag_catalog / variation_runs / variation_candidates（docs/rebuild/04 §2.3）。
+
+question_extraction_variants 是新表（docs/rebuild/08b：双路解析各自的原始结果，
+供审核页并排展示差异）。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import ForeignKey, Index, UniqueConstraint, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from jianti_adapters.db.base import Base
+from jianti_adapters.db.enums import (
+    AnswerSource,
+    AnswerStatus,
+    AssetKind,
+    AssetRole,
+    AssetSource,
+    ExtractionAgreement,
+    ExtractionVariantSource,
+    QuestionStatus,
+    QuestionType,
+    QuestionVisibility,
+    VariationCandidateStatus,
+    VariationQualityMode,
+    VariationRunStatus,
+)
+from jianti_adapters.db.mixins import CreatedByMixin, TenantScoped, TimestampMixin, UUIDPrimaryKey
+from jianti_adapters.db.types import ORDERED_JSON, SCORE, enum_col
+from jianti_core.time import now
+
+
+class QuestionFolder(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    __tablename__ = "question_folders"
+
+    parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("question_folders.id", ondelete="RESTRICT"))
+    name: Mapped[str]
+
+    __table_args__ = (Index("ix_question_folders_tenant_id_parent_id", "tenant_id", "parent_id"),)
+
+
+class Question(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Base):
+    """题目。``section_id`` NOT NULL——唯一索引是 (document_id, section_id, number)，
+
+    PostgreSQL 视 NULL 互不相等，可空的 section_id 等于静默关掉这条约束（决策 18）。
+    ``needs_human_review`` 保持可空（三态：NULL=未知，按需复核）——见
+    Alembic 迁移 0002 的不变量 1 触发器，``COALESCE(NEW.needs_human_review, TRUE)``
+    只有在可空时才有意义。``options`` 用 ORDERED_JSON 而非默认 JSONB——R3
+    （docs/rebuild/11 变式内容哈希）要求逐字节保留 [{key,content}] 的原始顺序，
+    JSONB 会重排对象内部键序。
+    """
+
+    __tablename__ = "questions"
+
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    section_id: Mapped[UUID] = mapped_column(ForeignKey("document_sections.id", ondelete="RESTRICT"))
+    number: Mapped[str]
+    type: Mapped[QuestionType] = mapped_column(enum_col(QuestionType, "questions_type"))
+    stem: Mapped[str]
+    options: Mapped[list[Any] | None] = mapped_column(ORDERED_JSON)
+    answer: Mapped[str] = mapped_column(default="")
+    analysis: Mapped[str] = mapped_column(default="")
+    answer_status: Mapped[AnswerStatus] = mapped_column(
+        enum_col(AnswerStatus, "questions_answer_status"), default=AnswerStatus.PRESENT
+    )
+    page_number: Mapped[int]
+    bbox: Mapped[dict[str, Any]]
+    status: Mapped[QuestionStatus] = mapped_column(
+        enum_col(QuestionStatus, "questions_status"), default=QuestionStatus.PENDING
+    )
+    needs_human_review: Mapped[bool | None]
+    confidence: Mapped[float] = mapped_column(default=0.0)
+    score: Mapped[Any] = mapped_column(SCORE, default=0)
+    visibility: Mapped[QuestionVisibility] = mapped_column(
+        enum_col(QuestionVisibility, "questions_visibility"), default=QuestionVisibility.PRIVATE
+    )
+    folder_id: Mapped[UUID | None] = mapped_column(ForeignKey("question_folders.id", ondelete="SET NULL"))
+    parent_question_id: Mapped[UUID | None] = mapped_column(ForeignKey("questions.id", ondelete="SET NULL"))
+    parent_external_id: Mapped[str | None]
+    variation_kind: Mapped[str | None]
+    variation_review_status: Mapped[str | None]
+    variation_review: Mapped[dict[str, Any] | None]
+
+    __table_args__ = (
+        UniqueConstraint("document_id", "section_id", "number"),
+        Index("ix_questions_document_id_page_number", "document_id", "page_number"),
+        Index("ix_questions_type_status", "type", "status"),
+        Index("ix_questions_folder_id_updated_at", "folder_id", "updated_at"),
+        Index("ix_questions_parent_question_id", "parent_question_id"),
+        Index("ix_questions_tenant_id_visibility", "tenant_id", "visibility"),
+    )
+
+
+class QuestionExtractionVariant(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """双路解析（文字层 / 视觉模型）各自的原始结果，供审核页并排展示差异
+
+    （docs/rebuild/08b）。``payload_json`` 用 ORDERED_JSON——同 Question.options 的理由，
+    这里存的是完整题目结构，同样要保序才能和 Question.options 的哈希输入保持一致。
+    """
+
+    __tablename__ = "question_extraction_variants"
+
+    question_id: Mapped[UUID] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
+    source: Mapped[ExtractionVariantSource] = mapped_column(
+        enum_col(ExtractionVariantSource, "question_extraction_variants_source")
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(ORDERED_JSON)
+    agreement: Mapped[ExtractionAgreement] = mapped_column(
+        enum_col(ExtractionAgreement, "question_extraction_variants_agreement")
+    )
+    field_diff: Mapped[list[Any] | None]
+    #: 路径 A 从解析文字反推出的答案标记 inferred，权重低于路径 B 的图形标注读出值。
+    #: 只在 source='text' 且该行确实补全了答案时有意义。
+    answer_source: Mapped[AnswerSource | None] = mapped_column(
+        enum_col(AnswerSource, "question_extraction_variants_answer_source")
+    )
+
+    __table_args__ = (UniqueConstraint("question_id", "source"),)
+
+
+class QuestionRegion(UUIDPrimaryKey, TenantScoped, Base):
+    """跨页题目的分段框选。"""
+
+    __tablename__ = "question_regions"
+
+    question_id: Mapped[UUID] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
+    page_id: Mapped[UUID | None] = mapped_column(ForeignKey("pages.id", ondelete="SET NULL"))
+    page_number: Mapped[int]
+    bbox: Mapped[dict[str, Any]]
+    position: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (
+        UniqueConstraint("question_id", "page_number"),
+        Index("ix_question_regions_page_id", "page_id"),
+    )
+
+
+class QuestionAsset(UUIDPrimaryKey, TenantScoped, Base):
+    """题目关联的图片（题图/选项图/答案图）。决策 20：``role`` 从 question|answer
+
+    扩展为 question|option|answer，``option_key`` 是必需的新角色——图片选项若被当成
+    普通题图，"哪张图对应哪个选项"的信息就丢了，组卷时学生卷必然排版错乱。
+    """
+
+    __tablename__ = "question_assets"
+
+    question_id: Mapped[UUID] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
+    page_id: Mapped[UUID | None] = mapped_column(ForeignKey("pages.id", ondelete="SET NULL"))
+    kind: Mapped[AssetKind] = mapped_column(enum_col(AssetKind, "question_assets_kind"))
+    role: Mapped[AssetRole] = mapped_column(
+        enum_col(AssetRole, "question_assets_role"), default=AssetRole.QUESTION
+    )
+    #: 'A'/'B'/… ——非选项图为 NULL。docs/rebuild/12：学生卷渲染 role='option' 的图时
+    #: 必须按这个键排到对应选项位置。
+    option_key: Mapped[str | None] = mapped_column(index=False)
+    label: Mapped[str] = mapped_column(default="题图")
+    source_key: Mapped[str | None]
+    crop_key: Mapped[str | None]
+    #: pdf_xobject（从 PDF 直接提取，决策 19）或 rendered_crop（矢量图回退）。
+    source: Mapped[AssetSource | None] = mapped_column(enum_col(AssetSource, "question_assets_source"))
+    native_width: Mapped[int | None]
+    native_height: Mapped[int | None]
+    bbox: Mapped[dict[str, Any]]
+    #: 资产排序键之一——R3 的哈希 payload 要求 ORDER BY position, created_at, id 三键，
+    #: position 本身不唯一。
+    position: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (
+        Index("ix_question_assets_question_id", "question_id"),
+        Index(
+            "uq_question_assets_question_id_option_key",
+            "question_id",
+            "option_key",
+            unique=True,
+            postgresql_where=text("option_key IS NOT NULL"),
+        ),
+    )
+
+
+class Tag(UUIDPrimaryKey, TenantScoped, Base):
+    """决策 1 修正旧缺陷：旧系统 tags 表缺 tenant_id 导致标签全局共享。"""
+
+    __tablename__ = "tags"
+
+    name: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (UniqueConstraint("tenant_id", "name"),)
+
+
+class TagCatalog(UUIDPrimaryKey, TenantScoped, Base):
+    """标签目录（按学科/学段分类的候选标签库，供变式生成时限定可用标签）。"""
+
+    __tablename__ = "tag_catalog"
+
+    subject: Mapped[str]
+    stage: Mapped[str]
+    name: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "subject", "stage", "name"),
+        Index("ix_tag_catalog_tenant_id_subject_stage", "tenant_id", "subject", "stage"),
+    )
+
+
+class QuestionTag(TenantScoped, Base):
+    __tablename__ = "question_tags"
+
+    question_id: Mapped[UUID] = mapped_column(
+        ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True
+    )
+    tag_id: Mapped[UUID] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+
+    __table_args__ = (Index("ix_question_tags_tag_id", "tag_id"),)
+
+
+class VariationRun(UUIDPrimaryKey, TenantScoped, Base):
+    """变式生成任务：生成器模型 → 规则检查 → 独立审校模型（或单次快速模式），
+
+    由 docs/rebuild/11 §3 的内容哈希门控——``source_snapshot_hash`` 在生成时、
+    模型调用全部完成后、教师采用时三次校验，源题在此期间发生变化则拒绝采用。
+    """
+
+    __tablename__ = "variation_runs"
+
+    source_question_id: Mapped[UUID | None] = mapped_column(ForeignKey("questions.id", ondelete="SET NULL"))
+    source_snapshot_hash: Mapped[str]
+    idempotency_key: Mapped[str]
+    quality_mode: Mapped[VariationQualityMode] = mapped_column(
+        enum_col(VariationQualityMode, "variation_runs_quality_mode"), default=VariationQualityMode.REVIEWED
+    )
+    requested_count: Mapped[int]
+    difficulty: Mapped[str]
+    focus: Mapped[str] = mapped_column(default="")
+    instructions: Mapped[str] = mapped_column(default="")
+    generator_profile_id: Mapped[UUID | None]
+    reviewer_profile_id: Mapped[UUID | None]
+    status: Mapped[VariationRunStatus] = mapped_column(
+        enum_col(VariationRunStatus, "variation_runs_status"), default=VariationRunStatus.GENERATING
+    )
+    result_json: Mapped[dict[str, Any] | None]
+    error: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+    completed_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key"),
+        Index("ix_variation_runs_tenant_id_created_at", "tenant_id", "created_at"),
+        Index("ix_variation_runs_source_question_id_created_at", "source_question_id", "created_at"),
+    )
+
+
+class VariationCandidate(UUIDPrimaryKey, TenantScoped, Base):
+    """一次变式生成任务下的候选题。**候选题不参与检索、组卷、导出**——
+
+    status != 'accepted' 的行由查询层过滤掉，不是靠删除。带独立 tenant_id
+    （决策 1：全表 NOT NULL，没有例外），与 run_id → VariationRun.tenant_id 应保持一致，
+    由应用层写入时一并赋值，不指望通过 join 推导。
+    """
+
+    __tablename__ = "variation_candidates"
+
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("variation_runs.id", ondelete="CASCADE"))
+    ordinal: Mapped[int]
+    content_json: Mapped[dict[str, Any]] = mapped_column(ORDERED_JSON)
+    review_json: Mapped[dict[str, Any]]
+    status: Mapped[VariationCandidateStatus] = mapped_column(
+        enum_col(VariationCandidateStatus, "variation_candidates_status"),
+        default=VariationCandidateStatus.AWAITING_TEACHER,
+    )
+    promoted_question_id: Mapped[UUID | None] = mapped_column(ForeignKey("questions.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+    __table_args__ = (
+        UniqueConstraint("run_id", "ordinal"),
+        Index("ix_variation_candidates_run_id_status", "run_id", "status"),
+    )

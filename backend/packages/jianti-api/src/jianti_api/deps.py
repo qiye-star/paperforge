@@ -1,0 +1,143 @@
+"""依赖注入链：``current_claims`` → ``current_user`` → ``current_tenant`` → ``require(action)``，
+
+外加旁路的 ``require_ops``。这是把旧系统「无条件信任一个请求头」变成「有门且门是对的」的
+落点——docs/rebuild/05 §3.3、§4。
+
+## 为什么是四段链而不是一步到位
+
+每一段只回答一个问题，且每一段的失败语义都不同：
+
+- ``current_claims``：你带的 token 有效吗？无效 → **401**。
+- ``current_user``：这个 token 对应的用户在本地有镜像吗？没有 → **401**（多半是从未 exchange 过，
+  或者本地库被重置过）。
+- ``current_tenant``：你在请求的这个空间里有身份吗？没有成员关系 → **403**（账号本身没问题，
+  只是哪都没加入）；带了别的租户 id → **404**（不是成员，不暴露"这个租户是否存在"）。
+- ``require(action)``：你的角色允许做这件事吗？不允许 → **404**（统一策略：无权与不存在同一响应，
+  不给探测者留信息差）。
+
+拆开来还有一个实际好处：``require_ops`` 只依赖到 ``current_claims`` 那一层就够了——运营账号
+没有 ``tenant_members`` 行，如果 ``require_ops`` 也经过 ``current_tenant``，运营账号访问
+运营端点反而会先撞上"账号尚未加入任何空间"的 403，这是不对的。
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, Header
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from jianti_adapters.auth.claims import TokenClaims
+from jianti_adapters.auth.membership import SqlMembershipPort
+from jianti_adapters.auth.sync import get_user_by_casdoor_id
+from jianti_adapters.auth.verify import is_ops_organization, verify_token
+from jianti_adapters.db.models.identity import User
+from jianti_adapters.db.session import session_scope
+from jianti_adapters.storage.factory import get_storage
+from jianti_core.errors import ForbiddenError, NotFoundError, UnauthenticatedError
+from jianti_core.logging import tenant_id_var
+from jianti_core.types import TenantContext
+from jianti_domains.identity.policy import Action, can
+from jianti_domains.identity.ports import Membership
+from jianti_domains.ports import StoragePort
+
+_BEARER_PREFIX = "Bearer "
+
+
+async def storage() -> StoragePort:
+    """``jianti_adapters.storage.factory.get_storage()`` 是唯一实现——没有可切换的后端，
+
+    见该模块的文档字符串。测试用 ``app.dependency_overrides[storage]`` 覆盖成
+    ``InMemoryStorage()``，跟 ``get_session`` 的覆盖方式一致。
+    """
+    return get_storage()
+
+
+async def get_session() -> AsyncIterator[AsyncSession]:
+    """每请求一个会话，正常返回提交、异常回滚（见 db/session.py::session_scope 的语义）。"""
+    async with session_scope() as session:
+        yield session
+
+
+async def current_claims(authorization: Annotated[str | None, Header()] = None) -> TokenClaims:
+    """解析 ``Authorization: Bearer <token>`` 并验签。
+
+    没带头、格式不对、验签失败——**都是同一个 401**，不向客户端区分具体原因
+    （区分了就是给暴力试探提供反馈信道），细节留在服务端异常链里。
+    """
+    if not authorization or not authorization.startswith(_BEARER_PREFIX):
+        raise UnauthenticatedError()
+    token = authorization.removeprefix(_BEARER_PREFIX).strip()
+    return await verify_token(token)
+
+
+async def current_user(
+    claims: Annotated[TokenClaims, Depends(current_claims)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> User:
+    """token 有效，但本地有没有这个用户的镜像行。
+
+    正常流程里这里不会落空——``/auth/exchange`` 和 ``/auth/refresh`` 都会先 upsert 再发 token。
+    落空说明本地库被重置过、或者有人拿着一个从未走过交换流程的 token（理论上不可能，
+    因为验签已经要求它是 Casdoor 签发的，但"验签通过"不等于"本地已同步"，两者是独立的失效模式）。
+    """
+    user = await get_user_by_casdoor_id(session, claims.sub)
+    if user is None:
+        raise UnauthenticatedError("账号尚未完成登录同步，请重新登录")
+    return user
+
+
+async def current_tenant(
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    x_tenant_id: Annotated[UUID | None, Header(alias="X-Tenant-Id")] = None,
+) -> TenantContext:
+    """docs/rebuild/05 §3.3，原样照抄。
+
+    前端传的 ``X-Tenant-Id`` 必须校验用户确实是该租户成员，否则就是把旧系统「信任请求头」
+    的毛病换了个名字。不传时取第一个成员关系（单租户用户免传）；传了但不是成员 → 404，
+    不是成员本身没有"该资源"的概念，回 404 而不是"你无权访问"更符合"不泄露资源是否存在"。
+    """
+    memberships = await SqlMembershipPort(session).list_for_user(user.id)
+    if not memberships:
+        raise ForbiddenError("账号尚未加入任何空间")
+    chosen: Membership | None
+    if x_tenant_id is None:
+        chosen = memberships[0]
+    else:
+        chosen = next((m for m in memberships if m.tenant_id == x_tenant_id), None)
+        if chosen is None:
+            raise NotFoundError()
+    # 鉴权通过之后才知道租户是谁，比 RequestContextMiddleware 的 request_id_var 晚一步设置；
+    # 这样 jianti_adapters 深处的日志（比如一条慢查询告警）也能带上 tenantId。
+    tenant_id_var.set(str(chosen.tenant_id))
+    return TenantContext(tenant_id=chosen.tenant_id, role=chosen.role, user_id=user.id)
+
+
+async def require_ops(claims: Annotated[TokenClaims, Depends(current_claims)]) -> TokenClaims:
+    """运营端点的准入闸门。**404 不是 403**——不让业务池用户探测出运营接口的存在。
+
+    刻意只依赖到 ``current_claims``，不经过 ``current_tenant``：运营账号没有 tenant_members
+    行，若经过 current_tenant 会被误判成"账号尚未加入任何空间"（403），把 404 语义弄错。
+    """
+    if not is_ops_organization(claims):
+        raise NotFoundError()
+    return claims
+
+
+def require(action: Action) -> Callable[[TenantContext], Awaitable[TenantContext]]:
+    """粗粒度权限闸门：``jianti_domains.identity.policy.can()`` 不通过就是 404。
+
+    只挡 ``●``/``◐`` 与 ``○`` 的分界；``◐`` 放行之后还需要的资源级判断
+    （「仅任教班级」之类）由各领域端点自己调 ``needs_resource_check()`` 补上，
+    这里不做，也做不到——它需要具体的业务资源，而这一层还没查到资源。
+    """
+
+    async def _dep(ctx: Annotated[TenantContext, Depends(current_tenant)]) -> TenantContext:
+        if not can(ctx.role, action):
+            raise NotFoundError()
+        return ctx
+
+    return _dep

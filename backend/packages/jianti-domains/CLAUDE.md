@@ -1,0 +1,82 @@
+# jianti-domains
+
+**业务规则的唯一归属地。** 纯逻辑，零 IO，零框架依赖——这是整个后端最需要守住边界的一层。
+
+> **当前状态：06（后端骨架与 API 契约）执行时补齐了 `storage_keys.py` 与
+> `StoragePort` 的完整定义**，其余仍是骨架。实施见
+> [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)、
+> [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)。
+
+## 结构
+
+```
+src/jianti_domains/
+├─ identity/     租户、用户、角色、权限策略
+├─ ingestion/    原卷、页面、识题任务、审核不变量
+├─ bank/         题目、标签、文件夹、变式
+├─ papers/       试卷、模板、排版
+├─ teaching/     班级、学生、作业、批改
+├─ billing/      用量、配额、成本
+├─ ports.py         向外声明的接口（Protocol）——StoragePort 已完整定义
+└─ storage_keys.py  对象 key 的语法：构造、解析、穿越防护（06，见下）
+```
+
+## 三条硬边界
+
+1. **只能依赖 `jianti-core`**
+2. **禁止 import `sqlalchemy` / `httpx` / `minio` / `arq` / `fastapi` / `PIL`** —— 由 import-linter 的 `domain-purity` 契约拦截
+3. **六个领域互不 import** —— 由 `domain-isolation` 契约拦截。跨领域协作在 `jianti-api` / `jianti-worker` 编排
+
+收益：`tests/unit/` 里的测试**断网也能跑**，不需要 PostgreSQL、MinIO 或任何容器。
+
+`storage_keys.py` 跟 `ports.py` 一样放在顶层而不是六个领域子包之一——`domain-isolation`
+契约只约束 `jianti_domains.<domain>` 那六个子包互不 import，顶层兄弟模块六个领域都能
+合法 import。
+
+## Port：领域定义接口，adapters 实现
+
+```python
+class StoragePort(Protocol):
+    async def presigned_upload(self, key: str, *, bucket, content_type, max_bytes,
+                               tenant_id, expires=...) -> PresignedUpload: ...
+    async def presigned_get(self, key: str, *, bucket, expires=..., download_name=None,
+                            content_type=None) -> str: ...
+    async def stat(self, key: str, *, bucket) -> ObjectStat | None: ...
+    async def get_bytes(self, key: str, *, bucket, max_bytes, offset=0, length=None) -> bytes: ...
+    async def put_bytes(self, key: str, data: bytes, *, bucket, content_type) -> ObjectStat: ...
+    async def delete(self, key: str, *, bucket) -> None: ...
+    async def delete_many(self, keys, *, bucket) -> Sequence[str]: ...
+    def list_objects(self, *, bucket, prefix="") -> AsyncIterator[ObjectStat]: ...
+
+class ModelPort(Protocol):
+    async def stream_vision(self, *, profile, system, images) -> AsyncIterator[ModelDelta]: ...
+```
+
+领域逻辑只认 Protocol，不认 MinIO 或 httpx。测试时传假实现（`jianti_adapters.storage.
+memory.InMemoryStorage`，`StoragePort` 唯一的假实现，见该模块文档字符串）。
+
+`presigned_upload` 签发的是**预签名 POST**（`method` 字段恒为 `"POST"`），不是 PUT——
+PUT 的 URL 无法在服务端限制上传体积。`storage_keys.py` 的 key 语法只产出纯 ASCII 字符串，
+六个构造函数（`original_key`/`page_key`/`xobject_key`/`crop_key`/`generated_key`/
+`submission_image_key`）+ `parse_key()`（解析 + 穿越防护，白名单文法、拒绝而非修复）。
+
+## 必须守住的领域不变量
+
+这些是产品的质量模型，移植时**每条配一个测试**。详见 `docs/rebuild/04` 第四节。
+
+| 不变量 | 含义 |
+|---|---|
+| `approved` 与 `needs_human_review` 互斥 | 审核通过是终态 |
+| 文档转 `failed` 时级联撤销其已审题目 | 可能是缺页情况下审的，不可信 |
+| **reviewReady** | 页码连续 `1..pageCount` 且题号连续 `1..N` 才能离开审核 |
+| 变式不能套娃 | `parent_question_id` / `parent_external_id` / `variation_kind` / `variation_review` 任一非空即为变式 |
+| 审校分数线 75 | 低于则整批拒绝 |
+
+## 移植旧代码时
+
+`lib/` 里约 30 个模块是纯逻辑，可直接转写（退避、熔断、题号校验、跨页合并、组卷模板、教育分类、作业分析、变式规则引擎…）。对照表见 `docs/rebuild/15` 第 1.2 节。
+
+**关键数值必须与旧实现一致**：退避 `[5,15,30,60,120,300,600,900]` 秒、题图重叠阈值 `0.72`、审校线 `75`、默认并发 `2`、最大尝试 `8`。
+
+**变式内容哈希要跨语言逐字节对齐**（`docs/rebuild/11` 第三节）：
+`json.dumps(obj, ensure_ascii=False, separators=(",", ":"))`，键顺序照旧实现。必须有黄金测试。

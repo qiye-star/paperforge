@@ -1,0 +1,57 @@
+# jianti-adapters
+
+**实现 `jianti-domains` 定义的 Port。** 所有与外部世界打交道的代码都在这里。
+
+> **当前状态：`db/`（04）、`auth/`（05）、`storage/`（06）已执行**；`models/`（07）、
+> `queue/`（08）仍是骨架。实施见
+> [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)。
+
+## 结构
+
+```
+src/jianti_adapters/
+├─ db/         SQLAlchemy 模型、会话、仓储实现
+├─ storage/    MinIO（真实）与内存（测试替身），实现 StoragePort ——已执行
+├─ admin/      运维命令：repairs.py（04）、seed_demo.py（05）、gc_objects.py（06）
+├─ models/     三协议模型网关，实现 ModelPort ——骨架
+├─ queue/      arq，实现 TaskQueuePort ——骨架
+└─ auth/       Casdoor JWKS 校验
+```
+
+依赖：`jianti-core` + `jianti-domains`，以及 `sqlalchemy[asyncio]` / `asyncpg` / `alembic` / `minio` / `httpx` / `arq` / `cryptography` / `pillow`。
+
+## 各子模块的关键点
+
+### db/
+
+- 业务模型继承 `TenantScoped`，强制带 `tenant_id`
+- 仓储基类统一注入租户过滤，**接口层拿不到未过滤的 session**
+- 外键删除语义有业务含义，**不要图省事全用 CASCADE**：`paper_items` / `assignment_items` / `submission_scores` 对 `questions` 是 **RESTRICT**（已被组卷或布置引用的题目不能删）
+- 三个领域不变量是 PL/pgSQL 触发器
+
+### storage/
+
+- 文件走**预签名 POST 直传直读**（不是 PUT——PUT 没法在服务端限体积），FastAPI 进程不搬运字节
+- 签发前必须校验：key 归属、路径穿越（`jianti_domains.storage_keys.parse_key`）、大小上限
+- 上传后必须二次校验：`stat()` 确认存在 + Pillow 解码（`images.py::inspect_image_header`，只读 64KiB 文件头）+ **断言实际像素尺寸等于客户端声明的宽高**（这条别删，题目 bbox 全基于它）
+- `S3_ENDPOINT`（容器内）与 `S3_PUBLIC_ENDPOINT`（浏览器可达）必须分开，`MinioStorage` 内部是**两个 client**，不是一个（SigV4 签 Host 头，不能对内网 endpoint 签名后字符串替换主机）
+- 唯一的假实现是 `memory.py::InMemoryStorage`，没有磁盘版——真正有用的磁盘后端需要一条流式路由把字节发给浏览器，那正是这一层存在的理由要删除的东西
+- `admin/gc_objects.py` 是对象回收（mark-sweep，不是引用计数）：`REFERENCED_KEY_SOURCES`/`NON_STORAGE_KEY_COLUMNS` 两张台账由 `tests/unit/test_storage_key_columns.py` 强制与 `Base.metadata` 穷举同步
+
+### models/
+
+对照 `lib/model-protocols.ts` 逐字段移植三种协议。三个容易丢的细节：
+
+1. **空闲超时不是总超时**（90 秒，收到任意 delta 就重置，含 thinking）。httpx 没有内置，要用 `asyncio.wait_for` 包住每次 `__anext__`
+2. **400 降级三级阶梯**：去掉 `temperature`/`response_format` 重发 → 识别 thinking 不兼容 → 假流式网关回退非流式
+3. **图文顺序按协议不同**：Responses 是文本在前，另两个是图在前
+
+Token 用量归一化要区分「缓存 token 含在总数内」与「单独上报」两种语义，照搬 `lib/model-usage.ts`。
+
+### auth/
+
+JWT 校验强校验 `iss` 与 `aud`；JWKS 带 TTL 缓存；运营端点只接受运营池 organization 签发的 token。
+
+## 相关文档
+
+`docs/rebuild/04`（数据模型）、`05`（认证）、`06`（API 契约与存储，已执行）、`07`（模型网关）

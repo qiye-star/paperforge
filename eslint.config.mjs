@@ -16,6 +16,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 新系统骨架（docs/rebuild/02）：各自有独立的 eslint 配置，
+    // 不应被这份 Next.js 规则集扫描。
+    "backend/**",
+    "frontend/**",
   ]),
 ]);
 

@@ -1,0 +1,121 @@
+# backend/
+
+Python 后端，uv workspace，5 个可独立安装的包。
+
+> **当前状态：02（仓库骨架）、04（数据模型与迁移）、05（认证与多租户）、
+> 06（后端骨架与 API 契约）已执行。**
+> `jianti_core`/`jianti_domains`/`jianti_adapters.db`（40 张表 + 3 个 Alembic 迁移 +
+> 触发器与视图）均已落地；05 新增 `jianti_adapters/auth/`（Casdoor JWT 校验、JWKS 缓存、
+> OIDC token 交换/刷新、用户镜像同步）、`jianti_domains/identity/policy.py`（27 个
+> Action 覆盖 `docs/rebuild/01` 权限矩阵全部 108 格）、`jianti_api/{deps,errors,
+> routers/auth, routers/platform}`、`jianti-admin seed-demo`。
+>
+> 06 新增：RFC7807 错误信封（`jianti_api/errors.py` + `jianti_core/errors.py` 约 30 个
+> 类，覆盖旧系统 14 条错误码对照表全部）、`RequestContextMiddleware`（request id/access
+> log/500 兜底）、统一分页 `{items,pagination}`（`jianti_api/pagination.py`）、
+> 3 个真实端点 + 9 个契约占位（`jianti_core.errors.NotImplementedYetError`，
+> `grep -rn NotImplementedYetError` 是完整 TODO 清单）、`make contract`/`contract-check`
+> 契约管线、存储层全部（`jianti_domains/storage_keys.py` 的 key 语法与穿越防护、
+> `jianti_domains/ports.py::StoragePort`、`jianti_adapters/storage/`
+> 的 `MinioStorage`/`InMemoryStorage`/图片校验、`/files` 预签名端点、对象回收
+> `jianti-admin gc-objects`）。执行记录见 `docs/rebuild/06` 文末。
+>
+> 07 起的阶段（模型网关与计量计费……）尚未开始。
+
+## 依赖方向（由工具强制，不靠自觉）
+
+```
+jianti-api / jianti-worker     装配层：把实现插进接口
+        ↓
+jianti-adapters                实现 Port：DB / 存储 / 模型 / 队列 / 认证
+        ↓
+jianti-domains                 业务规则 + 定义 Port（Protocol）
+        ↓
+jianti-core                    配置、错误、基础类型（无依赖）
+```
+
+**六个领域之间也不许互相 import**（`bank` 不能 import `teaching`）——这条契约
+现在同时管两处：`jianti_domains.*` 六个子包，以及 `jianti_adapters.db.models.*`
+六个同名子模块（SQLAlchemy 模型按领域拆分，见 `docs/rebuild/04`）。跨领域协作
+由 `jianti-api` 或 `jianti-worker` 的应用服务编排。
+
+违反时 `uv run lint-imports` 会失败，该命令必须进 CI 并阻断合并。
+
+**Windows 开发机注意**：`uv run lint-imports` 写缓存文件时会撞上
+`configparser`/`open()` 的 Windows ANSI 编码默认值（跟 PYTHONUTF8 无关的另一个
+坑，本仓库中文注释很多，踩中概率高）。命令前加 `PYTHONUTF8=1`：
+
+```bash
+PYTHONUTF8=1 uv run lint-imports
+```
+
+## 常用命令
+
+```bash
+uv sync --all-packages                       # 安装
+PYTHONUTF8=1 uv run lint-imports             # 依赖方向契约（4 条，见 backend/setup.cfg）
+uv run ruff check . && uv run mypy .         # 风格与类型
+uv run pytest -q                             # 全部测试（integration 需要下面的 DSN，否则自动跳过）
+uv run pytest -m "not integration" -q        # 只跑断网可用的部分
+uv run alembic upgrade head                  # 迁移，读 jianti_core.config.settings.database_url
+uv run jianti-admin repair --list            # 运维修复命令（docs/rebuild/04 §4.6）
+uv run jianti-admin gc-objects --dry-run     # 对象回收，mark-sweep（docs/rebuild/06 §4.6）
+uv run uvicorn jianti_api.main:app --reload --port 8000
+uv run arq jianti_worker.settings.WorkerSettings
+```
+
+仓库根还有 `make contract`（导出 OpenAPI → 生成前端 TS 类型 → `tsc --noEmit`）与
+`make contract-check`（多一步 `git diff --exit-code`，契约漂移门），见
+`docs/rebuild/06` 第三节。
+
+### 集成测试需要宿主 PostgreSQL
+
+`tests/integration/` 连宿主 PostgreSQL 18.6 的独立 `jianti_test` /
+`jianti_test_ddl` 库（不用 testcontainers，见 `docs/rebuild/04`）。两个库由
+`deploy/scripts/init-host-postgres.sql` 一并创建。跑之前设置：
+
+```bash
+export JIANTI_TEST_DATABASE_URL="postgresql+asyncpg://jianti:<POSTGRES_PASSWORD>@localhost:5432/jianti_test"
+uv run pytest tests/integration -q
+```
+
+未设置该变量时 `tests/integration/` 会整体跳过（不会误连 `deploy/.env` 里的
+开发库），跳过提示里带着可直接粘贴的命令。
+
+### 生成一份新的 Alembic 迁移
+
+```bash
+cd backend
+export JIANTI_TEST_DATABASE_URL="postgresql+asyncpg://jianti:<POSTGRES_PASSWORD>@localhost:5432/jianti_test"
+# 在 jianti_test 上重置到空库，再对着新模型生成 diff（PSQL 换成本机实际路径）
+PGPASSWORD="<POSTGRES_PASSWORD>" "$PSQL" -h localhost -U jianti -d jianti_test \
+  -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+uv run alembic upgrade head    # 先追平到当前 head，再生成下一条 diff
+uv run alembic revision --autogenerate --rev-id 000N -m "简述"
+# 人工审阅：新增/修改的 FK ondelete 是否符合 docs/rebuild/04 §4.4；
+# 部分索引是否带 postgresql_where；没有新的原生 ENUM 类型（应为 VARCHAR + CHECK）
+uv run alembic upgrade head
+```
+
+触发器 / 函数 / 视图永远手写，不让 autogenerate 碰（`alembic/env.py` 的
+`EXCLUDED_TABLES` + `include_object`）——参考 `alembic/versions/0002_invariants.py`
+的写法：每个 `op.execute()` 只放一条语句（asyncpg 的 prepared statement 不接受
+多语句字符串），且不用 f-string 拼 SQL（会触发 ruff 的 `S608`）。
+
+## 全局硬规则
+
+- **时间**：只用 `jianti_core.time.now()`，禁止裸 `datetime.now()` / `utcnow()`。所有时间列是 `timestamptz`。`tests/unit/test_time_source.py` 用 AST 扫描全部源码强制这一条。
+- **错误**：用类型化异常（`jianti_core.errors`），**禁止用错误消息文案做正则匹配来决定状态码**——旧系统就是那么干的，是明确要消灭的技术债。
+- **租户**：每张业务表都有 `tenant_id`（NOT NULL，没有例外——平台公共数据挂在 `kind='platform'` 的租户下，不是 `tenant_id IS NULL`，见 `docs/rebuild/04` 决策 1）；跨租户访问一律返回 **404 不是 403**。`tests/unit/test_tenant_coverage.py` 强制覆盖。
+- **出入参**：camelCase（`alias_generator=to_camel`），前端不做转换。
+
+## 相关文档
+
+| 主题 | 文档 |
+|---|---|
+| 包拆分与依赖规则 | `docs/rebuild/02` |
+| 数据模型、迁移、领域不变量 | `docs/rebuild/04` |
+| 认证与多租户 | `docs/rebuild/05` |
+| API 契约、错误模型、存储 | `docs/rebuild/06` |
+| 模型网关与计量 | `docs/rebuild/07` |
+| 异步任务与识题管道 | `docs/rebuild/08` |

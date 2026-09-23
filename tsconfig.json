@@ -32,5 +32,12 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    // 新系统骨架（docs/rebuild/02）：各自有独立的 tsconfig，
+    // 不应被根项目的 include 规则拉进类型检查。
+    "backend",
+    "frontend",
+    "deploy"
+  ]
 }

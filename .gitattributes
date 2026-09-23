@@ -1,0 +1,15 @@
+# Makefile 的 recipe 行必须是 LF；core.autocrlf=true 会把它转成 CRLF，
+# 导致 Git Bash 的 sh.exe 因为行尾 \r 而报 "command not found"（见 docs/rebuild/02）。
+Makefile text eol=lf
+
+# deploy/scripts/ 下的脚本要在 Linux 容器里执行，同样不能被转成 CRLF。
+*.sh text eol=lf
+
+# nginx 配置同理：容器内要用 LF，否则指令行尾的 \r 会让 nginx 报语法错误。
+*.conf text eol=lf
+
+# docs/rebuild/06：契约漂移检查（make contract-check）靠 `git diff --exit-code` 判断两次
+# 导出是否一致。core.autocrlf=true 会把 LF 写入的产物在 checkout 时转成 CRLF，让每一次
+# `git status` 都显示一个假的、纯换行符引起的漂移——这两个产物必须钉死 LF。
+frontend/packages/api-client/openapi.json text eol=lf
+frontend/packages/api-client/src/generated/*.d.ts text eol=lf

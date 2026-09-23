@@ -1,0 +1,44 @@
+# 构建上下文是仓库根（三个 Dockerfile 共用），而仓库根同时住着运行中的旧
+# Next.js 系统。实测不加本文件的上下文约 1.5 GB：
+#   node_modules 632M · .next 596M · backend/.venv 163M · docs 24M
+#
+# 用【允许列表】而不是排除列表：先排除一切，再显式放行。
+# 这样以后往仓库根加任何目录（旧系统的、临时的、别人的）都不会
+# 悄悄混进镜像 —— 排除列表漏一条就是几百兆和一次信息泄漏。
+*
+
+!backend/
+!frontend/
+!deploy/
+
+# 放行 backend/ frontend/ 之后，再剔掉它们内部的产物与缓存。
+# 这些必须重新构建，不能从宿主带进去：宿主的 .venv 是 Windows 的，
+# 里面的二进制在 Linux 容器里根本不能用。
+backend/.venv/
+backend/**/__pycache__/
+backend/**/*.py[cod]
+backend/**/*.egg-info/
+backend/.mypy_cache/
+backend/.ruff_cache/
+backend/.pytest_cache/
+backend/.import_linter_cache/
+backend/htmlcov/
+backend/.coverage
+backend/coverage.xml
+
+frontend/node_modules/
+frontend/**/node_modules/
+frontend/**/dist/
+frontend/.vite/
+frontend/**/*.tsbuildinfo
+
+# deploy/ 下的真实凭据绝不能进镜像层
+deploy/.env
+deploy/**/.env
+
+# 任何环境下都不该进镜像
+**/.env
+**/.env.*
+!**/.env.example
+**/.git/
+**/.DS_Store

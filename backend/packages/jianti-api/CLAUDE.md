@@ -1,0 +1,61 @@
+# jianti-api
+
+**FastAPI 装配层。** 把 adapters 的实现插进 domains 的接口，暴露成 HTTP。
+
+> **当前状态：06（后端骨架与 API 契约）已执行。** 见
+> [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)。
+
+## 结构
+
+```
+src/jianti_api/
+├─ main.py       应用装配：中间件 + 错误处理器 + ALL_ROUTERS 循环装配
+├─ middleware.py RequestContextMiddleware：request id、access log、500 兜底
+├─ deps.py       依赖注入：current_user / current_tenant / require(action) / storage
+├─ errors.py     领域异常 → RFC7807 响应映射
+├─ pagination.py 统一分页/排序：Page / Pagination / PageParams / parse_sort
+├─ files_acl.py  对象 key 的逐对象授权（documents/submissions 两支）
+├─ export_openapi.py  `python -m jianti_api.export_openapi [--out PATH]`
+└─ routers/      按资源分组，`__init__.py` 里的 ALL_ROUTERS 是唯一注册入口
+```
+
+## 这里放什么 / 不放什么
+
+| 放 | 不放 |
+|---|---|
+| 路由定义与请求响应模型 | **业务逻辑**（属于 domains） |
+| 依赖注入与鉴权 | 直接的 SQL 或 HTTP 调用（属于 adapters） |
+| 异常到状态码的映射 | 任何 worker 才需要的逻辑 |
+| 跨领域的应用服务编排 | |
+
+## 路由分组：06 之后的实际落地状态
+
+```
+/healthz          真实（02 落地，06 补齐 response_model/operation_id）
+/auth  /platform   真实（05）；/platform/* 挂 require_ops 在 router 级 dependencies
+/questions         listQuestions/getQuestion 真实；approved/batch-delete 占位
+/documents         getDocument/confirmPageUpload 真实；review/delete 占位
+/bank  /paper-library  /papers  /tenant   全部占位（501 not_implemented）
+/files             真实：createUploadTicket（预签名 POST）/ createDownloadUrl
+
+question-folders / paper-folders / paper-templates / classes / assignments /
+submissions / practice / models / usage   预留，本阶段不建文件
+```
+
+## 硬规则
+
+- 每个端点必须写全 `response_model` / `status_code` / **`operation_id`**（决定生成的 TS 函数名，必须稳定，`^[a-z][A-Za-z0-9]*$`）
+- 统一分页响应 `{items, pagination}`，`pageSize` 上限 100；**query 依赖模型必须是端点唯一的 query 字段**——FastAPI 只在 `Annotated[Model, Query()]` 是唯一 query 参数时才展开成独立字段，混入裸 query 参数会得到一个要求传整个 JSON 对象的诡异 422
+- **字面量路径必须声明在参数路径之前**（`/questions/approved` 要早于 `/questions/{id}`），否则会被参数路由先吃掉，返回一个误导性的 422 而不是命中真正的处理器
+- 错误响应是 RFC7807 风格（`type`/`title`/`status`/`code`/`detail`/`instance`/`requestId`/`retryable`/`extra`），业务代码只认 `code`
+- 契约占位端点用 `jianti_core.errors.NotImplementedYetError(stage="NN")`，保留真实的 `Depends(require(action))`——鉴权契约从第一天就是活的
+- **不要用 DELETE 携带 JSON body**（旧系统有两处，已改为 POST）
+- 契约变更后跑 `make contract`（仓库根），`make contract-check` 额外做 `git diff --exit-code`
+
+## 补齐的读端点
+
+旧系统有 7 处数据由 Server Component 直连数据库，没有 HTTP 端点。清单见 `docs/rebuild/06` 第五节，本阶段只落地契约（`response_model` 定义好、出现在 OpenAPI 里），实现随 10/11/12 阶段落地。其中两个是复合端点（`/bank/overview`、`/documents/{id}/review`），能省 5~6 个往返，但要有独立 response model，别退化成万能查询接口。
+
+## 存储层集成
+
+`/files` 端点、`files_acl.py`、`confirmPageUpload` 都依赖 `jianti_adapters.storage`（`MinioStorage`/`InMemoryStorage` 都实现 `jianti_domains.ports.StoragePort`）。客户端**永远不提供对象 key**——服务端从类型化字段（`purpose`/`documentId`/`pageNumber`/`sha256`/…）构造，上传路径因此没有路径穿越面；下载端点的 key 走 query 参数，不走 `{key:path}`。

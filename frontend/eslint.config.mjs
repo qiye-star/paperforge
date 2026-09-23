@@ -1,0 +1,112 @@
+// frontend/eslint.config.mjs
+// 必须从 frontend/ 运行：`pnpm lint`（= eslint .）。
+// boundaries 的 pattern 是相对 root-path 匹配的；在某个 app 子目录里跑 eslint
+// 会让 "apps/*" 一个都匹配不上，所有 import 变成 unknown（见 docs/rebuild/02 修正记录）。
+import js from "@eslint/js";
+import boundaries from "eslint-plugin-boundaries";
+import reactHooks from "eslint-plugin-react-hooks";
+import reactRefresh from "eslint-plugin-react-refresh";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
+  {
+    ignores: [
+      "**/dist/**",
+      "**/node_modules/**",
+      "**/coverage/**",
+      "**/*.tsbuildinfo",
+      "packages/api-client/src/generated/**",
+    ],
+  },
+
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+
+  {
+    files: ["**/*.{ts,tsx}"],
+    languageOptions: {
+      parser: tseslint.parser,
+      ecmaVersion: 2023,
+      sourceType: "module",
+      globals: { ...globals.browser },
+      parserOptions: { ecmaFeatures: { jsx: true } },
+    },
+    rules: {
+      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
+  },
+
+  {
+    files: ["apps/*/src/**/*.{ts,tsx}", "packages/ui/src/**/*.{ts,tsx}"],
+    plugins: { "react-hooks": reactHooks, "react-refresh": reactRefresh },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
+    },
+  },
+
+  {
+    files: ["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
+    plugins: { boundaries },
+    settings: {
+      "boundaries/root-path": import.meta.dirname,
+      "boundaries/include": ["apps/**/*", "packages/**/*"],
+      "boundaries/elements": [
+        { type: "app", mode: "folder", pattern: "apps/*", capture: ["appName"] },
+        { type: "ui", mode: "folder", pattern: "packages/ui" },
+        { type: "api-client", mode: "folder", pattern: "packages/api-client" },
+        { type: "domain", mode: "folder", pattern: "packages/domain" },
+      ],
+      // 没有这段，"@jianti/ui" 解析不到本地文件 → boundaries 把它当外部包，
+      // element-types 规则整个静默放行，不会报错也不会拦截。
+      "import/resolver": {
+        typescript: {
+          alwaysTryTypes: true,
+          project: ["tsconfig.base.json", "apps/*/tsconfig.json", "packages/*/tsconfig.json"],
+        },
+      },
+    },
+    rules: {
+      // 新包忘了在 boundaries/elements 里登记 → 立刻报错，而不是悄悄豁免
+      "boundaries/no-unknown": "error",
+      "boundaries/no-unknown-files": "off",
+
+      "boundaries/element-types": [
+        "error",
+        {
+          default: "disallow",
+          message: "${file.type} 不允许依赖 ${dependency.type}",
+          rules: [
+            // apps/* → ui / api-client / domain。app 之间互不可见（同一 element 内部除外）。
+            { from: ["app"], allow: ["ui", "api-client", "domain"] },
+            { from: ["ui"], allow: ["domain"] },
+            { from: ["api-client"], allow: ["domain"] },
+            { from: ["domain"], allow: [] },
+          ],
+        },
+      ],
+
+      // domain 是纯逻辑，连 React 都不许碰
+      "boundaries/external": [
+        "error",
+        {
+          default: "allow",
+          rules: [
+            {
+              from: ["domain"],
+              disallow: ["react", "react-dom", "react-router", "@tanstack/*"],
+              message: "@jianti/domain 是纯逻辑包，不得依赖 ${dependency.source}",
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  {
+    files: ["**/vite.config.ts", "*.mjs", "*.config.{js,mjs,ts}"],
+    languageOptions: { globals: { ...globals.node } },
+  },
+);

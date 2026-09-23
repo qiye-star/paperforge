@@ -1,0 +1,27 @@
+{
+  "name": "@jianti/api-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "test": "vitest run",
+    "codegen": "openapi-typescript openapi.json -o src/generated/schema.d.ts"
+  },
+  "dependencies": {
+    "@jianti/domain": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.1",
+    "openapi-typescript": "^7.9.0",
+    "react": "^19.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.9"
+  }
+}

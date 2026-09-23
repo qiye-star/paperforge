@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm 11 默认 strictDepBuilds: true，未显式放行的依赖构建脚本会直接让 install 失败。
+# esbuild 的 postinstall（下载平台二进制）必须放行，否则 vite 装不上。
+allowBuilds:
+  esbuild: true
+  # eslint-import-resolver-typescript 依赖的原生路径解析器，boundaries 插件需要它工作。
+  unrs-resolver: true

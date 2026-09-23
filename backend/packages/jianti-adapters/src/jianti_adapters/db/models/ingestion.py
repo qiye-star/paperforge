@@ -1,0 +1,193 @@
+"""ingestion：原卷、页面、识题任务。移植自 db/schema.ts 的 documents / pages /
+extraction_runs / document_jobs / answer_imports，字段语义不变（docs/rebuild/04 §2.2）。
+
+document_sections 是新表（决策 18：题号按节唯一，不再要求全卷连续）。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import ForeignKey, Index, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from jianti_adapters.db.base import Base
+from jianti_adapters.db.enums import (
+    AnswerImportStatus,
+    ContentKind,
+    DocumentJobStatus,
+    DocumentStatus,
+    ExtractionRunStatus,
+)
+from jianti_adapters.db.mixins import CreatedByMixin, TenantScoped, TimestampMixin, UUIDPrimaryKey
+from jianti_adapters.db.types import enum_col
+from jianti_core.time import now
+
+
+class Document(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Base):
+    """原卷。docs/rebuild/11 §4.3：变式题也挂在一个合成 Document 下
+
+    （``page_count=0``, ``status='complete'``），这样变式题目复用同一套题目模型，
+    不需要为「无原卷的题目」开特例——``page_count=0`` 时 review_ready 的页码判定
+    天然为假，但变式题走的是直接 approved 写入，不经过审核流程，不受影响。
+    """
+
+    __tablename__ = "documents"
+
+    name: Mapped[str]
+    mime_type: Mapped[str]
+    original_key: Mapped[str | None]
+    status: Mapped[DocumentStatus] = mapped_column(
+        enum_col(DocumentStatus, "documents_status"), default=DocumentStatus.UPLOADING
+    )
+    content_kind: Mapped[ContentKind | None] = mapped_column(enum_col(ContentKind, "documents_content_kind"))
+    page_count: Mapped[int] = mapped_column(default=0)
+    subject: Mapped[str | None]
+    grade: Mapped[str | None]
+    source_year: Mapped[int | None]
+    source_exam_type: Mapped[str | None]
+    source_region: Mapped[str | None]
+    source_textbook: Mapped[str | None]
+    source_school: Mapped[str | None]
+    checksum: Mapped[str | None]
+    error: Mapped[str | None]
+    source_removed_at: Mapped[datetime | None]
+
+    __table_args__ = (Index("ix_documents_tenant_id_created_at", "tenant_id", "created_at"),)
+
+
+class DocumentSection(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """一份原卷内的学科/板块分节（决策 18，docs/rebuild/01 §2.2b：学科归属在节上，不在文档上）。
+
+    题号在节内唯一（见 bank.py 的 Question.__table_args__），不再要求全卷 1..N 连续——
+    真实题库分科重排是常态（2020 答案实测 1..24,26 → 重排 1..24 → 重排 1..11）。
+    """
+
+    __tablename__ = "document_sections"
+
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    ordinal: Mapped[int]
+    label: Mapped[str]
+    subject: Mapped[str | None]
+    is_question_section: Mapped[bool] = mapped_column(default=True)
+    page_from: Mapped[int | None]
+    page_to: Mapped[int | None]
+
+    __table_args__ = (UniqueConstraint("document_id", "ordinal"),)
+
+
+class Page(UUIDPrimaryKey, TenantScoped, Base):
+    """原卷渲染出的页面图。旧表无 updated_at——页面一旦渲染完成即不可变，只会被删除重建。"""
+
+    __tablename__ = "pages"
+
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    page_number: Mapped[int]
+    storage_key: Mapped[str]
+    width: Mapped[int]
+    height: Mapped[int]
+    status: Mapped[str] = mapped_column(default="ready")
+    checksum: Mapped[str | None]
+    #: 浏览器渲染时 pdf.js getTextContent() 的结果——双路解析路径 A 的输入
+    #: （docs/rebuild/08b）。上传时由前端一并写入，不是 worker 补的。
+    text_layer: Mapped[dict[str, Any] | None]
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (UniqueConstraint("document_id", "page_number"),)
+
+
+class ExtractionRun(UUIDPrimaryKey, TenantScoped, Base):
+    """单页一次识题尝试。旧表无 updated_at——状态变化即产生新行为（重试会覆盖同一行,
+
+    见 idempotency_key 唯一索引），不需要单独的更新时间戳。
+    """
+
+    __tablename__ = "extraction_runs"
+
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    page_id: Mapped[UUID | None] = mapped_column(ForeignKey("pages.id", ondelete="SET NULL"))
+    page_number: Mapped[int | None]
+    model_profile_id: Mapped[UUID | None]
+    provider: Mapped[str]
+    model: Mapped[str]
+    status: Mapped[ExtractionRunStatus] = mapped_column(
+        enum_col(ExtractionRunStatus, "extraction_runs_status")
+    )
+    attempt: Mapped[int] = mapped_column(default=1)
+    idempotency_key: Mapped[str | None] = mapped_column(unique=True)
+    raw_json: Mapped[dict[str, Any] | None]
+    error: Mapped[str | None]
+    error_code: Mapped[str | None]
+    next_attempt_at: Mapped[datetime | None]
+    lease_owner: Mapped[str | None]
+    lease_expires_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    finished_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        Index("ix_extraction_runs_document_id_created_at", "document_id", "created_at"),
+        Index("ix_extraction_runs_status_next_attempt_at", "status", "next_attempt_at"),
+    )
+
+
+class DocumentJob(TenantScoped, Base):
+    """一份文档的识题任务，document_id 本身就是主键——一份文档同一时刻只有一个任务。
+
+    lib/job-lease.ts 的租约字段原样保留：status='processing' 时 lease_expires_at
+    绝不应为 NULL（旧实现靠 ``IS NOT NULL AND lease_expires_at >= ?`` 两次防御；
+    这里用 CHECK 结构性排除掉那个需要防御的状态，见 Alembic 迁移里的约束）。
+    """
+
+    __tablename__ = "document_jobs"
+
+    document_id: Mapped[UUID] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    profile_id: Mapped[UUID | None]
+    status: Mapped[DocumentJobStatus] = mapped_column(
+        enum_col(DocumentJobStatus, "document_jobs_status"), default=DocumentJobStatus.QUEUED
+    )
+    priority: Mapped[int] = mapped_column(default=0)
+    attempt: Mapped[int] = mapped_column(default=0)
+    next_attempt_at: Mapped[datetime | None]
+    lease_owner: Mapped[str | None]
+    lease_expires_at: Mapped[datetime | None]
+    last_error: Mapped[str | None]
+    question_total: Mapped[int | None]
+    completed_question_numbers: Mapped[list[Any]] = mapped_column(default=list)
+    stream_phase: Mapped[str] = mapped_column(default="queued")
+    last_stream_event_at: Mapped[datetime | None]
+    stream_message: Mapped[str | None]
+    queued_at: Mapped[datetime] = mapped_column(default=now)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+    __table_args__ = (
+        Index("ix_document_jobs_status_next_attempt_at_queued_at", "status", "next_attempt_at", "queued_at"),
+        Index("ix_document_jobs_tenant_id_status", "tenant_id", "status"),
+    )
+
+
+class AnswerImport(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """独立答案卷导入（与原卷分开上传时用）。新增 lease_owner/lease_expires_at——
+
+    旧实现卡在 processing 的行只能靠 db/bootstrap.ts 崩溃修复 #13 兜底标 failed；
+    加上租约字段后 08 阶段可以像 document_jobs 一样正常回收，而不是无脑标失败。
+    """
+
+    __tablename__ = "answer_imports"
+
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    source_name: Mapped[str]
+    status: Mapped[AnswerImportStatus] = mapped_column(
+        enum_col(AnswerImportStatus, "answer_imports_status"), default=AnswerImportStatus.PROCESSING
+    )
+    result_json: Mapped[dict[str, Any] | None]
+    error: Mapped[str | None]
+    lease_owner: Mapped[str | None]
+    lease_expires_at: Mapped[datetime | None]
+
+    __table_args__ = (Index("ix_answer_imports_document_id_created_at", "document_id", "created_at"),)
