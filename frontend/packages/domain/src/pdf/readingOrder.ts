@@ -188,9 +188,25 @@ function median(values: readonly number[]): number {
   return ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
 }
 
-/** 一条被拆开的行带只需要重复出现这么多次，才认定为真正的两栏版式——单独一条行带内部
- * 间距偶然偏大，不足以推翻"全页单栏"的默认判断（见模块顶部说明）。 */
+/** 一条被拆开的行带只需要重复出现这么多次，才有资格被当成两栏版式的候选证据——单独
+ * 一条行带内部间距偶然偏大，不足以推翻"全页单栏"的默认判断（见模块顶部说明）。这只是
+ * 两个判据里的第一个、也是较弱的一个（下面 `MIN_SPLIT_BAND_RATIO` 才是真正的判据），
+ * 单独满足这一条不足以判定两栏——见该常量的说明。 */
 const MIN_RECURRING_SPLIT_BANDS = 2;
+
+/** 两栏版式判定的真正判据：出现过拆分的行带，必须占全页行带总数的这个比例以上。
+ *
+ * 08b 第二阶段真实基准测试踩到的坑：`MIN_RECURRING_SPLIT_BANDS`（只看绝对次数）
+ * 单独作为判据太弱——对 5 份真实答案卷共 120 页整体扫描，纯单栏页面里"偶然出现
+ * 一次较宽间距"的行带占比最高也只到 44%（`2021答案.pdf` 第 11 页，一段选项前有
+ * 统一缩进、恰好在同一个 x 附近反复出现宽间距，但整页仍是单栏），而真正的两栏版式
+ * 应该让绝大多数行带（正文主体逐行）都在同一个缺口处被拆开。取 0.5 这个安全边界——
+ * 明显高于观测到的最坏单栏噪声（44%），也明显低于真两栏版式的预期占比，两条判据
+ * 必须同时满足才判定为两栏，任何一条不满足就退回单栏、按整页 y 顺序原样拼接
+ * （这正是本次要修的 bug：此前只看次数，120 页里 91 页被误判成两栏，导致同一页面
+ * 里互不相干的题目内容被从物理上完全不相关的位置拼接到一起，例如某道数学题的题干
+ * 被从中间截断，中间插入了另一道无关题目的解析文字）。 */
+const MIN_SPLIT_BAND_RATIO = 0.5;
 
 interface RawLine {
   text: string;
@@ -249,7 +265,9 @@ export function reconstructReadingOrderDetailed(
     .filter((pair): pair is [Segment, Segment] => pair !== null)
     .map(([first, second]) => (first.startX + second.startX) / 2);
 
-  const isTwoColumn = splitCandidates.length >= MIN_RECURRING_SPLIT_BANDS;
+  const isTwoColumn =
+    splitCandidates.length >= MIN_RECURRING_SPLIT_BANDS &&
+    splitCandidates.length >= bands.length * MIN_SPLIT_BAND_RATIO;
 
   if (!isTwoColumn) {
     // 全页单栏——把每条行带重新拼成一整行，撤销 splitByGap 可能做出的单次误判性拆分
