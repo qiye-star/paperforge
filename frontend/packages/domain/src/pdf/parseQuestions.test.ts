@@ -114,6 +114,31 @@ describe("parseQuestions", () => {
     expect(q?.answerSource).toBe("inferred");
   });
 
+  it("真实样例（2021答案.pdf 第 1 页第 3 题实测）：分值行出现在选项之前也不能丢选项", () => {
+    // 08b 第二阶段真实基准测试发现：这道题的分值行紧跟在题干末尾的右括号后面，
+    // 早于全部四个选项——分值不是恒在选项之后的假设在这份真实文档上不成立。
+    const text = [
+      "【正式题目】",
+      "3.In 2021 we start the Fourteenth Five-Year Plan.Then the Eighth Five-Year Plan was from ________",
+      "to _________.(",
+      ")分值2分",
+      "A.1991-1995",
+      "B.1996-2000",
+      "C.2001-2005",
+      "D.2006-2010",
+      "正确答案:",
+      "A.1991-1995",
+    ].join("\n");
+    const [q] = parse(text);
+    expect(q?.score).toBe(2);
+    expect(q?.options).toEqual([
+      { key: "A", content: "1991-1995" },
+      { key: "B", content: "1996-2000" },
+      { key: "C", content: "2001-2005" },
+      { key: "D", content: "2006-2010" },
+    ]);
+  });
+
   it("真实样例（2024答案.pdf 实测）：答案/解析用「【答案】」「【解析】」而不是「正确答案:」", () => {
     const text = [
       "1.他喝了 200()。",

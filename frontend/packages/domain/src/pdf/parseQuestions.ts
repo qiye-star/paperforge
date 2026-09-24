@@ -223,8 +223,10 @@ function splitIntoBlocks(
   return blocks;
 }
 
-/** 把一道题的行数组切成题干 / 选项 / 分值 / 答案区 / 解析区五段——选项锚点、「分值N分」、
- * 「正确答案:」各自是一次阶段切换，前一阶段到此为止，见模块顶部说明。 */
+/** 把一道题的行数组切成题干 / 选项 / 答案区 / 解析区四段——选项锚点、「正确答案:」
+ * 各自是一次阶段切换，前一阶段到此为止。「分值N分」不算阶段切换，只是顺手从命中的
+ * 那一行回抽一个数值（分值行在真实数据里既可能出现在选项之后，也可能出现在选项
+ * **之前**，不能靠"切换到一个专属阶段"假设它的相对位置，见 SCORE_RE 命中处的说明）。 */
 function splitBlockSections(lines: readonly string[]): {
   stemLines: string[];
   options: ParsedOption[];
@@ -238,7 +240,7 @@ function splitBlockSections(lines: readonly string[]): {
   const analysisLines: string[] = [];
   let score: number | null = null;
 
-  type Phase = "stem" | "options" | "score" | "answer" | "analysis";
+  type Phase = "stem" | "options" | "answer" | "analysis";
   let phase: Phase = "stem";
   let currentOptionKey: string | null = null;
 
@@ -255,9 +257,13 @@ function splitBlockSections(lines: readonly string[]): {
     }
     const scoreMatch = SCORE_RE.exec(rawLine);
     if (scoreMatch?.[1]) {
-      // 「分值N分」自成一个阶段切换点——既不属于上一个选项的延续内容，也不需要
-      // 再进入 answer/analysis 才能结束；后续未打标签的行（理论上不该出现）直接丢弃。
-      phase = "score";
+      // 「分值N分」只是从这一行里回抽出一个数值，不代表阶段切换——实测（2021答案.pdf
+      // 第 1 页第 3 题）分值行可能出现在选项**之前**（紧跟在题干末尾的右括号后面），
+      // 不能假设它恒在选项之后。之前的实现把它当成一个持久阶段、无条件丢弃直到下一个
+      // 答案/解析标签为止，遇到这种顺序时会把紧随其后的全部选项一并丢弃，导致题目
+      // 携带 0 个选项——真实基准测试（08b 第二阶段）暴露的问题。分值行本身通常没有
+      // 其他有意义的内容，所以仍然整行 continue，但不touch `phase`：下一行按当前
+      // 阶段（stem 或 options）正常继续处理。
       score = Number.parseInt(scoreMatch[1], 10);
       continue;
     }
@@ -268,11 +274,6 @@ function splitBlockSections(lines: readonly string[]): {
     }
     if (phase === "analysis") {
       analysisLines.push(rawLine);
-      continue;
-    }
-    if (phase === "score") {
-      // 分值行到「正确答案:」/「答案解析:」之间理论上不该再有内容——真出现时既不是
-      // 选项延续也不是题干，直接丢弃好过悄悄接到上一个选项后面。
       continue;
     }
 
