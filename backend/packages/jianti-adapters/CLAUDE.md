@@ -2,10 +2,11 @@
 
 **实现 `jianti-domains` 定义的 Port。** 所有与外部世界打交道的代码都在这里。
 
-> **当前状态：`db/`（04）、`auth/`（05）、`storage/`（06）、`models/`（07）已执行**；
-> `queue/`（08）仍是骨架。实施见
+> **当前状态：`db/`（04）、`auth/`（05）、`storage/`（06）、`models/`（07）、
+> `queue/`（08）、`ingestion/`（08）已执行。** 实施见
 > [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)、
-> [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)。
+> [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)、
+> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)文末执行记录。
 
 ## 结构
 
@@ -15,7 +16,9 @@ src/jianti_adapters/
 ├─ storage/    MinIO（真实）与内存（测试替身），实现 StoragePort ——已执行
 ├─ admin/      运维命令：repairs.py（04）、seed_demo.py（05）、gc_objects.py（06）、reprice.py（07）
 ├─ models/     三协议模型网关，实现 ModelPort ——已执行（07）
-├─ queue/      arq，实现 TaskQueuePort ——骨架
+├─ queue/      arq 侧的租约/调度 SQL：lease/maintenance/circuit/events/progress/pool ——已执行（08）
+├─ ingestion/  识题仓储 + 图片裁剪：repository.py（SqlExtractionRepository，实现
+│              ExtractionRepositoryPort）、cropper.py（Pillow，实现 ImageCropPort）——已执行（08）
 └─ auth/       Casdoor JWKS 校验
 ```
 
@@ -71,6 +74,24 @@ import 里）、`probe.py`（256×256 探针图 + 连接测试）、`fake.py`（
 
 JWT 校验强校验 `iss` 与 `aud`；JWKS 带 TTL 缓存；运营端点只接受运营池 organization 签发的 token。
 
+### queue/（08）
+
+`lease.py`（领取/校验/续约/释放，`SELECT ... FOR UPDATE SKIP LOCKED`）、`maintenance.py`
+（`select_dispatchable` 只读容量快照 + 过期租约回收 + 暂停租户 park + `retry_wait` 到点提升）、
+`circuit.py`（连续失败熔断）、`events.py`（Redis pub/sub 事件形状 + 频道/计数器 key 语法）、
+`progress.py`（`ProgressBus` 发布 + `load_snapshot()` 权威快照，snapshot-first 排序）、
+`pool.py`（`ArqTaskQueue` 实现 `TaskQueuePort`：HTTP 路由入队一次识题调度信号，
+`jianti_api/deps.py` 用；worker 自己的 `dispatch_tick` 走 arq 塞进 ctx 的连接池，
+不经过这个类）。都是纯 IO，判定逻辑在 `jianti_domains.ingestion.retry`。
+
+### ingestion/（08）
+
+`repository.py::SqlExtractionRepository` 实现 `ExtractionRepositoryPort`——识题任务落库
+唯一的 SQL 落点（含 T15 fix round 1 的每页占位行、`_insert_if_absent` 幂等 INSERT）；
+`cropper.py::PillowCropper` 实现 `ImageCropPort`（Pillow 按百分比 bbox 裁剪，`StubCropper`
+是测试替身）。
+
 ## 相关文档
 
-`docs/rebuild/04`（数据模型）、`05`（认证）、`06`（API 契约与存储，已执行）、`07`（模型网关）
+`docs/rebuild/04`（数据模型）、`05`（认证）、`06`（API 契约与存储，已执行）、`07`（模型网关）、
+`08`（异步任务与识题管道，已执行）

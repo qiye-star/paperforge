@@ -5,9 +5,6 @@
 #    都已被占用。因此这里【没有】 postgres / minio 服务，容器经
 #    host.docker.internal 访问宿主实例。换到没有现成 PG/MinIO 的机器时，
 #    需要额外起这两个服务并把 .env 里的 host.docker.internal 换成服务名。
-#
-# ⚠️ 本阶段不起 worker：jianti_worker.settings.WorkerSettings 尚未实现
-#    （属于 docs/rebuild/08），提前起了也是立刻崩溃重启。
 
 name: jianti
 
@@ -30,6 +27,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/api.Dockerfile
+      target: api
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -40,6 +38,24 @@ services:
     depends_on:
       redis: { condition: service_healthy }
     # api 不发布宿主端口，只有 nginx（web 服务）能连到它。
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+      target: worker
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file: [.env]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis: { condition: service_healthy }
+    # 租约 90s；优雅退出主动释放（jianti_worker.lifecycle.on_shutdown）。
+    # WorkerSettings.job_completion_wait=100s 必须严格小于这个值。
+    stop_grace_period: 120s
+    # 不发布端口、不进 nginx 路由表——worker 没有 HTTP 面。
 
   web:
     build:

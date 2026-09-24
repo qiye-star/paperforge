@@ -2,11 +2,15 @@
 
 **arq 后台任务进程。** 与 API 进程完全独立。
 
-> 当前状态：arq 任务队列（本文件主体描述的租约状态机）仍是骨架，08 未开始。
-> `admin_cli.py`（`jianti-admin` 命令的唯一入口）已随 04/05/06/07 逐阶段长出
-> `repair`/`seed-demo`/`gc-objects`/`reprice` 四个子命令——这个文件跟 arq 任务
+> **当前状态：08（异步任务与识题管道）已执行。** 本文件主体描述的租约状态机
+> 已落地：`settings.py` 把 `lifecycle`/`tasks.dispatch`/`tasks.extraction` 三个模块
+> 装配成可用 `uv run arq jianti_worker.settings.WorkerSettings` 启动的真实 arq 进程；
+> `deploy/api.Dockerfile` 的 `worker` target + `deploy/docker-compose.yml` 的 `worker`
+> 服务已接入。`admin_cli.py`（`jianti-admin` 命令的唯一入口）已随 04/05/06/07 逐阶段
+> 长出 `repair`/`seed-demo`/`gc-objects`/`reprice` 四个子命令——这个文件跟 arq 任务
 > 队列无关，只是恰好也放在这个包里（`pyproject.toml` 的 `[project.scripts]`）。
-> 实施见 [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)。
+> AI 批改任务（`grading`）不在本阶段范围，留给后续教学阶段。实施见
+> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)文末执行记录。
 
 ## 结构
 
@@ -14,11 +18,18 @@
 src/jianti_worker/
 ├─ admin_cli.py  jianti-admin 入口：repair（04）/seed-demo（05）/gc-objects（06）/
 │                reprice（07）四个子命令，实现体都在 jianti_adapters.admin.*
-├─ settings.py   arq WorkerSettings（骨架，08 落地）
-└─ tasks/        识题 / AI 批改任务（骨架，08 落地）
-   ├─ extraction.py   识题
-   └─ grading.py      AI 批改（复用同一套租约状态机）
+├─ settings.py   arq WorkerSettings：把下面三个模块的产出装配成真实 worker 进程（08）
+├─ lifecycle.py  on_startup / on_job_start / on_job_end / on_shutdown（08）——
+│                on_shutdown 是优雅退出主动释放租约的落点
+├─ heartbeat.py  租约心跳（08）
+└─ tasks/
+   ├─ dispatch.py    dispatch_tick：arq cron，1Hz，回收过期租约/暂停租户/
+   │                 retry_wait 到点提升为 queued（08）——绝不领取租约、绝不动正在跑的任务
+   └─ extraction.py  extract_document：整个识题管道的装配根，自己领取租约、
+                      跑 jianti_domains.ingestion.service 三个纯函数、心跳、终态（08）
 ```
+
+AI 批改任务（复用同一套租约状态机）留给后续教学阶段，`tasks/` 下暂无 `grading.py`。
 
 ## 最重要的一条规则
 
@@ -59,7 +70,10 @@ POST /documents/{id}/queue   extract_document(job_id)
 
 ## 优雅退出
 
-`deploy/docker-compose.yml` 给了 `stop_grace_period: 120s`，这里要配套**主动释放租约**——否则重启后任务要卡满 90 秒才被接管。
+`deploy/docker-compose.yml` 给了 `stop_grace_period: 120s`，配套 `lifecycle.py::on_shutdown`
+**主动释放租约**——否则重启后任务要卡满 90 秒才被接管。`stop_grace_period` 必须严格大于
+`WorkerSettings.job_completion_wait`（100 秒），否则 arq 自己的 SIGTERM 收尾窗口还没走完，
+compose 就先发了 SIGKILL，`on_shutdown` 根本来不及跑。
 
 ## 进度推送
 

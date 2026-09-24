@@ -4,11 +4,15 @@
 
 > **当前状态：06（后端骨架与 API 契约）执行时补齐了 `storage_keys.py` 与
 > `StoragePort` 的完整定义；07（模型网关与计量计费）补全了 `ports.ModelPort`、
-> 新增顶层 `model_calls.py`（三协议 `StrEnum` + 值对象）与 `billing/` 全部纯逻辑**，
-> `ingestion`/`bank`/`papers`/`teaching` 四个领域仍是骨架。实施见
+> 新增顶层 `model_calls.py`（三协议 `StrEnum` + 值对象）与 `billing/` 全部纯逻辑；
+> 08（异步任务与识题管道）落地了 `ingestion/` 全部纯逻辑**（schema/prompts/
+> stream_parser/normalize/numbering/review/retry/ports/service）**，并新增顶层
+> `enums.py`（14 个共享枚举，从 `jianti_adapters.db.enums` 移出）**——
+> `bank`/`papers`/`teaching` 三个领域仍是骨架。实施见
 > [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)、
 > [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)、
-> [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)。
+> [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)、
+> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)文末执行记录。
 
 ## 结构
 

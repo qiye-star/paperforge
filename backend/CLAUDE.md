@@ -30,7 +30,19 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 跨租户用量汇总仍是 14 阶段占位）+ `jianti-admin reprice`（历史用量重算 CLI，`docs/rebuild/07`
 > §4.4/§7）。执行记录见 `docs/rebuild/07` 文末。
 >
-> 08 起的阶段（异步任务与识题管道……）尚未开始。
+> 08 新增：识题服务层（`jianti_domains/ingestion/`：schema/prompts/stream_parser/
+> normalize/numbering/review/retry/ports/service，纯逻辑，零 IO）+ 顶层
+> `jianti_domains/enums.py`（14 个共享枚举，从 `jianti_adapters.db.enums` 移出）+
+> 队列适配器（`jianti_adapters/queue/`：lease/maintenance/circuit/events/progress/
+> pool，实现 `TaskQueuePort`）+ 识题仓储与裁剪（`jianti_adapters/ingestion/`：
+> `SqlExtractionRepository` 实现 `ExtractionRepositoryPort`、`PillowCropper` 实现
+> `ImageCropPort`）+ arq worker 进程（`jianti_worker/`：`settings.WorkerSettings`、
+> `lifecycle`、`heartbeat`、`tasks.dispatch`/`tasks.extraction`）+ API 层的识题队列
+> 端点（`jianti_api/routers/{documents,queue}.py`：入队、SSE 进度流、轮询兜底、
+> 队列总览/暂停/恢复）+ `deploy/api.Dockerfile` 拆分 `api`/`worker` 两个 target、
+> `deploy/docker-compose.yml` 新增 `worker` 服务。本阶段恒为 `vision_single`
+> 单路视觉识别，08b（双路解析与交叉校验）尚未开始。执行记录见
+> `docs/rebuild/08` 文末。
 
 ## 依赖方向（由工具强制，不靠自觉）
 
