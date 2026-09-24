@@ -137,6 +137,35 @@ describe("parseQuestions", () => {
       { key: "C", content: "2001-2005" },
       { key: "D", content: "2006-2010" },
     ]);
+    // 附带修复：分值行只挖掉匹配到的子串，不再整行丢弃，紧跟在分值前面的右括号
+    // 现在也保留进了题干里，不再悬空丢失。
+    expect(q?.stem).toBe(
+      "In 2021 we start the Fourteenth Five-Year Plan.Then the Eighth Five-Year Plan was from ________to _________.()",
+    );
+  });
+
+  it("真实样例（2022答案.pdf 第 18 页实测）：分值紧贴题干粘在同一行末尾也不能丢题干", () => {
+    // 08b 第二阶段真实基准测试发现：这道题的题干与「分值3分」完全没有空格或换行分隔，
+    // 挤在同一行——整行丢弃会让 stem 变成空字符串。
+    const text = [
+      "【正式题目】",
+      "14.与这首现代诗意义接近的一项是()分值3分",
+      "A.怀念起了童年的时光",
+      "B.怀念起棉花糖的味道",
+      "C.想起去年的暑假",
+      "D.想起那年暑假外婆带我吃的刨冰。",
+      "正确答案:",
+      "A.怀念起了童年的时光",
+    ].join("\n");
+    const [q] = parse(text);
+    expect(q?.stem).toBe("与这首现代诗意义接近的一项是()");
+    expect(q?.score).toBe(3);
+    expect(q?.options).toEqual([
+      { key: "A", content: "怀念起了童年的时光" },
+      { key: "B", content: "怀念起棉花糖的味道" },
+      { key: "C", content: "想起去年的暑假" },
+      { key: "D", content: "想起那年暑假外婆带我吃的刨冰。" },
+    ]);
   });
 
   it("真实样例（2024答案.pdf 实测）：答案/解析用「【答案】」「【解析】」而不是「正确答案:」", () => {

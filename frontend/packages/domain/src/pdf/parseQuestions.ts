@@ -255,31 +255,35 @@ function splitBlockSections(lines: readonly string[]): {
       answerLines.push(rawLine.replace(ANSWER_LABEL_RE, ""));
       continue;
     }
+    // 「分值N分」只是从命中的这一行里回抽出一个数值，不代表阶段切换、也不能把整行
+    // 都当废料丢弃——实测有两种真实排布：(2021答案.pdf 第 1 页第 3 题) 分值单独
+    // 占一行、紧跟在题干末尾的右括号后面，出现在全部选项**之前**；(2022答案.pdf
+    // 第 18/21 页多处) 分值紧贴着题干正文粘在同一行末尾，如
+    // 「与这首现代诗意义接近的一项是()分值3分」——这一行除了分值数字之外，前面那一大段
+    // 才是真正的题干，早前的实现只要一命中 SCORE_RE 就把整行连带切换成一个专属阶段，
+    // 后续无条件丢弃直到下一个答案/解析标签为止，第一种排布会把紧随其后的全部选项
+    // 一并丢弃（选项数从 4 变成 0），第二种排布则会把这一行本身仅有的题干内容也丢掉
+    // （stem 变成空字符串）——两者都是真实基准测试（08b 第二阶段）暴露的问题。
+    // 修法：只挖掉匹配到的「分值N分」子串本身，这一行剩下的部分（可能在前、可能在后、
+    // 也可能剩空）照常按当前阶段（stem/options）继续切分，不跳过整行。
     const scoreMatch = SCORE_RE.exec(rawLine);
+    const line = scoreMatch ? rawLine.replace(SCORE_RE, "") : rawLine;
     if (scoreMatch?.[1]) {
-      // 「分值N分」只是从这一行里回抽出一个数值，不代表阶段切换——实测（2021答案.pdf
-      // 第 1 页第 3 题）分值行可能出现在选项**之前**（紧跟在题干末尾的右括号后面），
-      // 不能假设它恒在选项之后。之前的实现把它当成一个持久阶段、无条件丢弃直到下一个
-      // 答案/解析标签为止，遇到这种顺序时会把紧随其后的全部选项一并丢弃，导致题目
-      // 携带 0 个选项——真实基准测试（08b 第二阶段）暴露的问题。分值行本身通常没有
-      // 其他有意义的内容，所以仍然整行 continue，但不touch `phase`：下一行按当前
-      // 阶段（stem 或 options）正常继续处理。
       score = Number.parseInt(scoreMatch[1], 10);
-      continue;
     }
 
     if (phase === "answer") {
-      answerLines.push(rawLine);
+      answerLines.push(line);
       continue;
     }
     if (phase === "analysis") {
-      analysisLines.push(rawLine);
+      analysisLines.push(line);
       continue;
     }
 
     // phase 是 stem 或 options——先按选项锚点切分这一行，可能产出多个段
     // （同一行挤了好几个选项是实测常态，见 splitLineIntoOptionSegments 的说明）。
-    for (const segment of splitLineIntoOptionSegments(rawLine)) {
+    for (const segment of splitLineIntoOptionSegments(line)) {
       if (segment.optionKey) {
         phase = "options";
         currentOptionKey = segment.optionKey;
