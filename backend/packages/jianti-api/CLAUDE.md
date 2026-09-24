@@ -5,6 +5,12 @@
 > **当前状态：06（后端骨架与 API 契约）、07（模型网关与计量计费）已执行。** 见
 > [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)、
 > [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)。
+>
+> 08b 增量：`routers/documents.py` 的 `ConfirmPageUploadRequest` 新增可选
+> `textLayer`/`imageHypotheses`（写进 `Page` 对应两列），`QueueDocumentRequest` 新增
+> 可选 `textParseResult`（直接赋值给已经 attach 在当前事务 session 上的 `Document`
+> ORM 对象，不需要单独一条 UPDATE）——三者都省略时是路径 A 不可用的默认状态，管道
+> 行为与 08 现状完全一致。改动后跑过 `make contract`，前端类型已重新生成。
 
 ## 结构
 

@@ -7,12 +7,19 @@
 > 新增顶层 `model_calls.py`（三协议 `StrEnum` + 值对象）与 `billing/` 全部纯逻辑；
 > 08（异步任务与识题管道）落地了 `ingestion/` 全部纯逻辑**（schema/prompts/
 > stream_parser/normalize/numbering/review/retry/ports/service）**，并新增顶层
-> `enums.py`（14 个共享枚举，从 `jianti_adapters.db.enums` 移出）**——
+> `enums.py`（14 个共享枚举，从 `jianti_adapters.db.enums` 移出）**；08b（双路解析与
+> 交叉校验）补上 `ingestion/{doc_kind,degrade,crossvalidate,parse_result_json}.py`
+> ——`doc_kind.py` 判定文档类型，`degrade.py` 判定要不要退回单路视觉、单张图片走
+> XObject 还是渲染裁剪，`crossvalidate.py` 是核心：7 字段比对 + 5 级一致性判定 +
+> `questions_only` 答案豁免 + 图片四维裁决，`parse_result_json.py` 是
+> `ParsedQuestion`/`ParseResult` 的 JSON 线上格式（序列化给 `service.py` 用、
+> 反序列化给 `jianti_adapters` 用，两个方向共享一份字段定义，避免两处分叉）——
 > `bank`/`papers`/`teaching` 三个领域仍是骨架。实施见
 > [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)、
 > [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)、
 > [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)、
-> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)文末执行记录。
+> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)、
+> [`docs/rebuild/08b`](../../../docs/rebuild/08b-双路解析与交叉校验.md)文末执行记录。
 
 ## 结构
 

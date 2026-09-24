@@ -43,6 +43,26 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > `deploy/docker-compose.yml` 新增 `worker` 服务。本阶段恒为 `vision_single`
 > 单路视觉识别，08b（双路解析与交叉校验）尚未开始。执行记录见
 > `docs/rebuild/08` 文末。
+>
+> 08b 新增：`jianti_domains/ingestion/{doc_kind,degrade,crossvalidate,
+> parse_result_json}.py`（文档类型判定、降级判定、7 字段交叉校验 + 图片四维裁决、
+> `ParsedQuestion`/`ParseResult` 的 JSON 序列化/反序列化，全部纯逻辑零 IO）+ `schema.
+> ParsedQuestion` 新增 `answer_source`，`ParseResult.content_kind` 改为可选（这是一个
+> 跨路径判定，不该由单条路径的 dataclass 强制填出一个自己判断不了的值）+
+> `service.py` 接线：`assemble_extraction_request()` 从 `ctx.pages`/`ctx.
+> text_parse_result` 派生 `text_layers`/`image_hypotheses`/`content_kind`/
+> `text_questions_by_key`（并对 `text_parse_result` 做一次服务端降级复核，不信任
+> 前端已经做过的判断）；`_handle_question()` 用 `crossvalidate.compare_question()`
+> 替换掉两处硬编码的 `VISION_SINGLE`；新增 `_ingest_text_only_questions()`（挂在
+> `done` 事件上，路径 A 找到但视觉从未发出 `question` 事件的题目，落库进独立的
+> `ExtractionState.text_only_completed`，不并入 `completed`——那会打乱视觉自报
+> `questionCount` 的自洽性校验）+ `QuestionDraft.vision_variant_payload`/
+> `text_variant_payload`/`field_diff`/`answer_source` 四个新字段，`persist_question()`
+> 按 payload 是否存在决定要不要写对应的 `question_extraction_variants` 行 + 新迁移
+> `0006`（`pages.image_hypotheses`、`documents.text_parse_result`，均可空——为空即
+> 08b 的「回退方案」字面实现）+ `jianti_api/routers/documents.py` 的
+> `ConfirmPageUploadRequest`/`QueueDocumentRequest` 各新增可选字段承接路径 A 的产出。
+> 执行记录见 `docs/rebuild/08b` 文末。
 
 ## 依赖方向（由工具强制，不靠自觉）
 

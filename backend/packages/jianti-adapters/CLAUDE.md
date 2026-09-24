@@ -3,10 +3,18 @@
 **实现 `jianti-domains` 定义的 Port。** 所有与外部世界打交道的代码都在这里。
 
 > **当前状态：`db/`（04）、`auth/`（05）、`storage/`（06）、`models/`（07）、
-> `queue/`（08）、`ingestion/`（08）已执行。** 实施见
+> `queue/`（08）、`ingestion/`（08、08b）已执行。** 08b 在 `db/models/ingestion.py`
+> 新增 `Page.image_hypotheses`/`Document.text_parse_result`（迁移 `0006`，均可空）；
+> `ingestion/repository.py::persist_question()` 按 `QuestionDraft.
+> vision_variant_payload`/`text_variant_payload` 是否存在决定要不要写对应的
+> `question_extraction_variants` 行（新增 `field_diff`/`answer_source` 两列），
+> `load_context()` 用 `jianti_domains.ingestion.parse_result_json.
+> deserialize_parse_result()` 把 `documents.text_parse_result` 反序列化进
+> `ExtractionContext`。实施见
 > [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)、
 > [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)、
-> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)文末执行记录。
+> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)、
+> [`docs/rebuild/08b`](../../../docs/rebuild/08b-双路解析与交叉校验.md)文末执行记录。
 
 ## 结构
 
@@ -84,14 +92,18 @@ JWT 校验强校验 `iss` 与 `aud`；JWKS 带 TTL 缓存；运营端点只接�
 `jianti_api/deps.py` 用；worker 自己的 `dispatch_tick` 走 arq 塞进 ctx 的连接池，
 不经过这个类）。都是纯 IO，判定逻辑在 `jianti_domains.ingestion.retry`。
 
-### ingestion/（08）
+### ingestion/（08、08b）
 
 `repository.py::SqlExtractionRepository` 实现 `ExtractionRepositoryPort`——识题任务落库
 唯一的 SQL 落点（含 T15 fix round 1 的每页占位行、`_insert_if_absent` 幂等 INSERT）；
 `cropper.py::PillowCropper` 实现 `ImageCropPort`（Pillow 按百分比 bbox 裁剪，`StubCropper`
-是测试替身）。
+是测试替身）。08b：`persist_question()` 的 `_upsert_extraction_variant()` 私有方法
+按 `source=vision`/`source=text` 各自的 payload 是否存在决定要不要写这一行；
+`load_context()` 读 `Page.image_hypotheses`/`Document.text_parse_result` 两个新列，
+后者经 `jianti_domains.ingestion.parse_result_json.deserialize_parse_result()`
+转成 `ExtractionContext.text_parse_result`。
 
 ## 相关文档
 
 `docs/rebuild/04`（数据模型）、`05`（认证）、`06`（API 契约与存储，已执行）、`07`（模型网关）、
-`08`（异步任务与识题管道，已执行）
+`08`（异步任务与识题管道，已执行）、`08b`（双路解析与交叉校验）
