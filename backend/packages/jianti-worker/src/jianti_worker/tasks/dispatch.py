@@ -33,7 +33,7 @@ from jianti_adapters.queue.maintenance import (
     reap_run_leases,
     select_dispatchable,
 )
-from jianti_adapters.queue.pool import QUEUE_NAME
+from jianti_adapters.queue.pool import QUEUE_NAME, clear_stale_dispatch_keys
 from jianti_core.config import settings
 from jianti_core.time import now
 
@@ -62,6 +62,30 @@ async def dispatch_tick(ctx: dict[str, Any]) -> None:
     # 拼接在一起，白白拉长这一跳占用连接的时间。
     async with session_scope() as session:
         reaped_jobs = await reap_job_leases(session, now=moment, max_attempts=max_attempts)
+
+    # T17 fix round 1 finding 1——docker kill（SIGKILL）杀死 worker 进程时，arq 自己的
+    # Worker.finish_job()/finish_failed_job()（清理 arq:job:<id>/arq:in-progress:<id>
+    # 两个键）只在启动这次任务的同一个进程里跑，永远不会执行，两个键就此孤儿化
+    # （见 jianti_adapters.queue.pool.clear_stale_dispatch_keys 模块级注释与函数
+    # docstring）。上面 reap_job_leases 已经把这些文档在 Postgres 层面正确回收成
+    # queued/retry_wait/failed，但如果不在这里把对应的 arq 键也清掉，本函数末尾的
+    # enqueue_job() 会被这些孤儿键无条件拒绝——document_jobs.status 看起来完全健康，
+    # 实际上要等键自然过期（arq:job:* 默认约 24 小时）才会被重新调度。必须遍历
+    # reap_job_leases 这一次真正回收到的每一个 document_id（不是上一跳的缓存,也不是
+    # 只处理第一个）——独立的 Redis key，删除顺序/是否并发无关紧要。
+    #
+    # reap_run_leases 不需要同样处理：它只改 extraction_runs 的行（running→
+    # retry_wait),从不触碰 document_jobs.status——一份文档只有在自己的
+    # document_jobs 租约（reap_job_leases 回收的那一个)过期时才会变回
+    # queued/retry_wait 从而重新变得可派发；run 级租约独立过期时,document_jobs 仍是
+    # processing（心跳还在续或者也一并僵死,后者会在同一批/下一跳被 reap_job_leases
+    # 抓到),不会绕开 document_jobs 的状态机直接触发重新派发,所以这里没有对称处理的
+    # 必要（对着 jianti_adapters.queue.maintenance.reap_run_leases 与
+    # jianti_adapters.ingestion.repository 里 extraction_runs 租约字段的写入路径核实
+    # 过，不是猜测）。
+    for reaped in reaped_jobs:
+        await clear_stale_dispatch_keys(redis, reaped.document_id)
+
     async with session_scope() as session:
         reaped_runs = await reap_run_leases(session, now=moment)
     async with session_scope() as session:

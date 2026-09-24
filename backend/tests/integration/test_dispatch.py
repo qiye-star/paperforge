@@ -6,11 +6,22 @@ stage 08 T11。
 全部用 ``db_session``/``seed`` 跑——单事务内的正确性测试，不需要 ``test_claim_concurrency.
 py`` 那种真实多连接（这里测的是"SQL 逻辑对不对"，不是"多个连接竞争时谁赢"）。全部用
 ``:now`` 绑定参数控制时钟，不依赖真实系统时间。
+
+文件末尾「clear_stale_dispatch_keys」一节是 stage 08 T17 fix round 1 finding 1 的回归
+测试，是本文件里唯一真正连真实 Redis（不只是 Postgres）的部分——见 ``redis_conn``
+fixture 与其后两个测试的 docstring。
 """
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+
+import pytest
+import pytest_asyncio
+import redis.asyncio as redis_asyncio
+from arq import create_pool
+from arq.connections import RedisSettings
 
 from jianti_adapters.queue.circuit import (
     pause_tenant,
@@ -25,6 +36,7 @@ from jianti_adapters.queue.maintenance import (
     reap_run_leases,
     select_dispatchable,
 )
+from jianti_adapters.queue.pool import QUEUE_NAME, clear_stale_dispatch_keys
 from jianti_core.config import settings
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -471,3 +483,133 @@ async def test_resume_tenant_ignores_non_paused_jobs(db_session, seed) -> None:
     assert resumed_count == 0
     await db_session.refresh(queued_job)
     assert queued_job.status == "queued"
+
+
+# ── clear_stale_dispatch_keys（stage 08 T17 fix round 1 finding 1） ──────────
+#
+# 真实 docker kill 场景的回归测试：一次 SIGKILL 会让 arq 自己的
+# Worker.finish_job()/finish_failed_job()（清理 arq:job:<id>/arq:in-progress:<id>
+# 两个键）永远跑不到——这两个键就此孤儿化,后续所有 enqueue_job() 调用都会被无声拒绝。
+# 下面用真实 Redis（不是内存假客户端）手工种下这个孤儿态,复现的正是这份 bug 报告里
+# 那次真实 docker kill 之后连续观察 3 分钟以上 document_jobs 仍卡在 queued 的现象。
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def redis_conn() -> AsyncIterator[redis_asyncio.Redis]:
+    """真实 Redis 连接——下面两个测试要验证的是"孤儿键真的被删掉"以及"一次真实
+
+    enqueue_job() 调用在清理前后的行为差异"，内存假 Redis（tests/unit/test_pool.py
+    已经用假客户端覆盖了 clear_stale_dispatch_keys 的 no-op 安全性）测不出这两件事。
+
+    ``settings.redis_url`` 默认 ``redis://localhost:6379/0``——本机开发环境已确认
+    可达。连不上时干净跳过，不让"本地没起 Redis"变成一次误导性的红色集成测试失败
+    （与 ``conftest.py`` 里 ``pg_dsn`` 处理"没设 JIANTI_TEST_DATABASE_URL"的方式
+    一致：跳过，不是报错）。
+    """
+    client = redis_asyncio.Redis.from_url(settings.redis_url, decode_responses=True)
+    try:
+        await client.ping()
+    except Exception as exc:
+        await client.aclose()
+        pytest.skip(f"Redis 不可达（{settings.redis_url}），跳过需要真实 Redis 的测试：{exc}")
+    try:
+        yield client
+    finally:
+        await client.aclose()
+
+
+async def test_clear_stale_dispatch_keys_removes_orphaned_arq_keys_after_reap(
+    db_session, seed, redis_conn: redis_asyncio.Redis
+) -> None:
+    """``document_jobs`` 的 ``processing`` 租约已过期（模拟被 SIGKILL 杀死的
+
+    worker），同时 Redis 里手工种下一对孤儿 arq 键（模拟 arq 自己的
+    ``Worker.finish_job()``/``finish_failed_job()`` 从未跑到，不需要真的跑一次 arq
+    worker 才能复现）。``reap_job_leases`` 必须像 fix 之前一样正确把它回收成
+    ``retry_wait``（a：没有回归），``clear_stale_dispatch_keys`` 必须把这两个键真正
+    删掉（b：这正是解除"document_jobs 状态健康、但 enqueue_job() 永远被孤儿键拒绝"
+    这个僵局的唯一手段）。
+    """
+    job = await seed.document_job(
+        status="processing",
+        lease_owner="w-dead",
+        lease_expires_at=T0 - timedelta(seconds=1),
+        attempt=2,
+    )
+    document_id = job.document_id
+    job_key = f"arq:job:extract:{document_id}"
+    in_progress_key = f"arq:in-progress:extract:{document_id}"
+
+    # 手工种下孤儿键——docker kill 会在 Redis 里留下的真实状态（TTL 数值取自 arq
+    # 0.28.0 真实默认值：arq:job:* 约 24 小时，arq:in-progress:* 是
+    # job_timeout + 10s，这里的具体秒数不影响断言，只是贴近真实）。
+    await redis_conn.set(job_key, "dummy", ex=86400)
+    await redis_conn.set(in_progress_key, "dummy", ex=3600)
+
+    reaped = await reap_job_leases(db_session, now=T0, max_attempts=settings.extraction_max_attempts)
+
+    # a. Postgres 侧仍然按 fix 之前的逻辑正确回收——这个 fix 不能引入回归。
+    assert [r.document_id for r in reaped] == [document_id]
+    assert reaped[0].new_status == "retry_wait"
+    await db_session.refresh(job)
+    assert job.status == "retry_wait"
+    assert job.lease_owner is None
+
+    for reaped_job in reaped:
+        await clear_stale_dispatch_keys(redis_conn, reaped_job.document_id)
+
+    # b. 两个孤儿键必须消失。
+    assert await redis_conn.exists(job_key) == 0
+    assert await redis_conn.exists(in_progress_key) == 0
+
+
+async def test_clear_stale_dispatch_keys_unblocks_a_real_enqueue_job(
+    db_session, seed, redis_conn: redis_asyncio.Redis
+) -> None:
+    """最直接的证明：同一个 ``document_id`` 的真实 ``enqueue_job()`` 调用
+
+    （用 arq 真实的 ``create_pool``/``ArqRedis``，不是假实现），在孤儿键清理前返回
+    ``None``——这正是 bug 报告的核心症状本体："document_jobs 已经正确回到 queued，
+    但 dispatch_tick 每一跳的 enqueue_job() 都静默无效"；清理之后返回一个真正的
+    ``Job``——bug 解除。
+    """
+    job = await seed.document_job(
+        status="processing",
+        lease_owner="w-dead",
+        lease_expires_at=T0 - timedelta(seconds=1),
+        attempt=1,
+    )
+    document_id = job.document_id
+    job_id = f"extract:{document_id}"
+
+    pool = await create_pool(RedisSettings.from_dsn(settings.redis_url), default_queue_name=QUEUE_NAME)
+    try:
+        first = await pool.enqueue_job(
+            "extract_document", str(document_id), _job_id=job_id, _queue_name=QUEUE_NAME, _job_try=1
+        )
+        assert first is not None  # 第一次入队成功——建立 arq:job:<id> 这个键
+
+        # 模拟 docker kill：worker 已经开始跑这个任务（arq:in-progress:<id> 已经
+        # 写入），但从未跑到 finish_job()/finish_failed_job()，两个键都留在 Redis 里
+        # 不会被自动清理。
+        await pool.set(f"arq:in-progress:{job_id}", "dummy", ex=3600)
+
+        blocked = await pool.enqueue_job(
+            "extract_document", str(document_id), _job_id=job_id, _queue_name=QUEUE_NAME
+        )
+        assert blocked is None  # 复现 bug 本体：孤儿键还在，重新入队被无声拒绝
+
+        reaped = await reap_job_leases(db_session, now=T0, max_attempts=settings.extraction_max_attempts)
+        assert [r.document_id for r in reaped] == [document_id]
+
+        for reaped_job in reaped:
+            await clear_stale_dispatch_keys(pool, reaped_job.document_id)
+
+        unblocked = await pool.enqueue_job(
+            "extract_document", str(document_id), _job_id=job_id, _queue_name=QUEUE_NAME
+        )
+        assert unblocked is not None  # bug 解除：清理之后重新可入队
+    finally:
+        await pool.delete(f"arq:job:{job_id}", f"arq:in-progress:{job_id}", f"arq:result:{job_id}")
+        await pool.zrem(QUEUE_NAME, job_id)
+        await pool.aclose()

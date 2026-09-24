@@ -1,0 +1,67 @@
+"""``jianti_adapters/queue/pool.py::clear_stale_dispatch_keys`` 的断网单测。
+
+docs/rebuild/08，stage 08 T17 fix round 1 finding 1。
+
+只测"没有任何孤儿键时调用是安全的 no-op"这条最小契约——真正验证它对着真实 Redis
+删掉了孤儿键、以及清理前后一次真实 ``enqueue_job()`` 调用行为的变化，属于
+``tests/integration/test_dispatch.py``（需要真实 Redis 复现 docker kill 留下的
+状态，断网测不出这件事）。这里用一个只实现 ``.delete()`` 的最小假客户端（同
+``tests/unit/test_progress_events.py::_FakeRedisClient`` 一个理由：``pool.py`` 把
+``clear_stale_dispatch_keys`` 的 redis 参数声明成一个只要求 ``delete()`` 的
+Protocol，不是具体的 ``ArqRedis`` 类，断网假客户端因此能在类型检查下合法传入）。
+"""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+from jianti_adapters.queue.pool import clear_stale_dispatch_keys
+
+
+class _FakeRedisNoKeys:
+    """``.delete()`` 永远返回 0（真实 Redis 对不存在的 key 就是这个返回值）——
+
+    不实际存储任何数据，只记录调用方传了哪些 key 名字，供断言用。
+    """
+
+    def __init__(self) -> None:
+        self.deleted_keys: tuple[str, ...] | None = None
+
+    async def delete(self, *names: str) -> int:
+        self.deleted_keys = names
+        return 0
+
+
+async def test_clear_stale_dispatch_keys_is_a_safe_noop_when_keys_do_not_exist() -> None:
+    """不预先 ``exists()`` 判断——``redis.delete()`` 对不存在的 key 本身就是安全的
+
+    no-op（见 ``clear_stale_dispatch_keys`` docstring），这里断言这条调用不抛异常，
+    且确实按 arq 真实的三个 key 前缀（``arq:job:``/``arq:in-progress:``/
+    ``arq:result:``）拼出了 ``extract:<document_id>`` 这个 job id。
+    """
+    document_id = uuid4()
+    fake = _FakeRedisNoKeys()
+
+    await clear_stale_dispatch_keys(fake, document_id)  # 不抛异常就是通过
+
+    assert fake.deleted_keys == (
+        f"arq:job:extract:{document_id}",
+        f"arq:in-progress:extract:{document_id}",
+        f"arq:result:extract:{document_id}",
+    )
+
+
+async def test_clear_stale_dispatch_keys_is_idempotent() -> None:
+    """连续调用两次（比如同一个 document_id 恰好在相邻两跳都被 `reap_job_leases`
+
+    报出来，理论上不该发生，但调用方不应该因此假设"最多调一次"）必须都干净返回，
+    不能因为第一次已经清空而在第二次抛任何异常。
+    """
+    document_id = uuid4()
+    fake = _FakeRedisNoKeys()
+
+    await clear_stale_dispatch_keys(fake, document_id)
+    await clear_stale_dispatch_keys(fake, document_id)  # 第二次同样是 no-op
+
+
+__all__: list[str] = []

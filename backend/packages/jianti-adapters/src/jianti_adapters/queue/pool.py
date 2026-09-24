@@ -29,6 +29,8 @@ worker 层直接 import,避免三份字面量各自维护、迟早漂移。
 
 from __future__ import annotations
 
+from datetime import timedelta
+from typing import Any, Protocol
 from uuid import UUID
 
 from arq import create_pool
@@ -40,6 +42,17 @@ from jianti_domains.ports import TaskQueuePort
 #: 见模块 docstring——`jianti_worker.settings.WorkerSettings.queue_name` 与
 #: `jianti_worker.tasks.dispatch.dispatch_tick` 都从这里 import,不再另外声明。
 QUEUE_NAME = "jianti:extract"
+
+#: T17 fix round 1 finding 1——defense in depth 的第二层（第一层是
+#: `clear_stale_dispatch_keys`，由 `reap_job_leases` 回收过期租约那一刻主动触发）。
+#: 这一层保护的是第一层够不到的场景：worker 在 `claim_job` 之前、连
+#: `document_jobs` 租约都还没拿到就被 SIGKILL——这种情况下没有任何租约会过期，
+#: `reap_job_leases` 永远不会把这个 document_id 报给 `dispatch_tick`，第一层的
+#: 清理调用永远不会发生。取 `extraction_lease_seconds` 的整数倍（而不是原样一份）：
+#: 太短会让一个合法但暂时卡在排队/限流的信号被当成"过期"提前失效；4 倍
+#: （默认配置下 360 秒）远小于 arq 默认的 24 小时,足够让这种"开工前就死"的孤儿
+#: key 在几分钟内自愈,又给正常调度留了充分的缓冲。
+_DISPATCH_SIGNAL_EXPIRES_SECONDS = settings.extraction_lease_seconds * 4
 
 
 class ArqTaskQueue:
@@ -66,6 +79,9 @@ class ArqTaskQueue:
         从 `document_jobs` 读出 tenant_id,见 `jianti_worker/tasks/extraction.py`),
         只是 `TaskQueuePort` 协议本身要求这个参数（未来如果需要按租户做入队侧的
         限流/优先级标注,这里已经有现成的值可用）。
+
+        ``_expires``：T17 fix round 1 finding 1——不依赖 arq 默认的 24 小时,见
+        `_DISPATCH_SIGNAL_EXPIRES_SECONDS` 处的注释。
         """
         job = await self._pool.enqueue_job(
             "extract_document",
@@ -73,8 +89,74 @@ class ArqTaskQueue:
             _job_id=f"extract:{document_id}",
             _queue_name=QUEUE_NAME,
             _defer_by=delay_seconds if delay_seconds > 0 else None,
+            _expires=timedelta(seconds=_DISPATCH_SIGNAL_EXPIRES_SECONDS),
         )
         return job is not None
+
+
+#: arq 0.28.0 真实使用的三个 key 前缀——对着 ``.venv`` 里的 ``arq/constants.py`` 核实过
+#: （``job_key_prefix``/``in_progress_key_prefix``/``result_key_prefix``），不是从文档抄
+#: 的猜测。``ArqRedis.enqueue_job()``（``connections.py``）在前两者之一存在时无条件返回
+#: ``None`` 拒绝入队；``Worker.finish_job()``/``finish_failed_job()``（``worker.py``）只在
+#: 同一个进程内任务正常终结（成功或业务失败）时才会删掉这三个 key——SIGKILL 直接杀死
+#: 进程，这次删除永远不会跑到，三个 key 就此孤儿化，见 `clear_stale_dispatch_keys`
+#: docstring。
+_ARQ_JOB_KEY_PREFIX = "arq:job:"
+_ARQ_IN_PROGRESS_KEY_PREFIX = "arq:in-progress:"
+_ARQ_RESULT_KEY_PREFIX = "arq:result:"
+
+
+class _DeletableRedis(Protocol):
+    """``clear_stale_dispatch_keys`` 实际用到的 Redis 命令子集——同
+
+    ``jianti_adapters.queue.progress._RedisLike`` 同一个理由做成 Protocol，这样
+    ``tests/unit`` 能注入一个不连真实 Redis 的最小假客户端,不需要因为类型检查而伪造
+    一整个 ``ArqRedis`` 实例。
+
+    返回类型故意标 ``Any`` 而不是 ``int``——真实的 ``redis.commands.core.CoreCommands.
+    delete()`` 是一个**非** ``async def`` 的普通方法（``def delete(self, *names: KeyT)
+    -> ResponseT``,``ResponseT = Union[Awaitable[Any], Any]``,兼容它在同步/流水线两种
+    模式下的不同返回形态),对着 mypy 核实过——如果这里标成 ``async def ... -> int``,
+    真实的 ``ArqRedis``/``redis.asyncio.Redis`` 反而会因为返回类型对不上而无法满足这个
+    Protocol（``Any`` 与任何类型双向兼容,绕开了这个不匹配）。``clear_stale_dispatch_keys``
+    内部仍然 ``await`` 这次调用——真实客户端的 ``ResponseT`` 在 asyncio 模式下确实是一个
+    可 await 的对象,这里的类型只是刻意放宽到不会误伤真实实现。
+    """
+
+    def delete(self, *names: str) -> Any: ...
+
+
+async def clear_stale_dispatch_keys(redis: _DeletableRedis, document_id: UUID) -> None:
+    """清理一次僵死 worker 留下的 arq 任务标识键。
+
+    docker kill（SIGKILL）会在 job 执行中途杀死进程，arq 自己的
+    ``Worker.finish_job()``/``Worker.finish_failed_job()``（清理 ``arq:job:<id>``/
+    ``arq:in-progress:<id>`` 两个键，见本模块 ``_ARQ_JOB_KEY_PREFIX`` 处的注释）只在
+    启动这次任务的同一个进程里跑，SIGKILL 场景下永远不会执行——两个键就此孤儿化
+    （``arq:job:*`` 默认 TTL 约 24 小时，``arq:in-progress:*`` 是
+    ``job_timeout + 10s`` 约 3600 秒）。arq 的 ``enqueue_job()`` 只要看到
+    ``arq:job:<id>`` 或 ``arq:result:<id>`` 存在就无条件拒绝入队——``document_jobs``
+    表在 Postgres 层面已经被 `reap_job_leases` 正确回收成 ``queued``，但
+    `jianti_worker.tasks.dispatch.dispatch_tick` 每一跳的 ``enqueue_job()`` 调用都会
+    静默返回 ``None``，这份文档实际上被卡死到这两个键自然过期为止（最长将近 24
+    小时），``document_jobs.status='queued'`` 看起来完全健康，实际上永远不会被重新
+    执行。调用方（`dispatch_tick`）应该在 `reap_job_leases` 回收一个过期租约的同一
+    时刻，把它对应的 arq 键也清掉，让下一跳 `dispatch_tick` 的 ``enqueue_job()``
+    调用能真正把任务塞回去。
+
+    ``redis.delete()`` 对不存在的 key 是安全的 no-op（返回 0，不抛异常），所以这里
+    不需要先 ``exists()`` 判断——调用方甚至不需要知道这次调用是否真的清理到了什么。
+    也顺手删一下 ``arq:result:<id>``：当前 `WorkerSettings` 全局 ``keep_result=0``
+    意味着正常运行下这个键不会被写入，但删除一个从不存在的 key 同样是免费的 no-op，
+    比起"因为理论上不会存在就不清"更保险——万一未来某个任务忘了带上
+    ``keep_result=0``，这里的清理不会因此漏掉。
+    """
+    job_id = f"extract:{document_id}"
+    await redis.delete(
+        _ARQ_JOB_KEY_PREFIX + job_id,
+        _ARQ_IN_PROGRESS_KEY_PREFIX + job_id,
+        _ARQ_RESULT_KEY_PREFIX + job_id,
+    )
 
 
 _pool: ArqRedis | None = None
@@ -104,4 +186,4 @@ def _conformance_check(pool: ArqRedis) -> TaskQueuePort:
     return ArqTaskQueue(pool)
 
 
-__all__ = ["QUEUE_NAME", "ArqTaskQueue", "get_task_queue"]
+__all__ = ["QUEUE_NAME", "ArqTaskQueue", "clear_stale_dispatch_keys", "get_task_queue"]
