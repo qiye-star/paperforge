@@ -22,11 +22,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Canvas as NodeCanvas, SKRSContext2D } from "@napi-rs/canvas";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { extractImages, type OperatorList, type PercentBox } from "../src/pdf/extractImages.ts";
+import { associateImagesToQuestions } from "../src/pdf/associateImages.ts";
+import { extractImages, type ExtractedImage, type OperatorList } from "../src/pdf/extractImages.ts";
 import { groupOptions, type OptionCandidate } from "../src/pdf/groupOptions.ts";
-import { parseQuestions, type PageBreak } from "../src/pdf/parseQuestions.ts";
+import { parseQuestions, type LineSpan, type PageBreak } from "../src/pdf/parseQuestions.ts";
 import { parseSections } from "../src/pdf/parseSections.ts";
-import { reconstructReadingOrder, type TextItemLike } from "../src/pdf/readingOrder.ts";
+import { reconstructReadingOrderDetailed, type TextItemLike } from "../src/pdf/readingOrder.ts";
 
 interface PageArtifact {
   pageNumber: number;
@@ -78,6 +79,8 @@ async function main(): Promise<void> {
 
   const pages: PageArtifact[] = [];
   const pageBreaks: PageBreak[] = [];
+  const lineSpans: LineSpan[] = [];
+  const allImages: ExtractedImage[] = [];
   const fullTextParts: string[] = [];
   let cursor = 0;
   const noObjs = { get: () => undefined };
@@ -95,10 +98,11 @@ async function main(): Promise<void> {
         width: "width" in item ? (item.width as number) : 0,
         height: "height" in item ? (item.height as number) : 0,
       }));
-    const pageText = reconstructReadingOrder(items, { pageWidth, pageHeight });
+    const { text: pageText, lines } = reconstructReadingOrderDetailed(items, { pageWidth, pageHeight });
 
     const rawOps = await page.getOperatorList();
     const images = extractImages(toOperatorList(rawOps), noObjs, pageNumber, pageWidth, pageHeight);
+    allImages.push(...images);
     const candidates: OptionCandidate[] = images.map((img) => ({
       imageId: img.imageId,
       pageNumber: img.pageNumber,
@@ -125,13 +129,27 @@ async function main(): Promise<void> {
 
     pages.push({ pageNumber, text: pageText, imageHints, jpegWidth, jpegHeight });
     pageBreaks.push({ pageNumber, startOffset: cursor });
+    // lines[i].startOffset 是这一行在**本页自己**的 pageText 里的相对偏移量——加上
+    // 这一页在整卷拼接文本里的起点（cursor），换算成 parseQuestions() 要的绝对偏移量。
+    for (const line of lines) {
+      lineSpans.push({
+        pageNumber,
+        startOffset: cursor + line.startOffset,
+        endOffset: cursor + line.startOffset + line.text.length,
+        y: line.y,
+        xStart: line.xStart,
+        xEnd: line.xEnd,
+      });
+    }
     fullTextParts.push(pageText);
     cursor += pageText.length + 1; // 与 fullTextParts.join("\n") 的实际拼接方式对齐
   }
 
   const fullText = fullTextParts.join("\n");
   const sections = parseSections(fullText);
-  const questions = parseQuestions(fullText, sections, pageBreaks).map((q) => ({
+  const parsedQuestions = parseQuestions(fullText, sections, pageBreaks, lineSpans);
+  const associations = associateImagesToQuestions(allImages, parsedQuestions);
+  const questions = associations.map(({ question: q, images }) => ({
     sectionLabel: q.sectionLabel,
     number: q.number,
     type: q.type,
@@ -142,7 +160,23 @@ async function main(): Promise<void> {
     score: q.score,
     pageNumber: q.pageNumber,
     sourcePages: [q.pageNumber],
-    images: [] as PercentBox[], // 已知限制：本次基准测试不做图片→题目的归属推断，见脚本头部说明。
+    // 08b 第二阶段：按坐标归属到这道题的图片（见 associateImages.ts）。role_hint/
+    // option_key/kind/label 需要视觉路径确认或人工审核，纯几何归属阶段留空——
+    // 后端 deserialize_parsed_image() 对这几个字段都是可选的（.get() 取不到时为 None）。
+    images: images.map((img) => ({
+      imageId: img.imageId,
+      pageNumber: img.pageNumber,
+      x: img.box.x,
+      y: img.box.y,
+      width: img.box.width,
+      height: img.box.height,
+      nativeWidth: img.nativeWidth,
+      nativeHeight: img.nativeHeight,
+      roleHint: null as string | null,
+      optionKey: null as string | null,
+      kind: null as string | null,
+      label: null as string | null,
+    })),
     tags: [] as string[],
     confidence: 1.0,
     answerSource: q.answerSource,
