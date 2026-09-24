@@ -13,7 +13,7 @@
  */
 
 import type { ParsedSection } from "./parseSections";
-import { QUESTION_ANCHOR_RE } from "./questionAnchors";
+import { QUESTION_ANCHOR_RE } from "./questionAnchors.ts";
 
 export type AnswerSource = "original" | "inferred";
 
