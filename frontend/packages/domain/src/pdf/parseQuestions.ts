@@ -28,7 +28,8 @@ export interface ParsedOption {
 
 /** 一道题在页面上占据的范围——08b 第二阶段：`associateImages.ts` 用它把
  * `extractImages.ts`/`groupOptions.ts` 的图片按坐标归属到题目（08b 文档 §4.5：图片
- * y 坐标落在哪两个题号锚点之间就归哪道题）。`lineSpans` 未提供时恒为 `null`——
+ * y 坐标落在哪两个题号锚点之间就归哪道题）。`yStart`/`yEnd` 是 0-100 百分比坐标
+ * （原点左上），与 `LineSpan` 同一套坐标系。`lineSpans` 未提供时恒为 `null`——
  * 旧调用方/既有测试不受影响，见 `parseQuestions()` 的参数说明。 */
 export interface QuestionSpan {
   pageNumberStart: number;
@@ -91,8 +92,9 @@ function pageNumberForOffset(pageBreaks: readonly PageBreak[], offset: number): 
  * 第二阶段：由调用方把 `readingOrder.ts::reconstructReadingOrderDetailed()` 逐页的
  * `PositionedLine[]` 换算成绝对偏移量后拼成这个数组（换算方式与 `PageBreak` 的
  * "每页起点累加"是同一套约定，见 `run-path-a.ts` 的实际构造代码）。`y`/`xStart`/
- * `xEnd` 是 PDF 原生坐标（pt，原点左下），与 `readingOrder.ts::PositionedLine` 同一套
- * 坐标系，不是后端的百分比坐标。 */
+ * `xEnd` 是 0-100 百分比坐标（原点左上），与 `readingOrder.ts::PositionedLine`/
+ * `extractImages.ts::PercentBox` 同一套坐标系——`associateImages.ts` 要拿 `QuestionSpan`
+ * 跟图片坐标直接比较，两者必须落在同一套坐标系里（见 `coords.ts` 模块说明）。 */
 export interface LineSpan {
   pageNumber: number;
   startOffset: number;

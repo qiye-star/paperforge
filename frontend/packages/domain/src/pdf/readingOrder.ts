@@ -35,6 +35,8 @@
  * 所有既有调用方与测试不受影响。
  */
 
+import { ptXToPercent, ptYToPercent } from "./coords.ts";
+
 /** pdf.js `TextItem` 的最小形状——`transform` 是 PDF 变换矩阵 `[a, b, c, d, e, f]`。 */
 export interface TextItemLike {
   str: string;
@@ -48,10 +50,12 @@ export interface ReadingOrderOptions {
   pageHeight: number;
 }
 
-/** 阅读顺序重建后的一行——`y`/`xStart`/`xEnd` 是 PDF 原生坐标（pt，原点左下，与传入
- * `TextItemLike.transform` 同一套坐标系，不是后端 `ParsedImage` 的百分比坐标，转换
- * 留给调用方，见 `extractImages.ts::toPercentBox` 的先例）。`startOffset` 是这一行在
- * `ReadingOrderResult.text` 里的起始字符偏移量。 */
+/** 阅读顺序重建后的一行——`y`/`xStart`/`xEnd` 是 0-100 百分比坐标（原点左上，y 向下，
+ * 与 `extractImages.ts::PercentBox`/后端 `ParsedImage` 同一套坐标系，见 `coords.ts`）。
+ * 不用 PDF 原生 pt 坐标，是因为 `associateImages.ts` 要拿这里的行位置去和
+ * `extractImages.ts` 算出的图片坐标直接比较——两者一旦落在不同坐标系，比较结果会
+ * 静默错位，见 `coords.ts` 模块说明。`startOffset` 是这一行在 `ReadingOrderResult.text`
+ * 里的起始字符偏移量。 */
 export interface PositionedLine {
   text: string;
   y: number;
@@ -197,12 +201,21 @@ interface RawLine {
 
 /** 把已经按最终阅读顺序排好的行数组，拼成 `ReadingOrderResult`——`startOffset` 依赖
  * 行与行之间恰好用一个 `"\n"` 连接这件事，两处（`text` 拼接、`startOffset` 计算）
- * 必须用同一个分隔符，因此放在同一个函数里算，不让两处各自维护一份"怎么拼"的假设。 */
-function toResult(rawLines: readonly RawLine[]): ReadingOrderResult {
+ * 必须用同一个分隔符，因此放在同一个函数里算，不让两处各自维护一份"怎么拼"的假设。
+ * `rawLines` 里的 y/xStart/xEnd 是 PDF 原生 pt 坐标（内部聚类/分栏运算全程用 pt，
+ * 不引入不必要的换算），在这里、也只在这里转换成 `PositionedLine` 对外承诺的百分比
+ * 坐标（见该接口的说明）——`toPercentBox`/这里共用 `coords.ts`，两处换算永远一致。 */
+function toResult(rawLines: readonly RawLine[], pageWidth: number, pageHeight: number): ReadingOrderResult {
   const lines: PositionedLine[] = [];
   let offset = 0;
   for (const raw of rawLines) {
-    lines.push({ text: raw.text, y: raw.y, xStart: raw.xStart, xEnd: raw.xEnd, startOffset: offset });
+    lines.push({
+      text: raw.text,
+      y: ptYToPercent(raw.y, pageHeight),
+      xStart: ptXToPercent(raw.xStart, pageWidth),
+      xEnd: ptXToPercent(raw.xEnd, pageWidth),
+      startOffset: offset,
+    });
     offset += raw.text.length + 1; // +1 补回下面 join("\n") 吃掉的换行符
   }
   return { text: rawLines.map((l) => l.text).join("\n"), lines };
@@ -249,7 +262,7 @@ export function reconstructReadingOrderDetailed(
         xEnd: b.segments.at(-1)?.endX ?? 0,
       }))
       .filter((entry) => !isHeaderOrFooterText(entry.text, entry.y, options.pageHeight));
-    return toResult(rawLines);
+    return toResult(rawLines, options.pageWidth, options.pageHeight);
   }
 
   // 两栏版式确认——用识别出的分栏点重新归属**每一段**（不止那些恰好拆成 2 段的行带），
@@ -264,7 +277,7 @@ export function reconstructReadingOrderDetailed(
       (segment.startX < splitPoint ? left : right).push(line);
     }
   }
-  return toResult([...left, ...right]);
+  return toResult([...left, ...right], options.pageWidth, options.pageHeight);
 }
 
 /**

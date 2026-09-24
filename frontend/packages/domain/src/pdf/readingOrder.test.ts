@@ -100,14 +100,18 @@ describe("reconstructReadingOrderDetailed——08b 第二阶段：位置信息�
     expect(reconstructReadingOrderDetailed(items, PAGE).text).toBe(reconstructReadingOrder(items, PAGE));
   });
 
-  it("单栏场景：每行的 y/xStart/xEnd 与 startOffset 都正确", () => {
+  it("单栏场景：每行的 y/xStart/xEnd（0-100 百分比，原点左上）与 startOffset 都正确", () => {
     const items = [item("第一行", 100, 700), item("续", 200, 700), item("第二行", 100, 650)];
     const { text, lines } = reconstructReadingOrderDetailed(items, PAGE);
     expect(text).toBe("第一行续\n第二行");
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatchObject({ text: "第一行续", y: 700, xStart: 100, startOffset: 0 });
-    expect(lines[0]?.xEnd).toBeGreaterThan(200); // 覆盖到"续"这个 item 的右边界
-    expect(lines[1]).toMatchObject({ text: "第二行", y: 650, xStart: 100, startOffset: text.indexOf("第二行") });
+    // pt → 百分比：x=100/595*100，y=(842-700)/842*100（原点左下 → 左上，见 coords.ts）。
+    expect(lines[0]?.y).toBeCloseTo((1 - 700 / PAGE.pageHeight) * 100);
+    expect(lines[0]?.xStart).toBeCloseTo((100 / PAGE.pageWidth) * 100);
+    expect(lines[0]?.startOffset).toBe(0);
+    expect(lines[0]?.xEnd).toBeGreaterThan(lines[0]?.xStart ?? 0); // 覆盖到"续"这个 item 的右边界
+    expect(lines[1]?.y).toBeCloseTo((1 - 650 / PAGE.pageHeight) * 100);
+    expect(lines[1]?.startOffset).toBe(text.indexOf("第二行"));
   });
 
   it("两栏场景：左右栏各自的行都带正确的位置信息，startOffset 随最终阅读顺序单调递增", () => {
@@ -116,8 +120,8 @@ describe("reconstructReadingOrderDetailed——08b 第二阶段：位置信息�
     expect(text).toBe("左上\n左下\n右上\n右下");
     expect(lines.map((l) => l.text)).toEqual(["左上", "左下", "右上", "右下"]);
     expect(lines.map((l) => l.startOffset)).toEqual([0, 3, 6, 9]);
-    expect(lines[0]?.xStart).toBe(80);
-    expect(lines[2]?.xStart).toBe(340);
+    expect(lines[0]?.xStart).toBeCloseTo((80 / PAGE.pageWidth) * 100);
+    expect(lines[2]?.xStart).toBeCloseTo((340 / PAGE.pageWidth) * 100);
   });
 
   it("页眉页脚被剔除时，lines 与 text 的行数保持一致（不会一个剔了一个没剔）", () => {

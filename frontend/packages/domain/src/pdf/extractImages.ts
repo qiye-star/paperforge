@@ -17,6 +17,7 @@
  */
 
 import { OPS } from "pdfjs-dist";
+import { ptXToPercent, ptYToPercent } from "./coords.ts";
 
 export interface OperatorList {
   fnArray: readonly number[];
@@ -105,17 +106,18 @@ export interface PercentBox {
  * PDF 原生坐标（pt，原点左下）→ 后端 `ParsedImage` 约定的坐标系（0-100 百分比，
  * 原点左上，x 向右、y 向下——见 `jianti_domains.ingestion.schema.ParsedImage` 的
  * 硬约束 1）。这个转换必须在前端做——后端的 `ParsedImage` 只接受一种坐标系，混进第二套
- * 会在题图裁剪时静默错位，且没有任何类型检查能发现。
+ * 会在题图裁剪时静默错位，且没有任何类型检查能发现。基础换算复用 `coords.ts`——
+ * `readingOrder.ts` 的文字行坐标也要用同一套公式，见该模块说明。
  */
 export function toPercentBox(
   placement: RawImagePlacement,
   pageWidth: number,
   pageHeight: number,
 ): PercentBox {
-  const topLeftY = pageHeight - (placement.y + placement.height);
+  const topLeftYPt = placement.y + placement.height;
   return {
-    x: (placement.x / pageWidth) * 100,
-    y: (topLeftY / pageHeight) * 100,
+    x: ptXToPercent(placement.x, pageWidth),
+    y: ptYToPercent(topLeftYPt, pageHeight),
     width: (placement.width / pageWidth) * 100,
     height: (placement.height / pageHeight) * 100,
   };
