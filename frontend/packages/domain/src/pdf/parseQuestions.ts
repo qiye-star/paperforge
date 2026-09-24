@@ -1,0 +1,249 @@
+/**
+ * 题号/选项/答案/分值切分——docs/rebuild/08b §3.3/§3.4。输入是 `readingOrder.ts` 重建好
+ * 的整卷阅读顺序文本（按行、`\n` 分隔）与 `parseSections.ts` 识别出的节列表，按节切分
+ * 文字范围后，在每一节内部识别题号锚点、把两个锚点之间的内容再切成题干/选项/分值/
+ * 答案/解析。
+ *
+ * ## 答案回抽是本模块最容易漏掉的一步
+ *
+ * 实测「正确答案:」后面在文字层经常是空的——答案是图形标注（打勾/画圈），文字层唯一
+ * 留下的痕迹是解析文字里的「故此题选A」这类句式。§3.4 的 `ANSWER_PATTERNS` 就是为了
+ * 从解析文字里正则回抽出这个信号；回抽出的答案标记 `answerSource: "inferred"`，
+ * 直接读到的文字答案标记 `"original"`，两者在交叉校验里权重不同（回抽的更不可信）。
+ */
+
+import type { ParsedSection } from "./parseSections";
+
+export type AnswerSource = "original" | "inferred";
+
+export interface ParsedOption {
+  key: string;
+  content: string;
+}
+
+export interface ParsedQuestion {
+  sectionLabel: string;
+  number: string;
+  stem: string;
+  options: ParsedOption[];
+  answer: string;
+  analysis: string;
+  score: number | null;
+  answerSource: AnswerSource | null;
+}
+
+/** 题号锚点：行首 1~2 位数字 + 「.」或「、」，且紧跟字母/汉字/括号——排除「1.5 千克」
+ * 这类小数、「1:2」这类比例被误认成题号（08b 文档 §3.3）。 */
+const QUESTION_ANCHOR_RE = /^(\d{1,2})[.、](?=[A-Za-z一-鿿（(])/;
+
+/** 选项锚点：字母 A-H + 分隔符（半角/顿号/全角句号），前面是行首或空白——不要求独占
+ * 一行，实测多个选项经常挤在同一行（如「A. Chongcao  B. Danggui  C. Gouqi  D.
+ * Jinyinhua」），必须在行内也能切分，不能只认行首第一个。 */
+const OPTION_INLINE_RE = /(?<=^|\s)([A-H])[.、．]\s*/g;
+
+interface LineSegment {
+  optionKey: string | null;
+  text: string;
+}
+
+/** 把一行按选项锚点切成若干段：锚点之前的剩余文字（可能为空）是一段，之后每个锚点
+ * 各开一段，段的内容延伸到下一个锚点（或行尾）为止。没有任何锚点时整行是唯一一段。 */
+function splitLineIntoOptionSegments(line: string): LineSegment[] {
+  const matches: { key: string; start: number; contentStart: number }[] = [];
+  const re = new RegExp(OPTION_INLINE_RE);
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(line)) !== null) {
+    const key = match[1];
+    if (key) matches.push({ key, start: match.index, contentStart: re.lastIndex });
+  }
+  if (matches.length === 0) return [{ optionKey: null, text: line }];
+
+  const segments: LineSegment[] = [];
+  const first = matches[0];
+  if (first && first.start > 0) {
+    segments.push({ optionKey: null, text: line.slice(0, first.start) });
+  }
+  for (let i = 0; i < matches.length; i++) {
+    const current = matches[i];
+    if (!current) continue;
+    const next = matches[i + 1];
+    segments.push({ optionKey: current.key, text: line.slice(current.contentStart, next?.start ?? line.length) });
+  }
+  return segments;
+}
+
+const SCORE_RE = /分值\s*(\d+)\s*分/;
+const ANSWER_LABEL_RE = /正确答案[:：]/;
+const ANALYSIS_LABEL_RE = /答案解析[:：]/;
+
+/** 答案回抽正则，按优先级依次尝试，命中即止（08b 文档 §3.4，逐条照抄）。 */
+const ANSWER_INFERENCE_PATTERNS: readonly RegExp[] = [
+  /故此题选\s*([A-H]+)/,
+  /此题选\s*([A-H]+)\s*正确/,
+  /此题选\s*([A-H]+)/,
+  /答案为\s*([A-H]+)/,
+  /应该?选\s*([A-H]+)/,
+];
+
+function inferAnswerFromAnalysis(analysis: string): string | null {
+  for (const pattern of ANSWER_INFERENCE_PATTERNS) {
+    const match = pattern.exec(analysis);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+interface QuestionBlock {
+  number: string;
+  lines: string[];
+}
+
+/** 按题号锚点把一节的正文切成若干块——每块从一个题号锚点开始，到下一个锚点（或节末）为止。 */
+function splitIntoBlocks(lines: readonly string[]): QuestionBlock[] {
+  const blocks: QuestionBlock[] = [];
+  for (const line of lines) {
+    const anchor = QUESTION_ANCHOR_RE.exec(line);
+    if (anchor?.[1]) {
+      // 题号锚点本身所在行，去掉锚点部分之后剩下的内容归入这道题的第一行正文。
+      const rest = line.slice(anchor[0].length);
+      blocks.push({ number: anchor[1], lines: rest.length > 0 ? [rest] : [] });
+      continue;
+    }
+    const current = blocks.at(-1);
+    if (current) current.lines.push(line);
+    // 第一个题号锚点出现之前的内容（节标题本身之类）不属于任何题，直接丢弃。
+  }
+  return blocks;
+}
+
+/** 把一道题的行数组切成题干 / 选项 / 分值 / 答案区 / 解析区五段——选项锚点、「分值N分」、
+ * 「正确答案:」各自是一次阶段切换，前一阶段到此为止，见模块顶部说明。 */
+function splitBlockSections(lines: readonly string[]): {
+  stemLines: string[];
+  options: ParsedOption[];
+  score: number | null;
+  answerLines: string[];
+  analysisLines: string[];
+} {
+  const stemLines: string[] = [];
+  const options: ParsedOption[] = [];
+  const answerLines: string[] = [];
+  const analysisLines: string[] = [];
+  let score: number | null = null;
+
+  type Phase = "stem" | "options" | "score" | "answer" | "analysis";
+  let phase: Phase = "stem";
+  let currentOptionKey: string | null = null;
+
+  for (const rawLine of lines) {
+    if (ANALYSIS_LABEL_RE.test(rawLine)) {
+      phase = "analysis";
+      analysisLines.push(rawLine.replace(ANALYSIS_LABEL_RE, ""));
+      continue;
+    }
+    if (ANSWER_LABEL_RE.test(rawLine)) {
+      phase = "answer";
+      answerLines.push(rawLine.replace(ANSWER_LABEL_RE, ""));
+      continue;
+    }
+    const scoreMatch = SCORE_RE.exec(rawLine);
+    if (scoreMatch?.[1]) {
+      // 「分值N分」自成一个阶段切换点——既不属于上一个选项的延续内容，也不需要
+      // 再进入 answer/analysis 才能结束；后续未打标签的行（理论上不该出现）直接丢弃。
+      phase = "score";
+      score = Number.parseInt(scoreMatch[1], 10);
+      continue;
+    }
+
+    if (phase === "answer") {
+      answerLines.push(rawLine);
+      continue;
+    }
+    if (phase === "analysis") {
+      analysisLines.push(rawLine);
+      continue;
+    }
+    if (phase === "score") {
+      // 分值行到「正确答案:」/「答案解析:」之间理论上不该再有内容——真出现时既不是
+      // 选项延续也不是题干，直接丢弃好过悄悄接到上一个选项后面。
+      continue;
+    }
+
+    // phase 是 stem 或 options——先按选项锚点切分这一行，可能产出多个段
+    // （同一行挤了好几个选项是实测常态，见 splitLineIntoOptionSegments 的说明）。
+    for (const segment of splitLineIntoOptionSegments(rawLine)) {
+      if (segment.optionKey) {
+        phase = "options";
+        currentOptionKey = segment.optionKey;
+        options.push({ key: segment.optionKey, content: segment.text });
+        continue;
+      }
+      if (phase === "stem") {
+        stemLines.push(segment.text);
+      } else {
+        // phase === "options" 但这一段没有新的选项锚点——上一个选项的内容跨行/
+        // 跨段延续，续接到当前选项而不是开一个新选项。
+        const last = options.at(-1);
+        if (last && currentOptionKey === last.key) last.content += segment.text;
+      }
+    }
+  }
+
+  return { stemLines, options, score, answerLines, analysisLines };
+}
+
+/**
+ * 在给定的一节文字（已经按 `parseSections` 切好范围）里识别全部题目。
+ *
+ * `sectionText` 只包含这一节自己的文字——调用方（`parseQuestions`）负责按节切好范围
+ * 再调用本函数，这里不做跨节判断。
+ */
+function parseQuestionsInSectionText(sectionText: string, sectionLabel: string): ParsedQuestion[] {
+  const lines = sectionText.split("\n");
+  return splitIntoBlocks(lines).map((block) => {
+    const { stemLines, options, score, answerLines, analysisLines } = splitBlockSections(block.lines);
+    const stem = stemLines.join("").trim();
+    const analysis = analysisLines.join("").trim();
+    const answerText = answerLines.join("").trim();
+
+    let answer = answerText;
+    let answerSource: AnswerSource | null = answerText.length > 0 ? "original" : null;
+    if (answer.length === 0) {
+      const inferred = inferAnswerFromAnalysis(analysis);
+      if (inferred !== null) {
+        answer = inferred;
+        answerSource = "inferred";
+      }
+    }
+
+    return {
+      sectionLabel,
+      number: block.number,
+      stem,
+      options,
+      answer,
+      analysis,
+      score,
+      answerSource,
+    };
+  });
+}
+
+/**
+ * 顶层入口：给定整卷阅读顺序文本与 `parseSections` 识别出的节列表，按节切分范围后
+ * 逐节调用 `parseQuestionsInSectionText`，返回全卷题目（保持节的出现顺序，节内保持
+ * 题号出现顺序）。非题目节（`isQuestionSection: false`，如「考情汇总」）整节跳过，
+ * 不产出任何题目。
+ */
+export function parseQuestions(fullText: string, sections: readonly ParsedSection[]): ParsedQuestion[] {
+  const questions: ParsedQuestion[] = [];
+  for (let i = 0; i < sections.length; i++) {
+    const section = sections[i];
+    if (!section || !section.isQuestionSection) continue;
+    const nextSection = sections[i + 1];
+    const end = nextSection ? nextSection.startOffset : fullText.length;
+    const sectionText = fullText.slice(section.startOffset, end);
+    questions.push(...parseQuestionsInSectionText(sectionText, section.label));
+  }
+  return questions;
+}

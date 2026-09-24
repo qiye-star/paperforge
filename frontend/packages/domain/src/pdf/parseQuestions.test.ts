@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest";
+import { parseQuestions } from "./parseQuestions";
+import { parseSections } from "./parseSections";
+
+function parse(text: string) {
+  return parseQuestions(text, parseSections(text));
+}
+
+describe("parseQuestions", () => {
+  it("识别题号、题干、选项、答案、解析、分值", () => {
+    const text = [
+      "【正式题目】",
+      "1.已知函数f(x)=2x+1",
+      "A.选项A",
+      "B.选项B",
+      "分值3分",
+      "正确答案:A",
+      "答案解析:代入即可得A。",
+    ].join("\n");
+    const [q] = parse(text);
+    expect(q).toMatchObject({
+      sectionLabel: "正式题目",
+      number: "1",
+      stem: "已知函数f(x)=2x+1",
+      options: [
+        { key: "A", content: "选项A" },
+        { key: "B", content: "选项B" },
+      ],
+      answer: "A",
+      analysis: "代入即可得A。",
+      score: 3,
+      answerSource: "original",
+    });
+  });
+
+  it("正确答案为空时从解析文字回抽——「故此题选A」", () => {
+    const text = ["【正式题目】", "1.题干", "A.选项A", "正确答案:", "答案解析:分析过程，故此题选A。"].join("\n");
+    const [q] = parse(text);
+    expect(q?.answer).toBe("A");
+    expect(q?.answerSource).toBe("inferred");
+  });
+
+  it("回抽正则按优先级依次尝试——「此题选B正确」", () => {
+    const text = ["1.题干", "正确答案:", "答案解析:此题选B正确，理由如下。"].join("\n");
+    const [q] = parse(text);
+    expect(q?.answer).toBe("B");
+    expect(q?.answerSource).toBe("inferred");
+  });
+
+  it("回抽「答案为 AD」这种多选形式", () => {
+    const text = ["1.题干", "正确答案:", "答案解析:综合分析，答案为 AD。"].join("\n");
+    const [q] = parse(text);
+    expect(q?.answer).toBe("AD");
+  });
+
+  it("回抽「应该选 A」与「应选 A」两种写法（应该?选）", () => {
+    const withoutGai = ["1.题干", "正确答案:", "答案解析:应选 C。"].join("\n");
+    const withGai = ["1.题干", "正确答案:", "答案解析:应该选 C。"].join("\n");
+    expect(parse(withoutGai)[0]?.answer).toBe("C");
+    expect(parse(withGai)[0]?.answer).toBe("C");
+  });
+
+  it("真实样例（docs/rebuild/16 §1.4）：选项挤在同一行，答案要从解析回抽", () => {
+    const text = [
+      "【正式题目】",
+      "5.Xiaoming has been away from home for three years. His mom sends him a mail",
+      "with a kind of Chinese herb. What will be the herb that his mom sends? （）",
+      "A. Chongcao  B. Danggui  C. Gouqi  D. Jinyinhua",
+      "分值2分",
+      "正确答案:",
+      "答案解析：小明三年没有回家……B当归，故此题选B。",
+    ].join("\n");
+    const [q] = parse(text);
+    expect(q?.number).toBe("5");
+    expect(q?.stem).toBe(
+      "Xiaoming has been away from home for three years. His mom sends him a mailwith a kind of Chinese herb. What will be the herb that his mom sends? （）",
+    );
+    expect(q?.options).toEqual([
+      { key: "A", content: "Chongcao  " },
+      { key: "B", content: "Danggui  " },
+      { key: "C", content: "Gouqi  " },
+      { key: "D", content: "Jinyinhua" },
+    ]);
+    expect(q?.score).toBe(2);
+    expect(q?.answer).toBe("B");
+    expect(q?.answerSource).toBe("inferred");
+  });
+
+  it("不误把小数「1.5 千克」认成题号锚点", () => {
+    const text = ["1.已知重量为1.5千克", "A.选项A"].join("\n");
+    const questions = parse(text);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.stem).toContain("1.5千克");
+  });
+
+  it("一节内多道题按题号出现顺序切分", () => {
+    const text = ["1.第一题", "A.选项A", "2.第二题", "A.选项A"].join("\n");
+    const questions = parse(text);
+    expect(questions.map((q) => q.number)).toEqual(["1", "2"]);
+    expect(questions[0]?.stem).toBe("第一题");
+    expect(questions[1]?.stem).toBe("第二题");
+  });
+
+  it("非题目节整节跳过，不产出任何题目", () => {
+    const text = ["【考情汇总】", "1.这不是真正的题目", "【正式题目】", "1.这才是真正的题目"].join("\n");
+    const questions = parse(text);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.stem).toBe("这才是真正的题目");
+  });
+
+  it("多个节各自独立编号，题号可以跨节重复", () => {
+    const text = ["【英语部分】", "1.英语第一题", "【数学部分】", "1.数学第一题"].join("\n");
+    const questions = parse(text);
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toMatchObject({ sectionLabel: "英语部分", number: "1" });
+    expect(questions[1]).toMatchObject({ sectionLabel: "数学部分", number: "1" });
+  });
+
+  it("没有任何答案信息（纯试卷）时 answer 为空、answerSource 为 null", () => {
+    const text = ["1.题干", "A.选项A", "B.选项B"].join("\n");
+    const [q] = parse(text);
+    expect(q?.answer).toBe("");
+    expect(q?.answerSource).toBeNull();
+  });
+
+  it("没有分值标记时 score 为 null（如 2024 卷）", () => {
+    const text = ["1.题干", "正确答案:A"].join("\n");
+    const [q] = parse(text);
+    expect(q?.score).toBeNull();
+  });
+});
