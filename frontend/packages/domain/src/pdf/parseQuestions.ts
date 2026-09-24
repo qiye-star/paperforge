@@ -13,6 +13,7 @@
  */
 
 import type { ParsedSection } from "./parseSections";
+import { QUESTION_ANCHOR_RE } from "./questionAnchors";
 
 export type AnswerSource = "original" | "inferred";
 
@@ -73,10 +74,6 @@ function pageNumberForOffset(pageBreaks: readonly PageBreak[], offset: number): 
   }
   return current;
 }
-
-/** 题号锚点：行首 1~2 位数字 + 「.」或「、」，且紧跟字母/汉字/括号——排除「1.5 千克」
- * 这类小数、「1:2」这类比例被误认成题号（08b 文档 §3.3）。 */
-const QUESTION_ANCHOR_RE = /^(\d{1,2})[.、](?=[A-Za-z一-鿿（(])/;
 
 /** 选项锚点：字母 A-H + 分隔符（半角/顿号/全角句号），前面是行首或空白——不要求独占
  * 一行，实测多个选项经常挤在同一行（如「A. Chongcao  B. Danggui  C. Gouqi  D.
