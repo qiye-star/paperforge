@@ -29,4 +29,12 @@ describe("scanQuestionAnchors", () => {
     expect(match?.rawNumber).toBe("07");
     expect(match?.number).toBe(7);
   });
+
+  it("真实样例（2020答案.pdf 第 13 页实测）：题干以年份开头也不能漏识别成题号", () => {
+    // 08b 第二阶段真实基准测试发现：题号后面紧跟数字本来是用来排除「1.5 千克」这类
+    // 小数的，但恰好也会把「19.2020年4月30日……」这道真实存在的题目整个漏掉——年份
+    // 恒定 4 位，小数在真实数据里从未超过 2 位，用长度区分。
+    const text = ["18.上一题", "19.2020年4月30日，嫦娥四号着陆器……", "20.下一题"].join("\n");
+    expect(scanQuestionAnchors(text).map((m) => m.number)).toEqual([18, 19, 20]);
+  });
 });
