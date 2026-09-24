@@ -46,6 +46,38 @@ function comparableStem(value: string) {
 转人工——两条路径给出的候选图片先按 ``option_key``（图片选项的字母是比几何重叠更强的
 信号）精确匹配，再按 bbox 重叠度贪心匹配剩余部分，匹配不上的算作单侧独有，同样需要
 人工确认。
+
+## 08b 第二阶段：清单驱动核实协议下的一致性判定（新增，不改上面的 ``compare_question()``）
+
+真实基准测试发现，旧协议"视觉独立整卷抽取，事后按 (节,题号) 配对比较"这套设计有两个
+根本问题：① 视觉自报的 ``questionCount`` 与实际输出数量高频对不上（协议本身不可靠，
+换更强模型复现出完全相同的失败结构）；② 即使抽取成功，两条路径各自独立生造的节标签
+也不保证字面一致，导致 ``question_match_key()`` 配对失败、``both_agree`` 恒为 0%。
+
+新协议（见 ``manifest.py``）让视觉不再自己数、自己分节——路径 A 先构造一份带稳定 id
+的"清单"，视觉对清单里每一条逐一核实（``confirm``/``correct``/``not_visible``），
+另外可以上报清单之外的新题（``extra``）。``derive_agreement()`` 是这份"核实结果"到
+``ExtractionAgreement`` 的映射：
+
+- ``confirm``——视觉明确认可路径 A 的转录，``BOTH_AGREE``，不产出 diff。
+- ``correct``——视觉指出了具体哪些字段不对；复用上面已有的 ``_compare_fields()``/
+  ``compare_images()`` 生成 diff 供审核页展示差异，但**不再用 diff 是否为空来决定
+  一致性等级**（那是旧协议的判法）——``correct`` 这个动作本身就已经宣告"不一致"，
+  ``CONFLICT`` 由动作决定，diff 只负责解释为什么。
+- ``not_visible``——视觉在页面上确实没找到路径 A 认为存在的这道题。这不是"视觉的流
+  里沉默"（那是 ``TEXT_ONLY`` 的语义，见 ``_ingest_text_only_questions``），而是视觉
+  明确表过态"我看了，没有"——两条路径对"这道题是否存在/是否是这个样子"有实质分歧，
+  语义上更接近 ``CONFLICT`` 而不是"单侧独有"，同样需要转人工，产出一条专门的 diff
+  说明原因。
+- 清单条目从未被回应（协议解析层的事，不在这个函数里处理）——复用现有
+  ``ExtractionAgreement.TEXT_ONLY`` 语义，走 ``_ingest_text_only_questions`` 同一条
+  落库路径，见 ``service.py``。
+- ``extra``（视觉上报清单之外的新题）——复用现有 ``ExtractionAgreement.VISION_ONLY``
+  语义，走 ``_handle_question`` 里"文本侧找不到匹配"那一分支同样的落库路径。
+
+四种 agreement 的**取值域完全不变**（还是这同一个 5 值枚举），只是新协议下"怎么算出
+这个值"换了一套判法——旧协议靠事后比较两份独立解析结果，新协议靠视觉对已知条目的
+核实动作直接决定，diff 计算这一半机器完全复用，没有重新发明。
 """
 
 from __future__ import annotations
@@ -54,6 +86,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from enum import StrEnum
 from typing import Any, Final
 
 from jianti_domains.enums import AnswerSource, ContentKind, ExtractionAgreement, QuestionType
@@ -335,3 +368,53 @@ def compare_question(
     diffs = tuple(_compare_fields(text_question, vision_question, content_kind=content_kind))
     agreement = ExtractionAgreement.CONFLICT if diffs else ExtractionAgreement.BOTH_AGREE
     return QuestionComparison(agreement, diffs, answer_source)
+
+
+# ── 08b 第二阶段：清单驱动核实协议 ────────────────────────────────
+
+
+class VerifyAction(StrEnum):
+    """视觉对一条清单条目（``manifest.ManifestItem``）的核实结果——由
+    ``stream_parser.py`` 从 ``verify`` 事件解析出来，`derive_agreement()` 据此决定
+    一致性等级，见模块 docstring「08b 第二阶段」一节。"""
+
+    CONFIRM = "confirm"
+    CORRECT = "correct"
+    NOT_VISIBLE = "not_visible"
+
+
+def derive_agreement(
+    action: VerifyAction,
+    text_question: ParsedQuestion,
+    corrected_question: ParsedQuestion | None,
+    *,
+    content_kind: ContentKind,
+) -> QuestionComparison:
+    """新协议下的一致性判定——见模块 docstring「08b 第二阶段」一节的完整映射表。
+
+    ``text_question`` 是路径 A 对这道题的原始解析结果（``manifest.ManifestItem.
+    question``）。``corrected_question`` 只在 ``action is CORRECT`` 时有意义：调用方
+    （``service.py``）拿 ``text_question`` 与视觉回应里明确纠正过的字段合成出的一个
+    "视觉认为正确"的 ``ParsedQuestion``——本函数只负责拿这两个对象去跑现有的
+    ``_compare_fields()``/``compare_images()``，不关心"怎么合成出来的"这件事。
+    ``action is CORRECT`` 时传 ``None`` 是调用方的编程错误，直接抛错而不是静默退化成
+    没有 diff 的 ``CONFLICT``——那会让审核页拿到一条"不一致但说不出哪里不一致"的
+    无意义结果。
+    """
+    answer_source = text_question.answer_source
+
+    if action is VerifyAction.CONFIRM:
+        return QuestionComparison(ExtractionAgreement.BOTH_AGREE, (), answer_source)
+
+    if action is VerifyAction.NOT_VISIBLE:
+        # 视觉明确表过态"我看了页面，没有这道题"——不是"流里沉默"（TEXT_ONLY 的语义），
+        # 是对"这道题是否存在/是否是这个样子"的实质分歧，产出一条专门的 diff 说明原因，
+        # 而不是留一个空 diff 列表让审核页看不出为什么被标成不一致。
+        diff = FieldDiff("existence", "path_a_found_it", "vision_reported_not_visible")
+        return QuestionComparison(ExtractionAgreement.CONFLICT, (diff,), answer_source)
+
+    # action is VerifyAction.CORRECT
+    if corrected_question is None:
+        raise ValueError("VerifyAction.CORRECT 需要提供 corrected_question，不能是 None")
+    diffs = tuple(_compare_fields(text_question, corrected_question, content_kind=content_kind))
+    return QuestionComparison(ExtractionAgreement.CONFLICT, diffs, answer_source)

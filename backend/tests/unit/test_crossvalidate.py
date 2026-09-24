@@ -12,8 +12,10 @@ import pytest
 
 from jianti_domains.enums import AnswerSource, AssetRole, ContentKind, ExtractionAgreement, QuestionType
 from jianti_domains.ingestion.crossvalidate import (
+    VerifyAction,
     compare_images,
     compare_question,
+    derive_agreement,
     normalize_text,
     question_match_key,
 )
@@ -347,3 +349,53 @@ class TestImageArbitration:
         vision_q = parsed_question(images=(img,))
         result = compare_question(text_q, vision_q, content_kind=ContentKind.WITH_ANSWERS)
         assert result.agreement is ExtractionAgreement.BOTH_AGREE
+
+
+class TestDeriveAgreement:
+    """08b 第二阶段：清单驱动核实协议下的一致性判定——见 crossvalidate.py 模块
+    docstring「08b 第二阶段」一节的完整映射表。"""
+
+    def test_confirm_is_both_agree_with_no_diffs(self) -> None:
+        text_q = parsed_question()
+        result = derive_agreement(VerifyAction.CONFIRM, text_q, None, content_kind=ContentKind.WITH_ANSWERS)
+        assert result.agreement is ExtractionAgreement.BOTH_AGREE
+        assert result.field_diffs == ()
+
+    def test_not_visible_is_conflict_with_an_explanatory_diff(self) -> None:
+        text_q = parsed_question()
+        result = derive_agreement(
+            VerifyAction.NOT_VISIBLE, text_q, None, content_kind=ContentKind.WITH_ANSWERS
+        )
+        assert result.agreement is ExtractionAgreement.CONFLICT
+        assert len(result.field_diffs) == 1
+        assert result.field_diffs[0].field == "existence"
+
+    def test_correct_is_conflict_and_reuses_compare_fields_for_diffs(self) -> None:
+        text_q = parsed_question(stem="原始题干")
+        corrected_q = parsed_question(stem="视觉纠正后的题干")
+        result = derive_agreement(
+            VerifyAction.CORRECT, text_q, corrected_q, content_kind=ContentKind.WITH_ANSWERS
+        )
+        assert result.agreement is ExtractionAgreement.CONFLICT
+        assert any(d.field == "stem" for d in result.field_diffs)
+
+    def test_correct_agreement_is_conflict_even_when_the_only_diff_looks_trivial(self) -> None:
+        """CORRECT 这个动作本身就宣告了不一致——不能因为 diff 算出来是空的就退回
+        BOTH_AGREE（那会重新引入旧协议"用 diff 是否为空决定一致性"的判法）。"""
+        text_q = parsed_question()
+        corrected_q = parsed_question()  # 逐字段相同，compare_fields 应该算出空 diff
+        result = derive_agreement(
+            VerifyAction.CORRECT, text_q, corrected_q, content_kind=ContentKind.WITH_ANSWERS
+        )
+        assert result.agreement is ExtractionAgreement.CONFLICT
+        assert result.field_diffs == ()
+
+    def test_correct_without_corrected_question_raises(self) -> None:
+        text_q = parsed_question()
+        with pytest.raises(ValueError, match="corrected_question"):
+            derive_agreement(VerifyAction.CORRECT, text_q, None, content_kind=ContentKind.WITH_ANSWERS)
+
+    def test_answer_source_always_comes_from_text_question(self) -> None:
+        text_q = parsed_question(answer_source=AnswerSource.INFERRED)
+        result = derive_agreement(VerifyAction.CONFIRM, text_q, None, content_kind=ContentKind.WITH_ANSWERS)
+        assert result.answer_source is AnswerSource.INFERRED
