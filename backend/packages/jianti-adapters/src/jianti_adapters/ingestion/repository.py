@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, delete, select, text, true, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.models.bank import (
@@ -73,6 +74,16 @@ _MAX_SOURCE_YEAR = 2200
 _MAX_EXAM_TYPE_LEN = 80
 _MAX_REGION_LEN = 80
 _MAX_SCHOOL_LEN = 120
+
+#: fix round 1, finding 1 —— page_number != 1 的 extraction_runs 占位行永远不会被
+#: activate_run() 真正激活（那个函数恒以 page_number=1 调用，见 assemble_extraction_
+#: request），provider/model 两列又是 NOT NULL（db/models/ingestion.py::ExtractionRun），
+#: 没有真实值可写。这两个字符串只是"这一行是占位符,不是任何一次真实模型调用"的自证
+#: 标记——刻意选得和三个真实协议值（jianti_domains.model_calls.ModelProtocol：
+#: "openai-chat-completions"/"openai-responses"/"anthropic-messages"）与真实模型名毫无
+#: 相似之处,不会被误当成一条真实记录来解读。
+_PLACEHOLDER_PROVIDER = "pending"
+_PLACEHOLDER_MODEL = "pending"
 
 
 class ProgressPublisher(Protocol):
@@ -830,6 +841,40 @@ class SqlExtractionRepository:
             await lease.release_lease(session, self._document_id, worker_id, now=now())
 
 
+async def _insert_if_absent(session: AsyncSession, obj: object) -> bool:
+    """尝试 INSERT ``obj``；命中唯一/主键冲突时把它当成"别人已经先插过了"，安全地
+
+    no-op 并返回 ``False``,不是错误。fix round 1, finding 2：``get-or-create``
+    （先 SELECT 判断存在与否,再决定要不要 INSERT）在两个并发事务都在同一时刻看见"不存在"
+    时天然有竞态窗口——``FOR UPDATE`` 只能锁住一行已经存在的记录，锁不住"这一行根本还不
+    存在"这件事本身。这里反过来：不先查,直接尝试 INSERT，让数据库的唯一约束本身充当
+    原子的"检查并占坑"操作——两个并发事务谁先提交谁赢，另一个必然撞约束,不存在"两个都
+    以为自己是第一个"的窗口。
+
+    用 ``begin_nested()``（SAVEPOINT）包住这次尝试，而不是任由 ``IntegrityError`` 冒泡：
+    PostgreSQL（以及 asyncpg）在一条语句失败之后会把整个外层事务标记为"已中止"，后续
+    任何语句都会先炸一个 ``InFailedSqlTransactionError``——这个函数的调用方
+    （``enqueue_document_extraction``）接受的是调用方传入的、请求作用域的 ``session``，
+    不是自己开的独立事务，捕获异常本身不够,必须把这次失败的 INSERT 限制在一个可以单独
+    回滚的 SAVEPOINT 里，让 session 剩下的部分（包括这次调用之前/之后的其它 INSERT
+    尝试）保持可用。与 ``tests/integration/_helpers.py::assert_violates`` 已经在用的
+    "SAVEPOINT + 捕获 IntegrityError + 回滚到 SAVEPOINT"是同一个模式（该文件的 docstring
+    对这个必要性有更详细的说明）。已经用一段等价的最小复现脚本对着这批测试实际使用的
+    ``sqlite+aiosqlite`` 引擎验证过：SAVEPOINT 失败回滚之后,同一个 session 里后续的
+    INSERT/flush 仍然正常工作——不是只在真实 Postgres 上才成立。
+    """
+    nested = await session.begin_nested()
+    session.add(obj)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        return False
+    else:
+        await nested.commit()
+        return True
+
+
 async def enqueue_document_extraction(
     session: AsyncSession,
     *,
@@ -839,69 +884,67 @@ async def enqueue_document_extraction(
     priority: int = 0,
 ) -> None:
     """把一份原卷排进识题队列——写一行 ``document_jobs``（PK=``document_id``,
-    ``status='queued'``）。docs/rebuild/08 stage 08 T15。
+    ``status='queued'``），并为除第 1 页以外的每一页预建一行 ``extraction_runs``
+    占位记录。docs/rebuild/08 stage 08 T15；fix round 1，finding 1 + 2。
 
-    重复排队（教师手滑点了两次"开始识别"）必须是幂等的——不能覆盖一个可能已经在
-    ``processing``/``retry_wait`` 的任务，第二次调用是全然的 no-op（``document_jobs`` 的
-    PK 本身就是 ``document_id``，见 ``db/models/ingestion.py::DocumentJob``）。用
-    ``session.get(DocumentJob, document_id, with_for_update=True)`` 取行锁后 get-or-create，
-    不用 ``pg_insert(...).on_conflict_do_nothing()``——两个理由：① 照抄
-    ``jianti_api/routers/models.py::_ensure_tenant_settings``/
-    ``jianti_adapters.queue.circuit.pause_tenant`` 已经在用的同一个"PK 已知、单行、
-    get-or-create"惯例，不为这一个函数另起一种写法；② ``postgresql.insert()`` 的
-    ``on_conflict_do_nothing`` 是 PostgreSQL 方言专属语法，编译不出 SQLite——这个函数
-    直接接受调用方传入的 ``session``（不像本文件其余方法各自开 ``session_scope()`` 连生产
-    Postgres），会被 ``tests/api`` 的内存 SQLite 会话直接调用，必须保持跨方言可编译。
-    真实并发下"同一租户同时双击两次"的竞态窗口极窄（且是 UI 层面的误操作，不是常态并发
-    场景）；即使命中，第二次 INSERT 撞 PK 唯一约束会抛 ``IntegrityError``，比静默覆盖一个
-    正在处理中的任务更安全——调用方目前没有捕获它，行为上等价于把这种理论上的竞态
-    降级成一次可诊断的 500 而不是数据错乱，比在 SQLite 上完全不可用更值得接受。
+    ## finding 1：必须为 page 2..N 预建 ``extraction_runs`` 占位行
+
+    真实管道整卷只发一次多模态请求，``activate_run()`` 因此恒以
+    ``page_number=1``/``idempotency_key=f"{document_id}:page:1:extract-v4"`` 被调用一次
+    （见 ``jianti_domains.ingestion.service.assemble_extraction_request``）——这本身没错,
+    错的是 ``finish_run()`` 把结果写回时用的是一条**不按 page_number 过滤**的
+    ``UPDATE extraction_runs SET status='complete' ... WHERE document_id=:id``：这条语句
+    的本意是"这个文档下所有 extraction_runs 行"一次性置 complete,但如果这个文档下
+    自始至终只存在 page_number=1 这一行（旧代码的状态），它就只能碰到这一行。
+    ``document_integrity`` 视图（``alembic/versions/0002_invariants.py``）的
+    ``complete_pages`` 是 ``count(DISTINCT er.page_number) WHERE status='complete'``——
+    多页文档因此永远 ``complete_pages < page_count``,``DocumentIntegrity.pages_ok``
+    永久为 ``False``,``review_ready`` 永久为 ``False``,教师永远走不出审核待定态。
+
+    修复：这里为每一页 **除了第 1 页** 预建一行 ``status='queued'``/``attempt=0``/
+    ``lease_owner=NULL``/``lease_expires_at=NULL``/
+    ``idempotency_key=f"{document_id}:page:{page_number}:extract-v4"`` 的占位行,
+    ``provider``/``model`` 用 ``_PLACEHOLDER_PROVIDER``/``_PLACEHOLDER_MODEL``（这两列
+    ``NOT NULL``，见 ``db/models/ingestion.py::ExtractionRun``,这些行永远不会被真正
+    ``activate_run()`` 过，没有真实值可填）。这样 ``finish_run()`` 原有的、不按
+    page_number 过滤的 ``UPDATE`` 会在同一次事务里把这些占位行和 page 1 的驱动行**一起**
+    置为 ``complete``,``complete_pages`` 自然追上 ``page_count``。
+
+    **page 1 的行依然完全不在这里插入**——这仍然是 ``activate_run()`` 独占的职责,原因
+    没变：它的 ``ON CONFLICT (idempotency_key) DO UPDATE`` 的 ``set_`` 字典刻意不包含
+    ``provider``/``model``/``model_profile_id``,前提正是"第一次真正激活"永远走它自己
+    ``.values()`` 那条 INSERT 分支。这条边界本身是对的,之前 Task 15 报告据此得出的
+    "所以干脆全部都不建"的结论才是过度推广——它只对 page 1 成立,对 page 2..N 不成立
+    （page 2..N 的 idempotency_key 永远不会被 ``activate_run()`` 用同一个 key 再次
+    INSERT/UPDATE,不存在"抢在真实激活之前占位、把真实值锁死"的风险）。
+
+    ## finding 2：INSERT-then-catch 取代 get-or-create，且对每一行占位记录同样适用
+
+    以前的实现先 ``session.get(DocumentJob, document_id, with_for_update=True)``
+    检查存在与否,再决定要不要 INSERT——``FOR UPDATE`` 只能锁住已经存在的行,锁不住
+    "两个并发事务都在这一行还不存在的那一刻读到‘不存在’"这个时刻本身,两个都会走到
+    INSERT 分支,后提交的那个撞 PK 唯一约束,``IntegrityError`` 会未经捕获地冒泡成一次
+    500,而不是教师期望的"和第一次点击效果一样"的 202。这里改成直接尝试 INSERT，用
+    ``_insert_if_absent()``（见其 docstring）把冲突当成"已经有别的调用者插过了"—— 对
+    ``document_jobs`` 那一行、以及下面每一行 page 2..N 的占位记录都是同一套处理:
+    单个 INSERT 本身在数据库层面就是原子的检查-并-占坑操作,不存在"检查"和"插入"分离
+    导致的竞态窗口。这个写法不依赖任何 Postgres 专属语法（不是
+    ``postgresql.insert().on_conflict_do_nothing()``——那个编译不出 SQLite,这个函数会被
+    ``tests/api`` 的内存 SQLite 会话直接调用),纯普通 INSERT + 捕获 ``IntegrityError``
+    在两种方言下都成立。
+
+    二次调用（教师手滑点了两次"开始识别"，或两次并发请求）的效果因此是彻底幂等的
+    no-op：``document_jobs`` 那一行的 INSERT 会冲突、每一行占位记录的 INSERT 也会各自
+    独立冲突（``idempotency_key`` 唯一索引），``_insert_if_absent()`` 把它们都吞掉,函数
+    干净返回,不留下重复行,也不让异常冒泡成 500。
 
     调用方（``jianti_api/routers/documents.py::queue_document_extraction``）负责在调用前
     完成租户归属校验；这个函数信任传入的 ``tenant_id``/``document_id`` 组合已经安全，
     与 ``SqlExtractionRepository`` 同一条纪律（见该类模块 docstring）。
-
-    ## 刻意偏离 brief 字面描述的一点：不预建 ``extraction_runs`` 行
-
-    T15 分派记录的字面描述是"每页一行 extraction_runs（status='queued', attempt=0,
-    idempotency_key=f"{document_id}:page:{page_number}:extract-v4"）"，这里没有照做，
-    理由是它与已经提交并测试过的 Task 8/12/14 代码存在真实冲突，不是漏做：
-
-    1. 真实管道是"整卷一次多模态请求"，不是"逐页一次请求"——``jianti_domains.ingestion.
-       service.extraction_idempotency_key(document_id)`` 恒定返回
-       ``f"{document_id}:page:1:extract-v4"``（该函数 docstring 原话："新管道虽然整卷
-       只发一次请求，但沿用同一个键模板"）。一份文档全程只有**一行** ``extraction_runs``，
-       不是每页一行——按页码循环预建 N 行会在多页文档上产生 N-1 行永远不会被任何代码路径
-       更新的孤儿行。
-    2. 即使只预建 page_number=1 那一行，也会破坏 ``SqlExtractionRepository.activate_run()``
-       的 upsert 假设：它的 ``ON CONFLICT (idempotency_key) DO UPDATE`` 的 ``set_`` 字典
-       刻意不包含 ``provider``/``model``/``model_profile_id``（只更新
-       ``status``/``attempt``/``raw_json``/``error``/``lease_owner``/``lease_expires_at``/
-       ``finished_at``）——这个设计的前提是"第一次真正激活"永远走 INSERT 分支（由
-       ``activate_run`` 自己的 ``.values()`` 首次写入这三列的真实值），ON CONFLICT 分支只
-       处理"同一次任务的重试"。如果这里提前用占位 ``provider=""``/``model=""`` 插入了同一个
-       idempotency_key 的行，worker 第一次真正调用 ``activate_run()`` 时就会落进 ON
-       CONFLICT 分支而不是 INSERT 分支，导致这一行的 ``provider``/``model``/
-       ``model_profile_id`` 永久卡在占位值——这两列在 ``extraction_runs`` 表定义里是
-       ``NOT NULL``（``db/models/ingestion.py::ExtractionRun``），且没有任何后续代码路径
-       会修正它们。
-    3. 派发/领取/回收全部只读写 ``document_jobs``（``jianti_adapters.queue.lease.
-       claim_job``/``jianti_worker.tasks.dispatch.dispatch_tick``），``extraction_runs``
-       从不参与这条路径；``load_snapshot()``（进度快照的唯一数据源，见
-       ``jianti_adapters.queue.progress``）也只读 ``document_jobs``/``documents``/
-       ``tenant_settings``，不读 ``extraction_runs``。所以本函数不预建 ``extraction_runs``
-       行不会让任何下游（HTTP 路由、SSE、轮询、worker）功能缺失——那一行由
-       ``assemble_extraction_request()`` 在 worker 真正开始处理时自己创建，带着真实的
-       provider/model/profile_id。
-
-    这条偏离已在 Task 15 报告的 concerns 一节记录。
     """
-    existing = await session.get(DocumentJob, document_id, with_for_update=True)
-    if existing is not None:
-        return
-
     moment = now()
-    session.add(
+    await _insert_if_absent(
+        session,
         DocumentJob(
             document_id=document_id,
             tenant_id=tenant_id,
@@ -912,9 +955,34 @@ async def enqueue_document_extraction(
             queued_at=moment,
             stream_phase="queued",
             updated_at=moment,
-        )
+        ),
     )
-    await session.flush()
+
+    other_pages = (
+        await session.execute(
+            select(Page.id, Page.page_number).where(Page.document_id == document_id, Page.page_number != 1)
+        )
+    ).all()
+    for page_id, page_number in other_pages:
+        await _insert_if_absent(
+            session,
+            ExtractionRun(
+                id=uuid4(),
+                tenant_id=tenant_id,
+                document_id=document_id,
+                page_id=page_id,
+                page_number=page_number,
+                model_profile_id=None,
+                provider=_PLACEHOLDER_PROVIDER,
+                model=_PLACEHOLDER_MODEL,
+                status=ExtractionRunStatus.QUEUED,
+                attempt=0,
+                idempotency_key=f"{document_id}:page:{page_number}:extract-v4",
+                lease_owner=None,
+                lease_expires_at=None,
+                created_at=moment,
+            ),
+        )
 
 
 __all__ = ["ProgressPublisher", "SqlExtractionRepository", "enqueue_document_extraction"]

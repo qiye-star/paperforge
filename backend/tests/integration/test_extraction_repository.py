@@ -19,6 +19,7 @@ test_connection_test_purpose_bypasses_quota_and_writes_usage`` 的写法是本�
 
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -30,14 +31,18 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from jianti_adapters.db.engine import get_engine
 from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionTag, Tag
 from jianti_adapters.db.models.billing import TenantSettings
-from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, ExtractionRun
+from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, ExtractionRun, Page
 from jianti_adapters.db.session import session_scope
-from jianti_adapters.ingestion.repository import ProgressPublisher, SqlExtractionRepository
+from jianti_adapters.ingestion.repository import (
+    ProgressPublisher,
+    SqlExtractionRepository,
+    enqueue_document_extraction,
+)
 from jianti_adapters.queue.events import ProgressEvent, queue_channel
 from jianti_adapters.queue.progress import ProgressBus
 from jianti_adapters.storage.memory import InMemoryStorage
@@ -56,6 +61,7 @@ from jianti_domains.enums import (
     QuestionStatus,
     QuestionType,
 )
+from jianti_domains.ingestion.integrity import review_ready
 from jianti_domains.ingestion.ports import (
     AssetDraft,
     ExtractionRepositoryPort,
@@ -961,3 +967,199 @@ async def test_finalize_retry_wait_reaches_the_queue_channel_as_a_job_event(
     assert events[0].status == "retry_wait"
     assert events[0].next_attempt_at is not None
     assert events[0].last_error == "上游超时"
+
+
+# ── fix round 1, finding 1：真实多页流水线的端到端回归 ─────────────────────
+#
+# 这是本轮修复里最重要的一条测试：上面所有 finish_run() 相关的用例（包括
+# 「5：多页文档」那一条）都是用 committed_seed.extraction_run() 这个 fixture 捷径
+# 直接手工造好每一页的 extraction_runs 行，再单独调 finish_run() 验证它们被正确
+# 置为 complete——这样写完全测不出真正的 bug，因为真正的 bug 出在"这些行从哪来"
+# 这一步：生产代码里唯一会创建 extraction_runs 行的两个入口是
+# enqueue_document_extraction()（fix 之前什么都不建）与 activate_run()（永远只建
+# page_number=1 那一行）。下面这条测试刻意不走 fixture 捷径,完整重放 worker 真实
+# 会依次调用的四个函数,任何一步的回归都会让最后一步的断言炸掉。
+
+
+async def test_multi_page_document_reaches_review_ready_through_the_real_pipeline(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """3 页文档走真实 enqueue_document_extraction() → claim() → activate_run()
+
+    （page 1，与 assemble_extraction_request 的调用方式完全一致）→ finish_run() 之后，
+    document_integrity 视图的 complete_pages 必须追上 page_count（=3），
+    DocumentIntegrity.pages_ok 与 review_ready() 必须都是 True。
+
+    fix 之前：enqueue_document_extraction() 从不为 page 2/3 建 extraction_runs 行，
+    finish_run() 那条不按 page_number 过滤的 UPDATE 因此只碰得到 page 1 一行，
+    complete_pages 永远卡在 1，pages_ok 永久 False——多页文档（绝大多数真实试卷）
+    永远走不出审核待定态。用 `git stash` 临时清空 repository.py 里
+    enqueue_document_extraction() 的改动重跑这一条测试可以直接复现：
+    complete_pages == 1 != page_count == 3，断言失败。
+    """
+    bundle = await _bundle(committed_seed, page_count=3)
+    await committed_seed.page(bundle.document, 2)
+    await committed_seed.page(bundle.document, 3)
+    # questions_ok 也要为真，review_ready() 才能整体为 True——不只是 pages_ok。
+    await committed_seed.question(bundle.document, bundle.section, "1", status="approved")
+    await committed_seed.session.commit()
+
+    # 1) 真实 enqueue_document_extraction()——必须为 page 2/3 建占位行（page 1 的行
+    #    仍然只归 activate_run() 管，这里不应该碰它）。
+    await enqueue_document_extraction(
+        committed_seed.session, tenant_id=bundle.tenant.id, document_id=bundle.document.id
+    )
+    await committed_seed.session.commit()
+
+    placeholder_rows = (
+        await committed_seed.session.execute(
+            select(
+                ExtractionRun.page_number,
+                ExtractionRun.status,
+                ExtractionRun.provider,
+                ExtractionRun.model,
+                ExtractionRun.idempotency_key,
+            )
+            .where(ExtractionRun.document_id == bundle.document.id)
+            .order_by(ExtractionRun.page_number)
+        )
+    ).all()
+    assert [row.page_number for row in placeholder_rows] == [2, 3]
+    assert all(row.status == ExtractionRunStatus.QUEUED for row in placeholder_rows)
+    assert all(
+        row.idempotency_key == f"{bundle.document.id}:page:{row.page_number}:extract-v4"
+        for row in placeholder_rows
+    )
+
+    # 双击"开始识别"必须是彻底的 no-op，不抛 IntegrityError，也不留下重复行
+    # （fix round 1, finding 2）。
+    await enqueue_document_extraction(
+        committed_seed.session, tenant_id=bundle.tenant.id, document_id=bundle.document.id
+    )
+    await committed_seed.session.commit()
+    dedup_count = (
+        await committed_seed.session.execute(
+            select(ExtractionRun.id).where(ExtractionRun.document_id == bundle.document.id)
+        )
+    ).all()
+    assert len(dedup_count) == 2
+
+    # 2) 真实 claim_job()——repo.claim() 直接委托给
+    #    jianti_adapters.queue.lease.claim_job，与 worker 拿租约的方式完全一致
+    #    （见 test_claim_then_activate_run_then_renew_then_release_lease 的同款用法）。
+    repo = _repo(bundle, lease_owner="worker-1")
+    outcome = await repo.claim()
+    assert outcome.claimed is True
+
+    # 3) 真实 activate_run()——与 assemble_extraction_request 的调用方式逐字段一致：
+    #    永远只针对 page_number=1。
+    await repo.activate_run(
+        idempotency_key=f"{bundle.document.id}:page:1:extract-v4",
+        page_id=bundle.page.id,
+        page_number=1,
+        profile_id=uuid4(),
+        provider="anthropic-messages",
+        model="claude",
+    )
+
+    # 4) 真实 finish_run()——reconcile_document 成功路径唯一的写入点。
+    await repo.finish_run(
+        raw_json={"pipelineVersion": "test"}, keep=[(bundle.section.id, "1")], meta=ParsedDocumentMeta()
+    )
+
+    # 5) 直接查真实 document_integrity 视图（0002_invariants.py 的 LATERAL 子查询）。
+    view_row = (
+        await committed_seed.session.execute(
+            text("SELECT page_count, complete_pages FROM document_integrity WHERE document_id = :id"),
+            {"id": str(bundle.document.id)},
+        )
+    ).mappings().one()
+    assert view_row["page_count"] == 3
+    assert view_row["complete_pages"] == view_row["page_count"] == 3
+
+    # 6) 再走一遍 load_integrity()（HTTP /documents/{id} 路由实际读的那条路径）与
+    #    jianti_domains.ingestion.integrity 的纯逻辑判定。
+    integrity = await repo.load_integrity()
+    assert integrity.page_count == 3
+    assert sorted(integrity.complete_page_numbers) == [1, 2, 3]
+    assert integrity.incomplete_page_numbers == ()
+    assert integrity.pages_ok is True
+    assert review_ready(integrity) is True
+
+
+# ── fix round 1, finding 2：真正并发的双击入队 ────────────────────────────
+
+
+async def test_concurrent_enqueue_calls_never_raise_or_duplicate_rows(
+    committed_engine: AsyncEngine, committed_tenant: Any
+) -> None:
+    """两条真正独立的物理连接（``committed_engine`` 用 ``NullPool``,与
+
+    ``test_claim_concurrency.py`` 验证并发用的是同一套基础设施）同时对**同一个、此前
+    完全没有 document_jobs/extraction_runs 行的** document_id 调用
+    ``enqueue_document_extraction()``——这是单进程内的竞态（同一个事件循环里的两个
+    协程），不是跨进程/跨机器场景,但两条连接是 PostgreSQL 眼里真正的两个并发客户端,
+    足以复现"两个事务都在同一行还不存在的那一刻读到‘不存在’,都打算 INSERT"这个窗口。
+    没有用 ``db_session`` 是因为它把整个测试绑在一条连接的一个事务上,同一条连接内的
+    "并发"会退化成协程调度顺序决定的、没有争用的顺序执行,测不出任何东西——与
+    ``test_claim_concurrency.py`` 模块 docstring「为什么两个测试都不能用 db_session」
+    一节是同一个理由。
+
+    fix 之前的 ``session.get(DocumentJob, document_id, with_for_update=True)``
+    get-or-create 在这个场景下会让其中一个 worker 在 INSERT 时撞上未捕获的
+    ``IntegrityError``（``asyncio.gather`` 会把它重新抛出，这条测试会失败）；fix 之后
+    ``_insert_if_absent()`` 把冲突当成"已经有人插过了",两个 worker 都必须干净返回,
+    最终恰好留下一行 ``document_jobs`` 与"页数-1"行 ``extraction_runs`` 占位记录,一行
+    都不多。
+    """
+    tenant = await committed_tenant.tenant()
+
+    async with AsyncSession(committed_engine, expire_on_commit=False) as seed_session, seed_session.begin():
+        document = Document(
+            tenant_id=tenant.id,
+            name="并发入队测试文档",
+            mime_type="application/pdf",
+            status="reviewing",
+            page_count=3,
+        )
+        seed_session.add(document)
+        await seed_session.flush()
+        seed_session.add_all(
+            [
+                Page(
+                    tenant_id=tenant.id,
+                    document_id=document.id,
+                    page_number=page_number,
+                    storage_key=f"documents/{document.id}/pages/{page_number:04d}.jpg",
+                    width=1000,
+                    height=1400,
+                    status="ready",
+                )
+                for page_number in (1, 2, 3)
+            ]
+        )
+    document_id = document.id
+
+    barrier = asyncio.Barrier(2)
+
+    async def worker() -> None:
+        async with AsyncSession(committed_engine, expire_on_commit=False) as session, session.begin():
+            await barrier.wait()
+            await enqueue_document_extraction(session, tenant_id=tenant.id, document_id=document_id)
+
+    # 两个 worker 里只要有一个撞上未捕获的 IntegrityError，asyncio.gather 就会把它
+    # 重新抛出，这条测试会直接失败在这一行——不需要额外的 try/except 去"验证没有异常"。
+    await asyncio.gather(worker(), worker())
+
+    async with AsyncSession(committed_engine, expire_on_commit=False) as check_session:
+        job_rows = (
+            await check_session.execute(select(DocumentJob).where(DocumentJob.document_id == document_id))
+        ).scalars().all()
+        run_rows = (
+            await check_session.execute(
+                select(ExtractionRun.page_number).where(ExtractionRun.document_id == document_id)
+            )
+        ).scalars().all()
+
+    assert len(job_rows) == 1
+    assert sorted(page_number for page_number in run_rows if page_number is not None) == [2, 3]
