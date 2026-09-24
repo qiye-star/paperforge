@@ -24,6 +24,15 @@
  * 原始值的地方）就地剔除，不能指望下游每一层自己防御。`isStrippableControlCode` 用数值
  * 码位比较而不是正则的转义序列——控制字符本身在源码里既不可见也难以正确输入/复核，
  * 数值比较不依赖任何字符字面量。
+ *
+ * ## 08b 第二阶段：位置信息不再在这里被丢弃
+ *
+ * `reconstructReadingOrder()` 只返回拼好的纯字符串，导致 `extractImages.ts` 精确算出的
+ * 图片坐标没有下游能用（题目归属哪张图完全推不出来）。`reconstructReadingOrderDetailed()`
+ * 额外返回每一行的 y/x 范围与它在整段文字里的起始偏移量——`parseQuestions.ts` 用这份
+ * 数据给每道题算出页内跨度，`associateImages.ts` 再拿这份跨度把图片按坐标归属到题目
+ * （见这两个模块）。`reconstructReadingOrder()` 保留原有签名/行为不变（用新函数实现），
+ * 所有既有调用方与测试不受影响。
  */
 
 /** pdf.js `TextItem` 的最小形状——`transform` 是 PDF 变换矩阵 `[a, b, c, d, e, f]`。 */
@@ -37,6 +46,25 @@ export interface TextItemLike {
 export interface ReadingOrderOptions {
   pageWidth: number;
   pageHeight: number;
+}
+
+/** 阅读顺序重建后的一行——`y`/`xStart`/`xEnd` 是 PDF 原生坐标（pt，原点左下，与传入
+ * `TextItemLike.transform` 同一套坐标系，不是后端 `ParsedImage` 的百分比坐标，转换
+ * 留给调用方，见 `extractImages.ts::toPercentBox` 的先例）。`startOffset` 是这一行在
+ * `ReadingOrderResult.text` 里的起始字符偏移量。 */
+export interface PositionedLine {
+  text: string;
+  y: number;
+  xStart: number;
+  xEnd: number;
+  startOffset: number;
+}
+
+export interface ReadingOrderResult {
+  /** 与 `reconstructReadingOrder()` 的返回值逐字节相同。 */
+  text: string;
+  /** 与 `text` 按 `"\n"` 拆分后一一对应（顺序、剔除页眉页脚后的行数都相同）。 */
+  lines: readonly PositionedLine[];
 }
 
 /** 行内聚类容差 = 字号的这个倍数（08b 文档 §3.1 步骤 2）。 */
@@ -64,6 +92,7 @@ interface PositionedItem {
 /** 一段连续、不跨越栏间隙的文字——同一行带按最大间隙拆分后的最小单位。 */
 interface Segment {
   readonly startX: number;
+  readonly endX: number;
   readonly text: string;
 }
 
@@ -137,7 +166,8 @@ function splitByGap(band: readonly PositionedItem[], gapThreshold: number): Segm
 
 function toSegment(group: readonly PositionedItem[]): Segment {
   const first = group[0];
-  return { startX: first ? first.x : 0, text: group.map((p) => p.item.str).join("") };
+  const endX = group.reduce((max, p) => Math.max(max, p.x + p.item.width), first ? first.x : 0);
+  return { startX: first ? first.x : 0, endX, text: group.map((p) => p.item.str).join("") };
 }
 
 function isHeaderOrFooterText(text: string, y: number, pageHeight: number): boolean {
@@ -158,18 +188,37 @@ function median(values: readonly number[]): number {
  * 间距偶然偏大，不足以推翻"全页单栏"的默认判断（见模块顶部说明）。 */
 const MIN_RECURRING_SPLIT_BANDS = 2;
 
+interface RawLine {
+  text: string;
+  y: number;
+  xStart: number;
+  xEnd: number;
+}
+
+/** 把已经按最终阅读顺序排好的行数组，拼成 `ReadingOrderResult`——`startOffset` 依赖
+ * 行与行之间恰好用一个 `"\n"` 连接这件事，两处（`text` 拼接、`startOffset` 计算）
+ * 必须用同一个分隔符，因此放在同一个函数里算，不让两处各自维护一份"怎么拼"的假设。 */
+function toResult(rawLines: readonly RawLine[]): ReadingOrderResult {
+  const lines: PositionedLine[] = [];
+  let offset = 0;
+  for (const raw of rawLines) {
+    lines.push({ text: raw.text, y: raw.y, xStart: raw.xStart, xEnd: raw.xEnd, startOffset: offset });
+    offset += raw.text.length + 1; // +1 补回下面 join("\n") 吃掉的换行符
+  }
+  return { text: rawLines.map((l) => l.text).join("\n"), lines };
+}
+
 /**
- * 重建一页的阅读顺序，返回按阅读顺序拼接的纯文本（行/段之间用换行分隔）。
- *
- * 这是路径 A 唯一对外暴露的入口——`parseSections.ts`/`parseQuestions.ts` 都消费这个
- * 函数的输出，不直接碰 `TextItemLike`。
+ * 重建一页的阅读顺序，返回按阅读顺序拼接的纯文本、以及每一行的位置信息——见模块顶部
+ * 「08b 第二阶段」一节。`reconstructReadingOrder()` 是这个函数的一个瘦包装，只取
+ * `.text`，行为与改动前逐字节相同。
  */
-export function reconstructReadingOrder(
+export function reconstructReadingOrderDetailed(
   items: readonly TextItemLike[],
   options: ReadingOrderOptions,
-): string {
+): ReadingOrderResult {
   const positioned = toPositioned(items);
-  if (positioned.length === 0) return "";
+  if (positioned.length === 0) return { text: "", lines: [] };
 
   const gapThreshold = options.pageWidth * COLUMN_GAP_RATIO;
   const bands = clusterBands(positioned);
@@ -192,23 +241,39 @@ export function reconstructReadingOrder(
   if (!isTwoColumn) {
     // 全页单栏——把每条行带重新拼成一整行，撤销 splitByGap 可能做出的单次误判性拆分
     // （偶然一条行带内部间距偏大，不构成分栏证据，见模块顶部说明）。
-    return bandSegments
-      .map((b) => ({ y: b.y, text: b.segments.map((s) => s.text).join("") }))
-      .filter((entry) => !isHeaderOrFooterText(entry.text, entry.y, options.pageHeight))
-      .map((entry) => entry.text)
-      .join("\n");
+    const rawLines: RawLine[] = bandSegments
+      .map((b) => ({
+        y: b.y,
+        text: b.segments.map((s) => s.text).join(""),
+        xStart: b.segments[0]?.startX ?? 0,
+        xEnd: b.segments.at(-1)?.endX ?? 0,
+      }))
+      .filter((entry) => !isHeaderOrFooterText(entry.text, entry.y, options.pageHeight));
+    return toResult(rawLines);
   }
 
   // 两栏版式确认——用识别出的分栏点重新归属**每一段**（不止那些恰好拆成 2 段的行带），
   // 按左栏在前、右栏在后重新排列；每一栏内部仍保持行带原有的 y 降序（从上到下）。
   const splitPoint = median(splitCandidates);
-  const left: { y: number; text: string }[] = [];
-  const right: { y: number; text: string }[] = [];
+  const left: RawLine[] = [];
+  const right: RawLine[] = [];
   for (const band of bandSegments) {
     for (const segment of band.segments) {
       if (isHeaderOrFooterText(segment.text, band.y, options.pageHeight)) continue;
-      (segment.startX < splitPoint ? left : right).push({ y: band.y, text: segment.text });
+      const line: RawLine = { y: band.y, text: segment.text, xStart: segment.startX, xEnd: segment.endX };
+      (segment.startX < splitPoint ? left : right).push(line);
     }
   }
-  return [...left, ...right].map((entry) => entry.text).join("\n");
+  return toResult([...left, ...right]);
+}
+
+/**
+ * 重建一页的阅读顺序，返回按阅读顺序拼接的纯文本（行/段之间用换行分隔）。
+ *
+ * 这是路径 A 唯一对外暴露的入口——`parseSections.ts`/`parseQuestions.ts` 都消费这个
+ * 函数的输出，不直接碰 `TextItemLike`。需要位置信息的调用方改用
+ * `reconstructReadingOrderDetailed()`。
+ */
+export function reconstructReadingOrder(items: readonly TextItemLike[], options: ReadingOrderOptions): string {
+  return reconstructReadingOrderDetailed(items, options).text;
 }

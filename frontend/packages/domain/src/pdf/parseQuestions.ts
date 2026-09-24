@@ -26,6 +26,17 @@ export interface ParsedOption {
   content: string;
 }
 
+/** 一道题在页面上占据的范围——08b 第二阶段：`associateImages.ts` 用它把
+ * `extractImages.ts`/`groupOptions.ts` 的图片按坐标归属到题目（08b 文档 §4.5：图片
+ * y 坐标落在哪两个题号锚点之间就归哪道题）。`lineSpans` 未提供时恒为 `null`——
+ * 旧调用方/既有测试不受影响，见 `parseQuestions()` 的参数说明。 */
+export interface QuestionSpan {
+  pageNumberStart: number;
+  yStart: number;
+  pageNumberEnd: number;
+  yEnd: number;
+}
+
 export interface ParsedQuestion {
   sectionLabel: string;
   number: string;
@@ -37,6 +48,7 @@ export interface ParsedQuestion {
   score: number | null;
   pageNumber: number;
   answerSource: AnswerSource | null;
+  span: QuestionSpan | null;
 }
 
 /** 08b 文档没有给出题型判定规则——文字层解析本身分不清"填空"和"解答"（两者都没有
@@ -73,6 +85,34 @@ function pageNumberForOffset(pageBreaks: readonly PageBreak[], offset: number): 
     else break;
   }
   return current;
+}
+
+/** 一条重建好的阅读顺序行、在**整卷拼接文本**里的绝对偏移量范围与页面位置——08b
+ * 第二阶段：由调用方把 `readingOrder.ts::reconstructReadingOrderDetailed()` 逐页的
+ * `PositionedLine[]` 换算成绝对偏移量后拼成这个数组（换算方式与 `PageBreak` 的
+ * "每页起点累加"是同一套约定，见 `run-path-a.ts` 的实际构造代码）。`y`/`xStart`/
+ * `xEnd` 是 PDF 原生坐标（pt，原点左下），与 `readingOrder.ts::PositionedLine` 同一套
+ * 坐标系，不是后端的百分比坐标。 */
+export interface LineSpan {
+  pageNumber: number;
+  startOffset: number;
+  endOffset: number;
+  y: number;
+  xStart: number;
+  xEnd: number;
+}
+
+/** 找到覆盖某个绝对偏移量的行——`lineSpans` 按 `startOffset` 升序排列（调用方保证，
+ * 与 `PageBreak[]`/`pageBreaks` 的既有约定一致）。找不到（`lineSpans` 为空，或偏移量
+ * 落在最后一行之后——理论上不该发生）时返回 `null`，调用方据此把整道题的 `span`
+ * 置空，不伪造一个可能误导的位置。 */
+function findLineSpan(lineSpans: readonly LineSpan[], offset: number): LineSpan | null {
+  let found: LineSpan | null = null;
+  for (const span of lineSpans) {
+    if (span.startOffset <= offset) found = span;
+    else break;
+  }
+  return found;
 }
 
 /** 选项锚点：字母 A-H + 分隔符（半角/顿号/全角句号），前面是行首或空白——不要求独占
@@ -139,13 +179,32 @@ interface QuestionBlock {
   lines: string[];
   /** 题号锚点所在行、在整卷拼接文本里的绝对字符偏移量——用来反查页码。 */
   startOffset: number;
+  /** 这道题结束的位置（下一道题的 `startOffset`，或本节末尾）——08b 第二阶段用它
+   * 反查这道题最后一行落在哪个 `LineSpan`，计算 `QuestionSpan.pageNumberEnd`/`yEnd`。
+   * 由 `withEndOffsets` 补上，`splitIntoBlocks` 自己不知道"下一块从哪开始"。 */
+  endOffset: number;
+}
+
+/** `splitIntoBlocks` 逐行扫描时还不知道"下一块从哪开始"，只能在拿到完整块数组之后
+ * 才能补上每一块的 `endOffset`——最后一块的结束位置是调用方传入的本节末尾偏移量。 */
+function withEndOffsets(
+  blocks: readonly Omit<QuestionBlock, "endOffset">[],
+  sectionEndOffset: number,
+): QuestionBlock[] {
+  return blocks.map((block, index) => ({
+    ...block,
+    endOffset: blocks[index + 1]?.startOffset ?? sectionEndOffset,
+  }));
 }
 
 /** 按题号锚点把一节的正文切成若干块——每块从一个题号锚点开始，到下一个锚点（或节末）
  * 为止。`lineOffsets[i]` 是 `lines[i]` 在整卷拼接文本里的绝对起始偏移量，两个数组
  * 一一对应（调用方负责保证长度相同）。 */
-function splitIntoBlocks(lines: readonly string[], lineOffsets: readonly number[]): QuestionBlock[] {
-  const blocks: QuestionBlock[] = [];
+function splitIntoBlocks(
+  lines: readonly string[],
+  lineOffsets: readonly number[],
+): Omit<QuestionBlock, "endOffset">[] {
+  const blocks: Omit<QuestionBlock, "endOffset">[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     const anchor = QUESTION_ANCHOR_RE.exec(line);
@@ -252,24 +311,47 @@ function linesWithOffsets(text: string): { line: string; offset: number }[] {
   return result;
 }
 
+/** 根据一道题的绝对偏移量范围 `[startOffset, endOffset)` 算出它的页内跨度——找到
+ * 覆盖起点和终点（`endOffset - 1`，即最后一个真正属于这道题的字符）的 `LineSpan`。
+ * `lineSpans` 为空（调用方没有提供位置数据）时返回 `null`，不伪造跨度。 */
+function computeQuestionSpan(
+  lineSpans: readonly LineSpan[],
+  startOffset: number,
+  endOffset: number,
+): QuestionSpan | null {
+  if (lineSpans.length === 0) return null;
+  const startSpan = findLineSpan(lineSpans, startOffset);
+  const endSpan = findLineSpan(lineSpans, Math.max(startOffset, endOffset - 1));
+  if (!startSpan || !endSpan) return null;
+  return {
+    pageNumberStart: startSpan.pageNumber,
+    yStart: startSpan.y,
+    pageNumberEnd: endSpan.pageNumber,
+    yEnd: endSpan.y,
+  };
+}
+
 /**
  * 在给定的一节文字（已经按 `parseSections` 切好范围）里识别全部题目。
  *
  * `sectionText` 只包含这一节自己的文字——调用方（`parseQuestions`）负责按节切好范围
  * 再调用本函数，这里不做跨节判断。`sectionStartOffset` 是这段文字在整卷拼接文本里的
- * 起始偏移量，`pageBreaks` 用来把每道题的绝对偏移量换算成页码。
+ * 起始偏移量，`pageBreaks` 用来把每道题的绝对偏移量换算成页码。`lineSpans` 为空数组
+ * 时每道题的 `span` 恒为 `null`（08b 第二阶段新增的可选能力，不提供不影响其余字段）。
  */
 function parseQuestionsInSectionText(
   sectionText: string,
   sectionLabel: string,
   sectionStartOffset: number,
+  sectionEndOffset: number,
   pageBreaks: readonly PageBreak[],
+  lineSpans: readonly LineSpan[],
 ): ParsedQuestion[] {
   const positioned = linesWithOffsets(sectionText);
   const lines = positioned.map((p) => p.line);
   const lineOffsets = positioned.map((p) => sectionStartOffset + p.offset);
 
-  return splitIntoBlocks(lines, lineOffsets).map((block) => {
+  return withEndOffsets(splitIntoBlocks(lines, lineOffsets), sectionEndOffset).map((block) => {
     const { stemLines, options, score, answerLines, analysisLines } = splitBlockSections(block.lines);
     const stem = stemLines.join("").trim();
     const analysis = analysisLines.join("").trim();
@@ -296,6 +378,7 @@ function parseQuestionsInSectionText(
       score,
       pageNumber: pageNumberForOffset(pageBreaks, block.startOffset),
       answerSource,
+      span: computeQuestionSpan(lineSpans, block.startOffset, block.endOffset),
     };
   });
 }
@@ -309,11 +392,15 @@ function parseQuestionsInSectionText(
  * `pageBreaks` 省略时视为整份文档只有一页——调用方如果是多页拼接的文本（教师端上传
  * 流程的真实用法），必须显式传入每页在拼接文本里的起始偏移量，否则每道题的
  * `pageNumber` 都会被当成第 1 页。
+ *
+ * `lineSpans` 省略时每道题的 `span` 恒为 `null`——08b 第二阶段新增的可选能力，用于
+ * `associateImages.ts` 按坐标把图片归属到题目，不提供不影响题目本身的其余字段。
  */
 export function parseQuestions(
   fullText: string,
   sections: readonly ParsedSection[],
   pageBreaks: readonly PageBreak[] = SINGLE_PAGE_BREAKS,
+  lineSpans: readonly LineSpan[] = [],
 ): ParsedQuestion[] {
   const questions: ParsedQuestion[] = [];
   for (let i = 0; i < sections.length; i++) {
@@ -323,7 +410,7 @@ export function parseQuestions(
     const end = nextSection ? nextSection.startOffset : fullText.length;
     const sectionText = fullText.slice(section.startOffset, end);
     questions.push(
-      ...parseQuestionsInSectionText(sectionText, section.label, section.startOffset, pageBreaks),
+      ...parseQuestionsInSectionText(sectionText, section.label, section.startOffset, end, pageBreaks, lineSpans),
     );
   }
   return questions;

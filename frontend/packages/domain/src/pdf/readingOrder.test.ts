@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reconstructReadingOrder, type TextItemLike } from "./readingOrder";
+import { reconstructReadingOrder, reconstructReadingOrderDetailed, type TextItemLike } from "./readingOrder";
 
 /** 构造一个最小 TextItem：只关心 (x, y) 与字号（用于聚类容差），字号默认 12pt。 */
 function item(str: string, x: number, y: number, fontSize = 12): TextItemLike {
@@ -91,5 +91,44 @@ describe("reconstructReadingOrder", () => {
   it("忽略纯空白 item（pdf.js 偶尔会输出空 str 的定位项）", () => {
     const items = [item("正文", 100, 700), item("   ", 200, 700), item("continue", 250, 700)];
     expect(reconstructReadingOrder(items, PAGE)).toBe("正文continue");
+  });
+});
+
+describe("reconstructReadingOrderDetailed——08b 第二阶段：位置信息不再被丢弃", () => {
+  it(".text 与 reconstructReadingOrder() 的返回值逐字节相同（不变量）", () => {
+    const items = [item("第一行", 100, 700), item("第二行", 100, 650)];
+    expect(reconstructReadingOrderDetailed(items, PAGE).text).toBe(reconstructReadingOrder(items, PAGE));
+  });
+
+  it("单栏场景：每行的 y/xStart/xEnd 与 startOffset 都正确", () => {
+    const items = [item("第一行", 100, 700), item("续", 200, 700), item("第二行", 100, 650)];
+    const { text, lines } = reconstructReadingOrderDetailed(items, PAGE);
+    expect(text).toBe("第一行续\n第二行");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatchObject({ text: "第一行续", y: 700, xStart: 100, startOffset: 0 });
+    expect(lines[0]?.xEnd).toBeGreaterThan(200); // 覆盖到"续"这个 item 的右边界
+    expect(lines[1]).toMatchObject({ text: "第二行", y: 650, xStart: 100, startOffset: text.indexOf("第二行") });
+  });
+
+  it("两栏场景：左右栏各自的行都带正确的位置信息，startOffset 随最终阅读顺序单调递增", () => {
+    const items = [item("左上", 80, 700), item("左下", 80, 650), item("右上", 340, 700), item("右下", 340, 650)];
+    const { text, lines } = reconstructReadingOrderDetailed(items, PAGE);
+    expect(text).toBe("左上\n左下\n右上\n右下");
+    expect(lines.map((l) => l.text)).toEqual(["左上", "左下", "右上", "右下"]);
+    expect(lines.map((l) => l.startOffset)).toEqual([0, 3, 6, 9]);
+    expect(lines[0]?.xStart).toBe(80);
+    expect(lines[2]?.xStart).toBe(340);
+  });
+
+  it("页眉页脚被剔除时，lines 与 text 的行数保持一致（不会一个剔了一个没剔）", () => {
+    const items = [item("正文第一行", 100, 400), item("1 / 25", 280, 20)];
+    const { text, lines } = reconstructReadingOrderDetailed(items, PAGE);
+    expect(text).toBe("正文第一行");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.text).toBe("正文第一行");
+  });
+
+  it("空输入返回空 lines 数组", () => {
+    expect(reconstructReadingOrderDetailed([], PAGE)).toEqual({ text: "", lines: [] });
   });
 });

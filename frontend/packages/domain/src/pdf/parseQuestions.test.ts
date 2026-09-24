@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseQuestions, type PageBreak } from "./parseQuestions";
+import { parseQuestions, type LineSpan, type PageBreak } from "./parseQuestions";
 import { parseSections } from "./parseSections";
 
 function parse(text: string) {
@@ -203,5 +203,61 @@ describe("parseQuestions", () => {
     const [q] = parseQuestions(fullText, parseSections(fullText), pageBreaks);
     expect(q?.pageNumber).toBe(1);
     expect(q?.stem).toBe("这道题的题干续接的题干内容");
+  });
+});
+
+describe("span——08b 第二阶段：题目的页内跨度，供 associateImages.ts 归属图片", () => {
+  /** 给一段单页文本构造对应的 LineSpan[]——每行一个 span，y 从 700 开始递减，
+   * 模拟真实 PDF「y 向上增长、从页面顶部往下读」的坐标系。 */
+  function lineSpansFor(text: string, pageNumber = 1): LineSpan[] {
+    const lines = text.split("\n");
+    const spans: LineSpan[] = [];
+    let offset = 0;
+    let y = 700;
+    for (const line of lines) {
+      spans.push({ pageNumber, startOffset: offset, endOffset: offset + line.length, y, xStart: 80, xEnd: 500 });
+      offset += line.length + 1;
+      y -= 20;
+    }
+    return spans;
+  }
+
+  it("省略 lineSpans 时 span 恒为 null", () => {
+    const text = "1.题干\nA.选项A";
+    const [q] = parseQuestions(text, parseSections(text));
+    expect(q?.span).toBeNull();
+  });
+
+  it("单行题目的 span 起点与终点落在同一行", () => {
+    const text = "1.题干\nA.选项A";
+    const [q] = parseQuestions(text, parseSections(text), undefined, lineSpansFor(text));
+    expect(q?.span).toEqual({ pageNumberStart: 1, yStart: 700, pageNumberEnd: 1, yEnd: 680 });
+  });
+
+  it("多题时每道题的 span 只覆盖自己的行范围，不跨到下一题", () => {
+    const text = ["1.第一题", "A.选项A", "2.第二题", "A.选项A"].join("\n");
+    const [q1, q2] = parseQuestions(text, parseSections(text), undefined, lineSpansFor(text));
+    expect(q1?.span).toEqual({ pageNumberStart: 1, yStart: 700, pageNumberEnd: 1, yEnd: 680 });
+    expect(q2?.span).toEqual({ pageNumberStart: 1, yStart: 660, pageNumberEnd: 1, yEnd: 640 });
+  });
+
+  it("跨页题目的 span 起止页码不同", () => {
+    const page1Text = "1.这道题的题干";
+    const page2Text = "续接的题干内容\nA.选项A";
+    const fullText = [page1Text, page2Text].join("\n");
+    const pageBreaks: PageBreak[] = [
+      { pageNumber: 1, startOffset: 0 },
+      { pageNumber: 2, startOffset: page1Text.length + 1 },
+    ];
+    const lineSpans: LineSpan[] = [
+      ...lineSpansFor(page1Text, 1),
+      ...lineSpansFor(page2Text, 2).map((s) => ({
+        ...s,
+        startOffset: s.startOffset + page1Text.length + 1,
+        endOffset: s.endOffset + page1Text.length + 1,
+      })),
+    ];
+    const [q] = parseQuestions(fullText, parseSections(fullText), pageBreaks, lineSpans);
+    expect(q?.span).toEqual({ pageNumberStart: 1, yStart: 700, pageNumberEnd: 2, yEnd: 680 });
   });
 });
