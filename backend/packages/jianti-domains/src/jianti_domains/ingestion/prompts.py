@@ -25,8 +25,9 @@ test.mjs`` 里对这些规则有一整组正则断言，这里的移植不能丢
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from typing import Final
+from typing import Any, Final
 
 # ── SYSTEM_PROMPT ──────────────────────────────────────────────────────────
 #
@@ -293,3 +294,113 @@ def page_label(page_number: int) -> str:
     同一段文案——搬到这里作为唯一出处，08 阶段的协议适配层直接调用，不再各写各的。
     """
     return f"下面是原试卷第 {page_number} 页："
+
+
+# ── 08b 第二阶段：清单驱动核实协议（新增，不替换上面的 SYSTEM_PROMPT/build_user_text） ──
+#
+# 真实基准测试证明"整卷自行发现结构、自报总数"这套协议本身高频失败（见 numbering.py/
+# crossvalidate.py 模块 docstring）。新协议把"数一遍有多少题、怎么分节"整个从视觉的
+# 职责里拿走——路径 A 的确定性解析已经知道答案，这里只要求视觉对着一份已知清单逐条
+# 核实，不再要求自报总数、不再要求自己分节。旧的 SYSTEM_PROMPT/build_user_text 原样
+# 保留，作为路径 A 完全不可用（vision_single 降级）时唯一的实现，两条提示词互不影响、
+# 可以随时只启用其中一条。
+
+
+_VERIFY_LINES: Final[tuple[str, ...]] = (
+    "你是中文试卷视觉核实专家。你会收到同一份试卷的全部页面（图片前有原卷页码），以及"
+    "一份已经从文字层解析出来的题目清单——清单里每一条都有一个唯一的 id（形如"
+    "“s1-q5”），带着已经解析出的 sectionLabel、number、所在页码，以及题干、选项、答案、"
+    "解析、分值。你的任务不是从零抽取，而是逐条核对清单：找到这道题对应的页面，仔细"
+    "核对清单给出的内容跟页面上实际看到的是否一致。",
+
+    "不需要自己数一共有多少道题，也不需要自己判断分节——这些都已经由清单给出，你只"
+    "需要针对清单里的每一条 id 逐一核实，不要跳过任何一条，也不要合并处理。",
+
+    "对清单里的每一条，输出一个 verify 事件，action 三选一：",
+    "1. confirm——核对后清单给出的全部字段（题干、选项、答案、解析、分值）都与页面"
+    "一致，不需要任何改动。",
+    "2. correct——核对后发现某些字段不对；corrections 字段只包含需要修正的那些顶层"
+    "字段（stem/options/answer/analysis/score/type/assets 中的一个或几个），没有问题"
+    "的字段不要重复输出。某个字段一旦出现在 corrections 里，必须是这个字段完整的"
+    "正确值（例如 options 有错，要给出整个修正后的 options 数组，不是只给某一个选项"
+    "的修正），不能只给增量差异。",
+    "3. not_visible——在对应页码上确实找不到清单描述的这道题（比如清单本身是误判）。",
+
+    "清单之外，如果你在页面上确实看到了一道清单里完全没有提到的题目（例如整题都是"
+    "图片、文字层完全没有捕捉到的内容），用 extra 事件上报，question 对象的字段形状"
+    "与下面「question 事件」完全一样。这种情况应该很少见——清单已经覆盖了文字层能"
+    "找到的全部题目，extra 只是补文字层本身覆盖不到的内容，不要把清单里已经有的题目"
+    "又当作 extra 重复上报。",
+
+    *_ANSWER_AND_ASSET_RULES,
+
+    "不要输出 Markdown、说明、代码围栏或外层数组。每个事件必须是一个独立、完整的 JSON "
+    "对象。先针对清单里的每一条 id 按清单给出的顺序输出 verify 事件（每核实完一条就"
+    "立刻输出，不要等全部核实完再一起输出），示例：",
+    '{"event":"verify","manifestId":"s1-q5","action":"confirm"}',
+    '{"event":"verify","manifestId":"s1-q6","action":"correct","corrections":'
+    '{"answer":"B","analysis":"逐字转录的修正后解析"}}',
+    '{"event":"verify","manifestId":"s1-q7","action":"not_visible"}',
+
+    "如果有 extra 题目，在全部 verify 事件之后逐个输出，示例：",
+    '{"event":"extra","question":{"sectionLabel":"英语部分","number":"9",'
+    '"type":"single","stem":"题干，公式如 $x^2$","score":2,"options":[{"key":"A",'
+    '"content":"选项"}],"answer":"逐字转录的答案","analysis":"逐字转录的完整解析",'
+    '"firstLinePage":3,"sourcePages":[3],"assets":[],"tags":[],"confidence":0.9}}',
+
+    "全部 verify 与 extra 事件输出完毕后，最后输出：{\"event\":\"done\"}",
+)
+
+#: 08b 第二阶段：清单驱动核实协议的系统提示词——见本节顶部说明。
+VERIFY_SYSTEM_PROMPT: Final[str] = "\n".join(_VERIFY_LINES)
+
+
+def _manifest_item_text(item: Any) -> str:
+    """把一条清单条目（``manifest.ManifestItem``）序列化成提示词里的一行——紧凑的
+    JSON 对象，字段名与「question 事件」的既有约定对齐（sectionLabel/number/stem/
+    options/answer/analysis/score），额外带 manifestId 与 pages 供模型引用。这里不
+    直接 import ``manifest.ManifestItem`` 做类型标注（会让 ``prompts.py`` 依赖一个
+    仅在服务层组装请求时才用到的 dataclass），用 ``Any`` 加 duck-typing 访问字段——
+    调用方（``service.py``）保证传入的是真正的 ``ManifestItem``。
+    """
+    q = item.question
+    payload = {
+        "manifestId": item.manifest_id,
+        "sectionLabel": item.section_label,
+        "number": item.number,
+        "pages": list(item.page_numbers),
+        "stem": q.stem,
+        "options": [{"key": o.key, "content": o.content} for o in q.options],
+        "answer": q.answer,
+        "analysis": q.analysis,
+        "score": q.score,
+    }
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def build_verify_user_text(
+    *,
+    file_name: str,
+    page_count: int,
+    page_sizes: Sequence[tuple[int, int, int]],
+    manifest_items: Sequence[Any],
+) -> str:
+    """拼出跟随 ``VERIFY_SYSTEM_PROMPT`` 一起发给模型的用户文本——对照
+    ``build_user_text()``，第三段换成清单本身而不是"先通读全部页面识别分节"的指引
+    （新协议不需要模型自己分节）。``manifest_items`` 是 ``manifest.VerificationManifest.
+    items``，类型标注用 ``Any`` 的理由见 ``_manifest_item_text``。
+
+    没有清单条目（``manifest_items`` 为空）时仍然产出合法的用户文本——理论上不应该
+    发生（调用方只在路径 A 有可用解析结果时才会走这条协议），但不在这里假设"至少有
+    一条"，那是调用方（``service.py``）的判断，不是这个纯拼字符串函数的职责。
+    """
+    manifest_text = "；".join(_manifest_item_text(item) for item in manifest_items)
+    segments = [
+        f"文件：{file_name}。这是同一份试卷完整的 {page_count} 页。只调用一次模型，"
+        "但必须按清单顺序逐条输出 verify 事件，最后输出 done。",
+        "页面尺寸："
+        + "；".join(f"第{page_number}页 {width}×{height}" for page_number, width, height in page_sizes)
+        + "。",
+        f"以下是需要核实的题目清单，共 {len(manifest_items)} 条：{manifest_text}",
+    ]
+    return " ".join(segments)
