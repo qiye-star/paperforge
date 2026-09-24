@@ -30,7 +30,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from jianti_adapters.db.engine import get_engine
@@ -54,6 +54,7 @@ from jianti_domains.enums import (
     AssetKind,
     AssetRole,
     AssetSource,
+    ContentKind,
     DocumentJobStatus,
     DocumentStatus,
     ExtractionAgreement,
@@ -201,7 +202,7 @@ def _draft(
         score=Decimal("5"),
         tags=("新标签",),
         assets=assets,
-        variant_payload={"raw": "vision-output"},
+        vision_variant_payload={"raw": "vision-output"},
         agreement=ExtractionAgreement.VISION_SINGLE,
     )
 
@@ -661,7 +662,9 @@ async def test_write_stream_meta_and_write_progress_update_document_job(
     await committed_seed.session.commit()
 
     repo = _repo(bundle, lease_owner="worker-1")
-    await repo.write_stream_meta(question_total=12, meta=ParsedDocumentMeta(subject="数学"))
+    await repo.write_stream_meta(
+        question_total=12, meta=ParsedDocumentMeta(subject="数学"), content_kind=None
+    )
     await repo.write_progress(phase="receiving", message="已识别 3/12 题")
 
     job_row = (
@@ -672,6 +675,57 @@ async def test_write_stream_meta_and_write_progress_update_document_job(
     assert job_row.question_total == 12
     assert job_row.stream_phase == "receiving"
     assert job_row.stream_message == "已识别 3/12 题"
+
+
+async def test_write_stream_meta_updates_document_content_kind_when_given(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """content_kind 非 None 时要真的写进 documents.content_kind——08b 新增。"""
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner="worker-1",
+        lease_expires_at=now() + timedelta(seconds=90),
+    )
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle, lease_owner="worker-1")
+    await repo.write_stream_meta(
+        question_total=5, meta=ParsedDocumentMeta(), content_kind=ContentKind.QUESTIONS_ONLY
+    )
+
+    document_row = (
+        await committed_seed.session.execute(select(Document).where(Document.id == bundle.document.id))
+    ).scalar_one()
+    assert document_row.content_kind == ContentKind.QUESTIONS_ONLY
+
+
+async def test_write_stream_meta_leaves_content_kind_untouched_when_none(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """content_kind=None（降级情形）不该用「不知道」覆盖掉已有的判定值。"""
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(
+        bundle.document,
+        status="processing",
+        lease_owner="worker-1",
+        lease_expires_at=now() + timedelta(seconds=90),
+    )
+    await committed_seed.session.execute(
+        update(Document)
+        .where(Document.id == bundle.document.id)
+        .values(content_kind=ContentKind.WITH_ANSWERS)
+    )
+    await committed_seed.session.commit()
+
+    repo = _repo(bundle, lease_owner="worker-1")
+    await repo.write_stream_meta(question_total=5, meta=ParsedDocumentMeta(), content_kind=None)
+
+    document_row = (
+        await committed_seed.session.execute(select(Document).where(Document.id == bundle.document.id))
+    ).scalar_one()
+    assert document_row.content_kind == ContentKind.WITH_ANSWERS
 
 
 async def test_finalize_writes_document_job_run_status_and_resets_failure_streak(

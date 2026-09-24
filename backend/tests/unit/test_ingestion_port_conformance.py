@@ -45,6 +45,7 @@ def _context() -> ExtractionContext:
         sections=(),
         approved_keys=frozenset(),
         allowed_tags=(),
+        text_parse_result=None,
     )
 
 

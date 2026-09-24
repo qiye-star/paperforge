@@ -97,6 +97,22 @@ def _strip_leading_zeros(number: str) -> str:
     return stripped or "0"
 
 
+def question_match_key(section_label: str, number: str) -> tuple[str, str]:
+    """把一道题的「节 + 题号」折叠成配对用的键——服务层用它在路径 A 与路径 B 各自的题目
+    集合之间找到"同一道题"，本模块自己的字段比对（``_compare_fields`` 的 section_label/
+    number 两条）用它做归一化比较的基准。两处共用同一个函数，避免"匹配用一套归一化、
+    比较用另一套"这种不一致——那会让配对本身就基于跟最终比较结果不同的判据。
+
+    节标签暂时只做原样比较（08b 文档 §6.2 对"节归属"给的口径是"精确"，不是"归一化后
+    精确"），但仍然过一遍 ``normalize_text``——两条路径对同一个节标签，字面上可能有
+    全角/半角或首尾空白这类无意义差异，直接用未归一化的原文做配对键，会让这类差异从
+    "本该配对成功、内容比较时才发现不一致"错误地退化成"连配对都没配上"（结果是这道题
+    两侧都被判定成 vision_only/text_only，而不是 conflict——丢失的是"两路其实都识别到了
+    这道题，只是节名读法不同"这个更准确的信号）。
+    """
+    return normalize_text(section_label), _strip_leading_zeros(number)
+
+
 def _compare_answer(text_answer: str, vision_answer: str, question_type: QuestionType) -> bool:
     """答案比较——选择题按字母集合比较（忽略顺序），非选择题按归一化后的文本精确比较。
 

@@ -19,6 +19,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from jianti_core.errors import LeaseLostError
+from jianti_domains.enums import ContentKind
 from jianti_domains.ingestion.integrity import DocumentIntegrity
 from jianti_domains.ingestion.ports import (
     ActiveRun,
@@ -169,8 +170,12 @@ class FakeExtractionRepository:
             result[section.label] = section_id
         return result
 
-    async def write_stream_meta(self, *, question_total: int, meta: ParsedDocumentMeta) -> None:
-        self._note_write("write_stream_meta", question_total=question_total, meta=meta)
+    async def write_stream_meta(
+        self, *, question_total: int, meta: ParsedDocumentMeta, content_kind: ContentKind | None
+    ) -> None:
+        self._note_write(
+            "write_stream_meta", question_total=question_total, meta=meta, content_kind=content_kind
+        )
 
     async def write_progress(self, *, phase: str, message: str) -> None:
         self._note_write("write_progress", phase=phase, message=message)

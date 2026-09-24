@@ -157,9 +157,18 @@ class ParseResult:
     视觉一条路径，恒为 ``ExtractionVariantSource.VISION``。
 
     ``sections`` 是 ``tuple[ParsedSection, ...]`` 而不是裸字符串列表——见模块顶部硬约束 2。
+
+    ``content_kind`` 是 ``ContentKind | None``，不像 08b 草案最初设想的那样是必填字段：
+    判定文档是 with_answers/questions_only/answers_only 需要路径 A 的全文文字 + 题目数
+    （``jianti_domains.ingestion.doc_kind.detect_content_kind()``），这是一个**跨路径**
+    的判定，不是任何一条单独路径自己能确定的事——路径 A 上传时不知道视觉会不会看出更多
+    题目，视觉侧目前也没有专门的信号来源（v5 协议没有 contentKind 字段）。真正落库到
+    ``documents.content_kind`` 的值由服务层调用 ``detect_content_kind()`` 单独算出，
+    不读这个字段；这里留着只是为了这个 dataclass 描述"一条路径的完整输出"这句话本身
+    仍然成立——不强制每条路径都要对一个自己判断不了的问题给出答案。
     """
 
     source: ExtractionVariantSource
-    content_kind: ContentKind
+    content_kind: ContentKind | None
     sections: tuple[ParsedSection, ...]
     questions: tuple[ParsedQuestion, ...]

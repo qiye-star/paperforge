@@ -15,6 +15,7 @@ from jianti_domains.ingestion.crossvalidate import (
     compare_images,
     compare_question,
     normalize_text,
+    question_match_key,
 )
 from jianti_domains.ingestion.schema import ParsedImage, ParsedOption
 
@@ -64,6 +65,17 @@ class TestNormalizeText:
 
     def test_empty_string_stays_empty(self) -> None:
         assert normalize_text("") == ""
+
+
+class TestQuestionMatchKey:
+    def test_leading_zero_and_fullwidth_variants_produce_same_key(self) -> None:
+        assert question_match_key("英语部分", "01") == question_match_key("英语部分", "1")
+
+    def test_different_numbers_produce_different_keys(self) -> None:
+        assert question_match_key("英语部分", "1") != question_match_key("英语部分", "2")
+
+    def test_different_sections_produce_different_keys(self) -> None:
+        assert question_match_key("英语部分", "1") != question_match_key("数学部分", "1")
 
 
 class TestCompareQuestionAgreementLevels:

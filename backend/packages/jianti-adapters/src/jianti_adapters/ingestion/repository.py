@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
@@ -43,12 +43,16 @@ from jianti_adapters.queue.circuit import reset_extraction_failure_streak
 from jianti_core.config import settings
 from jianti_core.time import now
 from jianti_domains.enums import (
+    AnswerSource,
+    ContentKind,
     DocumentJobStatus,
+    ExtractionAgreement,
     ExtractionRunStatus,
     ExtractionVariantSource,
     QuestionStatus,
 )
 from jianti_domains.ingestion.integrity import DocumentIntegrity, SectionIntegrity
+from jianti_domains.ingestion.parse_result_json import deserialize_parse_result
 from jianti_domains.ingestion.ports import (
     ActiveRun,
     ClaimOutcome,
@@ -200,6 +204,7 @@ class SqlExtractionRepository:
                 # test_extraction_repository.py 顶部对这条判断的引用。
                 byte_size=0,
                 text_layer=p.text_layer,
+                image_hypotheses=p.image_hypotheses,
             )
             for p in page_rows
         )
@@ -220,6 +225,7 @@ class SqlExtractionRepository:
             sections=sections,
             approved_keys=approved_keys,
             allowed_tags=tuple(tag_rows),
+            text_parse_result=deserialize_parse_result(document.text_parse_result),
         )
 
     async def find_completed_run(self, idempotency_key: str) -> CompletedRun | None:
@@ -473,7 +479,9 @@ class SqlExtractionRepository:
                 result[row.label] = row.id
         return result
 
-    async def write_stream_meta(self, *, question_total: int, meta: ParsedDocumentMeta) -> None:
+    async def write_stream_meta(
+        self, *, question_total: int, meta: ParsedDocumentMeta, content_kind: ContentKind | None
+    ) -> None:
         message = f"共 {question_total} 题，开始识别"
         async with session_scope() as session:
             if self._lease_owner is not None:
@@ -490,6 +498,14 @@ class SqlExtractionRepository:
                     updated_at=moment,
                 )
             )
+            # content_kind 为 None 时不写——降级情形下没有可信的判定结果，不该用「不知道」
+            # 覆盖掉这份文档此刻已经有的值（比如重跑一份此前判定过的文档）。
+            if content_kind is not None:
+                await session.execute(
+                    update(Document)
+                    .where(Document.id == self._document_id)
+                    .values(content_kind=content_kind, updated_at=moment)
+                )
         await self._publish(phase="receiving", message=message, question_total=question_total)
 
     async def write_progress(self, *, phase: str, message: str) -> None:
@@ -508,6 +524,51 @@ class SqlExtractionRepository:
                 )
             )
         await self._publish(phase=phase, message=message)
+
+    @staticmethod
+    async def _upsert_extraction_variant(
+        session: AsyncSession,
+        *,
+        tenant_id: UUID,
+        question_id: UUID,
+        source: ExtractionVariantSource,
+        payload: dict[str, Any],
+        agreement: ExtractionAgreement,
+        field_diff: list[Any] | None,
+        answer_source: AnswerSource | None,
+        moment: datetime,
+    ) -> None:
+        """``persist_question()`` 私有的一步——两条路径（source=vision 恒写，
+        source=text 视 ``draft.text_variant_payload`` 是否存在而定）共用同一段 upsert
+        逻辑，避免"改一处忘了改另一处"。写成 ``@staticmethod``（``tenant_id`` 显式传参
+        而不是读 ``self._tenant_id``）只是为了不必要地放宽它能碰到的实例属性。
+        """
+        stmt = (
+            pg_insert(QuestionExtractionVariant)
+            .values(
+                id=uuid4(),
+                tenant_id=tenant_id,
+                question_id=question_id,
+                source=source,
+                payload=payload,
+                agreement=agreement,
+                field_diff=field_diff,
+                answer_source=answer_source,
+                created_at=moment,
+                updated_at=moment,
+            )
+            .on_conflict_do_update(
+                index_elements=[QuestionExtractionVariant.question_id, QuestionExtractionVariant.source],
+                set_={
+                    "payload": payload,
+                    "agreement": agreement,
+                    "field_diff": field_diff,
+                    "answer_source": answer_source,
+                    "updated_at": moment,
+                },
+            )
+        )
+        await session.execute(stmt)
 
     async def persist_question(
         self, draft: QuestionDraft, *, completed: Sequence[Mapping[str, str]]
@@ -632,32 +693,37 @@ class SqlExtractionRepository:
                         QuestionTag(tenant_id=self._tenant_id, question_id=question_id, tag_id=tag_id)
                     )
 
-                variant_payload = dict(draft.variant_payload)
-                variant_stmt = (
-                    pg_insert(QuestionExtractionVariant)
-                    .values(
-                        id=uuid4(),
+                # 两条路径各占一行 (question_id, source)，各自视 payload 是否存在决定
+                # 要不要写这一行——08/08b 的 vision_only/both_agree/conflict 情形恒有
+                # vision 一侧,但 text_only（路径 A 找到、视觉从未发出对应 question 事件）
+                # 完全没有 vision 内容,vision_variant_payload 此时是 None，不该硬写一行
+                # 空壳记录。agreement/field_diff 是"这次比较"的结果，不专属于某一条
+                # 路径，两行取值相同。
+                field_diff = list(draft.field_diff) if draft.field_diff is not None else None
+                if draft.vision_variant_payload is not None:
+                    await self._upsert_extraction_variant(
+                        session,
                         tenant_id=self._tenant_id,
                         question_id=question_id,
                         source=ExtractionVariantSource.VISION,
-                        payload=variant_payload,
+                        payload=dict(draft.vision_variant_payload),
                         agreement=draft.agreement,
-                        created_at=moment,
-                        updated_at=moment,
+                        field_diff=field_diff,
+                        answer_source=draft.answer_source,
+                        moment=moment,
                     )
-                    .on_conflict_do_update(
-                        index_elements=[
-                            QuestionExtractionVariant.question_id,
-                            QuestionExtractionVariant.source,
-                        ],
-                        set_={
-                            "payload": variant_payload,
-                            "agreement": draft.agreement,
-                            "updated_at": moment,
-                        },
+                if draft.text_variant_payload is not None:
+                    await self._upsert_extraction_variant(
+                        session,
+                        tenant_id=self._tenant_id,
+                        question_id=question_id,
+                        source=ExtractionVariantSource.TEXT,
+                        payload=dict(draft.text_variant_payload),
+                        agreement=draft.agreement,
+                        field_diff=field_diff,
+                        answer_source=draft.answer_source,
+                        moment=moment,
                     )
-                )
-                await session.execute(variant_stmt)
 
             # 无论是否命中 approved 跳过分支，进度（已识别到第几题）都要往前走——否则
             # 一份"全是 approved 题目"的重跑会让题号计数永远卡在 0，被误判成"缺失"。

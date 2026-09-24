@@ -52,7 +52,7 @@ from __future__ import annotations
 import base64
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import timedelta
 from decimal import Decimal
@@ -70,13 +70,18 @@ from jianti_domains.enums import (
     AssetKind,
     AssetRole,
     AssetSource,
+    ContentKind,
     DocumentJobStatus,
     DocumentStatus,
     ExtractionAgreement,
     ExtractionRunStatus,
 )
+from jianti_domains.ingestion import doc_kind
+from jianti_domains.ingestion.crossvalidate import compare_question, question_match_key
+from jianti_domains.ingestion.degrade import should_degrade_to_vision_single
 from jianti_domains.ingestion.normalize import normalize_question
 from jianti_domains.ingestion.numbering import build_numbering_report
+from jianti_domains.ingestion.parse_result_json import serialize_parsed_question
 from jianti_domains.ingestion.ports import (
     AssetDraft,
     ExtractionRepositoryPort,
@@ -89,7 +94,13 @@ from jianti_domains.ingestion.ports import (
 from jianti_domains.ingestion.prompts import SYSTEM_PROMPT, build_user_text, page_label
 from jianti_domains.ingestion.retry import effective_attempt, retry_delay_seconds, should_pause
 from jianti_domains.ingestion.review import decide_review
-from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedOption, ParsedQuestion, ParsedSection
+from jianti_domains.ingestion.schema import (
+    ParsedDocumentMeta,
+    ParsedOption,
+    ParsedQuestion,
+    ParsedSection,
+    ParseResult,
+)
 from jianti_domains.ingestion.stream_parser import (
     DoneRecord,
     ExtractionStreamParser,
@@ -188,15 +199,40 @@ class ExtractionState:
     #: 不参与本模块任何一个判定分支。
     raw_questions: list[Mapping[str, Any]] = field(default_factory=list)
     last_activity_monotonic: float = 0.0
+    #: 路径 A 对整份文档的完整解析结果——`None` 表示没有可用的路径 A 结果（教师还没
+    #: 上传，或 `assemble_extraction_request` 用 `degrade.should_degrade_to_vision_single`
+    #: 判定应当降级），`_handle_question` 据此恒短路成 `ExtractionAgreement.VISION_SINGLE`，
+    #: 与 08 阶段现状完全一致（docs/rebuild/08b 的「回退方案」）。
+    text_result: ParseResult | None = None
+    #: `question_match_key() -> ParsedQuestion`——`text_result.questions` 建一次索引，
+    #: `_handle_question` 每道视觉题都要查一次，不能每次线性扫描。`text_result is None`
+    #: 时恒为空字典。
+    text_questions_by_key: dict[tuple[str, str], ParsedQuestion] = field(default_factory=dict)
+    #: 已经被某道视觉题匹配走的路径 A 题目键——`text_questions_by_key` 里剩下没进这个
+    #: 集合的题目就是"纯文字题"（text_only：路径 A 找到了，但视觉的流里从未发出对应的
+    #: question 事件），由 `_ingest_text_only_questions` 在 `done` 事件时补一趟落库。
+    matched_text_keys: set[tuple[str, str]] = field(default_factory=set)
+    #: 纯文字题的落库记录——**故意不并入 `completed`**：`_reconcile_success` 用
+    #: `completed` 对账视觉自己的 `questionCount` 自洽性（`build_numbering_report` 的
+    #: `accepted_total != declared_total` 检查），文字题从未被模型数进那个自报总数，
+    #: 混进 `completed` 会让这条自洽性检查对着一个模型自己都不知道的数字产生误判。
+    #: `keep`（`finish_run()` 的入参）需要合并这两个字典的键，才能不被当成"未保留"删掉。
+    text_only_completed: dict[tuple[str, str], ParsedQuestion] = field(default_factory=dict)
+    #: 本次识别判定出的文档类型——`None` 表示降级/路径 A 不可用，与 08 阶段现状一致；
+    #: 由 `assemble_extraction_request` 用 `doc_kind.detect_content_kind()` 算出，
+    #: `_handle_meta` 落库进 `documents.content_kind`。
+    content_kind: ContentKind | None = None
 
     @property
     def completed_markers(self) -> list[dict[str, str]]:
         """写进 `document_jobs.completed_question_numbers` 的形状——
 
         带节标签，不是旧系统的扁平字符串数组（题号只在节内唯一，扁平集合会让跨节同号
-        互相吞掉进度计数）。
+        互相吞掉进度计数）。合并 `completed`（视觉识别）与 `text_only_completed`
+        （纯文字题）两个字典的键——这里只是"给教师看的进度标记"，不是
+        `build_numbering_report` 用的自洽性数据，两类题目都该被看见。
         """
-        return [{"section": s, "number": n} for (s, n) in self.completed]
+        return [{"section": s, "number": n} for (s, n) in (*self.completed, *self.text_only_completed)]
 
 
 # ── assemble_extraction_request ──────────────────────────────────
@@ -226,20 +262,50 @@ class IdempotentReplay:
 ExtractionPlan = AssembledExtraction | IdempotentReplay
 
 
+def _flatten_text_layer(raw: Mapping[str, Any] | None) -> str:
+    """``Page.text_layer`` 的线上格式约定：``{"text": "这一页阅读顺序重建后的纯文本"}``。
+
+    阅读顺序重建（分栏检测、页眉页脚剔除）是前端 ``readingOrder.ts`` 的职责——这一列
+    存的已经是重建完的结果，不是 pdf.js ``getTextContent()`` 的原始 items 数组，后端
+    不需要（也没有能力）重新排序。``raw`` 为 ``None``/缺少 ``text`` 键时返回空字符串，
+    调用方（`assemble_extraction_request`）据此判定这一页没有可用的文字层。
+    """
+    if raw is None:
+        return ""
+    text = raw.get("text", "")
+    return text if isinstance(text, str) else ""
+
+
+def _flatten_image_hypotheses(raw: Mapping[str, Any] | None) -> list[str]:
+    """``Page.image_hypotheses`` 的线上格式约定：``{"hints": ["候选区域的自然语言描述", ...]}``
+
+    ——``groupOptions.ts`` 归组假设的人类可读摘要，直接喂给 ``build_user_text`` 的
+    ``image_hypotheses: Sequence[str]`` 参数（模型读文本提示，不是结构化数据）。
+    """
+    if raw is None:
+        return []
+    hints = raw.get("hints", [])
+    return [str(h) for h in hints] if isinstance(hints, list) else []
+
+
 async def assemble_extraction_request(
     *,
     repo: ExtractionRepositoryPort,
     storage: StoragePort,
     profile: ResolvedModelProfile,
     file_name: str | None = None,
-    text_layers: Mapping[int, str] | None = None,
-    image_hypotheses: Sequence[Any] = (),
 ) -> ExtractionPlan:
     """读上下文 → 幂等短路 → 校验并下载页图字节 → 拼整卷多模态请求 → 激活一次 run。
 
-    ``text_layers``/``image_hypotheses`` 是 08b（双路解析）预留的参数——08 阶段的调用方
-    恒不传，两者都保持完全为空，不出现在拼出的用户文本里（见 ``build_user_text`` 自身
-    的说明）。
+    08b 起，``text_layers``/``image_hypotheses``（喂给视觉提示词的辅助信息）与
+    ``content_kind``/``text_questions_by_key``（交叉校验用）全部从 ``ctx.pages``/
+    ``ctx.text_parse_result`` 在这里派生，不再是调用方显式传入的参数——`_run_claimed`
+    已经在调用本函数之前 load 过一次 `ExtractionContext`（见该函数自己的说明），这里
+    不需要为了"调用方要不要重复取数"这件事而让签名多背两个参数。**服务端不信任前端
+    已经做过的降级判断**：即使 ``ctx.text_parse_result`` 非空，仍然用
+    ``degrade.should_degrade_to_vision_single()`` 按这次实际拿到的全文文字重新校验一遍，
+    不通过就照样当作没有路径 A 结果——这是"降级判定必须是纯函数、可重复"这条设计的
+    直接后果，不能因为上传方已经算过一次就跳过。
     """
     ctx = await repo.load_context()
 
@@ -300,6 +366,37 @@ async def assemble_extraction_request(
             )
         )
 
+    # 08b：从 ctx.pages 派生 text_layers/image_hypotheses，并对 ctx.text_parse_result
+    # 做一次服务端降级复核——见函数 docstring。
+    text_layers_by_page = {
+        page.page_number: flattened
+        for page in sorted_pages
+        if (flattened := _flatten_text_layer(page.text_layer))
+    }
+    joined_text = "".join(text_layers_by_page.values())
+    image_hypotheses_flat = [
+        hint
+        for page in sorted_pages
+        for hint in _flatten_image_hypotheses(page.image_hypotheses)
+    ]
+
+    text_result = ctx.text_parse_result
+    if text_result is not None and should_degrade_to_vision_single(
+        text=joined_text, page_count=len(sorted_pages), question_count=len(text_result.questions)
+    ):
+        text_result = None
+
+    content_kind = (
+        doc_kind.detect_content_kind(joined_text, len(text_result.questions))
+        if text_result is not None
+        else None
+    )
+    text_questions_by_key = (
+        {question_match_key(q.section_label, q.number): q for q in text_result.questions}
+        if text_result is not None
+        else {}
+    )
+
     request = ModelCallRequest(
         profile=profile,
         system=SYSTEM_PROMPT,
@@ -310,8 +407,8 @@ async def assemble_extraction_request(
             # `build_user_text` 要的是 `Sequence[tuple[int, str]] | None`，不是
             # `Mapping[int, str]`——这个函数自己的参数类型是 Mapping（见模块 docstring
             # 「已知的设计偏离」第 2 条），这里按页码升序转换一次。
-            text_layers=tuple(sorted(text_layers.items())) if text_layers else None,
-            image_hypotheses=tuple(image_hypotheses),
+            text_layers=tuple(sorted(text_layers_by_page.items())) if text_layers_by_page else None,
+            image_hypotheses=tuple(image_hypotheses_flat),
         ),
         images=tuple(model_images),
         meter=UsageContext(
@@ -340,6 +437,9 @@ async def assemble_extraction_request(
         approved_keys=ctx.approved_keys,
         allowed_tags=ctx.allowed_tags,
         page_bytes=page_bytes,
+        text_result=text_result,
+        text_questions_by_key=text_questions_by_key,
+        content_kind=content_kind,
     )
     return AssembledExtraction(request=request, state=state)
 
@@ -406,8 +506,102 @@ async def _handle_record(
         if state.received_done:
             raise ExtractionProtocolError("模型重复发送 done 事件")
         state.received_done = True
+        await _ingest_text_only_questions(state, repo=repo, storage=storage, cropper=cropper)
         return
     raise AssertionError(f"未知的 StreamRecord 变体：{record!r}")  # pragma: no cover
+
+
+async def _ingest_text_only_questions(
+    state: ExtractionState, *, repo: ExtractionRepositoryPort, storage: StoragePort, cropper: ImageCropPort
+) -> None:
+    """路径 A 找到、但视觉的流里从未发出对应 `question` 事件的题目（``text_only``）。
+
+    `_handle_question` 完全由视觉事件驱动，这类题目没有任何代码路径会落库——这里在
+    收到 `done` 事件时补一趟：直接用路径 A 自己的解析结果构造草稿，`agreement` 恒为
+    `TEXT_ONLY`（`decide_review()` 据此恒判定 `PENDING`/`needs_human_review=True`，
+    与其余"不一致"情形同一归宿）。裁剪题图复用 `state.page_bytes`——页面字节这时候
+    早就全部下载完毕，与 `_handle_question` 走的是同一个 `_crop_question_assets`。
+
+    放在 `done` 事件而不是 `reconcile_document`/`_reconcile_success` 里做，是因为只有
+    这里能拿到 `cropper`——`reconcile_document` 的公开签名没有这个参数（它的职责是
+    任务终态对账，从设计上就不需要裁剪能力），临时加一个参数只为了这一处用途，不如
+    把这段逻辑放在已经有完整依赖的地方。
+    """
+    if state.text_result is None:
+        return
+    remaining_keys = state.text_questions_by_key.keys() - state.matched_text_keys
+    for key in remaining_keys:
+        question = state.text_questions_by_key[key]
+        completed_key = (question.section_label, question.number)
+        if completed_key in state.completed or completed_key in state.text_only_completed:
+            # 结构上不应该发生：matched_text_keys 已经排除了每一个被视觉题匹配过的键，
+            # 且每个 key 在 remaining_keys 里只出现一次。留作防御性跳过，不重复落库。
+            continue
+
+        section_id = state.section_ids.get(question.section_label)
+        if section_id is None:
+            # 视觉从未声明过这个节（meta 事件的 sections 数组里没有它）——照抄
+            # `_resolve_section`（normalize.py）新建节的方式：优先用路径 A 自己给出的
+            # `ParsedSection`（带 subject/is_question_section 等真实信息），找不到时
+            # 才退化成一个只有 ordinal/label 的最小节。
+            new_section = next(
+                (s for s in state.text_result.sections if s.label == question.section_label),
+                ParsedSection(
+                    ordinal=max((s.ordinal for s in state.sections), default=0) + 1,
+                    label=question.section_label,
+                ),
+            )
+            new_ids = await repo.ensure_sections([new_section])
+            state.section_ids = {**state.section_ids, **new_ids}
+            state.sections = (*state.sections, new_section)
+            section_id = state.section_ids[question.section_label]
+
+        if (section_id, question.number) in state.approved_keys:
+            # 与 `_handle_question` 同一条规则：教师已经审核通过的内容优先于任何
+            # 重新识别的结果，连写事务都不该开。
+            state.text_only_completed[completed_key] = question
+            continue
+
+        written_crop_keys: list[str] = []
+        try:
+            assets = await _crop_question_assets(
+                question, state=state, storage=storage, cropper=cropper, written_crop_keys=written_crop_keys
+            )
+            decision = decide_review(ExtractionAgreement.TEXT_ONLY, question)
+            draft = QuestionDraft(
+                section_id=section_id,
+                number=question.number,
+                type=question.type,
+                stem=question.stem,
+                options=tuple(_option_payload(option) for option in question.options),
+                answer=question.answer,
+                analysis=question.analysis,
+                answer_status=decision.answer_status,
+                page_number=question.page_number,
+                bbox={},
+                status=decision.status,
+                needs_human_review=decision.needs_human_review,
+                confidence=question.confidence,
+                score=Decimal(str(question.score)) if question.score is not None else Decimal("0"),
+                tags=question.tags,
+                assets=tuple(assets),
+                agreement=ExtractionAgreement.TEXT_ONLY,
+                # 没有视觉内容——这道题视觉的流里从未发出过，vision_variant_payload
+                # 留 None（persist_question 据此不写 source=vision 那一行）。
+                vision_variant_payload=None,
+                text_variant_payload=serialize_parsed_question(question),
+                answer_source=question.answer_source,
+            )
+            new_marker = {"section": question.section_label, "number": question.number}
+            completed_markers = [*state.completed_markers, new_marker]
+            await repo.persist_question(draft, completed=completed_markers)
+        except Exception:
+            if written_crop_keys:
+                bucket = bucket_for(parse_key(written_crop_keys[0]), tenant_id=state.tenant_id)
+                await storage.delete_many(written_crop_keys, bucket=bucket)
+            raise
+
+        state.text_only_completed[completed_key] = question
 
 
 async def _handle_meta(record: MetaRecord, *, state: ExtractionState, repo: ExtractionRepositoryPort) -> None:
@@ -417,7 +611,9 @@ async def _handle_meta(record: MetaRecord, *, state: ExtractionState, repo: Extr
     state.sections = record.sections
     state.document_meta = _normalize_document_meta(record.document_meta)
     state.section_ids = dict(await repo.ensure_sections(record.sections))
-    await repo.write_stream_meta(question_total=record.question_count, meta=state.document_meta)
+    await repo.write_stream_meta(
+        question_total=record.question_count, meta=state.document_meta, content_kind=state.content_kind
+    )
 
 
 async def _handle_question(
@@ -488,7 +684,38 @@ async def _handle_question(
             question, state=state, storage=storage, cropper=cropper, written_crop_keys=written_crop_keys
         )
 
-        decision = decide_review(ExtractionAgreement.VISION_SINGLE, question)
+        # 08b：在路径 A 的题目集合里找这道视觉题的对应项。找到就标记为"已匹配"——
+        # `_reconcile_success` 结束时，`text_questions_by_key` 里剩下没被标记过的题目
+        # 就是"纯文字题"（text_only），需要单独补一条落库（见该函数）。
+        text_key = question_match_key(question.section_label, question.number)
+        text_question = state.text_questions_by_key.get(text_key)
+        if text_question is not None:
+            state.matched_text_keys.add(text_key)
+
+        if state.text_result is None:
+            agreement = ExtractionAgreement.VISION_SINGLE
+            field_diff: list[dict[str, Any]] | None = None
+            answer_source = None
+        else:
+            # `assemble_extraction_request` 把 content_kind 与 text_result 一起算出来，
+            # 两者要么同时为空要么同时非空（见该函数），这里的 or 只是给类型检查一个
+            # 交代，真正走到这个分支时 content_kind 恒非 None。
+            comparison = compare_question(
+                text_question, question, content_kind=state.content_kind or ContentKind.WITH_ANSWERS
+            )
+            agreement = comparison.agreement
+            field_diff = [
+                {
+                    "field": diff.field,
+                    "textValue": diff.text_value,
+                    "visionValue": diff.vision_value,
+                    "similarity": diff.similarity,
+                }
+                for diff in comparison.field_diffs
+            ] or None
+            answer_source = comparison.answer_source
+
+        decision = decide_review(agreement, question)
         draft = QuestionDraft(
             section_id=section_id,
             number=question.number,
@@ -509,9 +736,13 @@ async def _handle_question(
             score=Decimal(str(question.score)) if question.score is not None else Decimal("0"),
             tags=question.tags,
             assets=tuple(assets),
-            # 变式生成（11 阶段）才会填充这个字段；一道刚从原卷识别出来的题目没有变式来源。
-            variant_payload={},
-            agreement=ExtractionAgreement.VISION_SINGLE,
+            vision_variant_payload=serialize_parsed_question(question),
+            text_variant_payload=(
+                serialize_parsed_question(text_question) if text_question is not None else None
+            ),
+            agreement=agreement,
+            field_diff=field_diff,
+            answer_source=answer_source,
         )
 
         new_marker = {"section": question.section_label, "number": question.number}
@@ -627,10 +858,12 @@ def _option_payload(option: ParsedOption) -> dict[str, Any]:
 def _normalize_document_meta(raw: Mapping[str, Any]) -> ParsedDocumentMeta:
     """meta 事件 `documentMeta` 原始 dict（camelCase，见 `prompts.py` 的事件示例）→
 
-    `ParsedDocumentMeta`。``content_kind`` 恒为 `None`——08 阶段没有 `detect_content_kind()`
-    的实现（`enums.ContentKind` 的 docstring 点名它是"由 detect_content_kind() 在识题时
-    自动判定"，但这属于 08b 双路交叉校验的产出，08 单路视觉管道没有第二条路径可以互相
-    印证内容类型）。
+    `ParsedDocumentMeta`。``content_kind`` 恒为 `None`——v5 事件协议的 ``documentMeta``
+    没有 ``contentKind`` 键（视觉模型不自报文档类型），这个字段本来就不是"模型觉得
+    这是什么类型的文档"的意思。真正落库的 `documents.content_kind` 由
+    `doc_kind.detect_content_kind()` 基于路径 A 的文字层单独算出（见
+    `assemble_extraction_request`），走 `ExtractionState.content_kind`/
+    `write_stream_meta(content_kind=...)`，不经过 `ParsedDocumentMeta` 这个字段。
     """
 
     def _text(field_name: str) -> str | None:
@@ -810,7 +1043,13 @@ async def _reconcile_success(
         list(state.completed.values()), list(state.sections), declared_total=state.question_total
     )
 
-    keep = [(state.section_ids[section_label], number) for (section_label, number) in state.completed]
+    # 08b：keep 必须合并 completed（视觉识别）与 text_only_completed（纯文字题）——
+    # 两者都已经落库，`finish_run()` 只删除"不在 keep 里、且未 approved"的题目，漏了
+    # 纯文字题会让它们在同一次 finish_run() 里被自己刚写出的清理逻辑立刻删掉。
+    keep = [
+        (state.section_ids[section_label], number)
+        for (section_label, number) in (*state.completed, *state.text_only_completed)
+    ]
     raw_json: dict[str, Any] = {
         "pipelineVersion": PIPELINE_VERSION,
         "meta": asdict(state.document_meta),

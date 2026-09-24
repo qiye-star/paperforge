@@ -42,6 +42,7 @@ from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from jianti_domains.enums import (
+    AnswerSource,
     AnswerStatus,
     AssetKind,
     AssetRole,
@@ -55,7 +56,7 @@ from jianti_domains.enums import (
     QuestionType,
 )
 from jianti_domains.ingestion.integrity import DocumentIntegrity
-from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedSection
+from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedSection, ParseResult
 
 # `DocumentIntegrity`（ingestion.integrity）与 `ParsedSection`/`ParsedDocumentMeta`
 # （ingestion.schema）都不 import 本模块——两边都只依赖 stdlib/jianti_domains.enums，
@@ -76,6 +77,9 @@ class SourcePage:
     height: int
     byte_size: int
     text_layer: Mapping[str, Any] | None = None
+    #: 路径 A 在这一页做的图片选项几何归组假设（docs/rebuild/08b §4.4）——随 text_layer
+    #: 一起在确认页面上传时写入，供 `build_user_text()` 的 `image_hypotheses` 参数使用。
+    image_hypotheses: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +116,10 @@ class ExtractionContext:
     #: 对应。
     approved_keys: frozenset[tuple[UUID, str]]
     allowed_tags: tuple[str, ...]
+    #: 路径 A 对整份文档的完整解析结果（docs/rebuild/08b §3.3）——`None` 表示这份文档
+    #: 没有可用的路径 A 结果（教师还没上传、或前端判定应当降级），管道据此恒使用
+    #: `ExtractionAgreement.VISION_SINGLE`，与 08 阶段现状完全一致。
+    text_parse_result: ParseResult | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +167,20 @@ class AssetDraft:
 
 @dataclass(frozen=True, slots=True)
 class QuestionDraft:
-    """`persist_question()` 的入参——一道题从解析结果规整成落库形状后的完整草稿。"""
+    """`persist_question()` 的入参——一道题从解析结果规整成落库形状后的完整草稿。
+
+    ``vision_variant_payload``（曾用名 ``variant_payload``，08b 改名以便与新增的
+    ``text_variant_payload`` 对称）非 ``None`` 时 upsert 一行 `source=vision` 的
+    `question_extraction_variants`；``text_variant_payload`` 非 ``None`` 时同样 upsert
+    一行 `source=text`——两条路径各自的完整解析结果并排存放，供审核页展示差异（08b
+    文档 §6.4）。两个字段都是 ``Mapping[str, Any] | None`` 而不是其中一个恒为必填：
+    08 阶段/08b 的 `vision_only`/`both_agree`/`conflict` 情形恒有 vision 一侧，但
+    `text_only`（路径 A 找到、视觉的流里从未发出对应 question 事件）完全没有 vision
+    内容可写，如果 vision 一侧是必填字段，这种情形就无法诚实地表达"这一行不存在"。
+    ``field_diff``/``answer_source`` 是交叉校验的输出，与 ``agreement`` 一起写在
+    实际存在的那些行上（这对值描述的是"这次比较"的结果，不专属于某一条路径）。
+    三者在 08 阶段（单路视觉，没有交叉校验）恒为 ``None``。
+    """
 
     section_id: UUID
     number: str
@@ -177,8 +198,11 @@ class QuestionDraft:
     score: Decimal
     tags: tuple[str, ...]
     assets: tuple[AssetDraft, ...]
-    variant_payload: Mapping[str, Any]
     agreement: ExtractionAgreement
+    vision_variant_payload: Mapping[str, Any] | None = None
+    text_variant_payload: Mapping[str, Any] | None = None
+    field_diff: Sequence[Mapping[str, Any]] | None = None
+    answer_source: AnswerSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,7 +329,9 @@ class ExtractionRepositoryPort(Protocol):
         """
         ...
 
-    async def write_stream_meta(self, *, question_total: int, meta: ParsedDocumentMeta) -> None: ...
+    async def write_stream_meta(
+        self, *, question_total: int, meta: ParsedDocumentMeta, content_kind: ContentKind | None
+    ) -> None: ...
 
     async def write_progress(self, *, phase: str, message: str) -> None: ...
 

@@ -38,6 +38,7 @@ from jianti_domains.ingestion import service as service_module
 from jianti_domains.ingestion.ports import CompletedRun, ExtractionContext, SourcePage
 from jianti_domains.ingestion.prompts import page_label
 from jianti_domains.ingestion.retry import MAX_ATTEMPTS
+from jianti_domains.ingestion.schema import ParseResult
 from jianti_domains.ingestion.service import (
     AssembledExtraction,
     ExtractionFailure,
@@ -91,6 +92,7 @@ def _context(
     pages: tuple[SourcePage, ...],
     approved_keys: frozenset[tuple[UUID, str]] = frozenset(),
     allowed_tags: tuple[str, ...] = (),
+    text_parse_result: ParseResult | None = None,
 ) -> ExtractionContext:
     return ExtractionContext(
         tenant_id=tenant_id,
@@ -106,6 +108,7 @@ def _context(
         sections=(),
         approved_keys=approved_keys,
         allowed_tags=allowed_tags,
+        text_parse_result=text_parse_result,
     )
 
 
