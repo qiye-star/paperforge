@@ -88,13 +88,31 @@ def build_manifest(parse_result: ParseResult) -> VerificationManifest:
     查不到（结构上不应该发生：一道题的 `section_label` 一定来自某个真实存在的节）时
     退化成 0——`manifest_id_for` 只要求一个整数，不追求在这种防御性场景下也保持语义
     正确，只求不抛异常、不产出一个会跟真实节序号撞车的值（真实节序号从 1 开始）。
+
+    ``(节序号, 题号)`` 在真实数据上不总是唯一——决策 18「题号在节内唯一」是路径 A
+    解析逻辑自己遵守的约定，但原卷本身偶尔就是印错的：真实实测 `2024答案.pdf`
+    数学部分，原卷自己印的题号顺序就是 5、6、**3**、7——"3" 是原卷的编号错误，
+    路径 A 逐字转录、如实保留了这个错误，不应该在这里悄悄"纠正"成别的数字。如果
+    对撞的两道题共用同一个 `manifest_id`，视觉核实时会分不清自己在核实哪一条，
+    两条回应都指向同一个 id，会被 `numbering.build_verification_report()`
+    判定成"同一个 id 被核实了不止一次"、整卷识别报废重试——真实基准测试
+    （08b 第二阶段）复测时确认命中过这个场景。这里按出现顺序给同一个 base id 的
+    第二次及以后的出现追加 `-dup{n}` 后缀消歧，保证 manifest 内部 id 恒唯一；
+    `ManifestItem.number` 仍然是路径 A 转录的原始（错误）题号，供审核页原样展示，
+    不受这个消歧影响。
     """
     section_ordinal_by_label = {section.label: section.ordinal for section in parse_result.sections}
+    occurrence_by_base_id: dict[str, int] = {}
+
+    def _unique_manifest_id(base_id: str) -> str:
+        occurrence = occurrence_by_base_id.get(base_id, 0)
+        occurrence_by_base_id[base_id] = occurrence + 1
+        return base_id if occurrence == 0 else f"{base_id}-dup{occurrence + 1}"
 
     items = tuple(
         ManifestItem(
-            manifest_id=manifest_id_for(
-                section_ordinal_by_label.get(question.section_label, 0), question.number
+            manifest_id=_unique_manifest_id(
+                manifest_id_for(section_ordinal_by_label.get(question.section_label, 0), question.number)
             ),
             section_label=question.section_label,
             number=question.number,
