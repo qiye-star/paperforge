@@ -6,6 +6,33 @@ function parse(text: string) {
   return parseQuestions(text, parseSections(text));
 }
 
+describe("题型判定（inferQuestionType，08b 文档未规定规则，本模块自己的合理扩展）", () => {
+  it("没有选项——归为 answer（填空/解答统一走这个类型，crossvalidate 对它用文本比较）", () => {
+    const text = ["1.请计算 1+1 的值", "正确答案:2"].join("\n");
+    expect(parse(text)[0]?.type).toBe("answer");
+  });
+
+  it("有选项、答案只有 1 个字母——单选", () => {
+    const text = ["1.题干", "A.选项A", "B.选项B", "正确答案:A"].join("\n");
+    expect(parse(text)[0]?.type).toBe("single");
+  });
+
+  it("有选项、答案有 2 个及以上不同字母——多选", () => {
+    const text = ["1.题干", "A.选项A", "B.选项B", "C.选项C", "正确答案:AC"].join("\n");
+    expect(parse(text)[0]?.type).toBe("multiple");
+  });
+
+  it("有选项但答案未知（纯试卷）——默认单选，不是多选", () => {
+    const text = ["1.题干", "A.选项A", "B.选项B"].join("\n");
+    expect(parse(text)[0]?.type).toBe("single");
+  });
+
+  it("答案字母重复不重复计数——「AA」算 1 个不同字母，仍是单选", () => {
+    const text = ["1.题干", "A.选项A", "正确答案:AA"].join("\n");
+    expect(parse(text)[0]?.type).toBe("single");
+  });
+});
+
 describe("parseQuestions", () => {
   it("识别题号、题干、选项、答案、解析、分值", () => {
     const text = [
@@ -21,6 +48,7 @@ describe("parseQuestions", () => {
     expect(q).toMatchObject({
       sectionLabel: "正式题目",
       number: "1",
+      type: "single",
       stem: "已知函数f(x)=2x+1",
       options: [
         { key: "A", content: "选项A" },

@@ -16,6 +16,10 @@ import type { ParsedSection } from "./parseSections";
 
 export type AnswerSource = "original" | "inferred";
 
+/** 与后端 `jianti_domains.enums.QuestionType` 取值逐字对齐——旧系统 `lib/types.ts:13`
+ * 的四个题型。 */
+export type QuestionType = "single" | "multiple" | "fill" | "answer";
+
 export interface ParsedOption {
   key: string;
   content: string;
@@ -24,6 +28,7 @@ export interface ParsedOption {
 export interface ParsedQuestion {
   sectionLabel: string;
   number: string;
+  type: QuestionType;
   stem: string;
   options: ParsedOption[];
   answer: string;
@@ -31,6 +36,20 @@ export interface ParsedQuestion {
   score: number | null;
   pageNumber: number;
   answerSource: AnswerSource | null;
+}
+
+/** 08b 文档没有给出题型判定规则——文字层解析本身分不清"填空"和"解答"（两者都没有
+ * 选项，区别在语义），只能可靠地区分"有没有选项"。有选项时，用答案里的字母去重数量
+ * 判断单选/多选（这一步只有在答案已知——直接读到或从解析回抽出来——时才有意义；
+ * 答案未知时默认单选，与后端 `normalize.py::_resolve_type` 对不认识的类型值退化成
+ * `ANSWER` 是同一种"数据不足时选一个安全默认值"的做法，不是巧合）。没有选项时统一归为
+ * `"answer"`——`crossvalidate.py::_compare_answer` 对非选择题走归一化文本比较，这是
+ * 唯一不需要额外语义判断就能正确处理"填空"与"解答"两种情形的落点。
+ */
+function inferQuestionType(options: readonly ParsedOption[], answer: string): QuestionType {
+  if (options.length === 0) return "answer";
+  const distinctLetters = new Set(answer.toUpperCase().match(/[A-H]/g) ?? []);
+  return distinctLetters.size >= 2 ? "multiple" : "single";
 }
 
 /** 一页在拼接后的整卷文本里的起始字符偏移量——多页文本按页码顺序拼接时，调用方
@@ -270,6 +289,7 @@ function parseQuestionsInSectionText(
     return {
       sectionLabel,
       number: block.number,
+      type: inferQuestionType(options, answer),
       stem,
       options,
       answer,
