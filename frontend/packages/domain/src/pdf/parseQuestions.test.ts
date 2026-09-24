@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseQuestions } from "./parseQuestions";
+import { parseQuestions, type PageBreak } from "./parseQuestions";
 import { parseSections } from "./parseSections";
 
 function parse(text: string) {
@@ -127,5 +127,38 @@ describe("parseQuestions", () => {
     const text = ["1.题干", "正确答案:A"].join("\n");
     const [q] = parse(text);
     expect(q?.score).toBeNull();
+  });
+
+  it("省略 pageBreaks 时，全部题目的 pageNumber 默认为第 1 页", () => {
+    const text = ["1.第一题", "2.第二题"].join("\n");
+    const questions = parse(text);
+    expect(questions.map((q) => q.pageNumber)).toEqual([1, 1]);
+  });
+
+  it("传入 pageBreaks 时，按题号锚点的绝对偏移量归属到正确的页", () => {
+    const page1 = "1.第一页的题\nA.选项A";
+    const page2 = "2.第二页的题\nA.选项A";
+    const fullText = [page1, page2].join("\n");
+    const pageBreaks: PageBreak[] = [
+      { pageNumber: 1, startOffset: 0 },
+      { pageNumber: 2, startOffset: page1.length + 1 },
+    ];
+    const questions = parseQuestions(fullText, parseSections(fullText), pageBreaks);
+    expect(questions.map((q) => q.pageNumber)).toEqual([1, 2]);
+  });
+
+  it("一道题跨页时，页码取题号锚点所在的那一页（题目开始的页）", () => {
+    // 题号锚点在第 1 页，但题干续到第 2 页——阅读顺序文本已经把跨页内容拼在一起，
+    // 页码应该反映"题目从哪一页开始"，不是"内容延伸到了哪一页"。
+    const page1Text = "1.这道题的题干";
+    const page2Text = "续接的题干内容\nA.选项A";
+    const fullText = [page1Text, page2Text].join("\n");
+    const pageBreaks: PageBreak[] = [
+      { pageNumber: 1, startOffset: 0 },
+      { pageNumber: 2, startOffset: page1Text.length + 1 },
+    ];
+    const [q] = parseQuestions(fullText, parseSections(fullText), pageBreaks);
+    expect(q?.pageNumber).toBe(1);
+    expect(q?.stem).toBe("这道题的题干续接的题干内容");
   });
 });

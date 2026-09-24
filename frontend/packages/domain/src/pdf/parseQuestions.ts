@@ -29,7 +29,30 @@ export interface ParsedQuestion {
   answer: string;
   analysis: string;
   score: number | null;
+  pageNumber: number;
   answerSource: AnswerSource | null;
+}
+
+/** 一页在拼接后的整卷文本里的起始字符偏移量——多页文本按页码顺序拼接时，调用方
+ * （通常是把 `readingOrder.ts` 逐页的输出用换行拼起来的那一层）记录下每页的起点，
+ * 供 `parseQuestions` 反查一道题最终落在哪一页（后端 `ParsedQuestion.page_number`
+ * 是必填字段，不能空着）。 */
+export interface PageBreak {
+  pageNumber: number;
+  startOffset: number;
+}
+
+/** 只有一页、从未告知分页信息时的默认值——全部内容都算作第 1 页，与"整份文档就是
+ * 一页"的合理默认一致。 */
+const SINGLE_PAGE_BREAKS: readonly PageBreak[] = [{ pageNumber: 1, startOffset: 0 }];
+
+function pageNumberForOffset(pageBreaks: readonly PageBreak[], offset: number): number {
+  let current = pageBreaks[0]?.pageNumber ?? 1;
+  for (const pageBreak of pageBreaks) {
+    if (pageBreak.startOffset <= offset) current = pageBreak.pageNumber;
+    else break;
+  }
+  return current;
 }
 
 /** 题号锚点：行首 1~2 位数字 + 「.」或「、」，且紧跟字母/汉字/括号——排除「1.5 千克」
@@ -96,17 +119,22 @@ function inferAnswerFromAnalysis(analysis: string): string | null {
 interface QuestionBlock {
   number: string;
   lines: string[];
+  /** 题号锚点所在行、在整卷拼接文本里的绝对字符偏移量——用来反查页码。 */
+  startOffset: number;
 }
 
-/** 按题号锚点把一节的正文切成若干块——每块从一个题号锚点开始，到下一个锚点（或节末）为止。 */
-function splitIntoBlocks(lines: readonly string[]): QuestionBlock[] {
+/** 按题号锚点把一节的正文切成若干块——每块从一个题号锚点开始，到下一个锚点（或节末）
+ * 为止。`lineOffsets[i]` 是 `lines[i]` 在整卷拼接文本里的绝对起始偏移量，两个数组
+ * 一一对应（调用方负责保证长度相同）。 */
+function splitIntoBlocks(lines: readonly string[], lineOffsets: readonly number[]): QuestionBlock[] {
   const blocks: QuestionBlock[] = [];
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
     const anchor = QUESTION_ANCHOR_RE.exec(line);
     if (anchor?.[1]) {
       // 题号锚点本身所在行，去掉锚点部分之后剩下的内容归入这道题的第一行正文。
       const rest = line.slice(anchor[0].length);
-      blocks.push({ number: anchor[1], lines: rest.length > 0 ? [rest] : [] });
+      blocks.push({ number: anchor[1], lines: rest.length > 0 ? [rest] : [], startOffset: lineOffsets[i] ?? 0 });
       continue;
     }
     const current = blocks.at(-1);
@@ -192,15 +220,38 @@ function splitBlockSections(lines: readonly string[]): {
   return { stemLines, options, score, answerLines, analysisLines };
 }
 
+/** 把一段文字按 `\n` 拆行，同时算出每一行在**这段文字自己**起点为 0 的相对偏移量——
+ * 调用方（`parseQuestionsInSectionText`）再加上这段文字在整卷里的起始偏移量，
+ * 换算成绝对偏移量。 */
+function linesWithOffsets(text: string): { line: string; offset: number }[] {
+  const lines = text.split("\n");
+  const result: { line: string; offset: number }[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    result.push({ line, offset });
+    offset += line.length + 1; // +1 补回被 split 吃掉的 "\n"
+  }
+  return result;
+}
+
 /**
  * 在给定的一节文字（已经按 `parseSections` 切好范围）里识别全部题目。
  *
  * `sectionText` 只包含这一节自己的文字——调用方（`parseQuestions`）负责按节切好范围
- * 再调用本函数，这里不做跨节判断。
+ * 再调用本函数，这里不做跨节判断。`sectionStartOffset` 是这段文字在整卷拼接文本里的
+ * 起始偏移量，`pageBreaks` 用来把每道题的绝对偏移量换算成页码。
  */
-function parseQuestionsInSectionText(sectionText: string, sectionLabel: string): ParsedQuestion[] {
-  const lines = sectionText.split("\n");
-  return splitIntoBlocks(lines).map((block) => {
+function parseQuestionsInSectionText(
+  sectionText: string,
+  sectionLabel: string,
+  sectionStartOffset: number,
+  pageBreaks: readonly PageBreak[],
+): ParsedQuestion[] {
+  const positioned = linesWithOffsets(sectionText);
+  const lines = positioned.map((p) => p.line);
+  const lineOffsets = positioned.map((p) => sectionStartOffset + p.offset);
+
+  return splitIntoBlocks(lines, lineOffsets).map((block) => {
     const { stemLines, options, score, answerLines, analysisLines } = splitBlockSections(block.lines);
     const stem = stemLines.join("").trim();
     const analysis = analysisLines.join("").trim();
@@ -224,6 +275,7 @@ function parseQuestionsInSectionText(sectionText: string, sectionLabel: string):
       answer,
       analysis,
       score,
+      pageNumber: pageNumberForOffset(pageBreaks, block.startOffset),
       answerSource,
     };
   });
@@ -234,8 +286,16 @@ function parseQuestionsInSectionText(sectionText: string, sectionLabel: string):
  * 逐节调用 `parseQuestionsInSectionText`，返回全卷题目（保持节的出现顺序，节内保持
  * 题号出现顺序）。非题目节（`isQuestionSection: false`，如「考情汇总」）整节跳过，
  * 不产出任何题目。
+ *
+ * `pageBreaks` 省略时视为整份文档只有一页——调用方如果是多页拼接的文本（教师端上传
+ * 流程的真实用法），必须显式传入每页在拼接文本里的起始偏移量，否则每道题的
+ * `pageNumber` 都会被当成第 1 页。
  */
-export function parseQuestions(fullText: string, sections: readonly ParsedSection[]): ParsedQuestion[] {
+export function parseQuestions(
+  fullText: string,
+  sections: readonly ParsedSection[],
+  pageBreaks: readonly PageBreak[] = SINGLE_PAGE_BREAKS,
+): ParsedQuestion[] {
   const questions: ParsedQuestion[] = [];
   for (let i = 0; i < sections.length; i++) {
     const section = sections[i];
@@ -243,7 +303,9 @@ export function parseQuestions(fullText: string, sections: readonly ParsedSectio
     const nextSection = sections[i + 1];
     const end = nextSection ? nextSection.startOffset : fullText.length;
     const sectionText = fullText.slice(section.startOffset, end);
-    questions.push(...parseQuestionsInSectionText(sectionText, section.label));
+    questions.push(
+      ...parseQuestionsInSectionText(sectionText, section.label, section.startOffset, pageBreaks),
+    );
   }
   return questions;
 }
