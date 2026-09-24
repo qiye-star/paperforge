@@ -14,6 +14,16 @@
  * 分栏检测拿不到中间那道缺口。因此聚类分两步：先按 y 分「物理行带」，每条行带内部再按
  * x 的最大间隙拆成若干段（`splitByGap`）——同一行带真正跨栏时会在这一步被拆开；不跨栏
  * 时退化成一段，等价于旧的整行拼接。
+ *
+ * ## 控制字符必须在读到 `TextItem.str` 的第一时间剔除
+ *
+ * 真实数据踩过的坑：`2020答案.pdf` 第 13 页用不可见字形当选项复选框占位符，pdf.js
+ * `getTextContent()` 把它们的码位（十进制 0，即 NUL）原样读进 `str`，混进「A.A」这类
+ * 选项文字前面。这类字符对阅读文本毫无意义，且 NUL 传到后端存进 PostgreSQL JSONB 列时
+ * 会直接报错（`UntranslatableCharacterError`）——必须在这里（唯一读取 `TextItem.str`
+ * 原始值的地方）就地剔除，不能指望下游每一层自己防御。`isStrippableControlCode` 用数值
+ * 码位比较而不是正则的转义序列——控制字符本身在源码里既不可见也难以正确输入/复核，
+ * 数值比较不依赖任何字符字面量。
  */
 
 /** pdf.js `TextItem` 的最小形状——`transform` 是 PDF 变换矩阵 `[a, b, c, d, e, f]`。 */
@@ -57,6 +67,21 @@ interface Segment {
   readonly text: string;
 }
 
+/** 制表符/换行/回车（10 进制 9/10/13）是合法空白，不剔除；其余 C0 控制字符与 DEL（127）
+ * 一律剔除——见模块顶部说明。 */
+function isStrippableControlCode(code: number): boolean {
+  if (code === 9 || code === 10 || code === 13) return false;
+  return (code >= 0 && code <= 31) || code === 127;
+}
+
+function sanitize(text: string): string {
+  let result = "";
+  for (const ch of text) {
+    if (!isStrippableControlCode(ch.codePointAt(0) ?? 0)) result += ch;
+  }
+  return result;
+}
+
 function fontSizeOf(item: TextItemLike): number {
   // 字号取变换矩阵的「垂直」缩放分量——item.transform 是 [a,b,c,d,e,f]，(c,d) 那一列
   // 描述文字基线方向上的缩放，模长即近似字号。退化矩阵（c=d=0，理论上不该出现）时给一个
@@ -66,6 +91,7 @@ function fontSizeOf(item: TextItemLike): number {
 
 function toPositioned(items: readonly TextItemLike[]): PositionedItem[] {
   return items
+    .map((item) => ({ ...item, str: sanitize(item.str) }))
     .filter((item) => item.str.trim().length > 0)
     .map((item) => ({ item, x: item.transform[4], y: item.transform[5], fontSize: fontSizeOf(item) }));
 }

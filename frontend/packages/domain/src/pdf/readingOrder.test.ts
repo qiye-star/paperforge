@@ -74,6 +74,20 @@ describe("reconstructReadingOrder", () => {
     expect(reconstructReadingOrder([], PAGE)).toBe("");
   });
 
+  it("剔除控制字符（真实数据：2020答案.pdf p13 用不可见字形当复选框占位符，读出 NUL）", () => {
+    const NUL = String.fromCharCode(0);
+    const items = [item(`${NUL}${NUL}A.A`, 80, 700), item("正常文本", 80, 650)];
+    const ordered = reconstructReadingOrder(items, PAGE);
+    expect(ordered).toBe("A.A\n正常文本");
+    expect(ordered).not.toContain(NUL);
+  });
+
+  it("整个 item 都是控制字符时按纯空白处理，不产出空段落", () => {
+    const NUL = String.fromCharCode(0);
+    const items = [item("正文", 100, 700), item(NUL, 200, 700), item("continue", 250, 700)];
+    expect(reconstructReadingOrder(items, PAGE)).toBe("正文continue");
+  });
+
   it("忽略纯空白 item（pdf.js 偶尔会输出空 str 的定位项）", () => {
     const items = [item("正文", 100, 700), item("   ", 200, 700), item("continue", 250, 700)];
     expect(reconstructReadingOrder(items, PAGE)).toBe("正文continue");
