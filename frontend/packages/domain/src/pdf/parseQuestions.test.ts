@@ -114,6 +114,21 @@ describe("parseQuestions", () => {
     expect(q?.answerSource).toBe("inferred");
   });
 
+  it("真实样例（2024答案.pdf 实测）：答案/解析用「【答案】」「【解析】」而不是「正确答案:」", () => {
+    const text = [
+      "1.他喝了 200()。",
+      "A.克",
+      "B.千克",
+      "C.吨",
+      "【答案】A",
+      "【解析】生活常识",
+    ].join("\n");
+    const [q] = parse(text);
+    expect(q?.answer).toBe("A");
+    expect(q?.answerSource).toBe("original");
+    expect(q?.analysis).toBe("生活常识");
+  });
+
   it("不误把小数「1.5 千克」认成题号锚点", () => {
     const text = ["1.已知重量为1.5千克", "A.选项A"].join("\n");
     const questions = parse(text);

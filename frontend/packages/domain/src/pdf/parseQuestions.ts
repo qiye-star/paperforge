@@ -115,8 +115,10 @@ function splitLineIntoOptionSegments(line: string): LineSegment[] {
 }
 
 const SCORE_RE = /分值\s*(\d+)\s*分/;
-const ANSWER_LABEL_RE = /正确答案[:：]/;
-const ANALYSIS_LABEL_RE = /答案解析[:：]/;
+/** 答案标签有两种实测写法：「正确答案:」（2020-2023 卷）与「【答案】」（2024 卷）。 */
+const ANSWER_LABEL_RE = /正确答案[:：]|【答案】/;
+/** 解析标签同样两种写法：「答案解析:」与「【解析】」（同上，2024 卷）。 */
+const ANALYSIS_LABEL_RE = /答案解析[:：]|【解析】/;
 
 /** 答案回抽正则，按优先级依次尝试，命中即止（08b 文档 §3.4，逐条照抄）。 */
 const ANSWER_INFERENCE_PATTERNS: readonly RegExp[] = [
