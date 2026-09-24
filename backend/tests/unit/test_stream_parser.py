@@ -3,11 +3,14 @@ from typing import Any
 import pytest
 
 from jianti_core.errors import ExtractionProtocolError
+from jianti_domains.ingestion.crossvalidate import VerifyAction
 from jianti_domains.ingestion.stream_parser import (
     DoneRecord,
     ExtractionStreamParser,
+    ExtraRecord,
     MetaRecord,
     QuestionRecord,
+    VerifyRecord,
 )
 
 _META = ('{"event":"meta","questionCount":2,'
@@ -72,3 +75,43 @@ def test_unknown_event_and_truncated_object_and_residue_all_raise() -> None:
         _drain([_META, '{"event":"question","question":{'])      # 半截对象
     with pytest.raises(ExtractionProtocolError):
         _drain([_META, _Q1, _Q2, _DONE, "剩下一些不是 JSON 的话"])
+
+
+# ── 08b 第二阶段：清单驱动核实协议——verify/extra 事件 ──────────────────────────
+
+_VERIFY_CONFIRM = '{"event":"verify","manifestId":"s1-q1","action":"confirm"}'
+_VERIFY_CORRECT = ('{"event":"verify","manifestId":"s1-q2","action":"correct",'
+                    '"corrections":{"answer":"B"}}')
+_VERIFY_NOT_VISIBLE = '{"event":"verify","manifestId":"s1-q3","action":"not_visible"}'
+_EXTRA = ('{"event":"extra","question":{"sectionLabel":"英语部分","number":"9",'
+          '"stem":"清单之外的题"}}')
+
+
+def test_verify_and_extra_events_parse_into_their_own_record_types() -> None:
+    records = _drain(["\n".join([_VERIFY_CONFIRM, _VERIFY_CORRECT, _VERIFY_NOT_VISIBLE, _EXTRA, _DONE])])
+    assert [type(r) for r in records] == [VerifyRecord, VerifyRecord, VerifyRecord, ExtraRecord, DoneRecord]
+    assert records[0].manifest_id == "s1-q1" and records[0].action is VerifyAction.CONFIRM
+    assert records[0].corrections is None
+    assert records[1].action is VerifyAction.CORRECT and records[1].corrections == {"answer": "B"}
+    assert records[2].action is VerifyAction.NOT_VISIBLE
+    assert records[3].question["stem"] == "清单之外的题"
+
+
+def test_verify_correct_without_corrections_raises() -> None:
+    with pytest.raises(ExtractionProtocolError):
+        _drain(['{"event":"verify","manifestId":"s1-q2","action":"correct"}'])
+
+
+def test_verify_unknown_action_raises() -> None:
+    with pytest.raises(ExtractionProtocolError):
+        _drain(['{"event":"verify","manifestId":"s1-q1","action":"maybe"}'])
+
+
+def test_verify_missing_manifest_id_raises() -> None:
+    with pytest.raises(ExtractionProtocolError):
+        _drain(['{"event":"verify","action":"confirm"}'])
+
+
+def test_extra_without_question_raises() -> None:
+    with pytest.raises(ExtractionProtocolError):
+        _drain(['{"event":"extra"}'])

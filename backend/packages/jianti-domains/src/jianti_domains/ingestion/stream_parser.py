@@ -22,6 +22,16 @@
 `jianti_domains.ingestion.service`（组装 `ParseResult` 时）的职责：这个解析器对
 "题目"的内容一无所知，`question` 事件的 `question` 字段原样以 dict 形式传出，
 留给下游按需归一化成 `ParsedQuestion`。
+
+## 08b 第二阶段：清单驱动核实协议——`verify`/`extra` 事件
+
+这两种事件与 `meta`/`question`/`done` 共用同一个解析器/同一个 `StreamRecord` 联合
+类型——解析器本身不知道、也不需要知道调用方这次用的是旧协议还是新协议，两套协议
+在事件层面互不出现（旧协议不会产出 `verify`/`extra`，新协议不产出 `meta`/
+`question`，`done` 两边共用），由 `service.py` 按自己选用的协议决定要处理哪些
+record 类型，解析器只负责"这个事件本身的形状对不对"。`verify` 事件的
+`action` 校验直接复用 `crossvalidate.VerifyAction`——三个取值之外的任何字符串
+在这里就判定为协议违约，不留到下游才发现。
 """
 
 from __future__ import annotations
@@ -32,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from jianti_core.errors import ExtractionProtocolError
+from jianti_domains.ingestion.crossvalidate import VerifyAction
 from jianti_domains.ingestion.schema import ParsedSection
 
 #: 未被转义、且后面不跟合法 JSON 转义字符的孤立反斜杠——模型输出 LaTeX 时的常客。
@@ -66,11 +77,39 @@ class QuestionRecord:
 
 @dataclass(frozen=True, slots=True)
 class DoneRecord:
-    """`done` 事件，无载荷。"""
+    """`done` 事件，无载荷。两套协议共用——新旧协议都用它标记流结束。"""
 
 
-#: `ExtractionStreamParser.push()`/`.finish()` 产出的事件联合类型。
-StreamRecord = MetaRecord | QuestionRecord | DoneRecord
+@dataclass(frozen=True, slots=True)
+class VerifyRecord:
+    """`verify` 事件（08b 第二阶段新协议）——视觉对清单里一条 `manifest_id` 的核实结果。
+
+    `action` 已经是 `crossvalidate.VerifyAction`，不是原始字符串——三个取值之外的
+    任何输入在这里就直接判定为协议违约。`corrections` 只在 `action is
+    VerifyAction.CORRECT` 时非空必填；具体校正了哪些字段、字段内容是否合法，不是
+    这个解析器的职责，交给 `service.py` 归一化时处理，这里只保证"该有的时候确实有"。
+    """
+
+    manifest_id: str
+    action: VerifyAction
+    corrections: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExtraRecord:
+    """`extra` 事件（08b 第二阶段新协议）——清单之外，视觉在页面上确实看到、但路径 A
+
+    完全没有捕捉到的题目。`question` 原样保留为 dict，字段形状与 `QuestionRecord.
+    question` 完全一致，理由同样见 `QuestionRecord` 的说明——解析器不认识题目的
+    内部结构。
+    """
+
+    question: dict[str, Any]
+
+
+#: `ExtractionStreamParser.push()`/`.finish()` 产出的事件联合类型——涵盖旧协议
+#: （meta/question/done）与新协议（verify/extra/done）的全部事件形状。
+StreamRecord = MetaRecord | QuestionRecord | DoneRecord | VerifyRecord | ExtraRecord
 
 
 def _object_value(value: object) -> dict[str, Any] | None:
@@ -131,6 +170,30 @@ def _validate_question(record: dict[str, Any]) -> QuestionRecord:
     return QuestionRecord(question=question)
 
 
+def _validate_verify(record: dict[str, Any]) -> VerifyRecord:
+    manifest_id = record.get("manifestId")
+    if not isinstance(manifest_id, str) or not manifest_id:
+        raise ExtractionProtocolError("模型 verify 事件缺少有效 manifestId")
+    action_raw = record.get("action")
+    if not isinstance(action_raw, str):
+        raise ExtractionProtocolError(f"模型 verify 事件的 action 不是合法取值：{action_raw!r}")
+    try:
+        action = VerifyAction(action_raw)
+    except ValueError as exc:
+        raise ExtractionProtocolError(f"模型 verify 事件的 action 不是合法取值：{action_raw!r}") from exc
+    corrections = _object_value(record.get("corrections"))
+    if action is VerifyAction.CORRECT and corrections is None:
+        raise ExtractionProtocolError("模型 verify 事件 action=correct 时必须带 corrections")
+    return VerifyRecord(manifest_id=manifest_id, action=action, corrections=corrections)
+
+
+def _validate_extra(record: dict[str, Any]) -> ExtraRecord:
+    question = _object_value(record.get("question"))
+    if not question:
+        raise ExtractionProtocolError("模型 extra 事件缺少 question 对象")
+    return ExtraRecord(question=question)
+
+
 def _validate_record(value: object) -> StreamRecord:
     record = _object_value(value)
     if record is None:
@@ -140,6 +203,10 @@ def _validate_record(value: object) -> StreamRecord:
         return _validate_meta(record)
     if event == "question":
         return _validate_question(record)
+    if event == "verify":
+        return _validate_verify(record)
+    if event == "extra":
+        return _validate_extra(record)
     if event == "done":
         return DoneRecord()
     raise ExtractionProtocolError(f"未知模型流事件：{event if event is not None else '空值'}")
