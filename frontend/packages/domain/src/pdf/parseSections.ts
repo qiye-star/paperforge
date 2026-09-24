@@ -11,6 +11,13 @@
  * 每页文字的起止偏移，这里只产出偏移量本身）。
  *
  * 没有任何锚点时，整份文档退化成一个默认节（doc 原文：「没有锚点时全卷为单节」）。
+ *
+ * **真实数据踩过的坑**：`【…】` 在真实答案卷里大量用于与分节无关的场合——成语填空题的
+ * 选项本身（如「【文不加点】」）、答案解析里的知识点标注（「【考点】简单应用题」）——
+ * 这些出现频率远超真正的分节锚点（`2020答案.pdf` 一份文件里就有 22 处，无一是真实分节）。
+ * 因此不能把任意 `【…】` 都当分节锚点，必须先过 `isSectionAnchorLabel` 的关键词白名单
+ * （学科名，或「部分/题目/汇总/须知/说明/注意事项」这类节标题特有词）——真实分节锚点
+ * 无一例外落在这个白名单里，而成语/知识点标注这类干扰项都不含这些词。
  */
 
 export interface ParsedSection {
@@ -29,6 +36,28 @@ const NON_QUESTION_KEYWORDS = ["考情", "须知", "说明", "汇总", "注意�
 
 /** 学科关键词，用于从锚点文本里提取 `subject`——顺序无关，取第一个命中的。 */
 const SUBJECT_KEYWORDS = ["语文", "数学", "英语", "物理", "化学", "生物", "政治", "历史", "地理"];
+
+/**
+ * 节标题特有词——不含学科名的锚点（如「模拟题目」「正式题目」）靠这些词识别。
+ * 与 `NON_QUESTION_KEYWORDS` 有重叠（「汇总」等词本身就是节标题特有词），故意如此。
+ *
+ * 注意：不能用裸「题目」——真实数据（`2024答案.pdf`）里单个「【题目】」被当作某一类
+ * 阅读理解题自己的题干前缀反复出现（与「【古文阅读】」「【名著阅读】」这类逐题体裁
+ * 标注同一用法，跟分节完全无关），必须换成「模拟」「正式」这两个更具体的词，只有
+ * 跟「题目」组合成「模拟题目」「正式题目」时才是真正的分节锚点。
+ */
+const SECTION_TITLE_KEYWORDS = ["部分", "模拟", "正式", ...NON_QUESTION_KEYWORDS];
+
+/**
+ * 判断一段 `【…】` 括起来的文本是不是真正的分节锚点——见上方注释里 `2020答案.pdf`
+ * 的真实反例（成语/知识点标注也会被方括号包住，但都不含下面任何一个关键词）。
+ */
+function isSectionAnchorLabel(label: string): boolean {
+  return (
+    SUBJECT_KEYWORDS.some((keyword) => label.includes(keyword)) ||
+    SECTION_TITLE_KEYWORDS.some((keyword) => label.includes(keyword))
+  );
+}
 
 function isNonQuestionLabel(label: string): boolean {
   return NON_QUESTION_KEYWORDS.some((keyword) => label.includes(keyword));
@@ -53,7 +82,7 @@ export function parseSections(text: string): ParsedSection[] {
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
     const label = match[1];
-    if (label !== undefined) anchors.push({ label, offset: match.index });
+    if (label !== undefined && isSectionAnchorLabel(label)) anchors.push({ label, offset: match.index });
   }
 
   if (anchors.length === 0) return [DEFAULT_SECTION];

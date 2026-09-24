@@ -52,6 +52,30 @@ describe("parseSections", () => {
     expect(sections.map((s) => s.label)).toEqual(["模拟题目", "正式题目"]);
   });
 
+  it("真实数据的干扰项——成语选项与知识点标注不误判为分节锚点（2020答案.pdf 实测）", () => {
+    const text = [
+      "A.他的作文写得很好，【文不加点】，稿件几乎每投必中。",
+      "B.如果我们能像祖逖那样【闻鸡起舞】，坚持学习。",
+      "答案解析：",
+      "【考点】简单应用题。买（13-3）=160元，",
+      "【正式题目】1. 已知……",
+    ].join("\n");
+    const sections = parseSections(text);
+    expect(sections.map((s) => s.label)).toEqual(["正式题目"]);
+  });
+
+  it("真实数据的干扰项——裸「【题目】」是逐题体裁标注，不是分节锚点（2024答案.pdf 实测）", () => {
+    const text = [
+      "【语文部分】共 18-20 题",
+      "【古文阅读】东坡南迁度岭……",
+      "【题目】下列文言词汇解释错误的一项是？",
+      "【题目】对于下面句子停顿判断正确的是？",
+      "【数学部分】① 考点：应用题、计算、几何、图像问题等；",
+    ].join("\n");
+    const sections = parseSections(text);
+    expect(sections.map((s) => s.label)).toEqual(["语文部分", "数学部分"]);
+  });
+
   it("startOffset 记录锚点在全文中的字符位置", () => {
     const text = "前置文字\n【英语部分】正文";
     const sections = parseSections(text);
