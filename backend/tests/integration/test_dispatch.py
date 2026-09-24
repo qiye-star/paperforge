@@ -9,13 +9,16 @@ py`` 那种真实多连接（这里测的是"SQL 逻辑对不对"，不是"多�
 
 文件末尾「clear_stale_dispatch_keys」一节是 stage 08 T17 fix round 1 finding 1 的回归
 测试，是本文件里唯一真正连真实 Redis（不只是 Postgres）的部分——见 ``redis_conn``
-fixture 与其后两个测试的 docstring。
+fixture 与其后几个测试的 docstring。再往后「_expires 绑定」一节是 T17 fix round 2
+finding 3：直接读 Redis 里的真实 TTL，断言 round 1/round 2 加上的 ``_expires`` 绑定
+确实传导到了 Redis 层，而不是只测"调用不报错"。
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -36,7 +39,13 @@ from jianti_adapters.queue.maintenance import (
     reap_run_leases,
     select_dispatchable,
 )
-from jianti_adapters.queue.pool import QUEUE_NAME, clear_stale_dispatch_keys
+from jianti_adapters.queue.pool import (
+    DISPATCH_SIGNAL_EXPIRES_SECONDS,
+    QUEUE_NAME,
+    ArqTaskQueue,
+    clear_stale_dispatch_keys,
+    enqueue_extraction_signal,
+)
 from jianti_core.config import settings
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -572,6 +581,26 @@ async def test_clear_stale_dispatch_keys_unblocks_a_real_enqueue_job(
     ``None``——这正是 bug 报告的核心症状本体："document_jobs 已经正确回到 queued，
     但 dispatch_tick 每一跳的 enqueue_job() 都静默无效"；清理之后返回一个真正的
     ``Job``——bug 解除。
+
+    T17 fix round 2 finding 2——之前这里的注释把"重新入队被拒绝"错误地归因于下面
+    手工种下的 ``arq:in-progress:<id>`` 键。对着 arq 0.28.0 真实源码
+    （``arq/connections.py::ArqRedis.enqueue_job()``）核实过：它的拒绝条件是
+    ``pipe.exists(job_key, result_key)``，**从不检查** in-progress 键。真正让下面
+    ``blocked`` 断言成立的，是本测试自己第一次 ``enqueue_job()`` 调用（``first``，
+    没有传 ``_expires``，用的是 arq 默认约 24 小时 TTL）留下的 ``arq:job:<id>``
+    键——这才是复现 bug 本体的那一个键，``in-progress`` 键在这条 ``blocked``
+    断言里完全不参与判定，即使不种它，``blocked is None`` 依然成立。
+
+    ``in-progress`` 键是真实存在、也确实需要清理的另一个问题，只是它卡的不是
+    ``enqueue_job()``，而是 ``Worker.start_jobs()``（同一份 ``arq/worker.py``）：
+    它在真正启动一个已经在队列里的 job 之前会检查
+    ``ongoing_exists = await pipe.exists(in_progress_key)``，为真就 ``continue``
+    跳过启动——同一个孤儿键场景下，即便某次 ``enqueue_job()`` 侥幸成功把 job
+    塞回了队列，一个没清理的陈旧 in-progress 键仍会让真实 worker 悄悉略过它，
+    不会真正执行。下面单独断言 ``clear_stale_dispatch_keys`` 确实删掉了这个键
+    （不止 job 键），但这只证明"键被删了"，不证明"删了之后 start_jobs() 真的会
+    去启动这个 job"——后者需要真正起一个 arq ``Worker`` 才能证明，本测试为了
+    保持轻量没有这么做，如实标注这个边界，不过度声称。
     """
     job = await seed.document_job(
         status="processing",
@@ -587,17 +616,21 @@ async def test_clear_stale_dispatch_keys_unblocks_a_real_enqueue_job(
         first = await pool.enqueue_job(
             "extract_document", str(document_id), _job_id=job_id, _queue_name=QUEUE_NAME, _job_try=1
         )
-        assert first is not None  # 第一次入队成功——建立 arq:job:<id> 这个键
+        assert first is not None  # 第一次入队成功——建立 arq:job:<id> 这个键（没有
+        # 传 _expires，默认约 24 小时 TTL——下面 blocked 断言实际卡在的就是这个键）
 
         # 模拟 docker kill：worker 已经开始跑这个任务（arq:in-progress:<id> 已经
         # 写入），但从未跑到 finish_job()/finish_failed_job()，两个键都留在 Redis 里
-        # 不会被自动清理。
+        # 不会被自动清理。这个键不参与下面 blocked 的判定（见本测试 docstring），
+        # 种下它只是为了让下面「清理后 in-progress 键也消失」这条断言有意义。
         await pool.set(f"arq:in-progress:{job_id}", "dummy", ex=3600)
 
         blocked = await pool.enqueue_job(
             "extract_document", str(document_id), _job_id=job_id, _queue_name=QUEUE_NAME
         )
-        assert blocked is None  # 复现 bug 本体：孤儿键还在，重新入队被无声拒绝
+        # 复现 bug 本体：arq:job:<id> 这个孤儿键还在（来自上面的 first 调用），
+        # 重新入队被无声拒绝——与 in-progress 键无关，见本测试 docstring。
+        assert blocked is None
 
         reaped = await reap_job_leases(db_session, now=T0, max_attempts=settings.extraction_max_attempts)
         assert [r.document_id for r in reaped] == [document_id]
@@ -605,10 +638,92 @@ async def test_clear_stale_dispatch_keys_unblocks_a_real_enqueue_job(
         for reaped_job in reaped:
             await clear_stale_dispatch_keys(pool, reaped_job.document_id)
 
+        # in-progress 键被真正删掉了——这是 clear_stale_dispatch_keys 对
+        # Worker.start_jobs() 那个不同问题的贡献（见 docstring），不是靠上面
+        # unblocked 断言顺带证明的。
+        assert await pool.exists(f"arq:in-progress:{job_id}") == 0
+
         unblocked = await pool.enqueue_job(
             "extract_document", str(document_id), _job_id=job_id, _queue_name=QUEUE_NAME
         )
         assert unblocked is not None  # bug 解除：清理之后重新可入队
+    finally:
+        await pool.delete(f"arq:job:{job_id}", f"arq:in-progress:{job_id}", f"arq:result:{job_id}")
+        await pool.zrem(QUEUE_NAME, job_id)
+        await pool.aclose()
+
+
+# ── _expires 绑定实际传导到 Redis（stage 08 T17 fix round 2 finding 3） ──────
+#
+# round 1 给 ArqTaskQueue.enqueue_extraction() 加了 _expires=DISPATCH_SIGNAL_EXPIRES_
+# SECONDS，round 2 finding 1 又把 dispatch_tick 自己的 redispatch 调用改成走同一个
+# enqueue_extraction_signal()——但在这条 finding 之前，没有任何测试真正读过 Redis
+# 里 arq:job:extract:<id> 这个键的 TTL，只是相信"参数传对了"。下面两个测试直接用
+# redis_conn.ttl() 验证：两条入队路径（HTTP 路由首次入队 / dispatch_tick 每一跳的
+# redispatch）落地的键都是一个远小于 arq 默认 24 小时（86400 秒）的有界值，而不是
+# 两个凑巧一样、其实各自硬编码的数字。
+
+
+async def test_enqueue_extraction_binds_a_short_ttl_not_arqs_24h_default(
+    redis_conn: redis_asyncio.Redis,
+) -> None:
+    """``ArqTaskQueue.enqueue_extraction()``——HTTP 路由第一次入队那条路径——真正把
+
+    ``_expires`` 传到了 Redis 里，不是只在 Python 参数层面"看起来传了"。断言
+    ``<= 400`` 秒是留了余量的上界（真实值 ``DISPATCH_SIGNAL_EXPIRES_SECONDS`` 默认
+    是 ``extraction_lease_seconds * 4``，默认配置下 360 秒），同时贴着真实常量再
+    断言一遍上界，不是拍一个孤立的 400 就了事；核心是要远小于 arq 不传 ``_expires``
+    时的默认值（``arq/connections.py::ArqRedis.enqueue_job`` 文档字符串："defaults
+    to 24 hours plus deferring time"，约 86400 秒）——这才是这条测试真正要卡住的
+    回归：以后如果有人不小心删掉了 `_expires` 那一行，TTL 会跳回 86400 附近，
+    这条断言会红，而不是像 round 1 之前那样"参数漏传但测试全绿"。
+
+    不经过 ``db_session``/``seed``——``enqueue_extraction()`` 只碰 Redis，
+    ``document_id``/``tenant_id`` 是否在 Postgres 里有对应行与这条断言无关，
+    直接用 ``uuid4()`` 保持测试轻量。
+    """
+    document_id = uuid4()
+    tenant_id = uuid4()
+    job_id = f"extract:{document_id}"
+
+    pool = await create_pool(RedisSettings.from_dsn(settings.redis_url), default_queue_name=QUEUE_NAME)
+    try:
+        queue = ArqTaskQueue(pool)
+        queued = await queue.enqueue_extraction(tenant_id=tenant_id, document_id=document_id)
+        assert queued is True
+
+        ttl = await redis_conn.ttl(f"arq:job:{job_id}")
+        assert 0 < ttl <= 400
+        assert ttl <= DISPATCH_SIGNAL_EXPIRES_SECONDS  # 贴着真实常量核对上界
+    finally:
+        await pool.delete(f"arq:job:{job_id}", f"arq:in-progress:{job_id}", f"arq:result:{job_id}")
+        await pool.zrem(QUEUE_NAME, job_id)
+        await pool.aclose()
+
+
+async def test_dispatch_ticks_own_enqueue_path_binds_the_same_ttl(
+    redis_conn: redis_asyncio.Redis,
+) -> None:
+    """``dispatch_tick`` 自己的 redispatch 调用不经过 ``ArqTaskQueue``——round 2
+
+    finding 1 之后它直接调本函数下面用到的 ``enqueue_extraction_signal()``（见
+    ``jianti_worker/tasks/dispatch.py``）。这里直接调同一个函数模拟 dispatch_tick
+    的调用现场（不需要真的起一个 arq worker 跑 cron），确认它绑定的 TTL 与上面
+    ``ArqTaskQueue.enqueue_extraction()`` 完全一致——两条路径共用同一个函数、同一个
+    常量，不是"恰好算出同一个数字"的巧合，这正是 round 2 finding 1 修复要保证的
+    "唯一一处决定这个值"。
+    """
+    document_id = uuid4()
+    job_id = f"extract:{document_id}"
+
+    pool = await create_pool(RedisSettings.from_dsn(settings.redis_url), default_queue_name=QUEUE_NAME)
+    try:
+        job = await enqueue_extraction_signal(pool, document_id)
+        assert job is not None
+
+        ttl = await redis_conn.ttl(f"arq:job:{job_id}")
+        assert 0 < ttl <= 400
+        assert ttl <= DISPATCH_SIGNAL_EXPIRES_SECONDS
     finally:
         await pool.delete(f"arq:job:{job_id}", f"arq:in-progress:{job_id}", f"arq:result:{job_id}")
         await pool.zrem(QUEUE_NAME, job_id)

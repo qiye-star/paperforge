@@ -16,10 +16,13 @@ Ruling 3 已经把它改判为"Create"。
 
 worker 进程自己的调度环（``jianti_worker.tasks.dispatch.dispatch_tick``,1Hz cron）
 **不经过这个类**：arq 已经把同一个连接池以 ``ctx["redis"]`` 的形式塞进了每个任务的
-ctx 字典,`dispatch_tick` 直接用它调 `enqueue_job`,不需要另外构造一个
-``ArqTaskQueue`` 实例——两条路径最终都是同一个 Redis 连接池上的同一条
-``ArqRedis.enqueue_job()`` 调用,只是入口不同（一个是 HTTP 路由的应用服务层,一个是
-worker 自己的调度 cron）。
+ctx 字典,`dispatch_tick` 不需要另外构造一个 ``ArqTaskQueue`` 实例。但两条路径**必须**
+调同一个底层调用——不能一个走 ``ArqTaskQueue.enqueue_extraction()``、另一个自己拼一份
+``enqueue_job()`` 参数（T17 fix round 1 就是这么留了个口子：round 1 只给
+``enqueue_extraction()`` 加了 ``_expires`` 绑定,`dispatch_tick` 自己的原始调用被漏掉,
+而后者恰恰是几乎每一次 retry 重新派发都会走的路径,不是只走一次的边角情形——round 2
+finding 1 修的就是这个）。现在两条路径都调本模块的 ``enqueue_extraction_signal()``,
+job id 模板、队列名、``_expires`` 绑定值只有这一处来源。
 
 ``QUEUE_NAME`` 定义在这里而不是 ``jianti_worker/settings.py``——两边都要用到同一个
 队列名（settings.py 的 ``WorkerSettings.queue_name``、dispatch.py 里 `enqueue_job`
@@ -35,6 +38,7 @@ from uuid import UUID
 
 from arq import create_pool
 from arq.connections import ArqRedis, RedisSettings
+from arq.jobs import Job
 
 from jianti_core.config import settings
 from jianti_domains.ports import TaskQueuePort
@@ -52,7 +56,48 @@ QUEUE_NAME = "jianti:extract"
 #: 太短会让一个合法但暂时卡在排队/限流的信号被当成"过期"提前失效；4 倍
 #: （默认配置下 360 秒）远小于 arq 默认的 24 小时,足够让这种"开工前就死"的孤儿
 #: key 在几分钟内自愈,又给正常调度留了充分的缓冲。
-_DISPATCH_SIGNAL_EXPIRES_SECONDS = settings.extraction_lease_seconds * 4
+#:
+#: T17 fix round 2 finding 1——原来是模块私有的 ``_DISPATCH_SIGNAL_EXPIRES_SECONDS``,
+#: 只供 `ArqTaskQueue.enqueue_extraction()` 一个调用点使用。但真正需要这个绑定值的
+#: 不止那一个调用点——`dispatch_tick` 自己的原始 `enqueue_job()` 调用（每一次
+#: retry 重新派发都会走）此前完全没有绑定,复现的是同一个 bug 的"24 小时孤儿键"
+#: 症状,只是触发窗口从"分钟级"缩小到"毫秒级"（SIGKILL 恰好落在 arq 的
+#: `start_jobs()` 标记开始与 `claim_job()` 真正提交之间）。改名去掉前导下划线、
+#: 公开导出,让 `enqueue_extraction_signal()`（两条路径唯一共用的实际 `enqueue_job()`
+#: 调用点，见下）作为这个值的唯一读者，从根上杜绝两条路径各自维护一份、迟早漂移的
+#: 风险。
+DISPATCH_SIGNAL_EXPIRES_SECONDS = settings.extraction_lease_seconds * 4
+
+
+async def enqueue_extraction_signal(
+    redis: ArqRedis, document_id: UUID, *, delay_seconds: float = 0.0
+) -> Job | None:
+    """实际执行一次「排队 ``extract_document``」的 ``enqueue_job()`` 调用。
+
+    T17 fix round 2 finding 1——这是 job id 模板（``f"extract:{document_id}"``）、
+    队列名（``QUEUE_NAME``）、``_expires`` 绑定值（``DISPATCH_SIGNAL_EXPIRES_SECONDS``）
+    三者唯一的决定点。``ArqTaskQueue.enqueue_extraction()``（HTTP 路由第一次入队,见
+    `jianti_api/routers/documents.py`）与 `jianti_worker.tasks.dispatch.dispatch_tick`
+    （每一跳的 redispatch,不经过 ``ArqTaskQueue`` 实例,直接用 arq 塞进 ctx 的同一个
+    连接池调用这个模块级函数）都必须调这一个函数,不允许任何一方自己另拼一份
+    `enqueue_job` 参数——round 1 就是因为只改了前者,把后者（几乎每一次 retry 都会
+    走的主路径）漏在外面,才有了 round 2 finding 1 这次修复。
+
+    ``_job_id`` 是两条路径天然去重的关键：同一份文档任何时候最多只有一次调度信号
+    排在队列里（arq 的 `enqueue_job` 在 ``arq:job:<id>``/``arq:result:<id>`` 任一
+    存在时返回 ``None``,见 `jianti_worker/settings.py` 顶部关于 ``keep_result=0``
+    的说明）。``delay_seconds`` 只有教师上传后第一次入队（`enqueue_extraction()`）
+    可能需要非零值；`dispatch_tick` 的 redispatch 永远立即执行,调用方不传，
+    走下面的默认值 0.0。
+    """
+    return await redis.enqueue_job(
+        "extract_document",
+        str(document_id),
+        _job_id=f"extract:{document_id}",
+        _queue_name=QUEUE_NAME,
+        _defer_by=delay_seconds if delay_seconds > 0 else None,
+        _expires=timedelta(seconds=DISPATCH_SIGNAL_EXPIRES_SECONDS),
+    )
 
 
 class ArqTaskQueue:
@@ -68,29 +113,16 @@ class ArqTaskQueue:
     async def enqueue_extraction(
         self, *, tenant_id: UUID, document_id: UUID, delay_seconds: float = 0.0
     ) -> bool:
-        """入队一次识题任务信号。``_job_id`` 与 ``_queue_name`` 固定为
+        """入队一次识题任务信号——实际的 `enqueue_job()` 调用委托给模块级的
 
-        ``f"extract:{document_id}"``/``QUEUE_NAME``——与 `dispatch_tick` 重新发信号
-        时用的完全同一个 job id 模板,两者天然去重（arq 的 `enqueue_job` 在
-        ``arq:job:<id>``/``arq:result:<id>`` 任一存在时返回 ``None``,见
-        `jianti_worker/settings.py` 顶部关于 ``keep_result=0`` 的说明——同一份文档
-        永远最多只有一次调度信号排在队列里）。``tenant_id`` 当前不需要传进
-        `enqueue_job`（`extract_document(ctx, document_id)` 自己会在真正领取租约时
-        从 `document_jobs` 读出 tenant_id,见 `jianti_worker/tasks/extraction.py`),
-        只是 `TaskQueuePort` 协议本身要求这个参数（未来如果需要按租户做入队侧的
-        限流/优先级标注,这里已经有现成的值可用）。
-
-        ``_expires``：T17 fix round 1 finding 1——不依赖 arq 默认的 24 小时,见
-        `_DISPATCH_SIGNAL_EXPIRES_SECONDS` 处的注释。
+        `enqueue_extraction_signal()`（见其 docstring：两条入队路径共用的唯一
+        实现,`_job_id`/``_queue_name``/``_expires`` 都只在那一处决定）。
+        ``tenant_id`` 当前不需要传进去（`extract_document(ctx, document_id)` 自己
+        会在真正领取租约时从 `document_jobs` 读出 tenant_id,见
+        `jianti_worker/tasks/extraction.py`),只是 `TaskQueuePort` 协议本身要求这个
+        参数（未来如果需要按租户做入队侧的限流/优先级标注,这里已经有现成的值可用）。
         """
-        job = await self._pool.enqueue_job(
-            "extract_document",
-            str(document_id),
-            _job_id=f"extract:{document_id}",
-            _queue_name=QUEUE_NAME,
-            _defer_by=delay_seconds if delay_seconds > 0 else None,
-            _expires=timedelta(seconds=_DISPATCH_SIGNAL_EXPIRES_SECONDS),
-        )
+        job = await enqueue_extraction_signal(self._pool, document_id, delay_seconds=delay_seconds)
         return job is not None
 
 
@@ -186,4 +218,11 @@ def _conformance_check(pool: ArqRedis) -> TaskQueuePort:
     return ArqTaskQueue(pool)
 
 
-__all__ = ["QUEUE_NAME", "ArqTaskQueue", "clear_stale_dispatch_keys", "get_task_queue"]
+__all__ = [
+    "DISPATCH_SIGNAL_EXPIRES_SECONDS",
+    "QUEUE_NAME",
+    "ArqTaskQueue",
+    "clear_stale_dispatch_keys",
+    "enqueue_extraction_signal",
+    "get_task_queue",
+]
