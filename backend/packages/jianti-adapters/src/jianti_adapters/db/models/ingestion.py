@@ -54,6 +54,11 @@ class Document(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
     checksum: Mapped[str | None]
     error: Mapped[str | None]
     source_removed_at: Mapped[datetime | None]
+    #: 路径 A 对整份文档的完整解析结果（序列化后的 ParseResult：sections + questions +
+    #: images），随「开始识别」一起提交（docs/rebuild/08b §3.3）——不是 worker 补的。
+    #: 为 NULL 时管道恒走 vision_single，行为与 08 阶段现状完全一致，这是 08b「回退
+    #: 方案」的字面实现：停止在前端填充这个字段即可整体退回纯视觉，不需要改任何代码。
+    text_parse_result: Mapped[dict[str, Any] | None]
 
     __table_args__ = (Index("ix_documents_tenant_id_created_at", "tenant_id", "created_at"),)
 
@@ -93,6 +98,10 @@ class Page(UUIDPrimaryKey, TenantScoped, Base):
     #: 浏览器渲染时 pdf.js getTextContent() 的结果——双路解析路径 A 的输入
     #: （docs/rebuild/08b）。上传时由前端一并写入，不是 worker 补的。
     text_layer: Mapped[dict[str, Any] | None]
+    #: 路径 A 在这一页做的图片选项几何归组假设（docs/rebuild/08b §4.4）——与
+    #: text_layer 同源、同时机写入，但语义不同（一个是文字层原始结果，一个是对图片的
+    #: 几何分组假设），故意分成两列而不是合并进 text_layer 的 JSON 形状。
+    image_hypotheses: Mapped[dict[str, Any] | None]
     created_at: Mapped[datetime] = mapped_column(default=now)
 
     __table_args__ = (UniqueConstraint("document_id", "page_number"),)
