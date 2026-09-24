@@ -396,5 +396,9 @@ def normalize_question(
         images=images,
         tags=_normalize_tags(raw.get("tags"), allowed),
         confidence=_resolve_confidence(raw.get("confidence")),
+        # 这个模块只处理视觉路径的原始 JSON——视觉要么直接读到明确的答案，要么没有这个
+        # 概念，从不产出"从解析文字回抽"这个信号（那是路径 A 独有的步骤，见
+        # schema.py::ParsedQuestion.answer_source 的说明）。
+        answer_source=None,
     )
     return question, {"discardedAssets": discarded_assets}

@@ -1,0 +1,321 @@
+"""交叉校验层——docs/rebuild/08b §六：纯函数，不调模型。输入两条独立路径各自的
+``ParsedQuestion``，逐字段比对，输出一致性判定与差异明细。
+
+## 与 ``normalize.py`` 的关系（刻意不复用）
+
+``normalize.py`` 的 ``normalize_question()`` 是"模型原始 JSON → ``ParsedQuestion``"，
+服务于单一路径（视觉）自己的归一化需求（bbox 夹逼、题号切分……）。本模块的
+``normalize_text()`` 是完全不同的东西——"比较两个已经构造好的 ``ParsedQuestion`` 时，
+把文本折叠成可比较的规范形式"，只用于相似度/精确比较，不产出任何落库字段。两者除了
+都叫"normalize"之外没有共享逻辑，故意分开在两个模块里，不要合并。
+
+## normalize_text() 的移植来源
+
+从旧系统 ``lib/question-variations.ts:16-18`` 的 ``comparableStem`` 逐字符移植：
+
+```ts
+function comparableStem(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase("zh-CN")
+    .replace(/[\\s，。！？；：、,.!?;:'"“”‘’（）()【】\\[\\]]+/g, "");
+}
+```
+
+唯一差异：旧 JS 用 ``.toLocaleLowerCase("zh-CN")``（locale 相关），这里用 Python 的
+``.lower()``（locale 无关）——中文本身没有大小写，这条差异只影响掺杂在中文里的拉丁字母，
+在两种实现下大小写折叠结果一致，不构成行为分叉。
+
+## 一致性等级（08b 文档 §6.1）
+
+``compare_question()`` 只产出 ``both_agree``/``conflict``/``vision_only``/``text_only``
+四种——``vision_single``（无法交叉校验，整份文档降级）是文档级判定，由调用方
+（``degrade.should_degrade_to_vision_single()`` 为真时）直接短路，不会走到这个函数。
+
+## questions_only 的豁免（08b 文档 §7.2）
+
+纯试卷两路的 ``answer`` 字段恒为空，按字面比较会"一致"（都是空）从而掩盖了"这本来就是
+没有答案的文档"这个事实，也可能被判定为"都不一致"从而制造毫无意义的人工复核负担。
+``content_kind == QUESTIONS_ONLY`` 时整体跳过 ``answer`` 字段的比较——不产出对应的
+``FieldDiff``，既不计入"一致"也不计入"不一致"，这道题的一致性判定完全由其余字段决定。
+
+## 图片维度的四项裁决（08b 文档 §6.3）
+
+``compare_images()`` 独立于上面的 7 个文本字段：位置与像素路径 A 精确、路径 B 只是模型
+估算，裁决取 A（调用方落库时直接用 ``text_image`` 的坐标，本函数不产出新坐标，"取 A"
+体现在返回值本身就带着 ``text_image``，不需要额外标记）；角色取 B（模型的语义判断比
+几何规则更可信）；图片归属（这张图对应哪一道题的哪一张图）与选项字母映射不一致时一律
+转人工——两条路径给出的候选图片先按 ``option_key``（图片选项的字母是比几何重叠更强的
+信号）精确匹配，再按 bbox 重叠度贪心匹配剩余部分，匹配不上的算作单侧独有，同样需要
+人工确认。
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from typing import Any, Final
+
+from jianti_domains.enums import AnswerSource, ContentKind, ExtractionAgreement, QuestionType
+from jianti_domains.ingestion.schema import ParsedImage, ParsedQuestion
+
+#: 相似度阈值——08b 文档 §6.2：「相似度阈值 0.95 而非 0.8；答案字段用精确比较」。
+SIMILARITY_THRESHOLD: Final = 0.95
+
+#: comparableStem 的标点/空白字符集合，逐字符对齐 lib/question-variations.ts:16-18
+#: 的正则——中英文标点、直/弯引号、中英文括号全部覆盖，见模块 docstring。
+_PUNCT_AND_SPACE: Final = re.compile(
+    r"""[\s，。！？；：、,.!?;:'"“”‘’（）()【】\[\]]+"""
+)
+
+#: 答案字母集合比较只认 A-H（旧提示词/新提示词的选项字母上限，见 prompts.py），
+#: 大小写不敏感——比较前统一转大写。
+_ANSWER_LETTER_RE: Final = re.compile(r"[A-H]")
+
+#: 图片按 bbox 重叠度匹配时的最低重叠比例（IoU）——低于此值不认为是同一张图，
+#: 判定为单侧独有。取值比 0 宽松、比"必须完全重合"严格得多，因为路径 A 是精确坐标、
+#: 路径 B 是模型估算坐标，两者对同一张图的读数不会逐像素相同。
+_IMAGE_OVERLAP_THRESHOLD: Final = 0.3
+
+
+def normalize_text(value: str) -> str:
+    """NFKC 归一化 + 小写折叠 + 去除空白与标点，供相似度/精确比较使用。
+
+    不用于任何落库字段——纯粹的比较态。
+    """
+    folded = unicodedata.normalize("NFKC", value).lower()
+    return _PUNCT_AND_SPACE.sub("", folded)
+
+
+def _similarity(a: str, b: str) -> float:
+    """字符级相似度——``difflib.SequenceMatcher.ratio()``，两侧先各自 ``normalize_text``。"""
+    return SequenceMatcher(None, normalize_text(a), normalize_text(b)).ratio()
+
+
+def _strip_leading_zeros(number: str) -> str:
+    stripped = number.lstrip("0")
+    return stripped or "0"
+
+
+def _compare_answer(text_answer: str, vision_answer: str, question_type: QuestionType) -> bool:
+    """答案比较——选择题按字母集合比较（忽略顺序），非选择题按归一化后的文本精确比较。
+
+    08b 文档原文只给了「字母集合比较，忽略顺序」这一种口径，本身是针对客观题（单选/
+    多选）写的；主观题（填空/解答）的答案是任意文本，没有字母可提取，这里补一条合理
+    的兜底：退回归一化后的精确文本比较，不是文档明文规定，但没有这条兜底主观题的答案
+    字段会永远比较不出任何结果。
+    """
+    if question_type in (QuestionType.SINGLE, QuestionType.MULTIPLE):
+        text_letters = frozenset(_ANSWER_LETTER_RE.findall(text_answer.upper()))
+        vision_letters = frozenset(_ANSWER_LETTER_RE.findall(vision_answer.upper()))
+        return text_letters == vision_letters
+    return normalize_text(text_answer) == normalize_text(vision_answer)
+
+
+def _compare_options(
+    text_options: tuple[Any, ...], vision_options: tuple[Any, ...]
+) -> tuple[bool, float | None]:
+    """选项内容比较——按 ``key``（A/B/C/D）配对后逐项算相似度，取最小值代表整体相似度。
+
+    选项 key 集合不一致（题号切分或选项识别本身就分歧）直接判定不一致，不计算相似度
+    （``similarity=None``——没有可比较的配对，给一个数字反而是假精确）。
+    """
+    text_by_key = {o.key: o.content for o in text_options}
+    vision_by_key = {o.key: o.content for o in vision_options}
+    if text_by_key.keys() != vision_by_key.keys():
+        return False, None
+    if not text_by_key:
+        return True, 1.0
+    similarities = [_similarity(text_by_key[k], vision_by_key[k]) for k in text_by_key]
+    worst = min(similarities)
+    return worst >= SIMILARITY_THRESHOLD, worst
+
+
+@dataclass(frozen=True, slots=True)
+class FieldDiff:
+    """一个不一致字段的明细，供审核页并排展示——08b 文档 §6.4。落库对应
+    ``question_extraction_variants.field_diff``。
+    """
+
+    field: str
+    text_value: Any | None
+    vision_value: Any | None
+    similarity: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ImageComparison:
+    """一对匹配上的图片（或单侧独有的图片）的四维裁决结果——08b 文档 §6.3。
+
+    ``role_agrees``/``option_key_agrees`` 为 ``None`` 表示这张图在对方那条路径里找不到
+    匹配项（单侧独有），此时无从比较角色/字母映射，直接判定 ``needs_human_review``。
+    """
+
+    text_image: ParsedImage | None
+    vision_image: ParsedImage | None
+    role_agrees: bool | None
+    option_key_agrees: bool | None
+    needs_human_review: bool
+
+
+def _bbox_overlap(a: ParsedImage, b: ParsedImage) -> float:
+    """两个百分比 bbox 的 IoU（交集面积 / 并集面积），无重叠时为 0。"""
+    ax2, ay2 = a.x + a.width, a.y + a.height
+    bx2, by2 = b.x + b.width, b.y + b.height
+    ix = max(0.0, min(ax2, bx2) - max(a.x, b.x))
+    iy = max(0.0, min(ay2, by2) - max(a.y, b.y))
+    intersection = ix * iy
+    if intersection <= 0:
+        return 0.0
+    union = a.width * a.height + b.width * b.height - intersection
+    return intersection / union if union > 0 else 0.0
+
+
+def _arbitrate_pair(text_image: ParsedImage, vision_image: ParsedImage) -> ImageComparison:
+    role_agrees = text_image.role_hint == vision_image.role_hint
+    option_key_agrees = text_image.option_key == vision_image.option_key
+    return ImageComparison(
+        text_image=text_image,
+        vision_image=vision_image,
+        role_agrees=role_agrees,
+        option_key_agrees=option_key_agrees,
+        needs_human_review=not (role_agrees and option_key_agrees),
+    )
+
+
+def compare_images(
+    text_images: tuple[ParsedImage, ...], vision_images: tuple[ParsedImage, ...]
+) -> tuple[ImageComparison, ...]:
+    """图片维度的四项裁决——见模块 docstring「图片维度的四项裁决」一节。"""
+    text_pool = list(text_images)
+    vision_pool = list(vision_images)
+    results: list[ImageComparison] = []
+
+    # 第一轮：option_key 精确匹配——图片选项的字母是比几何重叠更强的信号。
+    for vimg in list(vision_pool):
+        if vimg.option_key is None:
+            continue
+        match = next((t for t in text_pool if t.option_key == vimg.option_key), None)
+        if match is not None:
+            text_pool.remove(match)
+            vision_pool.remove(vimg)
+            results.append(_arbitrate_pair(match, vimg))
+
+    # 第二轮：按 bbox 重叠度贪心匹配剩余图片，每轮只认全局最佳的一对。
+    while text_pool and vision_pool:
+        best_pair: tuple[ParsedImage, ParsedImage] | None = None
+        best_overlap = 0.0
+        for t in text_pool:
+            for v in vision_pool:
+                overlap = _bbox_overlap(t, v)
+                if overlap > best_overlap:
+                    best_overlap = overlap
+                    best_pair = (t, v)
+        if best_pair is None or best_overlap < _IMAGE_OVERLAP_THRESHOLD:
+            break
+        t, v = best_pair
+        text_pool.remove(t)
+        vision_pool.remove(v)
+        results.append(_arbitrate_pair(t, v))
+
+    # 剩余未匹配——单侧独有，判定为需要人工确认（可能是漏检，也可能是某条路径的误报）。
+    for t in text_pool:
+        results.append(
+            ImageComparison(t, None, role_agrees=None, option_key_agrees=None, needs_human_review=True)
+        )
+    for v in vision_pool:
+        results.append(
+            ImageComparison(None, v, role_agrees=None, option_key_agrees=None, needs_human_review=True)
+        )
+
+    return tuple(results)
+
+
+def _compare_fields(
+    text_q: ParsedQuestion, vision_q: ParsedQuestion, *, content_kind: ContentKind
+) -> list[FieldDiff]:
+    diffs: list[FieldDiff] = []
+
+    if text_q.section_label != vision_q.section_label:
+        diffs.append(FieldDiff("section_label", text_q.section_label, vision_q.section_label))
+
+    text_number = _strip_leading_zeros(text_q.number)
+    vision_number = _strip_leading_zeros(vision_q.number)
+    if text_number != vision_number:
+        diffs.append(FieldDiff("number", text_number, vision_number))
+
+    stem_similarity = _similarity(text_q.stem, vision_q.stem)
+    if stem_similarity < SIMILARITY_THRESHOLD:
+        diffs.append(FieldDiff("stem", text_q.stem, vision_q.stem, similarity=stem_similarity))
+
+    if len(text_q.options) != len(vision_q.options):
+        diffs.append(FieldDiff("option_count", len(text_q.options), len(vision_q.options)))
+    else:
+        options_ok, options_similarity = _compare_options(text_q.options, vision_q.options)
+        if not options_ok:
+            diffs.append(
+                FieldDiff(
+                    "options",
+                    tuple((o.key, o.content) for o in text_q.options),
+                    tuple((o.key, o.content) for o in vision_q.options),
+                    similarity=options_similarity,
+                )
+            )
+
+    # 决策 21 / 08b 文档 §7.2：questions_only 文档整体豁免答案字段，不产出这条 diff。
+    if content_kind is not ContentKind.QUESTIONS_ONLY:
+        if not _compare_answer(text_q.answer, vision_q.answer, text_q.type):
+            diffs.append(FieldDiff("answer", text_q.answer, vision_q.answer))
+
+    if text_q.score != vision_q.score:
+        diffs.append(FieldDiff("score", text_q.score, vision_q.score))
+
+    if any(c.needs_human_review for c in compare_images(text_q.images, vision_q.images)):
+        diffs.append(FieldDiff("images", len(text_q.images), len(vision_q.images)))
+
+    return diffs
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionComparison:
+    """一道题交叉校验的完整结果——落库对应 ``question_extraction_variants`` 的
+    ``agreement``/``field_diff``/``answer_source`` 三列（两条路径各一行，取值相同，
+    见 08b 文档 §6.4 与 ``jianti_adapters.db.models.bank.QuestionExtractionVariant``）。
+    """
+
+    agreement: ExtractionAgreement
+    field_diffs: tuple[FieldDiff, ...]
+    answer_source: AnswerSource | None
+
+
+def compare_question(
+    text_question: ParsedQuestion | None,
+    vision_question: ParsedQuestion | None,
+    *,
+    content_kind: ContentKind,
+) -> QuestionComparison:
+    """交叉校验入口——两条路径各自对同一道题（已经按节/题号配对好）的解析结果。
+
+    调用方负责配对（哪一道文本题对应哪一道视觉题）与降级判定（整份文档没有可用的路径 A
+    结果时，根本不应该调用这个函数，直接使用 ``ExtractionAgreement.VISION_SINGLE``）——
+    本函数只处理"至少一侧存在"的三种情形：只有一侧（``vision_only``/``text_only``）、
+    两侧都有（比较后得到 ``both_agree``/``conflict``）。
+
+    ``answer_source`` 只可能来自路径 A（视觉路径的 ``ParsedQuestion.answer_source``
+    恒为 ``None``，见 ``normalize.py``），三种情形下都直接透传 ``text_question`` 的值——
+    这是一个与"两路是否一致"完全独立的维度（决策 21：一道题可以是"两路一致、已自动
+    入库、但答案是从解析文字回抽出来的、权重较低"）。
+    """
+    if text_question is None and vision_question is None:
+        raise ValueError("compare_question 需要至少一侧有值")
+
+    answer_source = text_question.answer_source if text_question is not None else None
+
+    if text_question is None:
+        return QuestionComparison(ExtractionAgreement.VISION_ONLY, (), answer_source)
+    if vision_question is None:
+        return QuestionComparison(ExtractionAgreement.TEXT_ONLY, (), answer_source)
+
+    diffs = tuple(_compare_fields(text_question, vision_question, content_kind=content_kind))
+    agreement = ExtractionAgreement.CONFLICT if diffs else ExtractionAgreement.BOTH_AGREE
+    return QuestionComparison(agreement, diffs, answer_source)

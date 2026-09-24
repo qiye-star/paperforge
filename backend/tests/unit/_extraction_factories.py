@@ -14,7 +14,8 @@ from jianti_domains.enums import QuestionType
 from jianti_domains.ingestion.schema import ParsedOption, ParsedQuestion, ParsedSection
 
 #: parsed_question() 的默认值——一道最小合法单选题：有节、有题号、有题干、有两个文字
-#: 选项、有答案、有解析、没有分值、在第 1 页、没有配图、没有标签、confidence 拉满。
+#: 选项、有答案、有解析、没有分值、在第 1 页、没有配图、没有标签、confidence 拉满、
+#: answer_source 留空（视觉路径的默认状态，见 schema.py 的说明）。
 _DEFAULT_QUESTION: dict[str, Any] = {
     "section_label": "第一部分",
     "number": "1",
@@ -32,6 +33,7 @@ _DEFAULT_QUESTION: dict[str, Any] = {
     "images": (),
     "tags": (),
     "confidence": 1.0,
+    "answer_source": None,
 }
 
 

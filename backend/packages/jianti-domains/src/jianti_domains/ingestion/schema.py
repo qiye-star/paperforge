@@ -31,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from jianti_domains.enums import (
+    AnswerSource,
     AssetKind,
     AssetRole,
     ContentKind,
@@ -121,6 +122,14 @@ class ParsedQuestion:
     解析阶段的输入。模型自报的复核标记默认偏向 true，会导致「自动入库 approve 零题」
     （见 ``review.py`` 顶部说明），所以整条解析管线从提示词到这个 dataclass 都不接受
     模型自己判断是否需要人工复核这件事。
+
+    ``answer_source`` 只有路径 A（文本层解析）会填出 ``INFERRED``——「正确答案:」在文字层
+    经常是空的，答案要从解析文字里用「故此题选A」这类句式回抽出来（见 08b 文档 §3.4）；
+    这种回抽出的答案在交叉校验里权重低于直接读到的文字/图形标注。视觉路径（08 单路，或
+    08b 双路里的路径 B）恒传 ``None``——视觉要么直接读到明确的文字/图形标注答案，要么根本
+    没有这个「文本回抽」步骤，``None`` 与 ``ORIGINAL`` 是两个不同的意思，不能用
+    ``ORIGINAL`` 兜底：``ORIGINAL`` 特指路径 A 里"正常读到、没有走回抽"的答案，与"这条
+    路径根本不产生这个信号"的视觉路径不是一回事。
     """
 
     section_label: str
@@ -136,6 +145,7 @@ class ParsedQuestion:
     images: tuple[ParsedImage, ...]
     tags: tuple[str, ...]
     confidence: float
+    answer_source: AnswerSource | None
 
 
 @dataclass(frozen=True, slots=True)
