@@ -62,6 +62,20 @@ def test_circuit_message_is_chinese_and_truncated() -> None:
     # Finding B fix: circuit message must use curly quotation marks (U+201C/U+201D), not straight ASCII quotes
     assert "“全部开始”" in msg  # curly quotes, not straight quotes
 
+
+def test_circuit_message_reports_the_threshold_actually_in_effect() -> None:
+    """终审复核 new minor A：文案里的「连续 N 次」必须是运营真正配置的那个 N。
+
+    ``circuit_message`` 此前无条件格式化领域常量 ``CIRCUIT_THRESHOLD``（3），而做出
+    暂停决定的 ``jianti_adapters.queue.circuit.record_extraction_failure`` 读的是
+    ``settings.extraction_circuit_threshold``——运营把它调成 5 时教师看到的仍然是
+    「连续 3 次」，一个静默的谎。
+    """
+    assert circuit_message("网络错误", threshold=5).startswith("连续 5 次识别请求失败")
+    assert circuit_message("网络错误", threshold=1).startswith("连续 1 次识别请求失败")
+    # 不传时落回领域默认值——现有调用方与本文件上一条测试的行为不变。
+    assert circuit_message("网络错误").startswith(f"连续 {CIRCUIT_THRESHOLD} 次识别请求失败")
+
 def test_concurrency_is_clamped_to_one_hundred() -> None:
     assert clamp_concurrency(0) == 1 and clamp_concurrency(2) == 2
     assert clamp_concurrency(101) == 100 and clamp_concurrency(-7) == 1

@@ -59,7 +59,12 @@ from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID, uuid4
 
-from jianti_core.errors import ConflictError, ExtractionProtocolError, PayloadTooLargeError
+from jianti_core.errors import (
+    ConflictError,
+    ExtractionProtocolError,
+    PayloadTooLargeError,
+    StorageObjectMissingError,
+)
 from jianti_core.time import now
 from jianti_domains.enums import (
     AssetKind,
@@ -261,7 +266,18 @@ async def assemble_extraction_request(
         # 校验必须先用 `stat()`（只读元数据，不搬运任何字节）判断，绝不能靠 `get_bytes`
         # 的返回值长度反推「是不是超限」。
         stat = await storage.stat(page.storage_key, bucket=bucket)
-        if stat is None or stat.size > _MAX_PAGE_BYTES:
+        # 终审复核 T8 Finding 4：``stat() is None``（存储对象压根不在——悬挂的 pages 行，
+        # 或者一次瞬时读失败）与"对象在、但超过单页上限"是两件完全不同的事，此前被合并
+        # 进同一条 PayloadTooLargeError，对前者给出"图片超过大小上限"这个事实上错误的
+        # 诊断，还顺带把它标成不可重试（PayloadTooLargeError.retryable=False），让一次
+        # 可能自愈的存储抖动直接烧掉一次终态。拆成两支，措辞与可重试性各自说实话。
+        if stat is None:
+            raise StorageObjectMissingError(
+                f"第 {page.page_number} 页图片的存储对象缺失，无法读取",
+                page_number=page.page_number,
+                storage_key=page.storage_key,
+            )
+        if stat.size > _MAX_PAGE_BYTES:
             raise PayloadTooLargeError(
                 f"第 {page.page_number} 页图片超过单页 {_MAX_PAGE_BYTES // (1024 * 1024)}MB 上限",
                 page_number=page.page_number,
@@ -722,16 +738,32 @@ async def _reconcile_failure(
     retry_after = int(failure.retry_after_seconds) if failure.retry_after_seconds is not None else None
     delay = retry_delay_seconds(eff, retry_after_seconds=retry_after, rnd=failure.rnd)
 
-    # 本阶段裁决 3：有题就不blanket-fail 整份文档。`documents_failed_unapproves`
+    # 本阶段裁决 3：有内容就不 blanket-fail 整份文档。`documents_failed_unapproves`
     # 触发器（04 阶段）在 `documents.status` 转为 `failed` 时会把这份文档所有已经
-    # approved 的题目级联打回 `needs_attention`——如果这份文档已经有真实识别出的题目
-    # （`state.completed` 非空），重跑失败不该悄悄撤销教师之前的审核工作。这是相对旧
-    # 系统（旧实现无条件把 `documents.status` 设成 `failed`）的一个刻意偏离，不是疏漏。
+    # approved 的题目级联打回 `needs_attention`——重跑失败不该悄悄撤销教师之前的审核
+    # 工作。这是相对旧系统（旧实现无条件把 `documents.status` 设成 `failed`）的一个
+    # 刻意偏离，不是疏漏。
+    #
+    # 终审复核 Important 3：这里原来只看 `state.completed`——**本次尝试**解析出了几道
+    # 题。但裁决 3 要保护的是**上一次跑成功、教师已经审过**的题目，而一次在拿到第一道
+    # 题之前就失败的重跑（凭据错误、超时、meta 事件协议违约）`state.completed` 恒为空，
+    # 于是照样写 FAILED、照样触发触发器、照样把上一轮所有 approved 题目打回去——正好是
+    # 这条裁决存在的理由所指的那个场景。所以必须再问一次数据库。
+    #
+    # 两个条件的分工：`state.completed` 覆盖"本次尝试已经写进库、但还没来得及被审核"的
+    # 题目（它们此刻还不是 approved，`has_approved_questions()` 看不到）；
+    # `repo.has_approved_questions()` 覆盖"上一轮留下的、已经 approved"的题目。缺任何
+    # 一半都有真实漏网场景。后者的条件与触发器的 `AND status = 'approved'` 逐字对齐
+    # （见该 Port 方法的 docstring 说明为什么不用"有没有任何题目"这个更宽的近似）。
     has_partial_content = state is not None and bool(state.completed)
 
     if should_pause(eff) or not failure.retryable:
+        # 只在真的要写 FAILED 的这一支上查——retry_wait 那一支根本不碰
+        # `documents.status`，触发器不会被触发，多这一次查询没有任何意义；
+        # 而 `has_partial_content` 已经为真时答案也已经确定，同样不必查。
+        protect_approved = has_partial_content or await repo.has_approved_questions()
         decision = TerminalDecision(
-            document_status=DocumentStatus.REVIEWING if has_partial_content else DocumentStatus.FAILED,
+            document_status=DocumentStatus.REVIEWING if protect_approved else DocumentStatus.FAILED,
             job_status=DocumentJobStatus.FAILED,
             run_status=ExtractionRunStatus.FAILED,
             stream_phase="error",

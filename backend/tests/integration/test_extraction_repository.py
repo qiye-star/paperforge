@@ -73,11 +73,32 @@ from jianti_domains.ingestion.service import reconcile_document
 from tests.integration._seed import Bundle, SeedFactory
 
 # 静态一致性检查（mypy 可验证）：SqlExtractionRepository 必须原样满足
-# ExtractionRepositoryPort 的全部 14 个方法、逐一签名匹配——照抄 Task 7
+# ExtractionRepositoryPort 的全部 15 个方法、逐一签名匹配——照抄 Task 7
 # tests/unit/test_ingestion_port_conformance.py 的写法。
 _port_check: ExtractionRepositoryPort = SqlExtractionRepository(
     tenant_id=uuid4(), document_id=uuid4(), lease_owner=None
 )
+
+
+async def test_activate_run_without_a_lease_owner_raises_before_touching_the_database() -> None:
+    """终审复核 new minor D：``activate_run`` 无条件写 ``status='running'`` +
+    非空 ``lease_expires_at``，所以 ``lease_owner`` 也必须非空——否则会撞迁移 0005 的
+    ``ck_extraction_runs_running_has_lease``。今天不可达（唯一调用方永远带着真实租约），
+    这条守卫是给 08b 的第二条解析路径准备的：先大声报出"这个方法要求持有租约"，而不是
+    让一句晦涩的 Postgres CHECK 违约成为第一个信号。守卫在任何 DB 访问之前就触发，
+    所以这条测试其实不需要数据库。
+    """
+    repo = SqlExtractionRepository(tenant_id=uuid4(), document_id=uuid4(), lease_owner=None)
+
+    with pytest.raises(ValueError, match="activate_run"):
+        await repo.activate_run(
+            idempotency_key="k",
+            page_id=None,
+            page_number=1,
+            profile_id=uuid4(),
+            provider="anthropic-messages",
+            model="claude-test",
+        )
 
 
 # ── committed_seed：真正 COMMIT 的种子数据 + 事后清理 ────────────────

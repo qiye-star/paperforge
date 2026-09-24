@@ -69,6 +69,17 @@ def clamp_concurrency(value: int) -> int:
     return max(MIN_CONCURRENCY, min(value, MAX_CONCURRENCY))
 
 
-def circuit_message(last_error: str) -> str:
-    """生成熔断消息，中文，截断到 1000 字。"""
-    return _CIRCUIT_TEMPLATE.format(threshold=CIRCUIT_THRESHOLD, message=last_error)[:1000]
+def circuit_message(last_error: str, *, threshold: int = CIRCUIT_THRESHOLD) -> str:
+    """生成熔断消息，中文，截断到 1000 字。
+
+    ``threshold`` 必须由调用方显式传入**真正生效的**那个阈值。终审复核 new minor A：
+    这里原来无条件把领域常量 ``CIRCUIT_THRESHOLD``（3）格式化进文案，而真正做出暂停
+    决定的 ``jianti_adapters.queue.circuit.record_extraction_failure`` 读的是
+    ``settings.extraction_circuit_threshold``——一个本阶段专门加出来、供运营在上游抽风
+    时临时放宽的环境变量。运营把它调成 5，教师看到的仍然是"连续 3 次…"，一个静默的谎。
+
+    默认值保留 ``CIRCUIT_THRESHOLD`` 是为了让这个函数在领域层仍然是自足的纯函数
+    （与 ``record_failure(streak, *, threshold=CIRCUIT_THRESHOLD)`` 同一个形状：默认值
+    给单测与领域内调用方用，适配层一律显式传运行时值，见 Ruling 2）。
+    """
+    return _CIRCUIT_TEMPLATE.format(threshold=threshold, message=last_error)[:1000]

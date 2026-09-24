@@ -262,6 +262,25 @@ class ExtractionRepositoryPort(Protocol):
 
     async def load_stored_diagnostics(self) -> Mapping[str, Any] | None: ...
 
+    async def has_approved_questions(self) -> bool:
+        """这份文档此刻有没有**已批准**（`status='approved'`）的题目。
+
+        存在的唯一理由是本阶段裁决 3：04 阶段的 `documents_failed_unapproves` 触发器在
+        `documents.status` 转成 `failed` 时会把这份文档所有 `status='approved'` 的题目
+        级联打回 `needs_attention`，所以 `_reconcile_failure` 在准备写 `FAILED` 之前必须
+        先问一句"这么写会不会撤销掉教师之前已经审过的工作"。
+
+        条件与触发器自己的 `WHERE ... AND status = 'approved'` **逐字对齐**，不是
+        "有没有题目"这个更宽的近似——用更宽的条件不会漏保护，但会让一份只有 pending 题目
+        的文档也永远到不了 `failed`，那是另一个决定，不该顺手夹带在这条保护里；用更窄的
+        条件（比如只看本次尝试解析出了几道题）则会漏保护，那正是这个方法要修的 bug。
+
+        实现上应当是一条 `EXISTS`/`LIMIT 1` 查询，不要复用 `load_integrity()` 去数题目：
+        后者是一次跨三张视图的联查，而这里只需要一个布尔值，且它落在失败路径上——一条
+        本来就已经出错的任务不该再为诊断付一次重查询。
+        """
+        ...
+
     # ── 写：各自独立事务，第一条语句永远是租约断言（unless lease_owner is None）──
 
     async def claim(self) -> ClaimOutcome:

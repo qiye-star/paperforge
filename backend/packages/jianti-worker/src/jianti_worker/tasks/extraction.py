@@ -27,8 +27,9 @@ worker,如果调度器批量领取租约,会被盖 20 个租约,其中 14 个在
 
 ## ``ctx["active"]`` 所有权
 
-见 `jianti_worker/lifecycle.py` 模块 docstring——只在干净终态时自己 pop,
-`asyncio.CancelledError` 时留给 `on_shutdown`。
+见 `jianti_worker/lifecycle.py` 模块 docstring——`asyncio.CancelledError` 时留给
+`on_shutdown`，**其余每一条退出路径**（干净终态、租约丢失、任何逃出 `_run_claimed`
+的异常）都由 `_extract_document` 自己在 `finally` 里 pop。
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ from jianti_adapters.queue.circuit import record_extraction_failure
 from jianti_adapters.queue.lease import ClaimedJob, claim_job
 from jianti_adapters.storage.factory import get_storage
 from jianti_core.config import settings as app_settings
-from jianti_core.errors import JiantiError, LeaseLostError
+from jianti_core.errors import JiantiError, LeaseLostError, WorkerInternalError
 from jianti_core.logging import tenant_id_var
 from jianti_core.time import now
 from jianti_core.types import Role, TenantContext
@@ -118,20 +119,31 @@ async def _extract_document(ctx: dict[str, Any], document_id: str) -> str:
         progress=ctx["progress"],
     )
 
+    # ctx["active"] 的所有权规则只有一条例外：asyncio.CancelledError 时**保留**条目，
+    # 交给 on_shutdown 释放（见 jianti_worker/lifecycle.py 模块 docstring「这条注释请勿
+    # 删除」一节）。除此之外的每一条退出路径——干净终态、租约丢失、以及任何逃出
+    # _run_claimed 的异常——都必须 pop。
+    #
+    # 终审复核 Important 2：这里原来是 `except LeaseLostError: pop` + `else: pop`，
+    # 没有 finally。于是任何第三种异常（_run_claimed 兜底之后仍然可能有的、比如
+    # _report_failure 自己失败）会直接带着 active 里的条目逃出去，在一个长跑的 worker
+    # 进程里无界增长。用一个显式的 keep_active 标志 + finally 把"除 CancelledError 外
+    # 一律 pop"这条规则写成单一、穷尽的表达，不再依赖"把每一种异常都列全"。
+    keep_active = False
     try:
         outcome = await _run_claimed(worker_id=worker_id, claimed=claimed, repo=repo)
     except asyncio.CancelledError:
-        # 所有权规则：留着 active 里的条目，交给 on_shutdown 释放，见
-        # jianti_worker/lifecycle.py 模块 docstring；这里只 re-raise，不吞掉。
+        keep_active = True
         raise
     except LeaseLostError:
         # 租约已经不属于我们了——不再写任何东西（见 _run_claimed 里同名 except 分支
         # 的注释），本地记账清掉即可，数据库那边的真相早已经是别的 worker 的了。
-        active.pop(claimed.document_id, None)
         return "lease_lost"
     else:
-        active.pop(claimed.document_id, None)
         return outcome
+    finally:
+        if not keep_active:
+            active.pop(claimed.document_id, None)
 
 
 async def _run_claimed(*, worker_id: str, claimed: ClaimedJob, repo: SqlExtractionRepository) -> str:
@@ -174,6 +186,28 @@ async def _run_claimed(*, worker_id: str, claimed: ClaimedJob, repo: SqlExtracti
         raise
     except JiantiError as exc:
         result = await _report_failure(exc, state=state, claimed=claimed, repo=repo, storage=storage)
+        return str(result.decision.job_status.value)
+    except Exception as exc:
+        # 终审复核 Important 2：没有这一支的时候，任何一个**没有被包装成 JiantiError**
+        # 的异常会整个逃出 extract_document——这次失败于是完全没有被记账：不走
+        # _report_failure（熔断计数不涨、document_jobs 不落真实错因），任务卡在
+        # processing 直到 90 秒租约自然过期，最后由 reap_job_leases 写下一句
+        # "工作进程中断，等待自动恢复"，把一个真实的代码 bug 伪装成一次进程中断，下一次
+        # 重试还要再付一整次模型调用的钱才能撞上同一个崩溃。已确认可达的两条路径：
+        # PillowCropper.crop 没有把 PIL.UnidentifiedImageError / 其它 OSError 包成
+        # JiantiError；流跑到一半撞上一个裸 asyncpg.OperationalError 同理。
+        #
+        # 真实的 traceback 必须留在服务端日志里（logger.exception）——这正是运营需要
+        # 原始 Python 栈而不是一句通用文案的场合；教师可见的 document_jobs.last_error
+        # 只拿到异常类型与文案（见 WorkerInternalError 的 docstring）。
+        logger.exception(
+            "识题任务因未预期的异常中止：document_id=%s tenant_id=%s attempt=%s",
+            claimed.document_id,
+            claimed.tenant_id,
+            claimed.attempt,
+        )
+        wrapped = WorkerInternalError(f"识题任务内部错误：{type(exc).__name__}: {exc}")
+        result = await _report_failure(wrapped, state=state, claimed=claimed, repo=repo, storage=storage)
         return str(result.decision.job_status.value)
 
 

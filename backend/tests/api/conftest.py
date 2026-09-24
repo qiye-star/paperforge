@@ -41,7 +41,13 @@ from jianti_adapters.db.enums import (
 from jianti_adapters.db.models.bank import Question, QuestionAsset
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
-from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, Page
+from jianti_adapters.db.models.ingestion import (
+    Document,
+    DocumentJob,
+    DocumentSection,
+    ExtractionRun,
+    Page,
+)
 from jianti_adapters.db.models.teaching import Student, Submission, SubmissionAnswer
 from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.storage.memory import InMemoryStorage
@@ -207,10 +213,22 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     tenant_quotas_table = cast(Table, TenantQuota.__table__)
     tenant_settings_table = cast(Table, TenantSettings.__table__)
     # 08 异步任务管道：/documents/{id}/queue、/documents/{id}/events、
-    # /documents/{id}/progress、/queue/* 需要的一张表——document_jobs 的两条
+    # /documents/{id}/progress、/queue/* 需要的两张表——document_jobs 的两条
     # CheckConstraint（processing_has_lease/retry_wait_has_next_attempt）是普通 CHECK
     # 约束（不是 postgresql_where 局部唯一索引），SQLite 原生支持，不需要摘除。
+    #
+    # extraction_runs 起初被漏掉了（终审复核 deferred minor 11）：``enqueue_document_
+    # extraction()`` 会给每一页写一行 extraction_runs 占位（T15 修复轮 1 的 CRITICAL
+    # 修复——多页文档必须有逐页的 run 行才能走到 review_ready），但这批测试的种子数据
+    # 清一色是单页文档，所以那条写入路径在 HTTP 这一层**一次都没被执行过**；真要加一条
+    # 多页的 API 测试，报出来的会是一句莫名其妙的 ``no such table``，而不是一条真正的
+    # 断言失败。它的 ``ix_extraction_runs_active_leases`` 是 ``postgresql_where`` 的
+    # **非唯一**局部索引——SQLite 把它降级成一个无条件的普通索引，普通索引不构成任何
+    # 约束，所以不像上面 _SQLITE_INCOMPATIBLE_INDEXES 里那四条局部**唯一**索引那样需要
+    # 摘除（那四条降级之后会变成真实存在的、错误的唯一约束）。它的
+    # ``running_has_lease`` 同样是普通 CHECK，SQLite 原生支持。
     document_jobs_table = cast(Table, DocumentJob.__table__)
+    extraction_runs_table = cast(Table, ExtractionRun.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -244,6 +262,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     tenant_quotas_table,
                     tenant_settings_table,
                     document_jobs_table,
+                    extraction_runs_table,
                 ],
             )
         yield engine

@@ -120,16 +120,29 @@ def _infer_kind(phase: str | None, extra: Mapping[str, Any]) -> ProgressEventKin
     4. 否则（只有 ``phase``/``message``，或者两者都没有）：判 ``"phase"``——纯文案性质
        的阶段提示，比如 ``write_progress(phase="analyzing", message="正在生成解析")``。
 
-    ``repository.py`` 当前四处 ``_publish()`` 调用点里，只有 ``write_stream_meta`` 传了
-    ``question_total``（不在上面任何一个集合里——它是"这份文档总共几题"这个一次性元信息,
-    不是"当前完成到第几题"的增量,刻意不触发 ``"question"`` 分类），其余三处
-    （``write_progress``/``persist_question``/``finalize``）都只传 ``phase``/``message``,
-    因此在当前代码库里全部落在 ``"phase"`` 分支——这不是这条推断规则的缺陷：真正的任务级
-    生命周期事件（claim/租约丢失/进 retry_wait 队列/暂停/彻底完成）预期由 T14 的 worker
-    编排层直接调用 ``bus.publish(status=..., attempt=..., ...)``，不经过
-    ``SqlExtractionRepository``——``repository.py`` 管的是"一次识题请求内部的进度",
-    不是"这个任务在队列里的生命周期"，两者是有意分开的两条信息流,后者才需要出现在
-    队列总览频道里。
+    ``repository.py`` 当前四处 ``_publish()`` 调用点的实际落点（T13 修复轮 1 之后已经
+    改变，这段 docstring 曾经写的是修复之前的旧状态，终审复核 new minor B 纠正）：
+
+    - ``write_progress(phase=..., message=...)`` → ``"phase"``（纯文案阶段提示）。
+    - ``persist_question(phase="receiving", message="已识别 N 题")`` → 同样是
+      ``"phase"``。它**不**走 ``"question"`` 分支：那个分支要的是
+      ``number``/``total``/``completed_count`` 这几个结构化字段，而这里只发了一句
+      人话文案,题号明细由 SSE 客户端从下一次快照里读。
+    - ``write_stream_meta(phase="receiving", message=..., question_total=N)`` →
+      也是 ``"phase"``。``question_total`` 刻意不在 ``_QUESTION_KWARGS`` 里——它是
+      "这份文档总共几题"这个一次性元信息，不是"当前完成到第几题"的增量。
+    - ``finalize(...)`` → ``"job"`` 或 ``"done"``。**这一处是 T13 修复轮 1 finding 1
+      改掉的**：它现在会把 ``TerminalDecision`` 的 ``status``（必传）以及
+      ``next_attempt_at``/``last_error``（只在非 None 时才作为 kwarg 出现）一起转发
+      过来,于是干净的终态（``complete``/``failed``,没有重试时间也没有错误文案）落在
+      ``"done"``,而进 ``retry_wait``/带着错误文案的终态落在 ``"job"``。修复之前这里
+      只传 ``phase``/``message``,导致租户维度的队列总览频道对每一次终态转换都保持沉默
+      ——即使 ``document_jobs`` 已经真的写到了新状态。
+
+    ``"job"``/``"done"`` 因此**不再**是"只有 worker 编排层才可能产生"的分类。仍然成立
+    的分工是：``repository.py`` 只发"这一次识题请求内部发生了什么"（含它自己那一次终态
+    写入),队列里的生命周期事件（claim、租约丢失、暂停/恢复）由 worker 与
+    ``queue/circuit.py`` 那一侧直接调 ``bus.publish(...)``,两条信息流有意分开。
     """
     if phase == "done":
         return "done"

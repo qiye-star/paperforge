@@ -72,7 +72,7 @@ from jianti_domains.billing.quota import QuotaOnExceed, QuotaPeriod
 from jianti_domains.enums import DocumentJobStatus, DocumentStatus
 from jianti_domains.model_calls import ModelProfileScope, ModelProtocol, TokenUsage
 from jianti_domains.ports import ModelDelta
-from jianti_domains.storage_keys import bucket_for, page_key, parse_key
+from jianti_domains.storage_keys import Bucket, bucket_for, page_key, parse_key
 from jianti_worker.tasks import extraction as extraction_module
 from tests.integration._seed import SeedFactory
 
@@ -527,3 +527,103 @@ async def test_platform_scope_profile_with_tight_quota_blocks_before_the_model_a
         assert document_status == DocumentStatus.FAILED
         assert run_row.error_code == "quota_exceeded"
         assert usage_count == 0
+
+
+# ── 6/7：终审复核 Important 2 —— 非 JiantiError 的异常必须被记账，ctx["active"] 必须被清 ──
+
+
+class _ExplodingStorage(InMemoryStorage):
+    """``get_bytes()`` 抛一个**裸** ``OSError``——不是 ``JiantiError`` 家族的任何成员。
+
+    真实世界里对应的是 ``PillowCropper.crop`` 没有包装的 ``PIL.UnidentifiedImageError``
+    （也是 ``OSError`` 的子类）、或者流跑到一半撞上的 ``asyncpg.OperationalError``。
+    选 ``get_bytes`` 这个注入点是因为它落在 ``assemble_extraction_request`` 里、
+    ``activate_run()`` 之前，``state`` 因此是 ``None``——正好也覆盖到
+    ``_report_failure(state=None)`` 这条分支。
+    """
+
+    async def get_bytes(
+        self, key: str, *, bucket: Bucket, max_bytes: int, offset: int = 0, length: int | None = None
+    ) -> bytes:
+        raise OSError("simulated unwrapped storage failure")
+
+
+async def test_unexpected_non_jianti_exception_is_reported_not_swallowed(
+    committed_seed: _TrackingSeedFactory, progress_bus: ProgressBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """终审复核 Important 2：一个不在 {LeaseLostError, JiantiError, CancelledError} 里的
+
+    异常，此前会整个逃出 ``extract_document``——不走 ``_report_failure``（熔断计数不涨、
+    ``document_jobs`` 不落真实错因），任务卡在 ``processing`` 直到 90 秒租约自然过期，
+    最后由回收器写下一句 ``"工作进程中断，等待自动恢复"``，把一个真实的 bug 伪装成一次
+    进程中断。现在它必须被包成 ``WorkerInternalError``（可重试）走同一条对账路径。
+    """
+    tenant_id, document_id, _profile = await _ready_document(committed_seed)
+
+    storage = _ExplodingStorage()
+    storage_key = page_key(document_id, 1, "0" * 64, "jpg")
+    await _seed_page_bytes(storage, tenant_id=tenant_id, storage_key=storage_key)
+    model = ScriptedModel(deltas=_happy_path_deltas())
+    _install_fakes(monkeypatch, model=model, storage=storage)
+
+    ctx = _ctx(progress_bus, worker_id="w-boom")
+    outcome = await extraction_module.extract_document(ctx, str(document_id))
+
+    # 可重试 + 第一次尝试 → retry_wait，不是 failed，也不是一个逃逸的异常。
+    assert outcome == DocumentJobStatus.RETRY_WAIT.value
+    # (b) ctx["active"] 不再残留这个条目。
+    assert ctx["active"] == {}
+    # 崩在联系模型之前——不该白花一次模型调用的钱。
+    assert model.calls == ()
+
+    async with session_scope() as session:
+        job_row = (
+            await session.execute(select(DocumentJob).where(DocumentJob.document_id == document_id))
+        ).scalar_one()
+        streak = (
+            await session.execute(
+                text("SELECT extraction_failure_streak FROM tenant_settings WHERE tenant_id = :id"),
+                {"id": str(tenant_id)},
+            )
+        ).scalar_one()
+
+    # (a) 失败路径真的跑了：document_jobs 落到 retry_wait、带着真实错因与下次重试时间，
+    # 租约被释放（不是干等 90 秒过期），熔断计数也真的涨了一格。
+    assert job_row.status == DocumentJobStatus.RETRY_WAIT
+    assert job_row.next_attempt_at is not None
+    assert job_row.lease_owner is None
+    assert job_row.lease_expires_at is None
+    assert job_row.last_error is not None
+    # 错因必须指向真实的异常类型，而不是一句通用的"工作进程中断"。
+    assert "OSError" in job_row.last_error
+    assert "工作进程中断" not in job_row.last_error
+    # record_extraction_failure 真的记了一次——熔断累计不再对这类失败视而不见。
+    assert streak == 1
+
+
+async def test_active_lease_entry_is_released_even_if_the_failure_path_itself_explodes(
+    committed_seed: _TrackingSeedFactory, progress_bus: ProgressBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``ctx["active"]`` 的清理必须是 ``finally``，不是"把每一种异常都列全"。
+
+    上一条测试里异常已经被 ``_run_claimed`` 自己的兜底 except 接住了，所以走的是正常
+    返回路径；这一条直接让 ``_run_claimed`` 整个抛出去（模拟兜底分支自己也失败——比如
+    ``_report_failure`` 里的那次 ``session_scope()`` 撞上数据库不可用），证明条目依然
+    会被清掉。CancelledError 是唯一的例外（留给 ``on_shutdown``），由
+    ``tests/unit/test_worker_settings.py`` 一侧的所有权规则与 lifecycle 模块 docstring
+    共同约束，不在这里重复。
+    """
+    _tenant_id, document_id, _profile = await _ready_document(committed_seed)
+
+    async def _boom(**_kwargs: Any) -> str:
+        raise RuntimeError("simulated failure inside the failure path")
+
+    monkeypatch.setattr(extraction_module, "_run_claimed", _boom)
+
+    ctx = _ctx(progress_bus, worker_id="w-finally")
+    with pytest.raises(RuntimeError, match="simulated failure inside the failure path"):
+        await extraction_module.extract_document(ctx, str(document_id))
+
+    assert ctx["active"] == {}
+    # 进程内并发计数器同样必须归零（它本来就有 finally，这里顺手钉住）。
+    assert ctx["running"] == 0

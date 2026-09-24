@@ -332,8 +332,20 @@ async def select_dispatchable(
     租约不占容量——与 ``lease.py::claim_job`` 的容量子查询口径逐字一致）；暂停的租户
     容量视为 0（``capacity`` CTE 的 ``WHERE NOT ... extraction_paused`` 直接让它们从候选
     集里消失，等价于容量 0）。在每个租户的容量内，按 ``priority DESC, queued_at ASC``
-    取 ``queued`` 任务。整体最多返回 ``fanout`` 条，避免一个大租户（例如把并发调到 100）
-    占满一次调度轮次，饿死其它租户。
+    取 ``queued`` 任务。
+
+    ``fanout`` 限定的是**一次调度心跳总共发出多少个信号**，不是租户之间的公平性——
+    终审复核 new minor C 纠正了这段 docstring 原来的说法（"避免一个大租户占满一次调度
+    轮次，饿死其它租户"）。真实 SQL 里 ``ORDER BY r.priority DESC, r.queued_at ASC
+    LIMIT :fanout`` 作用在窗口函数**之后**、跨全部租户的结果集上：per-tenant 的
+    ``row_number()`` 只负责"每个租户最多取到自己的 headroom 条",之后那一刀是全局的，
+    所以一个积压了大量高优先级任务的租户**确实可能**吃掉一整跳的 fanout 预算。
+
+    这件事影响很小，所以这里选择改正说法而不是实现真正的按租户轮转：``dispatch_tick``
+    是 1Hz 的，被挤掉的租户在下一跳（≤1 秒后）就有机会——大租户的积压每跳都在变薄，
+    而且真正的准入闸门是 ``lease.claim_job`` 的租户级容量检查，不是这里。要做严格公平
+    需要在 SQL 里按租户交错取数（例如按 ``rn`` 而不是 ``priority`` 排序再截断），那是
+    一次真正的算法改动，不属于一轮有界的复核修复。
     """
     result = await session.execute(
         _SELECT_DISPATCHABLE_SQL,

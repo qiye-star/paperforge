@@ -26,7 +26,13 @@ from pydantic import SecretStr
 
 from jianti_adapters.models.fake import ScriptedModel
 from jianti_adapters.storage.memory import InMemoryStorage
-from jianti_core.errors import ConflictError, ExtractionProtocolError, LeaseLostError, PayloadTooLargeError
+from jianti_core.errors import (
+    ConflictError,
+    ExtractionProtocolError,
+    LeaseLostError,
+    PayloadTooLargeError,
+    StorageObjectMissingError,
+)
 from jianti_domains.enums import DocumentJobStatus, DocumentStatus, ExtractionRunStatus
 from jianti_domains.ingestion import service as service_module
 from jianti_domains.ingestion.ports import CompletedRun, ExtractionContext, SourcePage
@@ -264,6 +270,32 @@ async def test_single_page_over_20mb_raises_payload_too_large_before_any_model_c
     # assemble_extraction_request 的签名里根本没有 model 参数——它在结构上不可能触发
     # 一次模型调用；这里额外构造一个 ScriptedModel 只是确认它从未被用到过。
     assert ScriptedModel().calls == ()
+
+
+async def test_missing_storage_object_is_reported_as_missing_not_as_too_large() -> None:
+    """终审复核 T8 Finding 4：``pages`` 行在、存储对象不在（悬挂行 / 一次瞬时读失败）。
+
+    此前这条分支与"超过单页上限"共用同一条 ``PayloadTooLargeError``，给出的是"图片超过
+    单页 20MB 上限"这个事实上错误的诊断，而且不可重试——一次可能自愈的存储抖动被钉死成
+    终态。必须是一条措辞诚实、且可重试的独立错误。
+    """
+    tenant_id, document_id = uuid4(), uuid4()
+    pages = _pages(document_id, 1)
+    # 刻意**不**调用 _seed_pages：存储里压根没有这个 key，stat() 返回 None。
+    storage = InMemoryStorage()
+    ctx = _context(tenant_id=tenant_id, document_id=document_id, pages=pages)
+    repo = FakeExtractionRepository(context=ctx)
+
+    with pytest.raises(StorageObjectMissingError) as exc_info:
+        await assemble_extraction_request(repo=repo, storage=storage, profile=_profile())
+
+    assert exc_info.value.code == "storage_object_missing"
+    assert exc_info.value.retryable is True
+    assert "缺失" in str(exc_info.value)
+    assert "上限" not in str(exc_info.value)
+    assert exc_info.value.extra["page_number"] == 1
+    # 与"超过上限"确实是两个不同的类，不是同一个类换了句文案。
+    assert not isinstance(exc_info.value, PayloadTooLargeError)
 
 
 async def test_document_total_over_120mb_raises_even_with_each_page_under_20mb() -> None:
@@ -569,9 +601,52 @@ async def test_reconcile_document_failure_exhausted_attempts_fails() -> None:
 
     assert result.decision.job_status is DocumentJobStatus.FAILED
     assert result.decision.run_status is ExtractionRunStatus.FAILED
-    # 没有 state（等价于没有任何已完成题目）——本阶段裁决 3 的另一半：无题就整份判 failed。
+    # 没有 state（等价于本次尝试没有任何已完成题目）**且**这份文档过去也没留下过已批准
+    # 的题目（FakeExtractionRepository 默认 has_approved_questions() -> False）——
+    # 本阶段裁决 3 的另一半：一份从来没成功过的文档，失败就是失败，照常判 failed。
     assert result.decision.document_status is DocumentStatus.FAILED
     assert result.decision.next_attempt_at is None
+    assert repo.has_approved_questions_result is False
+
+
+async def test_reconcile_failure_keeps_reviewing_when_a_prior_run_left_approved_questions() -> None:
+    """终审复核 Important 3：本次尝试一道题都没解析出来（``state`` 为 None——凭据错误 /
+
+    超时 / meta 事件协议违约），但这份文档**上一轮**跑成功过、教师已经批准了里面的题目。
+
+    此前的判断只看 ``state.completed``（本次尝试的产出），于是这种重跑会照常写
+    ``documents.status = 'failed'``，触发 04 阶段的 ``documents_failed_unapproves``
+    触发器，把上一轮所有 approved 题目级联打回 ``needs_attention``——正是裁决 3 存在的
+    理由所指的那个场景。修复后必须落到 ``REVIEWING``：任务本身照样是 ``FAILED``
+    （教师要知道这次重跑没成功），但文档不翻到 ``failed``，触发器不会被触发。
+    """
+    failure = ExtractionFailure(
+        code="model_auth_failed", message="API Key 无效", retryable=False, attempt=1
+    )
+    repo = FakeExtractionRepository(has_approved_questions=True)
+    storage = InMemoryStorage()
+
+    result = await reconcile_document(repo=repo, storage=storage, failure=failure)
+
+    assert result.decision.document_status is DocumentStatus.REVIEWING
+    assert result.decision.job_status is DocumentJobStatus.FAILED
+    assert result.decision.terminal_error == "API Key 无效"
+    assert "has_approved_questions" in [name for name, _ in repo.calls]
+
+
+async def test_reconcile_failure_does_not_query_approved_questions_on_the_retry_path() -> None:
+    """``retry_wait`` 那一支压根不碰 ``documents.status``，触发器不会被触发——不该为一次
+
+    注定要重试的失败多付一次数据库查询。
+    """
+    failure = ExtractionFailure(code="model_network_error", message="网络错误", retryable=True, attempt=1)
+    repo = FakeExtractionRepository(has_approved_questions=True)
+    storage = InMemoryStorage()
+
+    result = await reconcile_document(repo=repo, storage=storage, failure=failure)
+
+    assert result.decision.job_status is DocumentJobStatus.RETRY_WAIT
+    assert "has_approved_questions" not in [name for name, _ in repo.calls]
 
 
 async def test_reconcile_document_failure_with_partial_content_keeps_reviewing() -> None:

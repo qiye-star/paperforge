@@ -434,6 +434,29 @@ class DuplicateNameError(ConflictError):
     default_message = "名称已存在"
 
 
+class WorkerInternalError(JiantiError):
+    """worker 在识题过程中撞上一个**没有**被包装成 ``JiantiError`` 的异常。
+
+    08 阶段终审复核 Important 2：``jianti_worker.tasks.extraction._run_claimed`` 此前只
+    捕获 ``LeaseLostError``/``JiantiError``，任何别的异常（``PillowCropper.crop`` 没有把
+    ``PIL.UnidentifiedImageError`` 之类的 ``OSError`` 包成 ``JiantiError``；流跑到一半撞上
+    一个裸 ``asyncpg.OperationalError`` 同理）会整个逃出任务，于是这次失败**完全没有被
+    记账**：不走 ``_report_failure``（熔断计数不涨、``document_jobs`` 也不落真实错因），
+    任务卡在 ``processing`` 直到 90 秒租约自然过期，最后由回收器写下一句
+    ``"工作进程中断，等待自动恢复"``——告诉运营"进程被打断了"，而真相是它撞上了一个
+    真实的 bug。这个类的存在就是为了让那条路径有一个诚实的落点。
+
+    ``retryable = True``：一次未预期的异常最可能的成因是瞬时的（某一页图片恰好损坏会在
+    重试里稳定复现并最终走到 ``failed``，而连接抖动重试一次就好），退避重试的代价远小于
+    把一次可自愈的故障钉死成终态。真实的 Python traceback 由抛出点用
+    ``logger.exception`` 记进服务端日志——``message`` 只带异常类型与文案，不把整段
+    traceback 写进教师可见的 ``document_jobs.last_error``。
+    """
+
+    code, retryable = "worker_internal_error", True
+    default_message = "识题任务因内部错误中止"
+
+
 class NotImplementedYetError(JiantiError):
     """契约占位端点的统一反馈：response_model 已经定好、进了 OpenAPI，但业务逻辑要等对应阶段落地。
 
@@ -461,6 +484,29 @@ class UploadNotCompletedError(ConflictError):
 
     code = "upload_not_completed"
     default_message = "上传尚未完成，请稍候重试"
+
+
+class StorageObjectMissingError(ConflictError):
+    """已经入库的资源行指向的存储对象读不到——``stat()`` 返回 ``None``。
+
+    与 ``UploadNotCompletedError`` 的分界：那一条发生在**确认上传**的那一刻（字节还在
+    路上是完全正常的中间状态，教师重试一次就好）；这一条发生在**很久以后**真正要用这个
+    对象的时候（识题要读页图、导出要读裁剪图），此刻 ``pages``/``question_assets`` 的行
+    早已经是 completed 状态，对象却不在——要么是一次存储侧的瞬时读失败，要么是行与对象
+    之间真的不一致了。两种原因运营的处置完全不同，混成同一个 code 就没法区分。
+
+    ``retryable = True``（覆盖 ``ConflictError`` 继承来的 ``False``）：瞬时读失败是这两种
+    原因里更常见、也更容易自愈的那一种，而真正的不一致会在重试耗尽后照样落到
+    ``failed``，只是多花几次退避——反过来把一次网络抖动钉死成不可重试的终态则救不回来。
+
+    08 阶段终审复核 T8 Finding 4：``assemble_extraction_request`` 此前把
+    ``stat() is None`` 和 ``stat().size > 上限`` 合并成同一条 ``PayloadTooLargeError``，
+    对一份存储对象缺失的原卷给出"图片超过大小上限"这个事实上错误的诊断，且顺带把它标成
+    不可重试。
+    """
+
+    code, retryable = "storage_object_missing", True
+    default_message = "存储对象缺失，无法读取"
 
 
 class ResourceNotWritableError(ConflictError):

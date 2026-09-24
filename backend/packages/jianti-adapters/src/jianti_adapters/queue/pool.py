@@ -32,6 +32,7 @@ worker 层直接 import,避免三份字面量各自维护、迟早漂移。
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any, Protocol
 from uuid import UUID
@@ -192,6 +193,9 @@ async def clear_stale_dispatch_keys(redis: _DeletableRedis, document_id: UUID) -
 
 
 _pool: ArqRedis | None = None
+#: 守住"只建一次"这件事的锁——与 ``jianti_api.deps._progress_bus_lock`` 是同一个危害的
+#: 同一套解法（一个需要 ``await`` 的惰性单例工厂），见 ``get_task_queue()``。
+_pool_lock = asyncio.Lock()
 
 
 async def get_task_queue() -> ArqTaskQueue:
@@ -201,10 +205,22 @@ async def get_task_queue() -> ArqTaskQueue:
     storage.factory.get_storage()`` 同一个"惰性单例、生产环境只有一种实现"的形状,
     但不能用 ``@lru_cache`` 包一个同步函数——``create_pool()`` 本身是协程,第一次真正
     连接 Redis 需要 ``await``。
+
+    终审复核 deferred minor 12：原来是裸的 ``if _pool is None: _pool = await ...``——
+    ``await`` 是一个真实的让出点，两个并发的首次请求可以都在锁外看到 ``None``、都进去
+    各建一份连接池，其中一份从此没有任何引用、也永远不会被关闭。``jianti_api.deps.
+    progress_bus()`` 对着完全相同的危害已经写好了正确的双重检查锁定，这里逐字照搬它的
+    形状：多数调用直接读全局变量（无锁、零开销），只有"确实还没建过"时才进锁，且进锁后
+    重新检查一遍（防止两个并发调用都在锁外看到 ``None``、都排队等锁、第一个建好之后第二
+    个不需要再建一次）。
     """
     global _pool
     if _pool is None:
-        _pool = await create_pool(RedisSettings.from_dsn(settings.redis_url), default_queue_name=QUEUE_NAME)
+        async with _pool_lock:
+            if _pool is None:
+                _pool = await create_pool(
+                    RedisSettings.from_dsn(settings.redis_url), default_queue_name=QUEUE_NAME
+                )
     return ArqTaskQueue(_pool)
 
 

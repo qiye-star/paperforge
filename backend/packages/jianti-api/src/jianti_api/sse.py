@@ -22,9 +22,26 @@ Redis 原语，把"先订阅缓冲、再读快照、把快照当第一条事件�
 ``document_jobs``/``documents`` 早已如实记录了真实进度。所以策略是：
 
 1. 订阅失败（包括首次尝试）→ 记一条 WARNING，退化成"每 2 秒读一次 DB 快照,只在
-   ``seq`` 前进时才发一条新的 ``snapshot`` 事件"的轮询循环。
+   快照真的变了时才发一条新的 ``snapshot`` 事件"的轮询循环。
 2. 降级循环每 ``_RESUBSCRIBE_RETRY_SECONDS`` 秒重新尝试一次真实订阅——Redis 恢复后
    自动切回实时转发，不需要客户端重新连接。
+
+## 降级循环为什么**不能**只看 ``seq``（final review Important 1）
+
+降级循环最初写成"只在 ``seq > boundary`` 时才发新快照"。这在 Redis 只是**订阅**这条
+路径出问题（``current_seq()`` 仍能读到递增的计数器）时是对的，但在 Redis **整体**不可达
+——也就是这条降级路径唯一存在的理由——时永远不可能成立：两个 ``fetch_snapshot`` 实现
+（``routers/documents.py::_load_document_snapshot`` 与 ``routers/queue.py``）在
+``bus.current_seq()`` 抛异常时都退化成 ``seq = 0``,于是初始快照的 ``boundary`` 是 0，
+之后每一次降级轮询算出来的 ``seq`` 还是 0，``0 > 0`` 恒为假。终审复核用探针脚本实测：
+96 次真的改了数据库的轮询，整条流只发出过 1 条事件（初始快照）。
+
+所以变更检测必须**同时**看两个条件——``seq`` 前进，**或者** payload 本身变了
+（``ProgressSnapshot`` 的 ``updated_at``/``phase``/``message``/``job_status``/
+``completed_count``…… 任何一个字段），这正是 08 阶段文档对这条降级路径的原话
+「仅在 ``seq``/``updated_at`` 变化时发 snapshot」：是两个条件，不是一个。SSE 的 ``id:``
+字段仍然取 ``max(seq, boundary)``——Redis 中途恢复时客户端带回来的 ``Last-Event-ID``
+语义因此不会被降级期间发出的快照弄乱（不会倒退，也不会凭空前进）。
 3. 心跳（``ping``）完全不在这个模块的职责范围内——``EventSourceResponse(ping=15)``
    自己起一个独立的 anyio 任务按固定间隔发 ping,与这个生成器产出什么事件无关（见
    ``sse_starlette.sse.EventSourceResponse.__call__`` 的 task group 实现，``_ping``
@@ -125,6 +142,11 @@ async def iter_progress_events(
     seq0, snapshot_payload = await fetch_snapshot()
     yield ServerSentEvent(event="snapshot", id=str(seq0), data=_encode(snapshot_payload))
     boundary = max(seq0, after_seq)
+    #: 最近一次**发出去**的 snapshot 事件的 payload——降级轮询的变更检测基准之一，
+    #: 见模块 docstring「降级循环为什么不能只看 seq」。实时转发期间不更新它：那段时间
+    #: 发出去的是增量事件（形状与快照不同），一旦掉进降级分支，第一次轮询相对这个
+    #: "最后一次已知快照"必然是有差异的，正好补一条重新对齐的快照给客户端。
+    last_snapshot_payload = snapshot_payload
 
     while True:
         queue: asyncio.Queue[ProgressEvent] = asyncio.Queue()
@@ -178,15 +200,21 @@ async def iter_progress_events(
 
         # 走到这里说明上面的 try 块是从 except 分支落下来的（订阅失败/中断）——干净
         # 结束的分支已经在 try 块内部直接 return 了，不会执行到这一行。
-        # 降级：DEGRADED_POLL_SECONDS 一次 DB 轮询，只在 seq 真的前进时才发新快照；
-        # RESUBSCRIBE_RETRY_SECONDS 之后回到外层 while True 顶部，重新尝试订阅。
+        # 降级：DEGRADED_POLL_SECONDS 一次 DB 轮询，只在快照真的变了（seq 前进**或者**
+        # payload 本身变了，见模块 docstring）时才发新快照；RESUBSCRIBE_RETRY_SECONDS
+        # 之后回到外层 while True 顶部，重新尝试订阅。
         degraded_since = monotonic()
         while monotonic() - degraded_since < RESUBSCRIBE_RETRY_SECONDS:
             await asyncio.sleep(DEGRADED_POLL_SECONDS)
             seq, payload = await fetch_snapshot()
-            if seq > boundary:
-                boundary = seq
-                yield ServerSentEvent(event="snapshot", id=str(seq), data=_encode(payload))
+            if seq <= boundary and payload == last_snapshot_payload:
+                continue
+            # id 取 max(seq, boundary) 而不是裸 seq：Redis 挂着的时候 seq 恒为 0，
+            # 直接用它会让 SSE 的 id 从已经发出去过的值倒退回 0，客户端断线重连时带回
+            # 来的 Last-Event-ID 就会把之前已经消费过的实时事件再重放一遍。
+            boundary = max(boundary, seq)
+            last_snapshot_payload = payload
+            yield ServerSentEvent(event="snapshot", id=str(boundary), data=_encode(payload))
 
 
 __all__ = [

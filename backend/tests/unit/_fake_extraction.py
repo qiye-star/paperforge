@@ -41,9 +41,9 @@ class FakeExtractionRepository:
     """``ExtractionRepositoryPort`` 的内存假实现。
 
     只读方法（``load_context``/``find_completed_run``/``load_integrity``/
-    ``load_stored_diagnostics``）永远不抛 ``LeaseLostError``——真实仓储里只有写方法的
-    第一条语句是租约断言，这里照抄同一条结构性规则（模块 ``jianti_domains.ingestion.ports``
-    docstring 的「一个方法＝一个事务」一节）。
+    ``load_stored_diagnostics``/``has_approved_questions``）永远不抛 ``LeaseLostError``——
+    真实仓储里只有写方法的第一条语句是租约断言，这里照抄同一条结构性规则（模块
+    ``jianti_domains.ingestion.ports`` docstring 的「一个方法＝一个事务」一节）。
     """
 
     def __init__(
@@ -56,12 +56,18 @@ class FakeExtractionRepository:
         claim_outcome: ClaimOutcome | None = None,
         raise_lease_lost_on: set[str] | None = None,
         finish_run_dropped_keys: Sequence[str] = (),
+        has_approved_questions: bool = False,
     ) -> None:
         self._context = context
         self._completed_run = completed_run
         self._integrity = integrity
         self._stored_diagnostics = stored_diagnostics
         self._claim_outcome = claim_outcome or ClaimOutcome(claimed=True, attempt=1, reason="claimed")
+
+        #: `has_approved_questions()` 的返回值——"这份文档在**上一次**跑成功时留下过
+        #: 已批准的题目"。默认 `False`（全新文档），演练裁决 3 的保护路径时置为 `True`。
+        #: 公开可变，测试也可以在构造之后直接赋值。
+        self.has_approved_questions_result = has_approved_questions
 
         #: `finish_run()` 返回的、`keep` 之外被判定为孤儿的 crop key 列表——默认空
         #: 元组（跟 Task 7 的原始假实现行为一致，不破坏任何已有测试）。测试可以在构造时
@@ -123,6 +129,10 @@ class FakeExtractionRepository:
     async def load_stored_diagnostics(self) -> Mapping[str, Any] | None:
         self._note("load_stored_diagnostics")
         return self._stored_diagnostics
+
+    async def has_approved_questions(self) -> bool:
+        self._note("has_approved_questions")
+        return self.has_approved_questions_result
 
     # ── 写：各自独立事务，进 self.calls 前先检查 raise_lease_lost_on ──
 

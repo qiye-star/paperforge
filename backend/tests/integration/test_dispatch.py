@@ -353,6 +353,31 @@ async def test_record_extraction_failure_trips_circuit_on_third_failure(db_sessi
     assert settings_row.extraction_paused_at == T0
 
 
+async def test_circuit_pause_reason_quotes_the_configured_threshold_not_the_default(
+    db_session, seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """终审复核 new minor A：``EXTRACTION_CIRCUIT_THRESHOLD`` 是运营在上游抽风时临时
+
+    放宽用的环境变量。调用点此前只把它传给 ``record_failure()``（决定何时暂停），却让
+    ``circuit_message()`` 用领域默认值 3 生成教师可见的文案——阈值调成 5 时暂停确实发生
+    在第 5 次，文案却还写着「连续 3 次」。这条测试从数据库里读回真正落库的那句话来断言。
+    """
+    monkeypatch.setattr(settings, "extraction_circuit_threshold", 5)
+    tenant = await seed.tenant()
+    settings_row = await seed.tenant_settings(tenant)
+
+    tripped = [
+        await record_extraction_failure(db_session, tenant.id, last_error="上游 503", now=T0)
+        for _ in range(5)
+    ]
+
+    assert tripped == [False, False, False, False, True]
+    await db_session.refresh(settings_row)
+    assert settings_row.extraction_paused is True
+    assert "连续 5 次识别请求失败" in settings_row.extraction_pause_reason
+    assert "连续 3 次" not in settings_row.extraction_pause_reason
+
+
 async def test_record_extraction_failure_stops_counting_once_paused(db_session, seed) -> None:
     tenant = await seed.tenant()
     settings_row = await seed.tenant_settings(

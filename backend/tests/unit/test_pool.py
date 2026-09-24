@@ -13,8 +13,12 @@ Protocol，不是具体的 ``ArqRedis`` 类，断网假客户端因此能在类�
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
+import pytest
+
+import jianti_adapters.queue.pool as pool_module
 from jianti_adapters.queue.pool import clear_stale_dispatch_keys
 
 
@@ -65,3 +69,41 @@ async def test_clear_stale_dispatch_keys_is_idempotent() -> None:
 
 
 __all__: list[str] = []
+
+
+# ── get_task_queue()：惰性单例的双重检查锁定（终审复核 deferred minor 12）──
+
+
+async def test_get_task_queue_creates_exactly_one_pool_under_concurrent_first_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``get_task_queue()`` 此前是裸的 ``if _pool is None: _pool = await create_pool(...)``。
+
+    ``await`` 是一个真实的让出点：两个并发的首次调用可以都在判断处看到 ``None``、都进去
+    各建一份连接池，其中一份从此没有任何引用、也永远不会被关闭。``jianti_api.deps.
+    progress_bus()`` 对着完全相同的危害早就写好了双重检查锁定，这里照搬。
+
+    假的 ``create_pool`` 里那一次 ``asyncio.sleep(0)`` 就是"真实连接 Redis 需要 await"
+    的最小复现——没有锁的话它足以让第二个调用者也跑进创建分支（去掉 pool.py 里的锁再跑
+    这条测试，``created`` 会是 2）。
+    """
+    monkeypatch.setattr(pool_module, "_pool", None)
+    # 每个测试用一把全新的锁，避免跨测试共享一把锁带来的隐式耦合。
+    monkeypatch.setattr(pool_module, "_pool_lock", asyncio.Lock())
+    created = 0
+
+    async def _fake_create_pool(*_args: object, **_kwargs: object) -> object:
+        nonlocal created
+        created += 1
+        await asyncio.sleep(0)  # 真实 create_pool 的 await 让出点
+        return object()
+
+    monkeypatch.setattr(pool_module, "create_pool", _fake_create_pool)
+
+    queues = await asyncio.gather(*(pool_module.get_task_queue() for _ in range(8)))
+
+    assert created == 1
+    # 8 个 ArqTaskQueue 实例是廉价包装（每次调用都新建一个），但它们必须共享同一个连接池。
+    pools = {id(q._pool) for q in queues}
+    assert len(pools) == 1
+    assert pool_module._pool is not None

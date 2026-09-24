@@ -6,7 +6,7 @@
 ## 与 ``jianti_domains.ingestion.retry`` 的分工
 
 ``record_failure(streak, threshold=...) -> (新 streak, 是否应该熔断)`` 与
-``circuit_message(last_error)`` 是零 IO 的纯函数，已经在 Task 3 写好、测过。本模块
+``circuit_message(last_error, threshold=...)`` 是零 IO 的纯函数，已经在 Task 3 写好、测过。本模块
 **不重新实现那段数学**——只负责「从哪读 streak」「读完写回哪」「熔断触发时还要归位
 哪些任务」这几件全是 IO 的事。
 
@@ -105,7 +105,13 @@ async def record_extraction_failure(
 
     if should_pause:
         row.extraction_paused = True
-        row.extraction_pause_reason = circuit_message(last_error)
+        # threshold 必须显式传运行时值（Ruling 2）——教师看到的"连续 N 次"必须是真正
+        # 生效的那个 N。终审复核 new minor A：不传的话 circuit_message 会用领域默认值
+        # 3，而上面这一行做出暂停决定用的是 settings.extraction_circuit_threshold，
+        # 运营把它调成 5 时文案会静默说谎。
+        row.extraction_pause_reason = circuit_message(
+            last_error, threshold=settings.extraction_circuit_threshold
+        )
         row.extraction_paused_at = now
 
     # 显式 flush，不指望调用方后续的某个 ORM 查询顺手把它带上——``session.execute(text(...))``

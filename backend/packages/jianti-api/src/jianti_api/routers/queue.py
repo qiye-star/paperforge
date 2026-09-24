@@ -117,6 +117,15 @@ async def stream_queue_events(
             overview = await _load_queue_overview(session, tenant_id)
         # 队列总览没有类似 ProgressSnapshot.seq 的天然计数器——恒为 0，与该 dataclass
         # 「seq 默认 0」同一个"占位，不代表没发生过事件"的约定。
+        #
+        # 恒 0 的 seq 曾经让这个端点的降级轮询完全失效（final review Important 1）：
+        # `iter_progress_events` 的降级循环原来只在 `seq > boundary` 时才发新快照，
+        # 而这里返回的 seq 永远是 0，所以 Redis 挂掉之后这条流在初始快照之后就再也
+        # 不会发出任何东西。修好之后的降级循环改成"seq 前进**或** payload 变了"就发
+        # （见 `jianti_api.sse` 模块 docstring），队列总览这种"没有单调计数器、只有
+        # 内容会变"的取数实现因此天然被覆盖：counts/paused/failure_streak 任何一个字段
+        # 变化都会触发一条新的 snapshot。这里保持返回 0 是正确的——不要为了绕开一个
+        # 已经修好的 bug 而在这里伪造一个假的计数器。
         return 0, overview.model_dump(mode="json", by_alias=True)
 
     response = EventSourceResponse(

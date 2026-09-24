@@ -14,20 +14,28 @@ docstring），让整个 HTTP 响应在有限时间内自然完工，可以用�
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import AsyncGenerator
 from datetime import timedelta
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sse_starlette import ServerSentEvent
 
+import jianti_api.sse as sse_module
 from jianti_adapters.db.enums import DocumentJobStatus
-from jianti_adapters.db.models.ingestion import DocumentJob
+from jianti_adapters.db.models.ingestion import Document, DocumentJob, ExtractionRun, Page
 from jianti_adapters.queue.events import ProgressEvent
+from jianti_adapters.queue.progress import ProgressBus
 from jianti_api.deps import progress_bus, task_queue
 from jianti_api.main import app
+from jianti_api.routers.documents import _document_progress_payload, _load_document_snapshot
+from jianti_api.sse import iter_progress_events
 from jianti_core.time import now
 from tests.api._fake_progress import FakeProgressBus, FakeTaskQueue
 from tests.api._sse_test_utils import parse_sse
@@ -124,6 +132,64 @@ async def test_queue_document_extraction_is_idempotent(
         ).scalars().all()
         assert len(rows) == 1
         assert rows[0].status == DocumentJobStatus.PROCESSING
+
+
+async def test_queue_multi_page_document_creates_per_page_extraction_run_placeholders(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """终审复核 deferred minor 11：本阶段代价最高的那个 bug（多页文档必须有逐页
+
+    ``extraction_runs`` 占位行才走得到 ``review_ready``，T15 修复轮 1 的 CRITICAL 修复）
+    在 HTTP 这一层此前**零覆盖**——这批测试的种子数据清一色是单页文档，
+    ``enqueue_document_extraction`` 里写 ``extraction_runs`` 的那段循环一次都没跑过，
+    而 ``tests/api/conftest.py`` 的 SQLite 建表清单当时也没有这张表（真要写这条测试，
+    报出来的会是一句 ``no such table``）。这条测试同时钉住两件事：表在建表清单里，
+    以及占位行确实是"第 2..N 页，不含第 1 页"。
+
+    第 1 页的行由 ``activate_run()`` 独占插入（它的 ``ON CONFLICT DO UPDATE`` 前提就是
+    "第一次真正激活走自己的 INSERT 分支"），所以这里断言的是恰好 ``[2, 3]``——不是
+    ``[1, 2, 3]``。
+    """
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    async with session_factory() as session:
+        document = Document(
+            tenant_id=seeded_teacher.home_tenant.id,
+            name="三页试卷",
+            mime_type="application/pdf",
+            page_count=3,
+        )
+        session.add(document)
+        await session.flush()
+        session.add_all(
+            [
+                Page(
+                    tenant_id=seeded_teacher.home_tenant.id,
+                    document_id=document.id,
+                    page_number=n,
+                    storage_key=f"t/{seeded_teacher.home_tenant.id}/documents/{document.id}/pages/{n}.jpg",
+                    width=800,
+                    height=1200,
+                )
+                for n in (1, 2, 3)
+            ]
+        )
+        await session.commit()
+        document_id = document.id
+
+    response = await client.post(f"/documents/{document_id}/queue", headers=_auth_headers(token), json={})
+    assert response.status_code == 202
+
+    async with session_factory() as session:
+        page_numbers = (
+            await session.execute(
+                select(ExtractionRun.page_number).where(ExtractionRun.document_id == document_id)
+            )
+        ).scalars().all()
+
+    assert sorted(n for n in page_numbers if n is not None) == [2, 3]
 
 
 async def test_queue_document_extraction_cross_tenant_is_not_found(
@@ -282,6 +348,90 @@ async def test_stream_document_events_last_event_id_suppresses_replay(
 # jianti_api.sse.iter_progress_events() 断言——httpx 的 ASGITransport（见本文件模块
 # docstring）会把整个响应体攒完才返回，没法在一条真的会持续轮询 10 秒+的 HTTP 请求上
 # 做到"读几行就断开"，直接测生成器本身更快、更稳定，也不依赖被测代码之外的取消时序。
+# 下面这一条是那批测试够不到的一环：它走**真实**的取数接线（_load_document_snapshot +
+# _document_progress_payload，也就是路由内部 _fetch_snapshot 闭包实际调用的两个函数），
+# 对着真实的 DB 状态变化断言降级轮询确实会发新快照。
+
+
+async def test_degraded_polling_emits_on_db_change_through_real_snapshot_wiring(
+    monkeypatch: pytest.MonkeyPatch,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: async_sessionmaker[AsyncSession],
+    patch_session_scope: None,
+) -> None:
+    """终审复核 Important 1 的端到端回归：Redis **整体**不可达（``current_seq()`` 也抛），
+
+    数据库状态真的变了，降级轮询必须发出一条新的 snapshot。
+
+    这里刻意不用 ``tests/api/test_sse.py`` 那种手写的 ``fetch_snapshot``——原来的 bug
+    恰恰活在"真实取数函数在 Redis 挂掉时把 seq 退化成 0"这一环上，只有把
+    ``_load_document_snapshot`` 本身接进来才测得到：手写的假取数函数可以随便让 seq
+    前进，真实接线不能。
+    """
+    monkeypatch.setattr(sse_module, "DEGRADED_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(sse_module, "RESUBSCRIBE_RETRY_SECONDS", 0.05)
+
+    document_id = seeded_questions.document.id
+    tenant_id = seeded_teacher.home_tenant.id
+    async with session_factory() as session:
+        session.add(
+            DocumentJob(
+                document_id=document_id,
+                tenant_id=tenant_id,
+                status=DocumentJobStatus.QUEUED,
+                stream_phase="queued",
+                stream_message="排队中",
+                queued_at=now(),
+                updated_at=now(),
+            )
+        )
+        await session.commit()
+
+    bus = FakeProgressBus(fail=True)
+
+    async def _fetch_snapshot() -> tuple[int, dict[str, Any]]:
+        """与 ``stream_document_events`` 内部那个闭包逐字一致的两行。"""
+        snapshot = await _load_document_snapshot(cast("ProgressBus", bus), tenant_id, document_id)
+        return snapshot.seq, _document_progress_payload(snapshot)
+
+    gen = iter_progress_events(
+        cast("ProgressBus", bus), tenant_id, document_id, after_seq=0, fetch_snapshot=_fetch_snapshot
+    )
+    try:
+        first = await asyncio.wait_for(gen.__anext__(), 5.0)
+        assert first.event == "snapshot"
+        assert json.loads(str(first.data))["phase"] == "queued"
+        # Redis 真的不可达：current_seq() 抛异常 → 退化成 seq=0。
+        assert json.loads(str(first.data))["seq"] == 0
+
+        # 只改 stream_* 与 question_total，不碰 status/lease_*：内存 SQLite 读回来的
+        # datetime 是 naive 的，而 load_snapshot() 会拿 lease_expires_at 跟 tz-aware 的
+        # now() 比大小（真实 Postgres 两边都是 aware，不存在这个问题）——这是测试替身的
+        # 局限，跟本条断言要证明的东西无关，绕开即可。
+        async with session_factory() as session:
+            row = await session.get(DocumentJob, document_id)
+            assert row is not None
+            row.stream_phase = "receiving"
+            row.stream_message = "已识别 3 题"
+            row.question_total = 10
+            row.updated_at = now()
+            await session.commit()
+
+        second = await asyncio.wait_for(gen.__anext__(), 5.0)
+    finally:
+        # 同 tests/api/test_sse.py::_collect 的 cast 手法：声明返回类型是
+        # AsyncIterator，运行时永远是一个真正的异步生成器，有 aclose()。
+        await cast("AsyncGenerator[ServerSentEvent, None]", gen).aclose()
+
+    assert second.event == "snapshot"
+    payload = json.loads(str(second.data))
+    assert payload["phase"] == "receiving"
+    assert payload["message"] == "已识别 3 题"
+    assert payload["questionTotal"] == 10
+    # seq 仍然是 0（Redis 还是不可达）——发这条事件靠的是 payload 变化，不是 seq。
+    assert payload["seq"] == 0
+    assert second.id == "0"
 
 
 # ── GET /documents/{id}/progress ────────────────────────────────────────────

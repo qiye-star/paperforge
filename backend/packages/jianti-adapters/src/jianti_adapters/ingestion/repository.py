@@ -6,9 +6,9 @@
 ``async with session_scope() as session: ...``，正常退出即提交，异常退出即回滚
 （``jianti_adapters.db.session.session_scope`` 的语义）。写方法在事务内的第一条语句是
 ``lease.assert_lease(...)``（``lease_owner is None`` 时跳过——对应旧实现
-``if (workerId) { assertLease(...) }`` 的同一条分支）；`claim`/`renew_lease`/`release_lease`
-三个方法本身就是"围绕这一把租约做操作"，``lease_owner`` 在这三个方法里不是可选参数
-（见各自的实现说明），不适用"跳过断言"这条规则。
+``if (workerId) { assertLease(...) }`` 的同一条分支）；`claim`/`activate_run`/`renew_lease`/
+`release_lease` 四个方法本身就是"围绕这一把租约做操作"，``lease_owner`` 在这四个方法里不是
+可选参数（见 ``_require_lease_owner`` 的说明），不适用"跳过断言"这条规则。
 
 进度发布（SSE/Redis）在 Task 13 才有真正的基础设施；这里先定义一个最小 ``Protocol`` 占位
 （``ProgressPublisher``），``progress=None`` 时每个"提交之后本该发一次事件"的地方都是
@@ -128,12 +128,15 @@ class SqlExtractionRepository:
         )
 
     def _require_lease_owner(self, method: str) -> str:
-        """``claim``/``renew_lease``/``release_lease`` 三个方法本身就是在操作某一把具名
+        """``claim``/``activate_run``/``renew_lease``/``release_lease`` 四个方法本身就是
 
-        租约——``lease_owner=None``（"这次调用没有 worker 持有租约"）对这三个方法没有
-        意义，T10 的 ``lease.claim_job``/``renew_lease``/``release_lease`` 签名本身也要求
-        ``worker_id: str``（不是 ``str | None``）。构造时没绑定真实 worker id 却调用这三个
-        方法是调用方的编程错误，这里大声拒绝而不是静默传一个哨兵字符串下去。
+        在操作某一把具名租约——``lease_owner=None``（"这次调用没有 worker 持有租约"）对
+        它们没有意义，T10 的 ``lease.claim_job``/``renew_lease``/``release_lease`` 签名
+        本身也要求 ``worker_id: str``（不是 ``str | None``），而 ``activate_run`` 写出的
+        ``status='running'`` 行受迁移 0005 的 ``ck_extraction_runs_running_has_lease``
+        约束、``lease_owner`` 不允许为 NULL（终审复核 new minor D）。构造时没绑定真实
+        worker id 却调用这四个方法是调用方的编程错误，这里大声拒绝而不是静默传一个哨兵
+        字符串下去、或者等一句晦涩的 CHECK 违约。
         """
         if self._lease_owner is None:
             raise ValueError(f"SqlExtractionRepository.{method}() 需要构造时绑定非 None 的 lease_owner")
@@ -306,6 +309,26 @@ class SqlExtractionRepository:
             ).scalar_one_or_none()
         return raw_json
 
+    async def has_approved_questions(self) -> bool:
+        """`EXISTS` 语义的一条 `LIMIT 1` 查询——见 Port 方法 docstring：这是失败路径上
+
+        的一次额外查询，只需要布尔值，不复用 `load_integrity()` 那条跨视图联查。
+        `status = 'approved'` 与 04 阶段 `documents_failed_unapproves` 触发器自己的
+        `WHERE ... AND status = 'approved'` 逐字对齐。
+        """
+        async with session_scope() as session:
+            row = (
+                await session.execute(
+                    select(Question.id)
+                    .where(
+                        Question.document_id == self._document_id,
+                        Question.status == QuestionStatus.APPROVED,
+                    )
+                    .limit(1)
+                )
+            ).first()
+        return row is not None
+
     # ── 写：各自独立事务 ──────────────────────────────────────────
 
     async def claim(self) -> ClaimOutcome:
@@ -351,9 +374,18 @@ class SqlExtractionRepository:
         provider: str,
         model: str,
     ) -> ActiveRun:
+        # 终审复核 new minor D：这个方法**无条件**写 status='running' 且
+        # lease_expires_at 非空,所以 lease_owner 也必须非空——否则写出来的行会直接撞
+        # 迁移 0005 的 ck_extraction_runs_running_has_lease（"status <> 'running' OR
+        # (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)"）。今天不可达
+        # （唯一调用方 assemble_extraction_request 只在 worker 里跑，永远带着真实租约），
+        # 但 08b 的第二条解析路径很容易顺手用"HTTP 路由不带租约"那种构造方式调到这里。
+        # 与 claim/renew_lease/release_lease 共用同一个 _require_lease_owner 守卫：
+        # 先大声报出"这个方法要求持有租约"，而不是让一句晦涩的 Postgres CHECK 违约
+        # 成为第一个信号。
+        worker_id = self._require_lease_owner("activate_run")
         async with session_scope() as session:
-            if self._lease_owner is not None:
-                await lease.assert_lease(session, self._document_id, self._lease_owner, now=now())
+            await lease.assert_lease(session, self._document_id, worker_id, now=now())
 
             moment = now()
             lease_expires_at = moment + timedelta(seconds=settings.extraction_lease_seconds)
@@ -371,7 +403,7 @@ class SqlExtractionRepository:
                     status=ExtractionRunStatus.RUNNING,
                     attempt=1,
                     idempotency_key=idempotency_key,
-                    lease_owner=self._lease_owner,
+                    lease_owner=worker_id,
                     lease_expires_at=lease_expires_at,
                     created_at=moment,
                 )
@@ -385,7 +417,7 @@ class SqlExtractionRepository:
                         "raw_json": None,
                         "error": None,
                         "error_code": None,
-                        "lease_owner": self._lease_owner,
+                        "lease_owner": worker_id,
                         "lease_expires_at": lease_expires_at,
                         "finished_at": None,
                     },
