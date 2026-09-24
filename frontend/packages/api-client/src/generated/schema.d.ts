@@ -980,10 +980,18 @@ export interface components {
             contentType: string;
             /** Height */
             height: number;
+            /** Imagehypotheses */
+            imageHypotheses?: {
+                [key: string]: unknown;
+            } | null;
             /** Key */
             key: string;
             /** Pagenumber */
             pageNumber: number;
+            /** Textlayer */
+            textLayer?: {
+                [key: string]: unknown;
+            } | null;
             /** Width */
             width: number;
         };
@@ -1643,6 +1651,10 @@ export interface components {
         QueueDocumentRequest: {
             /** Profileid */
             profileId?: string | null;
+            /** Textparseresult */
+            textParseResult?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** QueueDocumentResult */
         QueueDocumentResult: {

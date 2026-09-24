@@ -163,6 +163,14 @@ async def _load_document_snapshot(bus: ProgressBus, tenant_id: UUID, document_id
 class QueueDocumentRequest(CamelModel):
     model_config = ConfigDict(extra="forbid")
     profile_id: UUID | None = None
+    #: 路径 A 对整份文档的完整解析结果（docs/rebuild/08b §3.3）——教师点击"开始识别"
+    #: 时随此次入队一起提交，这是路径 A 全部页面 + XObject 图片都已上传完毕之后的
+    #: 自然时机。存进 `documents.text_parse_result`（可空 JSONB），供 worker 端
+    #: `assemble_extraction_request()` 读取。省略/传 `None` 就是没有路径 A 结果，
+    #: 管道恒走 `vision_single`，与阶段 08 现状完全一致——这正是 08b「回退方案」的
+    #: 字面实现：前端不填这个字段，系统就整体退回纯视觉。
+    #: 具体 JSON 形状见 `jianti_domains.ingestion.parse_result_json`。
+    text_parse_result: dict[str, Any] | None = None
 
 
 class QueueDocumentResult(CamelModel):
@@ -186,7 +194,10 @@ async def queue_document_extraction(
     session: Annotated[AsyncSession, Depends(get_session)],
     queue: Annotated[TaskQueuePort, Depends(task_queue)],
 ) -> QueueDocumentResult:
-    await _get_document_or_404(session, ctx, document_id)
+    document = await _get_document_or_404(session, ctx, document_id)
+    # ORM 对象已经 attach 在这个事务的 session 上——直接赋值即可，不需要单独一条
+    # UPDATE 语句，SQLAlchemy 的 unit-of-work 会在下面的 commit() 里一并写出。
+    document.text_parse_result = payload.text_parse_result
 
     await enqueue_document_extraction(
         session, tenant_id=ctx.tenant_id, document_id=document_id, profile_id=payload.profile_id
@@ -269,6 +280,14 @@ class ConfirmPageUploadRequest(CamelModel):
     width: int = Field(gt=0)
     height: int = Field(gt=0)
     checksum: str | None = None
+    #: 浏览器渲染这一页时 pdf.js `getTextContent()` 的阅读顺序重建结果——双路解析
+    #: 路径 A 的输入（docs/rebuild/08b）。线上格式 `{"text": "..."}`，见
+    #: `jianti_domains.ingestion.service._flatten_text_layer`。`None` 表示这一页没有
+    #: 可用的文字层（扫描件/前端未启用路径 A）。
+    text_layer: dict[str, Any] | None = None
+    #: 路径 A 在这一页做的图片选项几何归组假设（08b §4.4）。线上格式
+    #: `{"hints": ["..."]}`，见 `jianti_domains.ingestion.service._flatten_image_hypotheses`。
+    image_hypotheses: dict[str, Any] | None = None
 
 
 class ConfirmPageUploadResult(CamelModel):
@@ -336,6 +355,8 @@ async def confirm_page_upload(
         width=facts.width,
         height=facts.height,
         checksum=payload.checksum,
+        text_layer=payload.text_layer,
+        image_hypotheses=payload.image_hypotheses,
     )
     session.add(page)
     await session.flush()

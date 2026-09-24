@@ -303,6 +303,18 @@
             "title": "Height",
             "type": "integer"
           },
+          "imageHypotheses": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagehypotheses"
+          },
           "key": {
             "title": "Key",
             "type": "string"
@@ -311,6 +323,18 @@
             "minimum": 1.0,
             "title": "Pagenumber",
             "type": "integer"
+          },
+          "textLayer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Textlayer"
           },
           "width": {
             "exclusiveMinimum": 0.0,
@@ -2225,6 +2249,18 @@
               }
             ],
             "title": "Profileid"
+          },
+          "textParseResult": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Textparseresult"
           }
         },
         "title": "QueueDocumentRequest",

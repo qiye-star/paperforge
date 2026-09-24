@@ -95,6 +95,67 @@ async def test_queue_document_extraction_returns_202_and_creates_job(
         assert row.tenant_id == seeded_teacher.home_tenant.id
 
 
+async def test_queue_document_extraction_persists_text_parse_result(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: async_sessionmaker[AsyncSession],
+    fake_task_queue: FakeTaskQueue,
+) -> None:
+    """08b：路径 A 的完整解析结果随入队一起提交，写进 documents.text_parse_result——
+
+    worker 端 `assemble_extraction_request()` 据此判断要不要走双路。
+    """
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    text_parse_result = {
+        "source": "text",
+        "sections": [{"ordinal": 1, "label": "英语部分", "isQuestionSection": True}],
+        "questions": [
+            {
+                "sectionLabel": "英语部分",
+                "number": "1",
+                "type": "single",
+                "stem": "示例题干",
+                "pageNumber": 1,
+                "confidence": 1.0,
+            }
+        ],
+    }
+    response = await client.post(
+        f"/documents/{seeded_questions.document.id}/queue",
+        headers=_auth_headers(token),
+        json={"textParseResult": text_parse_result},
+    )
+    assert response.status_code == 202
+
+    async with session_factory() as session:
+        document = await session.get(Document, seeded_questions.document.id)
+        assert document is not None
+        assert document.text_parse_result == text_parse_result
+
+
+async def test_queue_document_extraction_without_text_parse_result_leaves_it_none(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: async_sessionmaker[AsyncSession],
+    fake_task_queue: FakeTaskQueue,
+) -> None:
+    """省略这个字段就是没有路径 A 结果——管道恒走 vision_single，与阶段 08 现状一致。"""
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    response = await client.post(
+        f"/documents/{seeded_questions.document.id}/queue", headers=_auth_headers(token), json={}
+    )
+    assert response.status_code == 202
+
+    async with session_factory() as session:
+        document = await session.get(Document, seeded_questions.document.id)
+        assert document is not None
+        assert document.text_parse_result is None
+
+
 async def test_queue_document_extraction_is_idempotent(
     client: AsyncClient,
     mint_token: MintTokenFn,
