@@ -168,6 +168,35 @@ describe("parseQuestions", () => {
     ]);
   });
 
+  it("真实样例（2020/2023答案.pdf 实测超过 100 处）：选项挤在一行且中间完全没有空格", () => {
+    // 早期版本要求选项字母前必须是行首或空白——这类真实数据（英语词汇单选题）选项
+    // 之间没有任何分隔符，会导致只识别出 1 个杂糅了全部内容的假选项。
+    const text = ["【正式题目】", "1.Which one is a plant part?( )", "A. rootsB. seedsC. flowersD. leaves"].join(
+      "\n",
+    );
+    const [q] = parse(text);
+    expect(q?.options).toEqual([
+      { key: "A", content: "roots" },
+      { key: "B", content: "seeds" },
+      { key: "C", content: "flowers" },
+      { key: "D", content: "leaves" },
+    ]);
+  });
+
+  it("真实样例（2022/2024答案.pdf 实测）：纯字母枚举（几何点位/座位编号）不能误判成选项", () => {
+    // 去掉选项锚点的"前面必须是行首或空白"限制后，需要另一条证据把这类真实反例
+    // 挡在外面——「A、B、C、D」之间完全没有内容，跟真选项（字母后面必须跟着这个
+    // 选项自己的内容）能可靠地区分开。
+    const text = [
+      "【正式题目】",
+      "1.圆桌一共有8个座位，已经坐了A、B、C、D四个人，还有4个空位，其中E、F对面而坐。",
+      "正确答案:略",
+    ].join("\n");
+    const [q] = parse(text);
+    expect(q?.options).toEqual([]);
+    expect(q?.stem).toBe("圆桌一共有8个座位，已经坐了A、B、C、D四个人，还有4个空位，其中E、F对面而坐。");
+  });
+
   it("真实样例（2024答案.pdf 实测）：答案/解析用「【答案】」「【解析】」而不是「正确答案:」", () => {
     const text = [
       "1.他喝了 200()。",

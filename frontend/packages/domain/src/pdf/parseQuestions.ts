@@ -117,10 +117,17 @@ function findLineSpan(lineSpans: readonly LineSpan[], offset: number): LineSpan 
   return found;
 }
 
-/** 选项锚点：字母 A-H + 分隔符（半角/顿号/全角句号），前面是行首或空白——不要求独占
- * 一行，实测多个选项经常挤在同一行（如「A. Chongcao  B. Danggui  C. Gouqi  D.
- * Jinyinhua」），必须在行内也能切分，不能只认行首第一个。 */
-const OPTION_INLINE_RE = /(?<=^|\s)([A-H])[.、．]\s*/g;
+/** 选项锚点：字母 A-H + 分隔符（半角/顿号/全角句号）——不要求独占一行，也不要求
+ * 前面是行首或空白。实测多个选项经常挤在同一行且中间**没有任何空格**，例如
+ * 「A. rootsB. seedsC. flowersD. leaves」（2020/2023答案.pdf 实测超过 100 处，
+ * 英语词汇单选题的典型排版）——早期版本要求锚点前必须是行首或空白，这类真实数据
+ * 会导致 B/C/D 完全识别不出来，整题的选项从 4 个变成 1 个杂糅了全部内容的假选项。
+ * 去掉这条前置约束后，靠 `splitLineIntoOptionSegments` 里的"相邻锚点之间必须有
+ * 实质内容"这条新校验来挡住另一类真实反例：`A、B、C、D` 这种纯字母枚举（常见于
+ * 几何点位/座位编号命名，如「已经坐了A、B、C、D四个人」——2022/2024答案.pdf 实测），
+ * 这类枚举里相邻字母之间没有任何内容，据此可靠地跟真选项区分开，不能靠"是否有
+ * 前置空白"这个已经被证明不成立的信号。 */
+const OPTION_INLINE_RE = /([A-H])[.、．]\s*/g;
 
 interface LineSegment {
   optionKey: string | null;
@@ -128,7 +135,12 @@ interface LineSegment {
 }
 
 /** 把一行按选项锚点切成若干段：锚点之前的剩余文字（可能为空）是一段，之后每个锚点
- * 各开一段，段的内容延伸到下一个锚点（或行尾）为止。没有任何锚点时整行是唯一一段。 */
+ * 各开一段，段的内容延伸到下一个锚点（或行尾）为止。没有任何锚点时整行是唯一一段。
+ *
+ * 相邻两个候选锚点之间如果没有任何实质内容（如「A、B、C、D」这类纯字母枚举，见
+ * `OPTION_INLINE_RE` 的说明），整行的锚点识别全部作废、退化成没有锚点的单一段——
+ * 真正的选项列表里，每个选项字母后面必须跟着这个选项自己的内容，不可能出现两个
+ * 字母紧挨着、中间什么都没有的情况。 */
 function splitLineIntoOptionSegments(line: string): LineSegment[] {
   const matches: { key: string; start: number; contentStart: number }[] = [];
   const re = new RegExp(OPTION_INLINE_RE);
@@ -138,6 +150,14 @@ function splitLineIntoOptionSegments(line: string): LineSegment[] {
     if (key) matches.push({ key, start: match.index, contentStart: re.lastIndex });
   }
   if (matches.length === 0) return [{ optionKey: null, text: line }];
+
+  for (let i = 0; i < matches.length - 1; i++) {
+    const current = matches[i];
+    const next = matches[i + 1];
+    if (current && next && next.start <= current.contentStart) {
+      return [{ optionKey: null, text: line }];
+    }
+  }
 
   const segments: LineSegment[] = [];
   const first = matches[0];
