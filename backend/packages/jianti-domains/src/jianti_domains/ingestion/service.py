@@ -138,6 +138,16 @@ _MAX_PAGE_BYTES: Final[int] = LIMITS[Purpose.PAGE].max_bytes
 #: 是识题请求体本身的上限，与「单页最多多大」是两个不同维度的约束。
 MAX_DOCUMENT_IMAGE_BYTES: Final[int] = 120 * 1024 * 1024
 
+#: 整卷识别请求的输出 token 上限，三种协议统一显式传入，不依赖「不传即不限」这个假设。
+#: `ModelCallRequest.max_output_tokens` 的文档字符串写的是「Anthropic Messages 必填、
+#: 另两个协议不传即不限」，但真实基准测试（08b，对接 DeepSeek 的 OpenAI Chat Completions
+#: 端点）证明这个假设不成立：不传 `max_tokens` 时，第三方 OpenAI 兼容网关会套用它自己的
+#: 隐含默认值（远小于一整份 65 道题的卷子需要的输出量），导致 JSON 在题目中途被截断——
+#: `stream_parser.py` 检测到未闭合的 JSON 对象直接抛 `ExtractionProtocolError`。整卷
+#: 一次性输出本来就可能很大，三种协议在这条调用上统一显式给足配额，不留给「协议默认」
+#: 猜测的空间。与 `model_calls.ANTHROPIC_DEFAULT_MAX_TOKENS` 取同一个值。
+_EXTRACTION_MAX_OUTPUT_TOKENS: Final[int] = 32_768
+
 #: 进度写入的节流窗口（秒）——模型每收到几个 token 就可能吐一个 delta，
 #: 没有节流会把 `write_progress`（真实实现里是一次 DB UPDATE + Redis 发布）打爆。
 _PROGRESS_THROTTLE_SECONDS: Final[float] = 1.0
@@ -416,6 +426,7 @@ async def assemble_extraction_request(
             document_id=ctx.document_id,
             page_count=len(sorted_pages),
         ),
+        max_output_tokens=_EXTRACTION_MAX_OUTPUT_TOKENS,
     )
 
     active = await repo.activate_run(

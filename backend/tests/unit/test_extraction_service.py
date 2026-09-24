@@ -228,6 +228,13 @@ async def test_whole_document_single_request_five_pages() -> None:
     assert len(plan.request.images) == 5
     assert [image.label for image in plan.request.images] == [page_label(n) for n in range(1, 6)]
 
+    # 真实基准测试（08b，对接 DeepSeek 的 OpenAI Chat Completions 端点）证明「不传
+    # max_tokens 就是不限」这个假设对第三方网关不成立——第三方会套用自己的隐含默认值，
+    # 大卷子的 JSON 输出会在题目中途被截断。整卷请求必须显式给足输出配额，不留给协议
+    # 默认值猜测的空间（见 service.py::_EXTRACTION_MAX_OUTPUT_TOKENS）。
+    assert plan.request.max_output_tokens is not None
+    assert plan.request.max_output_tokens >= 32_768
+
     # 脚本里题目 1 的 answer 字段在同一个 question 事件里就已经填好——它引用了第 5 页
     # （sourcePages 含 5），证明整卷单请求管道不需要第二次模型调用就能把跨页答案关联
     # 到第 1 题；这正是风险表「整卷请求被改成逐页」要防住的回归。
