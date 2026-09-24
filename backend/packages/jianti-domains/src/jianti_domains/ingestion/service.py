@@ -53,10 +53,10 @@ import base64
 import logging
 import time
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
 from jianti_core.errors import (
@@ -75,12 +75,19 @@ from jianti_domains.enums import (
     DocumentStatus,
     ExtractionAgreement,
     ExtractionRunStatus,
+    QuestionType,
 )
 from jianti_domains.ingestion import doc_kind
-from jianti_domains.ingestion.crossvalidate import compare_question, question_match_key
+from jianti_domains.ingestion.crossvalidate import (
+    VerifyAction,
+    compare_question,
+    derive_agreement,
+    question_match_key,
+)
 from jianti_domains.ingestion.degrade import should_degrade_to_vision_single
+from jianti_domains.ingestion.manifest import VerificationManifest, build_manifest, find_manifest_item
 from jianti_domains.ingestion.normalize import normalize_question
-from jianti_domains.ingestion.numbering import build_numbering_report
+from jianti_domains.ingestion.numbering import build_numbering_report, build_verification_report
 from jianti_domains.ingestion.parse_result_json import serialize_parsed_question
 from jianti_domains.ingestion.ports import (
     AssetDraft,
@@ -91,7 +98,13 @@ from jianti_domains.ingestion.ports import (
     SourcePage,
     TerminalDecision,
 )
-from jianti_domains.ingestion.prompts import SYSTEM_PROMPT, build_user_text, page_label
+from jianti_domains.ingestion.prompts import (
+    SYSTEM_PROMPT,
+    VERIFY_SYSTEM_PROMPT,
+    build_user_text,
+    build_verify_user_text,
+    page_label,
+)
 from jianti_domains.ingestion.retry import effective_attempt, retry_delay_seconds, should_pause
 from jianti_domains.ingestion.review import decide_review
 from jianti_domains.ingestion.schema import (
@@ -104,9 +117,11 @@ from jianti_domains.ingestion.schema import (
 from jianti_domains.ingestion.stream_parser import (
     DoneRecord,
     ExtractionStreamParser,
+    ExtraRecord,
     MetaRecord,
     QuestionRecord,
     StreamRecord,
+    VerifyRecord,
 )
 from jianti_domains.model_calls import (
     ModelCallRequest,
@@ -129,6 +144,12 @@ logger = logging.getLogger("jianti.ingestion")
 #: 落进 `extraction_runs.raw_json._pipeline.pipelineVersion`——「整卷一次性请求，
 #: 流式解析，逐题落库」这个管道形态的版本标签，供未来诊断/排障区分不同阶段产出的数据。
 PIPELINE_VERSION: Final[str] = "whole-document-stream-v3"
+
+#: 08b 第二阶段：清单驱动核实协议——路径 A 主导结构，视觉逐条核实而非自行整卷抽取。
+#: 与 `PIPELINE_VERSION` 分开标记，供 `docs/rebuild/16` 的真实基准复测按管道版本
+#: 分组对比新旧协议的 both_agree/token 用量，不需要另外查 `diagnostics` 里有没有
+#: `manifestSize` 键才能分辨两条管道产出的记录。
+PIPELINE_VERSION_VERIFY: Final[str] = "manifest-verify-v1"
 
 #: 单页图片大小上限，直接复用 `storage_keys.LIMITS[Purpose.PAGE].max_bytes`（20MB）——
 #: 06 阶段已经把这个数字定为上传时的硬上限，这里不重新声明一个可能漂移的第二份。
@@ -232,6 +253,26 @@ class ExtractionState:
     #: 由 `assemble_extraction_request` 用 `doc_kind.detect_content_kind()` 算出，
     #: `_handle_meta` 落库进 `documents.content_kind`。
     content_kind: ContentKind | None = None
+    #: 08b 第二阶段：这次识别走的是哪套协议——`"legacy"`（整卷自行分节/自报总数，
+    #: 08 阶段现状与路径 A 不可用时的降级实现）还是 `"verify"`（清单驱动核实，见
+    #: `assemble_extraction_request` 按配置开关与 `text_result` 是否可用决定）。
+    #: `_handle_record` 不按这个字段分流事件类型本身（事件类型已经由
+    #: `StreamRecord` 的具体子类决定，两套协议在事件层面互不出现）——这个字段只供
+    #: `_reconcile_success` 决定终态对账走 `build_numbering_report` 还是
+    #: `build_verification_report`。
+    protocol: Literal["verify", "legacy"] = "legacy"
+    #: `protocol == "verify"` 时非空——`assemble_extraction_request` 用路径 A 的
+    #: `text_result` 构造的核实清单，`_handle_verify` 据此把 `manifestId` 解析回
+    #: 一道具体的题目。
+    manifest: VerificationManifest | None = None
+    #: 每个 `verify` 事件的 `(manifest_id, action)` 原样按到达顺序累积，`_reconcile_
+    #: success` 结束时一次性交给 `build_verification_report()` 做完整性校验（未知
+    #: id、重复回应）——校验逻辑集中在那一个函数里，这里只负责收集，不重复实现。
+    verify_responses: list[tuple[str, VerifyAction]] = field(default_factory=list)
+    #: `extra` 事件的计数——`build_verification_report()` 只需要知道数量（供"清单
+    #: 是空的、但视觉上报了 extra"这种情形判定为"仍有实质产出"），具体内容已经在
+    #: `_handle_extra` 里落库，不需要在这里重复保留一份。
+    extra_count: int = 0
 
     @property
     def completed_markers(self) -> list[dict[str, str]]:
@@ -304,6 +345,7 @@ async def assemble_extraction_request(
     storage: StoragePort,
     profile: ResolvedModelProfile,
     file_name: str | None = None,
+    verify_protocol_enabled: bool = False,
 ) -> ExtractionPlan:
     """读上下文 → 幂等短路 → 校验并下载页图字节 → 拼整卷多模态请求 → 激活一次 run。
 
@@ -316,6 +358,15 @@ async def assemble_extraction_request(
     ``degrade.should_degrade_to_vision_single()`` 按这次实际拿到的全文文字重新校验一遍，
     不通过就照样当作没有路径 A 结果——这是"降级判定必须是纯函数、可重复"这条设计的
     直接后果，不能因为上传方已经算过一次就跳过。
+
+    08b 第二阶段：``verify_protocol_enabled`` 是配置开关（调用方从
+    ``jianti_core.config.settings`` 读出后显式传入——领域层不直接读全局配置单例，
+    见 `jianti_worker/tasks/extraction.py::_run_claimed` 的调用点），默认 `False`。
+    只有开关打开**且**这次实际拿到可用的路径 A 结果（``text_result is not None``，
+    即前面那次服务端降级复核也通过了）时，才真的切到清单驱动核实协议；任何一个条件
+    不满足都照旧走整卷自行分节/自报总数的旧协议——两条协议的选择只在这一处判断，
+    下游的 `_handle_record`/`_reconcile_success` 只是分别响应"这次实际收到了哪些
+    事件"，不重复做一遍这个判断。
     """
     ctx = await repo.load_context()
 
@@ -407,10 +458,21 @@ async def assemble_extraction_request(
         else {}
     )
 
-    request = ModelCallRequest(
-        profile=profile,
-        system=SYSTEM_PROMPT,
-        text=build_user_text(
+    # 08b 第二阶段：只有开关打开且这次真的有可用的路径 A 结果，才切到清单驱动核实
+    # 协议——见函数 docstring 关于两个条件的说明。
+    manifest = build_manifest(text_result) if verify_protocol_enabled and text_result is not None else None
+
+    if manifest is not None:
+        system_prompt = VERIFY_SYSTEM_PROMPT
+        user_text = build_verify_user_text(
+            file_name=file_name or ctx.document_name,
+            page_count=len(sorted_pages),
+            page_sizes=[(page.page_number, page.width, page.height) for page in sorted_pages],
+            manifest_items=manifest.items,
+        )
+    else:
+        system_prompt = SYSTEM_PROMPT
+        user_text = build_user_text(
             file_name=file_name or ctx.document_name,
             page_count=len(sorted_pages),
             page_sizes=[(page.page_number, page.width, page.height) for page in sorted_pages],
@@ -419,7 +481,12 @@ async def assemble_extraction_request(
             # 「已知的设计偏离」第 2 条），这里按页码升序转换一次。
             text_layers=tuple(sorted(text_layers_by_page.items())) if text_layers_by_page else None,
             image_hypotheses=tuple(image_hypotheses_flat),
-        ),
+        )
+
+    request = ModelCallRequest(
+        profile=profile,
+        system=system_prompt,
+        text=user_text,
         images=tuple(model_images),
         meter=UsageContext(
             purpose=UsagePurpose.PAGE_EXTRACTION,
@@ -438,6 +505,21 @@ async def assemble_extraction_request(
         model=profile.model,
     )
 
+    # 08b 第二阶段：verify 协议没有 meta 事件，节结构与"总题数"在这里一次性确定——
+    # 不像旧协议那样等视觉自己的 meta 事件才 ensure_sections()/写 write_stream_meta()。
+    # `text_result` 在 `manifest is not None` 时必然非空（构造 manifest 的前提就是
+    # 它非空），这里再判一次只是给类型检查一个交代。
+    sections: tuple[ParsedSection, ...] = ()
+    section_ids: dict[str, UUID] = {}
+    question_total: int | None = None
+    if manifest is not None and text_result is not None:
+        sections = text_result.sections
+        section_ids = dict(await repo.ensure_sections(sections))
+        question_total = len(manifest.items)
+        await repo.write_stream_meta(
+            question_total=question_total, meta=ParsedDocumentMeta(), content_kind=content_kind
+        )
+
     state = ExtractionState(
         tenant_id=ctx.tenant_id,
         document_id=ctx.document_id,
@@ -448,9 +530,14 @@ async def assemble_extraction_request(
         approved_keys=ctx.approved_keys,
         allowed_tags=ctx.allowed_tags,
         page_bytes=page_bytes,
+        sections=sections,
+        section_ids=section_ids,
+        question_total=question_total,
         text_result=text_result,
         text_questions_by_key=text_questions_by_key,
         content_kind=content_kind,
+        protocol="verify" if manifest is not None else "legacy",
+        manifest=manifest,
     )
     return AssembledExtraction(request=request, state=state)
 
@@ -512,6 +599,12 @@ async def _handle_record(
         return
     if isinstance(record, QuestionRecord):
         await _handle_question(record, state=state, repo=repo, storage=storage, cropper=cropper)
+        return
+    if isinstance(record, VerifyRecord):
+        await _handle_verify(record, state=state, repo=repo, storage=storage, cropper=cropper)
+        return
+    if isinstance(record, ExtraRecord):
+        await _handle_extra(record, state=state, repo=repo, storage=storage, cropper=cropper)
         return
     if isinstance(record, DoneRecord):
         if state.received_done:
@@ -772,6 +865,267 @@ async def _handle_question(
     # 只有在 persist_question 真正成功之后才计入 completed——失败路径必须让这道题的
     # 题号从"已完成"集合里消失，否则重试时的题号计数会错误地认为它已经处理过。
     state.completed[completed_key] = question
+
+
+#: `_apply_corrections` 只接受这几个顶层字段——与 `VERIFY_SYSTEM_PROMPT` 里声明的
+#: 六个可修正字段逐字对齐（assets 不在其中：位置/像素坐标恒以路径 A 为准，见
+#: `prompts.py` 关于 corrections 的说明）。
+_QUESTION_TYPE_VALUES: Final[frozenset[str]] = frozenset(t.value for t in QuestionType)
+
+
+def _apply_corrections(question: ParsedQuestion, corrections: Mapping[str, Any]) -> ParsedQuestion:
+    """把 ``verify`` 事件里 ``action=correct`` 的 ``corrections`` 局部字段合并进路径 A
+
+    的题目，产出"视觉认为正确"的版本，供 ``derive_agreement()``/落库使用。字段级校验
+    刻意写得比 ``normalize.py`` 的整题归一化更宽松——这里处理的是模型已经认可过路径 A
+    绝大部分转录、只纠正少数具体字段的场景，不是从零校验一份完全不可信的原始 JSON；
+    没有通过类型检查的字段原样保留 ``question`` 的旧值，不强行落一个错误的默认值。
+    """
+    updates: dict[str, Any] = {}
+    if isinstance(corrections.get("stem"), str):
+        updates["stem"] = corrections["stem"]
+    if isinstance(corrections.get("answer"), str):
+        updates["answer"] = corrections["answer"]
+    if isinstance(corrections.get("analysis"), str):
+        updates["analysis"] = corrections["analysis"]
+    if "score" in corrections:
+        score = corrections["score"]
+        is_number = isinstance(score, (int, float)) and not isinstance(score, bool)
+        updates["score"] = float(score) if is_number else None
+    question_type = corrections.get("type")
+    if question_type in _QUESTION_TYPE_VALUES:
+        updates["type"] = QuestionType(question_type)
+    raw_options = corrections.get("options")
+    if isinstance(raw_options, list):
+        updates["options"] = tuple(
+            ParsedOption(key=str(o.get("key", "")), content=str(o.get("content", "")))
+            for o in raw_options
+            if isinstance(o, dict)
+        )
+    return replace(question, **updates) if updates else question
+
+
+async def _handle_verify(
+    record: VerifyRecord,
+    *,
+    state: ExtractionState,
+    repo: ExtractionRepositoryPort,
+    storage: StoragePort,
+    cropper: ImageCropPort,
+) -> None:
+    """08b 第二阶段：视觉对清单里一条 ``manifest_id`` 的核实结果。
+
+    未知 id、重复回应两类协议违约**不在这里立刻抛错**——`state.verify_responses`
+    原样记下这次回应，交给 `done` 之后的 `build_verification_report()` 一次性、
+    集中校验（那个函数已经有完整的单测覆盖这两类违约）。这里只需要保证：真正遇到
+    未知 id 或重复回应时不重复落库（未知 id 找不到清单条目，天然没有内容可落；重复
+    回应用 ``already_seen`` 提前短路，避免同一道题被 ``persist_question`` 调用两次）。
+    """
+    if state.received_done:
+        raise ExtractionProtocolError("verify 事件出现在 done 事件之后")
+    if state.manifest is None:
+        # 结构上不应该发生：只有 assemble_extraction_request 构造过清单、切到 verify
+        # 协议提示词时，模型才可能被要求输出 verify 事件。留作防御性断言。
+        raise ExtractionProtocolError("verify 事件出现，但本次识别没有可用的核实清单")
+
+    manifest_id = record.manifest_id
+    already_seen = any(seen_id == manifest_id for seen_id, _ in state.verify_responses)
+    state.verify_responses.append((manifest_id, record.action))
+    if already_seen:
+        return
+
+    item = find_manifest_item(state.manifest, manifest_id)
+    if item is None:
+        return
+
+    text_question = item.question
+    matched_key = (text_question.section_label, text_question.number)
+
+    corrected_question: ParsedQuestion | None = None
+    if record.action is VerifyAction.CORRECT:
+        corrected_question = _apply_corrections(text_question, record.corrections or {})
+
+    comparison = derive_agreement(
+        record.action,
+        text_question,
+        corrected_question,
+        content_kind=state.content_kind or ContentKind.WITH_ANSWERS,
+    )
+    final_question = corrected_question if corrected_question is not None else text_question
+
+    section_id = state.section_ids.get(final_question.section_label)
+    if section_id is None:
+        # 防御性兜底，理由同 `_ingest_text_only_questions` 同名分支：正常情况下
+        # `assemble_extraction_request` 已经用 `text_result.sections` 预先
+        # `ensure_sections()` 过全部节，这里不应该落空。
+        new_section = next(
+            (s for s in state.sections if s.label == final_question.section_label),
+            ParsedSection(
+                ordinal=max((s.ordinal for s in state.sections), default=0) + 1,
+                label=final_question.section_label,
+            ),
+        )
+        new_ids = await repo.ensure_sections([new_section])
+        state.section_ids = {**state.section_ids, **new_ids}
+        if not any(s.label == new_section.label for s in state.sections):
+            state.sections = (*state.sections, new_section)
+        section_id = state.section_ids[final_question.section_label]
+
+    if (section_id, final_question.number) in state.approved_keys:
+        # 与 `_handle_question` 同一条规则：教师已经审核通过的内容优先于任何核实结果，
+        # 连写事务都不该开。
+        state.matched_text_keys.add(matched_key)
+        state.completed[matched_key] = final_question
+        return
+
+    # `vision_variant_payload` 只在 CORRECT 时非空——CONFIRM/NOT_VISIBLE 下视觉没有
+    # 产出任何独立于路径 A 的转录内容，没有另一份"视觉版本"可供审核页并排展示。
+    vision_payload = serialize_parsed_question(corrected_question) if corrected_question is not None else None
+    field_diff = [
+        {
+            "field": diff.field,
+            "textValue": diff.text_value,
+            "visionValue": diff.vision_value,
+            "similarity": diff.similarity,
+        }
+        for diff in comparison.field_diffs
+    ] or None
+
+    written_crop_keys: list[str] = []
+    try:
+        assets = await _crop_question_assets(
+            final_question, state=state, storage=storage, cropper=cropper, written_crop_keys=written_crop_keys
+        )
+        decision = decide_review(comparison.agreement, final_question)
+        draft = QuestionDraft(
+            section_id=section_id,
+            number=final_question.number,
+            type=final_question.type,
+            stem=final_question.stem,
+            options=tuple(_option_payload(option) for option in final_question.options),
+            answer=final_question.answer,
+            analysis=final_question.analysis,
+            answer_status=decision.answer_status,
+            page_number=final_question.page_number,
+            bbox={},
+            status=decision.status,
+            needs_human_review=decision.needs_human_review,
+            confidence=final_question.confidence,
+            score=Decimal(str(final_question.score)) if final_question.score is not None else Decimal("0"),
+            tags=final_question.tags,
+            assets=tuple(assets),
+            vision_variant_payload=vision_payload,
+            text_variant_payload=serialize_parsed_question(text_question),
+            agreement=comparison.agreement,
+            field_diff=field_diff,
+            answer_source=comparison.answer_source,
+        )
+        new_marker = {"section": final_question.section_label, "number": final_question.number}
+        completed_markers = [*state.completed_markers, new_marker]
+        await repo.persist_question(draft, completed=completed_markers)
+    except Exception:
+        if written_crop_keys:
+            bucket = bucket_for(parse_key(written_crop_keys[0]), tenant_id=state.tenant_id)
+            await storage.delete_many(written_crop_keys, bucket=bucket)
+        raise
+
+    state.matched_text_keys.add(matched_key)
+    state.completed[matched_key] = final_question
+
+
+async def _handle_extra(
+    record: ExtraRecord,
+    *,
+    state: ExtractionState,
+    repo: ExtractionRepositoryPort,
+    storage: StoragePort,
+    cropper: ImageCropPort,
+) -> None:
+    """08b 第二阶段：视觉上报清单之外、路径 A 完全没有捕捉到的题目。
+
+    与 `_handle_question` 里"文本侧找不到匹配"的分支同构——两者都归结为
+    ``compare_question(None, vision_question, ...)``，天然产出 ``VISION_ONLY``，
+    这里直接复用同一个函数而不是重新写一遍判定逻辑（见 crossvalidate.py 模块
+    docstring「08b 第二阶段」一节最后一条）。
+    """
+    if state.received_done:
+        raise ExtractionProtocolError("extra 事件出现在 done 事件之后")
+
+    sections_list = list(state.sections)
+    question, _diagnostics = normalize_question(
+        record.question,
+        sections=sections_list,
+        page_count=len(state.pages),
+        allowed_tags=state.allowed_tags,
+    )
+    if len(sections_list) > len(state.sections):
+        new_ids = await repo.ensure_sections(sections_list[len(state.sections) :])
+        state.section_ids = {**state.section_ids, **new_ids}
+    state.sections = tuple(sections_list)
+
+    completed_key = (question.section_label, question.number)
+    if completed_key in state.completed:
+        raise ExtractionProtocolError(
+            f"extra 题目与已核实的题目撞了同一个（节，题号）：节「{question.section_label}」"
+            f"题号 {question.number}",
+            section=question.section_label,
+            number=question.number,
+        )
+
+    section_id = state.section_ids.get(question.section_label)
+    if section_id is None:
+        # 结构上不应该发生：上面已经对新增节调用过 `ensure_sections`，`normalize_question`
+        # 保证 `question.section_label` 一定在 `sections_list` 里。留作防御性断言。
+        raise ExtractionProtocolError(f"无法解析节「{question.section_label}」对应的 section_id")
+
+    if (section_id, question.number) in state.approved_keys:
+        state.completed[completed_key] = question
+        state.extra_count += 1
+        return
+
+    written_crop_keys: list[str] = []
+    try:
+        assets = await _crop_question_assets(
+            question, state=state, storage=storage, cropper=cropper, written_crop_keys=written_crop_keys
+        )
+        comparison = compare_question(
+            None, question, content_kind=state.content_kind or ContentKind.WITH_ANSWERS
+        )
+        decision = decide_review(comparison.agreement, question)
+        draft = QuestionDraft(
+            section_id=section_id,
+            number=question.number,
+            type=question.type,
+            stem=question.stem,
+            options=tuple(_option_payload(option) for option in question.options),
+            answer=question.answer,
+            analysis=question.analysis,
+            answer_status=decision.answer_status,
+            page_number=question.page_number,
+            bbox={},
+            status=decision.status,
+            needs_human_review=decision.needs_human_review,
+            confidence=question.confidence,
+            score=Decimal(str(question.score)) if question.score is not None else Decimal("0"),
+            tags=question.tags,
+            assets=tuple(assets),
+            vision_variant_payload=serialize_parsed_question(question),
+            text_variant_payload=None,
+            agreement=comparison.agreement,
+            field_diff=None,
+            answer_source=comparison.answer_source,
+        )
+        new_marker = {"section": question.section_label, "number": question.number}
+        completed_markers = [*state.completed_markers, new_marker]
+        await repo.persist_question(draft, completed=completed_markers)
+    except Exception:
+        if written_crop_keys:
+            bucket = bucket_for(parse_key(written_crop_keys[0]), tenant_id=state.tenant_id)
+            await storage.delete_many(written_crop_keys, bucket=bucket)
+        raise
+
+    state.completed[completed_key] = question
+    state.extra_count += 1
 
 
 async def _crop_question_assets(
@@ -1043,28 +1397,49 @@ async def _reconcile_failure(
 async def _reconcile_success(
     state: ExtractionState, *, repo: ExtractionRepositoryPort, storage: StoragePort
 ) -> ReconcileResult:
-    if state.question_total is None or not state.received_done:
-        raise ExtractionProtocolError("识别流尚未完整结束（缺少 meta 或 done 事件），无法对账终态")
+    if not state.received_done:
+        raise ExtractionProtocolError("识别流尚未完整结束（缺少 done 事件），无法对账终态")
 
-    # 让它在题号一个都没有、或与 meta 自报的 questionCount 对不上时抛
-    # `ExtractionProtocolError`——这就是"这次识别本身不可信"的正确失败模式，调用方
-    # 应该在自己的 try/except 里捕获后，再发起一次带 `failure=...` 的
-    # `reconcile_document` 调用，不在这个函数内部吞掉。
-    numbering = build_numbering_report(
-        list(state.completed.values()), list(state.sections), declared_total=state.question_total
-    )
+    # 08b 第二阶段：两套协议的终态对账走不同的完整性校验——旧协议靠"自报总数与实际
+    # 输出数量精确相等"（`build_numbering_report`），verify 协议靠"清单里的 id 是否
+    # 都被合法地回应过"（`build_verification_report`，不要求每一条都真的被回应，
+    # 未回应的条目由 `_ingest_text_only_questions` 兜底落库，不是这里的失败条件）。
+    diagnostics: Mapping[str, Any]
+    if state.protocol == "verify":
+        if state.manifest is None:
+            # 结构上不应该发生：`assemble_extraction_request` 只在构造过清单时才会把
+            # `protocol` 设成 `"verify"`。留作防御性断言。
+            raise ExtractionProtocolError("verify 协议缺少核实清单，无法对账终态")
+        report = build_verification_report(
+            state.manifest, state.verify_responses, extra_count=state.extra_count
+        )
+        diagnostics = report.as_diagnostics()
+        pipeline_version = PIPELINE_VERSION_VERIFY
+    else:
+        if state.question_total is None:
+            raise ExtractionProtocolError("识别流尚未完整结束（缺少 meta 事件），无法对账终态")
+        # 让它在题号一个都没有、或与 meta 自报的 questionCount 对不上时抛
+        # `ExtractionProtocolError`——这就是"这次识别本身不可信"的正确失败模式，调用方
+        # 应该在自己的 try/except 里捕获后，再发起一次带 `failure=...` 的
+        # `reconcile_document` 调用，不在这个函数内部吞掉。
+        numbering = build_numbering_report(
+            list(state.completed.values()), list(state.sections), declared_total=state.question_total
+        )
+        diagnostics = numbering.as_diagnostics()
+        pipeline_version = PIPELINE_VERSION
 
-    # 08b：keep 必须合并 completed（视觉识别）与 text_only_completed（纯文字题）——
-    # 两者都已经落库，`finish_run()` 只删除"不在 keep 里、且未 approved"的题目，漏了
-    # 纯文字题会让它们在同一次 finish_run() 里被自己刚写出的清理逻辑立刻删掉。
+    # 08b：keep 必须合并 completed（视觉识别/verify 核实）与 text_only_completed
+    # （纯文字题/未回应的清单条目）——两者都已经落库，`finish_run()` 只删除"不在
+    # keep 里、且未 approved"的题目，漏了任何一半都会让它们在同一次 finish_run()
+    # 里被自己刚写出的清理逻辑立刻删掉。
     keep = [
         (state.section_ids[section_label], number)
         for (section_label, number) in (*state.completed, *state.text_only_completed)
     ]
     raw_json: dict[str, Any] = {
-        "pipelineVersion": PIPELINE_VERSION,
+        "pipelineVersion": pipeline_version,
         "meta": asdict(state.document_meta),
-        "diagnostics": numbering.as_diagnostics(),
+        "diagnostics": diagnostics,
     }
     dropped_crop_keys = await repo.finish_run(raw_json=raw_json, keep=keep, meta=state.document_meta)
     if dropped_crop_keys:
@@ -1086,7 +1461,7 @@ async def _reconcile_success(
 
     decision = _success_decision()
     await repo.finalize(decision)
-    return ReconcileResult(decision=decision, diagnostics=numbering.as_diagnostics())
+    return ReconcileResult(decision=decision, diagnostics=diagnostics)
 
 
 async def _reconcile_replay(*, repo: ExtractionRepositoryPort) -> ReconcileResult:

@@ -168,7 +168,12 @@ async def _run_claimed(*, worker_id: str, claimed: ClaimedJob, repo: SqlExtracti
             raise RuntimeError("extract_document 必须运行在一个 asyncio.Task 里")
 
         async with LeaseHeartbeat(document_id=claimed.document_id, worker_id=worker_id, host_task=host_task):
-            plan = await assemble_extraction_request(repo=repo, storage=storage, profile=profile)
+            plan = await assemble_extraction_request(
+                repo=repo,
+                storage=storage,
+                profile=profile,
+                verify_protocol_enabled=app_settings.extraction_verify_protocol_enabled,
+            )
             if isinstance(plan, IdempotentReplay):
                 result = await reconcile_document(repo=repo, storage=storage)
                 return str(result.decision.job_status.value)

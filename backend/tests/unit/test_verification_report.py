@@ -11,9 +11,9 @@ import pytest
 from jianti_core.errors import ExtractionProtocolError
 from jianti_domains.enums import ExtractionVariantSource
 from jianti_domains.ingestion.crossvalidate import VerifyAction
-from jianti_domains.ingestion.manifest import build_manifest
+from jianti_domains.ingestion.manifest import VerificationManifest, build_manifest
 from jianti_domains.ingestion.numbering import build_verification_report
-from jianti_domains.ingestion.schema import ParseResult
+from jianti_domains.ingestion.schema import ParsedQuestion, ParsedSection, ParseResult
 
 from ._extraction_factories import parsed_question, parsed_section
 
@@ -24,7 +24,11 @@ _DEFAULT_QUESTIONS = (
 )
 
 
-def _manifest(*, sections=None, questions=_DEFAULT_QUESTIONS):
+def _manifest(
+    *,
+    sections: tuple[ParsedSection, ...] | None = None,
+    questions: tuple[ParsedQuestion, ...] = _DEFAULT_QUESTIONS,
+) -> VerificationManifest:
     return build_manifest(
         ParseResult(
             source=ExtractionVariantSource.TEXT,
