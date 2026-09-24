@@ -29,16 +29,31 @@
 ``gaps`` 字段是同一份诊断信息在解析阶段的落地，供 ``extraction_runs.raw_json._pipeline`` 记录；
 不应该再借着"缺号"去改任何题目的审核状态——那样会在审核页把同一件事报两遍，还会冤枉缺口两侧那些
 完全正常的题目。
+
+## 08b 第二阶段：清单驱动核实协议下的完整性校验（新增，不改上面的 ``build_numbering_report()``）
+
+旧协议的 ``declared_total != accepted_total`` 检查存在的理由是"模型自报的总数不可信、
+必须跟实际数对上"——但真实基准测试证明这条自洽性要求本身就是新协议要消除的失败模式
+（见 ``manifest.py``/``crossvalidate.py`` 模块 docstring）。新协议下路径 A 的清单本身
+就是"应该有几道题"的权威来源，视觉不再自报总数，因此**不存在"数量对不上"这件事**——
+``build_verification_report()`` 的硬失败条件换成了真正的协议违约：视觉引用了清单里
+不存在的 ``manifest_id``（幻觉出一个 id），或者对同一个 ``manifest_id`` 核实了不止
+一次（重复回应）。清单条目从未被回应**不是**协议违约——它只是意味着这道题要退化成
+``TEXT_ONLY``（见 ``crossvalidate.py`` 模块 docstring），由 `service.py` 复用
+``_ingest_text_only_questions`` 同一条落库路径处理，不在这里报错。
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from jianti_core.errors import ExtractionProtocolError
+from jianti_domains.ingestion.crossvalidate import VerifyAction
 from jianti_domains.ingestion.integrity import is_valid_question_number, missing_positive_numbers
+from jianti_domains.ingestion.manifest import VerificationManifest
 from jianti_domains.ingestion.schema import ParsedQuestion, ParsedSection
 
 
@@ -181,4 +196,98 @@ def build_numbering_report(
         sections=tuple(section_reports),
         accepted_total=accepted_total,
         declared_total=declared_total,
+    )
+
+
+# ── 08b 第二阶段：清单驱动核实协议 ────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationReport:
+    """一份文档在新协议下的完整核实结果——四个 id 元组两两不相交，并集等于
+    ``manifest_size``（``confirmed``/``corrected``/``not_visible`` 的并集是"被回应过
+    的"，加上 ``unresponded`` 就是清单全体）。``extra_count`` 是视觉上报的清单外新题
+    数量，不追踪具体是哪些（那些题目本身已经在 ``service.py`` 落库时按
+    ``ExtractionAgreement.VISION_ONLY`` 处理，这里只统计数量供诊断展示）。
+    """
+
+    manifest_size: int
+    confirmed: tuple[str, ...]
+    corrected: tuple[str, ...]
+    not_visible: tuple[str, ...]
+    unresponded: tuple[str, ...]
+    extra_count: int
+
+    def as_diagnostics(self) -> dict[str, Any]:
+        return {
+            "manifestSize": self.manifest_size,
+            "confirmed": list(self.confirmed),
+            "corrected": list(self.corrected),
+            "notVisible": list(self.not_visible),
+            "unresponded": list(self.unresponded),
+            "extraCount": self.extra_count,
+        }
+
+
+def build_verification_report(
+    manifest: VerificationManifest,
+    responses: Sequence[tuple[str, VerifyAction]],
+    *,
+    extra_count: int,
+) -> VerificationReport:
+    """按清单条目分类核实结果——见模块 docstring「08b 第二阶段」一节。
+
+    ``responses`` 必须是**原始顺序的 (manifest_id, action) 序列**，不是
+    ``dict``/``Mapping``——字典会在两次核实同一个 id 时静默覆盖掉前一次，让"重复核实"
+    这个协议违约在传进来之前就已经丢失了证据。调用方（``service.py``）应该在每收到
+    一个 ``VerifyRecord`` 时就 append 一条，不要自己先去重。
+
+    只在两种情况下抛 ``ExtractionProtocolError``，都是真正的协议违约（呼应
+    ``build_numbering_report`` 的"只抛两种异常"设计，但换成了新协议下真正需要拦截的
+    两种）：
+
+    1. ``manifest_id`` 引用了清单里不存在的条目——视觉幻觉出一个 id；
+    2. 同一个 ``manifest_id`` 出现了不止一次——视觉对同一条目核实了两次。
+
+    清单为空且没有任何 ``extra`` 上报（``extra_count == 0``）时，等同于
+    ``build_numbering_report`` 的 ``accepted_total == 0``——这次识别没有产出任何合法
+    内容，同样判定为失败。
+    """
+    known_ids = {item.manifest_id for item in manifest.items}
+    seen_ids: set[str] = set()
+    confirmed: list[str] = []
+    corrected: list[str] = []
+    not_visible: list[str] = []
+
+    for manifest_id, action in responses:
+        if manifest_id not in known_ids:
+            raise ExtractionProtocolError(
+                f"视觉核实结果引用了清单里不存在的 manifest_id：{manifest_id}",
+                manifest_id=manifest_id,
+            )
+        if manifest_id in seen_ids:
+            raise ExtractionProtocolError(
+                f"清单条目 {manifest_id} 被核实了不止一次", manifest_id=manifest_id
+            )
+        seen_ids.add(manifest_id)
+
+        if action is VerifyAction.CONFIRM:
+            confirmed.append(manifest_id)
+        elif action is VerifyAction.CORRECT:
+            corrected.append(manifest_id)
+        else:
+            not_visible.append(manifest_id)
+
+    if len(manifest.items) == 0 and extra_count == 0:
+        raise ExtractionProtocolError("识题结果没有任何合法题目", accepted_total=0)
+
+    unresponded = tuple(item.manifest_id for item in manifest.items if item.manifest_id not in seen_ids)
+
+    return VerificationReport(
+        manifest_size=len(manifest.items),
+        confirmed=tuple(confirmed),
+        corrected=tuple(corrected),
+        not_visible=tuple(not_visible),
+        unresponded=unresponded,
+        extra_count=extra_count,
     )
