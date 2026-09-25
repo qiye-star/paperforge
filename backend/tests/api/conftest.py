@@ -38,7 +38,7 @@ from jianti_adapters.db.enums import (
     UserPool,
     UserStatus,
 )
-from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionRegion
+from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionRegion, QuestionTag, Tag
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import (
@@ -241,6 +241,16 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # ``running_has_lease`` 同样是普通 CHECK，SQLite 原生支持。
     document_jobs_table = cast(Table, DocumentJob.__table__)
     extraction_runs_table = cast(Table, ExtractionRun.__table__)
+    # 10 阶段 Task 3：``QuestionOut.tags`` 冻结字段落地后，``listQuestions``/``getQuestion``
+    # 每个响应都要多查一次 ``question_tags ⋈ tags``（Task 3 的标签加载，见
+    # routers/questions.py::_load_tags_for_questions）。这两张表此前从未被 api 这批测试
+    # 用到过——不建的话，连既有的 test_questions.py / test_pagination_contract.py 都会
+    # 变成 ``no such table: question_tags`` 的 500，而不是断言失败。
+    # ``tags`` 的 ``UniqueConstraint(tenant_id, name)`` 是无条件的普通唯一约束，
+    # ``question_tags`` 是纯复合主键，两者都没有 postgresql_where，不需要进
+    # _SQLITE_INCOMPATIBLE_INDEXES。
+    tags_table = cast(Table, Tag.__table__)
+    question_tags_table = cast(Table, QuestionTag.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -279,6 +289,8 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     tenant_settings_table,
                     document_jobs_table,
                     extraction_runs_table,
+                    tags_table,
+                    question_tags_table,
                 ],
             )
         yield engine

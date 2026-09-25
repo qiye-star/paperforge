@@ -287,6 +287,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 在题号空缺处手动插入一道题（默认 pending + 需人工复核）
+         * @description 手动补题——docs/rebuild/10 §1.2、验收清单「可手动补题（在题号空缺处插入）」。
+         *
+         *     冻结的默认值（brief 裁定）：
+         *
+         *     - ``status = pending``、``needs_human_review = true``——人工补进去的题同样要经过审核，
+         *       不能因为"是老师手填的"就跳过复核。
+         *     - ``answer_status``：与 ``review.decide_review()`` 对答案的判定**逐字一致**——空/纯空白
+         *       的答案落 ``missing``，否则 ``present``（决策 21）。
+         *     - ``visibility`` 用模型默认值（``QuestionVisibility.PRIVATE``）。
+         *     - ``confidence = 0``：手动插入没有模型置信度可言，0 比任何编造的数值诚实。
+         *
+         *     题号唯一性：``(document_id, section_id, number)`` 冲突一律 409
+         *     ``duplicate_question_number``——先查后插给出干净的冲突，再用 SAVEPOINT + ``IntegrityError``
+         *     回查兜住并发窗口（同 ``create_document`` 的 INSERT-then-catch）。
+         */
+        post: operations["createDocumentQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/{document_id}/queue": {
         parameters: {
             query?: never;
@@ -319,6 +352,48 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/sections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 原卷分节（含服务端算好的节内缺号提示） */
+        get: operations["listDocumentSections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/sections/{section_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 编辑分节（label/subject/isQuestionSection 局部更新）
+         * @description 分节必须同时属于这份文档与当前租户，否则 404（不是 403）——与全系统跨租户规则一致。
+         *
+         *     刻意**不**在服务端拦截"把仍有题目的节标记为非题目节"：计划 §3.6 把这条交给客户端
+         *     （该节还有题目时禁用开关），本任务不添加计划外的行为。见任务报告。
+         *
+         *     后端也**不**校验"非题目节下不能有题"——那会引入一个计划没要求的写入约束。
+         */
+        patch: operations["patchDocumentSection"];
         trace?: never;
     };
     "/files/upload-url": {
@@ -760,7 +835,26 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 编辑题目字段（局部更新；status=approved 清除 needs_human_review）
+         * @description 局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。
+         *
+         *     三条要点：
+         *
+         *     1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。
+         *     2. **``status=approved`` 清标记**：领域不变量（docs/rebuild/04）是二者互斥，所以显式置
+         *        ``approved`` 时把 ``needs_human_review`` 置假；其余状态不动它（可能是 pending 的
+         *        一道本来就没标记的题）。
+         *     3. **题号/分节变更重校验唯一性**：先做一次"先查后改"的预检给出干净的 409，再用
+         *        SAVEPOINT 包住 flush、捕获 ``IntegrityError`` 后回查一次——两个并发请求都读了
+         *        "不存在"、又都写进去的窗口由数据库唯一约束兜住，抢输的那个同样翻译成
+         *        ``duplicate_question_number``，不会冒成 500（与 ``create_document`` 的
+         *        INSERT-then-catch 同一形状）。
+         *
+         *     ``tagIds`` 是**整集替换**：请求里给的每个 id 都必须是本租户的标签，否则 404（不静默
+         *     丢弃无效 id——那会让客户端以为标签保存成功了）。空列表 = 清空标签。
+         */
+        patch: operations["patchQuestion"];
         trace?: never;
     };
     "/queue": {
@@ -1311,6 +1405,50 @@ export interface components {
             questions: components["schemas"]["QuestionOut"][];
         };
         /**
+         * DocumentSectionOut
+         * @description 审核台左侧列表分组用的分节投影。
+         *
+         *     ``missing_numbers`` 是**服务端算好的**节内缺号（决策 18：提示而非阻断）——绝不交给
+         *     客户端重算，避免两处算法漂移。值来自 ``jianti_domains.ingestion.integrity.section_gaps()``。
+         */
+        DocumentSectionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Isquestionsection */
+            isQuestionSection: boolean;
+            /** Label */
+            label: string;
+            /** Missingnumbers */
+            missingNumbers: number[];
+            /** Ordinal */
+            ordinal: number;
+            /** Pagefrom */
+            pageFrom: number | null;
+            /** Pageto */
+            pageTo: number | null;
+            /** Subject */
+            subject: string | null;
+        };
+        /**
+         * DocumentSectionPatchRequest
+         * @description ``PATCH /documents/{id}/sections/{section_id}`` 的请求体。
+         *
+         *     只暴露 ``label``/``subject``/``is_question_section`` 三个字段——docs/rebuild/10 §2.4c
+         *     明确的可编辑面，``ordinal``（识别过程生成，改了会撞 ``UNIQUE(document_id, ordinal)``）
+         *     与页码范围不在其中。
+         */
+        DocumentSectionPatchRequest: {
+            /** Isquestionsection */
+            isQuestionSection?: boolean | null;
+            /** Label */
+            label?: string | null;
+            /** Subject */
+            subject?: string | null;
+        };
+        /**
          * DocumentStatus
          * @description lib/types.ts:66 逐字移植。
          * @enum {string}
@@ -1373,6 +1511,45 @@ export interface components {
         LogoutResponse: {
             /** Logouturl */
             logoutUrl: string | null;
+        };
+        /**
+         * ManualQuestionCreateRequest
+         * @description ``POST /documents/{id}/questions`` 的请求体。
+         *
+         *     ``answer``/``analysis``/``options``/``score`` 是"顺手能给就给"的可选项——手动补题通常
+         *     只是把识别漏掉的题干框出来，答案多是空的（那时 ``answerStatus`` 落 ``missing``）。
+         */
+        ManualQuestionCreateRequest: {
+            /**
+             * Analysis
+             * @default
+             */
+            analysis: string;
+            /**
+             * Answer
+             * @default
+             */
+            answer: string;
+            bbox: components["schemas"]["BBox"];
+            /** Number */
+            number: string;
+            /** Options */
+            options?: components["schemas"]["QuestionOption"][] | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
         };
         /** MeResponse */
         MeResponse: {
@@ -1775,8 +1952,39 @@ export interface components {
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
             type: components["schemas"]["QuestionType"];
             visibility: components["schemas"]["QuestionVisibility"];
+        };
+        /**
+         * QuestionPatchRequest
+         * @description ``PATCH /questions/{id}`` 的请求体——docs/rebuild/10 §1.2「题目编辑」。
+         *
+         *     全部字段可省略；``model_fields_set`` 是唯一判定"这个字段到底有没有出现在请求体里"
+         *     的依据（``model_dump(exclude_unset=True)`` 同理），因此显式 ``null`` 与省略在可空字段
+         *     （``options``）上是两种不同的语义：前者清空、后者不动。NOT NULL 的那些字段显式传
+         *     ``null`` 由下面的校验器直接 422 拒绝，而不是把一个注定失败的写入拖到 flush。
+         */
+        QuestionPatchRequest: {
+            /** Analysis */
+            analysis?: string | null;
+            /** Answer */
+            answer?: string | null;
+            /** Number */
+            number?: string | null;
+            /** Options */
+            options?: components["schemas"]["QuestionOption"][] | null;
+            /** Score */
+            score?: number | null;
+            /** Sectionid */
+            sectionId?: string | null;
+            status?: components["schemas"]["QuestionStatus"] | null;
+            /** Stem */
+            stem?: string | null;
+            /** Tagids */
+            tagIds?: string[] | null;
+            type?: components["schemas"]["QuestionType"] | null;
         };
         /** QuestionSourceOut */
         QuestionSourceOut: {
@@ -1992,6 +2200,22 @@ export interface components {
         SetDefaultModelProfileRequest: {
             /** Profileid */
             profileId: string | null;
+        };
+        /**
+         * TagOut
+         * @description 题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），
+         *
+         *     与这里的 ``tags`` 不是同一张表——本文件只读 ``tags``/``question_tags``，从不写
+         *     ``tag_catalog``。
+         */
+        TagOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** TenantListResponse */
         TenantListResponse: {
@@ -2710,6 +2934,44 @@ export interface operations {
             };
         };
     };
+    createDocumentQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualQuestionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     queueDocumentExtraction: {
         parameters: {
             query?: never;
@@ -2769,6 +3031,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentReviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listDocumentSections: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentSectionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patchDocumentSection: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                section_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentSectionPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentSectionOut"];
                 };
             };
             /** @description Validation Error */
@@ -3653,6 +3988,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patchQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionPatchRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -4,21 +4,36 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sse_starlette import EventSourceResponse
 
-from jianti_adapters.db.enums import ContentKind, DocumentStatus, ExtractionRunStatus
-from jianti_adapters.db.models.bank import QuestionAsset, QuestionRegion
-from jianti_adapters.db.models.ingestion import Document, DocumentJob, ExtractionRun, Page
+from jianti_adapters.db.enums import (
+    AnswerStatus,
+    ContentKind,
+    DocumentStatus,
+    ExtractionRunStatus,
+    QuestionStatus,
+    QuestionType,
+    QuestionVisibility,
+)
+from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionRegion
+from jianti_adapters.db.models.ingestion import (
+    Document,
+    DocumentJob,
+    DocumentSection,
+    ExtractionRun,
+    Page,
+)
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.ingestion.repository import enqueue_document_extraction
@@ -33,10 +48,17 @@ from jianti_api.files_acl import authorize_key
 # OpenAPI 里的 schema 名（FastAPI 用 ``Page`` 类自己的 ``__name__``，仍是 Page_DocumentListItemOut_）。
 from jianti_api.pagination import Page as PageResult
 from jianti_api.pagination import PageParams, Pagination, SortKey, parse_sort
-from jianti_api.routers.questions import QuestionOut
+from jianti_api.routers.questions import (
+    BBox,
+    QuestionOption,
+    QuestionOut,
+    load_document_section,
+    question_number_taken,
+)
 from jianti_api.schemas import CamelModel
 from jianti_api.sse import iter_progress_events, parse_last_event_id
 from jianti_core.errors import (
+    DuplicateQuestionNumberError,
     InvalidStorageKeyError,
     NotFoundError,
     NotImplementedYetError,
@@ -45,6 +67,12 @@ from jianti_core.errors import (
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.document_dedup import DocumentDedupDecision, decide_document_dedup
+from jianti_domains.ingestion.integrity import (
+    DocumentIntegrity,
+    SectionIntegrity,
+    is_valid_question_number,
+    section_gaps,
+)
 from jianti_domains.ingestion.page_overwrite import (
     PageOverwriteDecision,
     decide_page_overwrite,
@@ -299,6 +327,325 @@ async def _get_document_or_404(session: AsyncSession, ctx: TenantContext, docume
     if document is None:
         raise NotFoundError()
     return document
+
+
+# ── 分节：查看 + 局部编辑（docs/rebuild/10 §2.4c，实施计划 §1.2） ────────────────────
+#
+# 分节只由识别过程（08b 的 ensure_sections）创建——本模块刻意**不提供**新建分节端点，
+# 与实施计划 §1.2 一致。
+
+
+class DocumentSectionOut(CamelModel):
+    """审核台左侧列表分组用的分节投影。
+
+    ``missing_numbers`` 是**服务端算好的**节内缺号（决策 18：提示而非阻断）——绝不交给
+    客户端重算，避免两处算法漂移。值来自 ``jianti_domains.ingestion.integrity.section_gaps()``。
+    """
+
+    id: UUID
+    ordinal: int
+    label: str
+    subject: str | None
+    is_question_section: bool
+    page_from: int | None
+    page_to: int | None
+    missing_numbers: list[int]
+
+
+def _split_section_numbers(numbers: Sequence[str]) -> tuple[tuple[int, ...], tuple[str, ...]]:
+    """把某一节的原始题号分成「合法整数」与「非法」两组。
+
+    ``document_section_integrity`` 视图里的 ``numbers``/``invalid_numbers`` 两列就是按
+    ``is_valid_question_number`` 这一条规则切的（视图侧是 ``~ '^[1-9][0-9]*$'`` 正则），
+    这里复用同一个分类函数，保证两侧判据同源。
+    """
+    valid: list[int] = []
+    invalid: list[str] = []
+    for number in numbers:
+        if is_valid_question_number(number):
+            valid.append(int(number))
+        else:
+            invalid.append(number)
+    return tuple(valid), tuple(invalid)
+
+
+async def _build_section_outputs(
+    session: AsyncSession,
+    ctx: TenantContext,
+    document: Document,
+    sections: Sequence[DocumentSection],
+) -> list[DocumentSectionOut]:
+    """把分节行 + 每节的题号事实组装成 ``DocumentSectionOut``（含缺号）。
+
+    为什么不用 ``SqlExtractionRepository.load_integrity()``：那个方法读的是
+    ``document_integrity`` / ``document_section_integrity`` 两个**只存在于 PostgreSQL 的
+    视图**（``LATERAL``/``array_agg``/正则 cast，迁移 0002 手写），而且它自己不返回
+    ``subject``/``page_from``/``page_to`` 三个本端点必须给出的字段。这里改为用 ORM 读分节行、
+    对整份文档的题号做一次 ``(section_id, number)`` 查询（1 条 SQL，不是每节 1 条），再构造
+    领域层同样的 ``SectionIntegrity``/``DocumentIntegrity`` 值对象——**缺号算法仍然只有
+    ``section_gaps()`` 一处**，这里没有第二份实现，只是喂给它的数据来自 ORM 而不是视图。
+    """
+    section_ids = [section.id for section in sections]
+    numbers_by_section: dict[UUID, list[str]] = {}
+    if section_ids:
+        number_rows = (
+            await session.execute(
+                select(Question.section_id, Question.number).where(
+                    Question.tenant_id == ctx.tenant_id,
+                    Question.document_id == document.id,
+                    Question.section_id.in_(section_ids),
+                )
+            )
+        ).all()
+        for section_id, number in number_rows:
+            numbers_by_section.setdefault(section_id, []).append(number)
+
+    integrities: list[SectionIntegrity] = []
+    for section in sections:
+        valid, invalid = _split_section_numbers(numbers_by_section.get(section.id, []))
+        integrities.append(
+            SectionIntegrity(
+                section_id=section.id,
+                ordinal=section.ordinal,
+                label=section.label,
+                is_question_section=section.is_question_section,
+                numbers=valid,
+                invalid_numbers=invalid,
+            )
+        )
+    gaps = section_gaps(
+        DocumentIntegrity(
+            document_id=document.id,
+            tenant_id=ctx.tenant_id,
+            page_count=document.page_count,
+            sections=tuple(integrities),
+        )
+    )
+    return [
+        DocumentSectionOut(
+            id=section.id,
+            ordinal=section.ordinal,
+            label=section.label,
+            subject=section.subject,
+            is_question_section=section.is_question_section,
+            page_from=section.page_from,
+            page_to=section.page_to,
+            missing_numbers=gaps.get(section.id, []),
+        )
+        for section in sections
+    ]
+
+
+@router.get(
+    "/{document_id}/sections",
+    response_model=list[DocumentSectionOut],
+    operation_id="listDocumentSections",
+    summary="原卷分节（含服务端算好的节内缺号提示）",
+)
+async def list_document_sections(
+    document_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> list[DocumentSectionOut]:
+    document = await _get_document_or_404(session, ctx, document_id)
+    sections = (
+        (
+            await session.execute(
+                select(DocumentSection)
+                .where(
+                    DocumentSection.document_id == document_id,
+                    DocumentSection.tenant_id == ctx.tenant_id,
+                )
+                .order_by(DocumentSection.ordinal, DocumentSection.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await _build_section_outputs(session, ctx, document, sections)
+
+
+#: 分节的 NOT NULL 列——显式 ``null`` 由校验器 422 拒绝，只有 ``subject`` 可空（显式 null
+#: 即清空该节的学科）。理由同题目 PATCH：缺失 = 不动，null 写 NOT NULL 列会炸成 500。
+_NON_NULLABLE_SECTION_PATCH_FIELDS: Final = ("label", "is_question_section")
+
+
+class DocumentSectionPatchRequest(CamelModel):
+    """``PATCH /documents/{id}/sections/{section_id}`` 的请求体。
+
+    只暴露 ``label``/``subject``/``is_question_section`` 三个字段——docs/rebuild/10 §2.4c
+    明确的可编辑面，``ordinal``（识别过程生成，改了会撞 ``UNIQUE(document_id, ordinal)``）
+    与页码范围不在其中。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    label: str | None = None
+    subject: str | None = None
+    is_question_section: bool | None = None
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self) -> DocumentSectionPatchRequest:
+        nulls = sorted(
+            name
+            for name in _NON_NULLABLE_SECTION_PATCH_FIELDS
+            if name in self.model_fields_set and getattr(self, name) is None
+        )
+        if nulls:
+            raise ValueError(f"这些字段不允许为 null：{', '.join(nulls)}")
+        return self
+
+
+@router.patch(
+    "/{document_id}/sections/{section_id}",
+    response_model=DocumentSectionOut,
+    operation_id="patchDocumentSection",
+    summary="编辑分节（label/subject/isQuestionSection 局部更新）",
+)
+async def patch_document_section(
+    document_id: UUID,
+    section_id: UUID,
+    payload: DocumentSectionPatchRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DocumentSectionOut:
+    """分节必须同时属于这份文档与当前租户，否则 404（不是 403）——与全系统跨租户规则一致。
+
+    刻意**不**在服务端拦截"把仍有题目的节标记为非题目节"：计划 §3.6 把这条交给客户端
+    （该节还有题目时禁用开关），本任务不添加计划外的行为。见任务报告。
+
+    后端也**不**校验"非题目节下不能有题"——那会引入一个计划没要求的写入约束。
+    """
+    document = await _get_document_or_404(session, ctx, document_id)
+    section = (
+        await session.execute(
+            select(DocumentSection).where(
+                DocumentSection.id == section_id,
+                DocumentSection.document_id == document_id,
+                DocumentSection.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if section is None:
+        raise NotFoundError()
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(section, field, value)
+    await session.flush()
+
+    outputs = await _build_section_outputs(session, ctx, document, [section])
+    return outputs[0]
+
+
+# ── 手动补题：在题号空缺处插入一道题（docs/rebuild/10 §1.2，验收清单「可手动补题」） ──
+
+
+class ManualQuestionCreateRequest(CamelModel):
+    """``POST /documents/{id}/questions`` 的请求体。
+
+    ``answer``/``analysis``/``options``/``score`` 是"顺手能给就给"的可选项——手动补题通常
+    只是把识别漏掉的题干框出来，答案多是空的（那时 ``answerStatus`` 落 ``missing``）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    section_id: UUID
+    number: str
+    type: QuestionType
+    stem: str
+    page_number: int = Field(ge=1)
+    bbox: BBox
+    answer: str = ""
+    analysis: str = ""
+    options: list[QuestionOption] | None = None
+    score: float = 0.0
+
+
+@router.post(
+    "/{document_id}/questions",
+    response_model=QuestionOut,
+    status_code=201,
+    operation_id="createDocumentQuestion",
+    summary="在题号空缺处手动插入一道题（默认 pending + 需人工复核）",
+)
+async def create_document_question(
+    document_id: UUID,
+    payload: ManualQuestionCreateRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> QuestionOut:
+    """手动补题——docs/rebuild/10 §1.2、验收清单「可手动补题（在题号空缺处插入）」。
+
+    冻结的默认值（brief 裁定）：
+
+    - ``status = pending``、``needs_human_review = true``——人工补进去的题同样要经过审核，
+      不能因为"是老师手填的"就跳过复核。
+    - ``answer_status``：与 ``review.decide_review()`` 对答案的判定**逐字一致**——空/纯空白
+      的答案落 ``missing``，否则 ``present``（决策 21）。
+    - ``visibility`` 用模型默认值（``QuestionVisibility.PRIVATE``）。
+    - ``confidence = 0``：手动插入没有模型置信度可言，0 比任何编造的数值诚实。
+
+    题号唯一性：``(document_id, section_id, number)`` 冲突一律 409
+    ``duplicate_question_number``——先查后插给出干净的冲突，再用 SAVEPOINT + ``IntegrityError``
+    回查兜住并发窗口（同 ``create_document`` 的 INSERT-then-catch）。
+    """
+    await _get_document_or_404(session, ctx, document_id)
+
+    section = await load_document_section(
+        session, ctx, section_id=payload.section_id, document_id=document_id
+    )
+    if section is None:
+        raise NotFoundError()
+
+    if await question_number_taken(
+        session,
+        document_id=document_id,
+        section_id=payload.section_id,
+        number=payload.number,
+    ):
+        raise DuplicateQuestionNumberError()
+
+    question = Question(
+        tenant_id=ctx.tenant_id,
+        document_id=document_id,
+        section_id=payload.section_id,
+        number=payload.number,
+        type=payload.type,
+        stem=payload.stem,
+        options=(
+            None
+            if payload.options is None
+            else [option.model_dump(by_alias=True) for option in payload.options]
+        ),
+        answer=payload.answer,
+        analysis=payload.analysis,
+        answer_status=(
+            AnswerStatus.MISSING if not payload.answer.strip() else AnswerStatus.PRESENT
+        ),
+        page_number=payload.page_number,
+        bbox=payload.bbox.model_dump(by_alias=True),
+        status=QuestionStatus.PENDING,
+        needs_human_review=True,
+        score=payload.score,
+        confidence=0.0,
+        visibility=QuestionVisibility.PRIVATE,
+    )
+    nested = await session.begin_nested()
+    session.add(question)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        if await question_number_taken(
+            session,
+            document_id=document_id,
+            section_id=payload.section_id,
+            number=payload.number,
+        ):
+            raise DuplicateQuestionNumberError() from None
+        raise
+    await nested.commit()
+
+    # 新插入的题没有任何标签，``QuestionOut`` 的默认空列表即是正确形状。
+    return QuestionOut.model_validate(question)
 
 
 class ConfirmOriginalUploadRequest(CamelModel):

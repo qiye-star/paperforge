@@ -1009,6 +1009,121 @@
         "title": "DocumentReviewOut",
         "type": "object"
       },
+      "DocumentSectionOut": {
+        "description": "审核台左侧列表分组用的分节投影。\n\n``missing_numbers`` 是**服务端算好的**节内缺号（决策 18：提示而非阻断）——绝不交给\n客户端重算，避免两处算法漂移。值来自 ``jianti_domains.ingestion.integrity.section_gaps()``。",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "isQuestionSection": {
+            "title": "Isquestionsection",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "missingNumbers": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missingnumbers",
+            "type": "array"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "pageFrom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pagefrom"
+          },
+          "pageTo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageto"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "label",
+          "subject",
+          "isQuestionSection",
+          "pageFrom",
+          "pageTo",
+          "missingNumbers"
+        ],
+        "title": "DocumentSectionOut",
+        "type": "object"
+      },
+      "DocumentSectionPatchRequest": {
+        "additionalProperties": false,
+        "description": "``PATCH /documents/{id}/sections/{section_id}`` 的请求体。\n\n只暴露 ``label``/``subject``/``is_question_section`` 三个字段——docs/rebuild/10 §2.4c\n明确的可编辑面，``ordinal``（识别过程生成，改了会撞 ``UNIQUE(document_id, ordinal)``）\n与页码范围不在其中。",
+        "properties": {
+          "isQuestionSection": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isquestionsection"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "title": "DocumentSectionPatchRequest",
+        "type": "object"
+      },
       "DocumentStatus": {
         "description": "lib/types.ts:66 逐字移植。",
         "enum": [
@@ -1175,6 +1290,75 @@
           "logoutUrl"
         ],
         "title": "LogoutResponse",
+        "type": "object"
+      },
+      "ManualQuestionCreateRequest": {
+        "additionalProperties": false,
+        "description": "``POST /documents/{id}/questions`` 的请求体。\n\n``answer``/``analysis``/``options``/``score`` 是\"顺手能给就给\"的可选项——手动补题通常\n只是把识别漏掉的题干框出来，答案多是空的（那时 ``answerStatus`` 落 ``missing``）。",
+        "properties": {
+          "analysis": {
+            "default": "",
+            "title": "Analysis",
+            "type": "string"
+          },
+          "answer": {
+            "default": "",
+            "title": "Answer",
+            "type": "string"
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "pageNumber": {
+            "minimum": 1.0,
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "score": {
+            "default": 0.0,
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "sectionId",
+          "number",
+          "type",
+          "stem",
+          "pageNumber",
+          "bbox"
+        ],
+        "title": "ManualQuestionCreateRequest",
         "type": "object"
       },
       "MeResponse": {
@@ -2305,6 +2489,13 @@
             "title": "Stem",
             "type": "string"
           },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
           "type": {
             "$ref": "#/components/schemas/QuestionType"
           },
@@ -2333,6 +2524,130 @@
           "folderId"
         ],
         "title": "QuestionOut",
+        "type": "object"
+      },
+      "QuestionPatchRequest": {
+        "additionalProperties": false,
+        "description": "``PATCH /questions/{id}`` 的请求体——docs/rebuild/10 §1.2「题目编辑」。\n\n全部字段可省略；``model_fields_set`` 是唯一判定\"这个字段到底有没有出现在请求体里\"\n的依据（``model_dump(exclude_unset=True)`` 同理），因此显式 ``null`` 与省略在可空字段\n（``options``）上是两种不同的语义：前者清空、后者不动。NOT NULL 的那些字段显式传\n``null`` 由下面的校验器直接 422 拒绝，而不是把一个注定失败的写入拖到 flush。",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sectionid"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stem"
+          },
+          "tagIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagids"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "QuestionPatchRequest",
         "type": "object"
       },
       "QuestionSourceOut": {
@@ -2898,6 +3213,26 @@
           "profileId"
         ],
         "title": "SetDefaultModelProfileRequest",
+        "type": "object"
+      },
+      "TagOut": {
+        "description": "题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），\n\n与这里的 ``tags`` 不是同一张表——本文件只读 ``tags``/``question_tags``，从不写\n``tag_catalog``。",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TagOut",
         "type": "object"
       },
       "TenantListResponse": {
@@ -4682,6 +5017,93 @@
         ]
       }
     },
+    "/documents/{document_id}/questions": {
+      "post": {
+        "description": "手动补题——docs/rebuild/10 §1.2、验收清单「可手动补题（在题号空缺处插入）」。\n\n冻结的默认值（brief 裁定）：\n\n- ``status = pending``、``needs_human_review = true``——人工补进去的题同样要经过审核，\n  不能因为\"是老师手填的\"就跳过复核。\n- ``answer_status``：与 ``review.decide_review()`` 对答案的判定**逐字一致**——空/纯空白\n  的答案落 ``missing``，否则 ``present``（决策 21）。\n- ``visibility`` 用模型默认值（``QuestionVisibility.PRIVATE``）。\n- ``confidence = 0``：手动插入没有模型置信度可言，0 比任何编造的数值诚实。\n\n题号唯一性：``(document_id, section_id, number)`` 冲突一律 409\n``duplicate_question_number``——先查后插给出干净的冲突，再用 SAVEPOINT + ``IntegrityError``\n回查兜住并发窗口（同 ``create_document`` 的 INSERT-then-catch）。",
+        "operationId": "createDocumentQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualQuestionCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "在题号空缺处手动插入一道题（默认 pending + 需人工复核）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/documents/{document_id}/queue": {
       "post": {
         "operationId": "queueDocumentExtraction",
@@ -4839,6 +5261,183 @@
           }
         },
         "summary": "原卷审核复合视图（契约占位，实现见 10；题图返回预签名 URL，不内联 base64）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/sections": {
+      "get": {
+        "operationId": "listDocumentSections",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DocumentSectionOut"
+                  },
+                  "title": "Response Listdocumentsections",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "原卷分节（含服务端算好的节内缺号提示）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/sections/{section_id}": {
+      "patch": {
+        "description": "分节必须同时属于这份文档与当前租户，否则 404（不是 403）——与全系统跨租户规则一致。\n\n刻意**不**在服务端拦截\"把仍有题目的节标记为非题目节\"：计划 §3.6 把这条交给客户端\n（该节还有题目时禁用开关），本任务不添加计划外的行为。见任务报告。\n\n后端也**不**校验\"非题目节下不能有题\"——那会引入一个计划没要求的写入约束。",
+        "operationId": "patchDocumentSection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "section_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Section Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentSectionPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "编辑分节（label/subject/isQuestionSection 局部更新）",
         "tags": [
           "documents"
         ]
@@ -6642,6 +7241,91 @@
           }
         },
         "summary": "题目详情",
+        "tags": [
+          "questions"
+        ]
+      },
+      "patch": {
+        "description": "局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。\n\n三条要点：\n\n1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。\n2. **``status=approved`` 清标记**：领域不变量（docs/rebuild/04）是二者互斥，所以显式置\n   ``approved`` 时把 ``needs_human_review`` 置假；其余状态不动它（可能是 pending 的\n   一道本来就没标记的题）。\n3. **题号/分节变更重校验唯一性**：先做一次\"先查后改\"的预检给出干净的 409，再用\n   SAVEPOINT 包住 flush、捕获 ``IntegrityError`` 后回查一次——两个并发请求都读了\n   \"不存在\"、又都写进去的窗口由数据库唯一约束兜住，抢输的那个同样翻译成\n   ``duplicate_question_number``，不会冒成 500（与 ``create_document`` 的\n   INSERT-then-catch 同一形状）。\n\n``tagIds`` 是**整集替换**：请求里给的每个 id 都必须是本租户的标签，否则 404（不静默\n丢弃无效 id——那会让客户端以为标签保存成功了）。空列表 = 清空标签。",
+        "operationId": "patchQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "编辑题目字段（局部更新；status=approved 清除 needs_human_review）",
         "tags": [
           "questions"
         ]
