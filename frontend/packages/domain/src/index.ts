@@ -42,3 +42,8 @@ export * from "./pdf/coords";
 // `answer_matching.normalize_answer_number` 的客户端镜像（仅供绑定建议 UI）。
 export * from "./paper-answer-pairing";
 export * from "./answer-number-matching";
+
+// 审核台的百分比框选数学（docs/rebuild/10 §2.3 的边界钳制、docs/plan/10 §3.3/§3.10）。
+// 零 React/DOM，且被指针拖拽与数值微调输入框共用——放在这里而不是 apps/teacher，
+// 才能让两边 import 到同一个实现（以及共用 `packages/domain` 已配好的 vitest）。
+export * from "./review/boxMath";
