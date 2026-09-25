@@ -4,7 +4,8 @@
 编号规则；没有构造不出来的用例，也没有只走过场的断言。规则 → 测试的映射：
 
 - 规则 1（题号归一化）：``test_normalize_answer_number``
-- 规则 2（按节匹配、不串号）：``test_*section*`` / ``test_cross_section_*`` / ``test_duplicate_*``
+- 规则 2（按节匹配、不串号）：``test_*section*`` / ``test_cross_section_*`` / ``test_duplicate_*`` /
+  ``test_section_label_*``（R19：节名经 ``section_keys`` 解析成 section id，解析不出退回全卷唯一候选）
 - 规则 3（不分 status，去掉 approved 门槛）：``test_no_approved_gate_*``
 - 规则 4（四类分区、稳定顺序）：``test_four_partitions_*`` / ``test_missing_numbers_*`` /
   ``test_output_order_*`` / ``test_empty_number_extraction_is_dropped``
@@ -31,6 +32,7 @@ from jianti_domains.ingestion.answer_matching import (
     decide_answer_write,
     match_answers,
     normalize_answer_number,
+    normalize_section_key,
 )
 
 
@@ -124,28 +126,35 @@ def test_cross_section_duplicate_number_without_hint_is_unknown() -> None:
 
 
 def test_section_hint_scopes_to_that_section_without_crossing() -> None:
-    """带节信息 → 只在该节内匹配，另一节的同号题不被串到。"""
+    """节名解析到唯一一节 → 只在该节内匹配，另一节的同号题不被串到。"""
     section_a, section_b = uuid4(), uuid4()
     question_a = _target("1", section_id=section_a)
     question_b = _target("1", section_id=section_b)
     result = match_answers(
         questions=[question_a, question_b],
-        extracted=[_extracted("1", section=str(section_b))],
+        extracted=[_extracted("1", section="B 卷")],
+        section_keys={section_a: ["A 卷"], section_b: ["B 卷"]},
     )
     assert [match.question_id for match in result.matches] == [question_b.question_id]
     assert result.matches[0].section_id == section_b
     assert result.unknown_numbers == ()  # A 节的 1 没有被误配
 
 
-def test_section_hint_that_matches_no_section_is_unknown() -> None:
-    """节信息对不上任何节 → 不退回全卷猜，进 unknown_numbers。"""
-    question = _target("1", section_id=uuid4())
+def test_unresolved_section_label_falls_back_to_whole_paper_uniqueness() -> None:
+    """节名解析不出唯一一节（对不上任何 key）→ 退回**全卷唯一候选**规则，而非直接进 unknown。
+
+    这条取代了修复前「节名对不上任何节 → 直接 unknown」的旧断言：R19 明确裁定「未解析的节名
+    与没有节名同义」，一律退到全卷唯一候选规则。
+    """
+    section = uuid4()
+    question = _target("1", section_id=section)
     result = match_answers(
         questions=[question],
         extracted=[_extracted("1", section="第三节")],
+        section_keys={section: ["数学"]},
     )
-    assert result.matches == ()
-    assert result.unknown_numbers == ("1",)
+    assert [match.question_id for match in result.matches] == [question.question_id]
+    assert result.unknown_numbers == ()
 
 
 def test_blank_section_hint_is_treated_as_no_hint() -> None:
@@ -165,10 +174,134 @@ def test_duplicate_number_within_one_section_is_unknown() -> None:
     second = _target("04", section_id=section)  # 归一化后也是 "4"
     result = match_answers(
         questions=[first, second],
-        extracted=[_extracted("4", section=str(section))],
+        extracted=[_extracted("4", section="数学")],
+        section_keys={section: ["数学"]},
     )
     assert result.matches == ()
     assert result.unknown_numbers == ("4",)
+
+
+# --------------------------------------------------------------------------------------
+# 规则 2（R19 修复轮）— 用 section_keys 把模型的节名解析成 section id
+# --------------------------------------------------------------------------------------
+
+
+def test_section_label_resolves_to_named_section_so_number_is_not_crossed() -> None:
+    """串号 case：两节各有一道 5 题，抽取标了「英语」→ 必须命中英语节的 5，不能串到数学节。
+
+    修复前 ``section`` 只跟 ``str(section_id)`` 比，生产里永远比不中 → 退回全卷候选 → 两节同号
+    只能进 unknown，本题的英语答案就丢了。
+    """
+    english, math = uuid4(), uuid4()
+    english_five = _target("5", section_id=english)
+    math_five = _target("5", section_id=math)
+    result = match_answers(
+        questions=[english_five, math_five],
+        extracted=[_extracted("5", section="英语")],
+        section_keys={english: ["英语"], math: ["数学"]},
+    )
+    assert [match.question_id for match in result.matches] == [english_five.question_id]
+    assert result.matches[0].section_id == english
+    assert result.unknown_numbers == ()
+
+
+def test_section_label_resolves_through_longer_printed_key() -> None:
+    """模型的「英语」要对得上库里更长的「英语部分」（key 互相包含 / 等值）→ 仍能解析。"""
+    english, math = uuid4(), uuid4()
+    english_five = _target("5", section_id=english)
+    math_five = _target("5", section_id=math)  # 哨兵：解析失败时全卷两候选 → unknown
+    result = match_answers(
+        questions=[english_five, math_five],
+        extracted=[_extracted("5", section="英语")],
+        section_keys={english: ["英语部分", "英语"], math: ["数学"]},
+    )
+    assert [match.question_id for match in result.matches] == [english_five.question_id]
+    assert result.unknown_numbers == ()
+
+
+def test_section_label_without_keys_cannot_resolve_so_number_is_ambiguous() -> None:
+    """同样的「英语」标签，不给 section_keys → 解析不出节 → 退回全卷唯一候选 → 两节同号 unknown。"""
+    english, math = uuid4(), uuid4()
+    result = match_answers(
+        questions=[_target("5", section_id=english), _target("5", section_id=math)],
+        extracted=[_extracted("5", section="英语")],
+    )
+    assert result.matches == ()
+    assert result.unknown_numbers == ("5",)
+
+
+def test_section_label_matching_two_sections_is_unresolved() -> None:
+    """同一个 key 挂到两节 → 解析不出唯一一节 → 退回全卷唯一候选（唯一命中、多候选不猜）。"""
+    first, second = uuid4(), uuid4()
+    only_first = _target("7", section_id=first)
+    result = match_answers(
+        questions=[
+            _target("5", section_id=first),
+            _target("5", section_id=second),
+            only_first,
+        ],
+        extracted=[_extracted("5", section="英语"), _extracted("7", section="英语")],
+        section_keys={first: ["英语"], second: ["英语"]},
+    )
+    assert [match.question_id for match in result.matches] == [only_first.question_id]
+    assert result.unknown_numbers == ("5",)
+
+
+def test_section_label_matching_no_key_falls_back_to_uniqueness_rule() -> None:
+    """节名对不上任何 key → 同样退回全卷唯一候选：唯一题号命中，同号两节仍进 unknown。"""
+    section_a, section_b = uuid4(), uuid4()
+    unique = _target("1", section_id=section_a)
+    result = match_answers(
+        questions=[unique, _target("5", section_id=section_a), _target("5", section_id=section_b)],
+        extracted=[_extracted("1", section="第三节"), _extracted("5", section="第三节")],
+        section_keys={section_a: ["数学"], section_b: ["物理"]},
+    )
+    assert [match.question_id for match in result.matches] == [unique.question_id]
+    assert result.unknown_numbers == ("5",)
+
+
+@pytest.mark.parametrize(
+    ("label", "key"),
+    [
+        ("英语", "英语听力部分"),  # key 包含 label（库里印得更长）
+        ("英语听力", "英语"),  # label 包含 key
+        ("【英语】", "英语"),  # 剥掉包裹的方括号
+        ("（英语）", "英语"),  # 全角括号 → 半角 → 剥掉
+        (" 英语 ", "英语"),  # 首尾空白
+        ("ABC", "abc"),  # casefold
+    ],
+)
+def test_section_label_comparison_is_normalized(label: str, key: str) -> None:
+    """两侧都过 normalize_section_key：空白 / 全角 / 大小写 / 包裹括号 / 互相包含都算同一节。"""
+    target_section, other_section = uuid4(), uuid4()
+    wanted = _target("1", section_id=target_section)
+    decoy = _target("1", section_id=other_section)  # 解析失败时全卷两候选 → unknown（能失败的哨兵）
+    result = match_answers(
+        questions=[wanted, decoy],
+        extracted=[_extracted("1", section=label)],
+        section_keys={target_section: [key], other_section: ["数学"]},
+    )
+    assert [match.question_id for match in result.matches] == [wanted.question_id]
+    assert result.unknown_numbers == ()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("英语", "英语"),
+        ("  英语  ", "英语"),
+        ("【英语】", "英语"),
+        ("[英语]", "英语"),
+        ("（英语）", "英语"),
+        ("(英语)", "英语"),
+        ("ＡＢＣ", "abc"),  # 全角拉丁字母 → 半角 → casefold
+        ("英语 １", "英语 1"),  # 全角数字 → 半角
+        ("", ""),
+        ("【】", ""),  # 只有括号 → 空
+    ],
+)
+def test_normalize_section_key(raw: str, expected: str) -> None:
+    assert normalize_section_key(raw) == expected
 
 
 # --------------------------------------------------------------------------------------
@@ -254,6 +387,29 @@ def test_empty_number_extraction_is_dropped_not_unknown() -> None:
     )
     assert result.unknown_numbers == ()
     assert [match.number for match in result.matches] == ["1"]
+
+
+def test_blank_answer_and_analysis_record_is_dropped_from_every_partition() -> None:
+    """答案与解析都为空的抽取项**不算一条答案**：四个分区里都不出现。
+
+    旧实现 ``answer || analysis ? [...] : []`` 就是丢弃。没有这道过滤时空白记录会「命中」题目：
+    未答题被误判为已答（不进 ``missing_numbers``），已答题被一条空记录覆盖。
+    """
+    section = uuid4()
+    unanswered = _target("1", section_id=section, answer="")
+    answered = _target("2", section_id=section, answer="已有答案")
+    result = match_answers(
+        questions=[unanswered, answered],
+        extracted=[
+            _extracted("1", answer="", analysis=""),  # 空答案 + 空解析
+            _extracted("2", answer="", analysis="   "),  # 纯空白解析也算空
+        ],
+    )
+    assert result.matches == ()
+    assert result.low_confidence_numbers == ()
+    assert result.unknown_numbers == ()
+    # 未答题仍缺答案 → 进 missing；已答题保持原样（既不在 missing 也不在别处）。
+    assert result.missing_numbers == ("1",)
 
 
 # --------------------------------------------------------------------------------------
