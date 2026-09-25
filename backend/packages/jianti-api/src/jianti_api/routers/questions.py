@@ -70,10 +70,15 @@ from jianti_core.errors import (
     StorageObjectMissingError,
     ValidationError,
 )
+from jianti_core.time import now
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.crossvalidate import compare_question
-from jianti_domains.ingestion.normalize import normalize_question, safe_extraction_box
+from jianti_domains.ingestion.normalize import (
+    _validated_box,
+    normalize_question,
+    safe_extraction_box,
+)
 from jianti_domains.ingestion.parse_result_json import (
     deserialize_parsed_question,
     serialize_parsed_question,
@@ -1341,7 +1346,21 @@ async def _crop_region_image(
     它是 ``ImageUndecodableError`` 的文案所说的"图片无法解码、已损坏"——在这里翻成那个类型化
     异常，页图损坏是 422 而不是 500（``questions`` 的资产端点没做这一步，本端点做，是因为
     它读的页图不经过任何上传校验：框选区域直接决定了裁哪一块，损坏的页图必须先说清楚）。
+
+    ``bbox`` 先过 ``_validated_box`` 再喂给 ``safe_extraction_box``——后者对缺失字段有
+    默认值（x/y=0、width/height=10），管道给图像题落库的正是 ``bbox={}``（``service.py``
+    的 ``_handle_question``/``_handle_extra`` 都写空对象），直接调用会**静默裁出左上角
+    10%×10% 的一小块**、把一次错误的识别当成成功。``normalize.py`` 明文要求调用方先校验，
+    这里用同一份校验函数（不是另写一份判据，避免两处判据漂移）；不合法就抛既有的
+    ``ValidationError``（422 ``validation_failed``），不新造错误码。
     """
+    validated_bbox = _validated_box(bbox)
+    if validated_bbox is None:
+        raise ValidationError(
+            f"第 {page_number} 页的题目框选区域不合法（缺 x/y/width/height），无法裁剪",
+            page_number=page_number,
+        )
+
     page = (
         await session.execute(
             select(PageRow).where(
@@ -1377,7 +1396,7 @@ async def _crop_region_image(
         page.storage_key, bucket=bucket, max_bytes=LIMITS[Purpose.PAGE].max_bytes
     )
 
-    x, y, width, height = safe_extraction_box(bbox)
+    x, y, width, height = safe_extraction_box(validated_bbox)
     try:
         crop_result = await crop_tool.crop(
             page_bytes, PercentBox(x=x, y=y, width=width, height=height)
@@ -1486,6 +1505,17 @@ async def _replace_vision_variant(
     语义的可移植重写：先查后写，并发窗口由 ``UniqueConstraint`` 兜住（``IntegrityError`` 回滚
     SAVEPOINT 后重查、改走更新分支）。
 
+    **``jianti_adapters/ingestion/repository.py::_upsert_extraction_variant`` 是这张表的列集
+    的权威出处**：那里 ``values(...)`` / ``on_conflict_do_update(set_=...)`` 列了哪几列，这里
+    就必须写哪几列——在仓储新增一列而忘了同步这里，会造成"管道写的行有那一列、本端点写的
+    没有"的静默漂移。这处**残余漂移风险是被接受的**（两处 SQL 分属两个包，本任务无法共用同一
+    段代码），会提交给最终复核评估。本轮已对齐的点：``updated_at``（见下）。
+
+    **``updated_at`` 显式赋 ``now()``**：仓储的 ``on_conflict_do_update`` 每次都 ``set_`` 它，
+    而这里走 ORM 属性赋值——当 payload 与旧行逐字段相同时对象不脏，SQLAlchemy 不会发出任何
+    UPDATE，时间戳会停在上一版（同一个动作在两条写路径上留下不同的时间读出）。显式赋值保证
+    对象必然变脏、必然发出 UPDATE，与仓储语义对齐。
+
     **本函数是这次请求里唯一的写**：``questions`` 行的任何一列在任何路径上都没有被赋值过。
     这正是本端点的核心不变量——"结果需教师确认才保存"，题目行只由教师的确认动作改。
     """
@@ -1511,12 +1541,20 @@ async def _replace_vision_variant(
     target.agreement = agreement
     target.field_diff = field_diff
     target.answer_source = answer_source
+    target.updated_at = now()
     try:
         await session.flush()
     except IntegrityError:
         await nested.rollback()
+        # ``nested.rollback()`` 已经把这个 SAVEPOINT 关掉——**之后再调用 ``nested.commit()``
+        # 会抛 ``ResourceClosedError``（未类型化的 500）**，所以这个分支必须在完成更新后
+        # ``return``，让控制流永远走不到函数末尾那行 commit。同 ``documents.py:227-237`` 与
+        # ``patch_question``（本文件上方）的写法：两条既有路径都在 except 里 return/raise，
+        # 从不"回滚 SAVEPOINT 之后还 commit 它"。
+        #
         # 预检说"没有 vision 行"、写下去仍撞唯一约束（并发窗口）：重查确认撞的确实是它，
-        # 改走更新；重查为空说明撞的是别的约束，原样抛出，不冒认。
+        # 改走更新；重查为空说明撞的是别的约束，原样抛出，不冒认。回滚后这次 UPDATE 落在
+        # 外层事务上（SAVEPOINT 没了），由请求级的 session commit 收尾。
         target = await _load_variant(
             session, ctx, question_id=question_id, source=ExtractionVariantSource.VISION
         )
@@ -1526,7 +1564,9 @@ async def _replace_vision_variant(
         target.agreement = agreement
         target.field_diff = field_diff
         target.answer_source = answer_source
+        target.updated_at = now()
         await session.flush()
+        return
     await nested.commit()
 
 
@@ -1641,12 +1681,27 @@ async def re_extract_question(
     text_question = (
         deserialize_parsed_question(text_variant.payload) if text_variant is not None else None
     )
-    # 这两支的映射与 ``ingestion.service._handle_question`` 逐字一致（那是这个映射的权威出处）：
-    # 没有文本路结果就是 ``vision_single``（"只有一条路，没有对照"），不是 ``vision_only``
-    # （那个说的是"路径 A 跑了、没找到这道题"）——重识别压根没跑路径 A。
+    # 没有 text variant 行时，用**文档**是否带路径 A 结果区分两个"视觉单侧"取值，而不是
+    # 一律 ``vision_single``——两者说的是两件不同的事（``ExtractionAgreement`` 的定义）：
+    #   * ``document.text_parse_result`` 非空 = 路径 A 跑过整卷、却（经 ``_handle_extra``
+    #     或 ``_handle_question`` 的配对失败）没有捕捉到这道题 → ``VISION_ONLY``；
+    #   * 为空 = 这份文档根本没有路径 A（``should_degrade_to_vision_single`` 降级），只有
+    #     视觉一条路 → ``VISION_SINGLE``。
+    # 图像题（题干/选项全部在图上）正是"路径 A 题数少于视觉题数"时被漏掉的那一类，也就是
+    # 教师来重识别的最常见对象，所以这条区分不是纸面精确性。``_handle_extra`` 是这一侧映射的
+    # 权威出处（``compare_question(None, vision_question, ...)`` 天然产出 ``VISION_ONLY``）。
+    #
+    # 这是对管道映射的**近似**、不是逐字一致：``service._handle_question`` 还会对
+    # ``text_parse_result`` 做一次服务端降级复核（``should_degrade_to_vision_single`` 按本次
+    # 实际拿到的全文重新判定）；本端点手里没有整卷文字层可比对，只能退到"这份文档有没有路径 A
+    # 结果"这个文档级事实作判据。
     field_diff: list[dict[str, Any]] | None = None
     if text_question is None:
-        agreement = ExtractionAgreement.VISION_SINGLE
+        agreement = (
+            ExtractionAgreement.VISION_ONLY
+            if document.text_parse_result is not None
+            else ExtractionAgreement.VISION_SINGLE
+        )
         answer_source = None
     else:
         comparison = compare_question(
