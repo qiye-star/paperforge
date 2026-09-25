@@ -839,13 +839,15 @@ export interface paths {
          * 编辑题目字段（局部更新；status=approved 清除 needs_human_review）
          * @description 局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。
          *
-         *     三条要点：
+         *     四条要点：
          *
          *     1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。
          *     2. **``status=approved`` 清标记**：领域不变量（docs/rebuild/04）是二者互斥，所以显式置
          *        ``approved`` 时把 ``needs_human_review`` 置假；其余状态不动它（可能是 pending 的
          *        一道本来就没标记的题）。
-         *     3. **题号/分节变更重校验唯一性**：先做一次"先查后改"的预检给出干净的 409，再用
+         *     3. **``answer`` 变更重算 ``answer_status``**（R18）：规则与
+         *        ``review.decide_review()`` 逐字一致，理由见下方写入循环里的注释。
+         *     4. **题号/分节变更重校验唯一性**：先做一次"先查后改"的预检给出干净的 409，再用
          *        SAVEPOINT 包住 flush、捕获 ``IntegrityError`` 后回查一次——两个并发请求都读了
          *        "不存在"、又都写进去的窗口由数据库唯一约束兜住，抢输的那个同样翻译成
          *        ``duplicate_question_number``，不会冒成 500（与 ``create_document`` 的

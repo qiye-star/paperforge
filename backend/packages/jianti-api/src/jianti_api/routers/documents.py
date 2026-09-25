@@ -597,6 +597,7 @@ async def create_document_question(
 
     if await question_number_taken(
         session,
+        tenant_id=ctx.tenant_id,
         document_id=document_id,
         section_id=payload.section_id,
         number=payload.number,
@@ -636,6 +637,7 @@ async def create_document_question(
         await nested.rollback()
         if await question_number_taken(
             session,
+            tenant_id=ctx.tenant_id,
             document_id=document_id,
             section_id=payload.section_id,
             number=payload.number,

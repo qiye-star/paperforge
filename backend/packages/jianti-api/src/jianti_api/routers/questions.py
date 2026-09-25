@@ -112,7 +112,7 @@ class QuestionOut(CamelModel):
 
 
 async def _load_tags_for_questions(
-    session: AsyncSession, question_ids: Sequence[UUID]
+    session: AsyncSession, question_ids: Sequence[UUID], *, tenant_id: UUID
 ) -> dict[UUID, list[TagOut]]:
     """一次查询取回一批题目的标签，按 ``question_id`` 分组。
 
@@ -121,13 +121,22 @@ async def _load_tags_for_questions(
     这里用一条 ``question_tags ⋈ tags`` 的 join 把整页题目的标签一次拉回、在 Python 里
     按题目分组——``GET /questions`` 因此是 2 条 SQL（题目页 + 这一条），不是 N+1。
     ``GET /questions/{id}`` 传单元素列表，同样是 1 条额外查询。
+
+    ``tenant_id`` 谓词是**深度防御**：``question_ids`` 的调用方都已经按租户取过题目，
+    这条查询严格来说是多余的。但这条查询的根表是 ``question_tags``（它自己就带
+    ``tenant_id``），一个未来的调用方若把未过滤的 id 列表传进来，没有这个谓词就会把
+    别的租户的标签名读出来——让查询**在它自己的条件上**就是租户作用域的，不依赖调用方
+    记得先过滤。
     """
     if not question_ids:
         return {}
     stmt = (
         select(QuestionTag.question_id, Tag.id, Tag.name)
         .join(Tag, Tag.id == QuestionTag.tag_id)
-        .where(QuestionTag.question_id.in_(list(question_ids)))
+        .where(
+            QuestionTag.tenant_id == tenant_id,
+            QuestionTag.question_id.in_(list(question_ids)),
+        )
         .order_by(Tag.name, Tag.id)
     )
     grouped: dict[UUID, list[TagOut]] = {}
@@ -192,7 +201,9 @@ async def list_questions(
     stmt = stmt.offset((params.page - 1) * params.page_size).limit(params.page_size)
     rows = (await session.execute(stmt)).scalars().all()
 
-    tags_by_question = await _load_tags_for_questions(session, [row.id for row in rows])
+    tags_by_question = await _load_tags_for_questions(
+        session, [row.id for row in rows], tenant_id=ctx.tenant_id
+    )
     return Page[QuestionOut](
         items=[_question_out(row, tags_by_question.get(row.id, [])) for row in rows],
         pagination=Pagination.build(params, total=total),
@@ -222,7 +233,9 @@ async def get_question(
     question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
     if question is None:
         raise NotFoundError()
-    tags = (await _load_tags_for_questions(session, [question.id])).get(question.id, [])
+    tags = (
+        await _load_tags_for_questions(session, [question.id], tenant_id=ctx.tenant_id)
+    ).get(question.id, [])
     return _question_out(question, tags)
 
 
@@ -251,14 +264,23 @@ async def load_document_section(
 async def question_number_taken(
     session: AsyncSession,
     *,
+    tenant_id: UUID,
     document_id: UUID,
     section_id: UUID,
     number: str,
     exclude_id: UUID | None = None,
 ) -> bool:
     """``(document_id, section_id, number)`` 上是否已有另一道题——``LIMIT 1`` 存在性查询。
+
+    ``tenant_id`` 谓词是**深度防御**：调用方（``patch_question``、
+    ``create_document_question``）都已经先按租户取过文档或题目，``document_id`` 事实上
+    已经隐含了租户。加这个谓词的理由与 ``_load_tags_for_questions`` 同——让这条查询在
+    自己的条件上就是租户作用域的，不依赖调用方先做过归属校验。真实索引
+    ``uq_questions_document_id_section_id_number`` 不含 ``tenant_id``（``questions`` 的
+    ``tenant_id`` 由上层归属保证），所以这里的谓词只是收窄结果集，不改变命中行为。
     """
     stmt = select(Question.id).where(
+        Question.tenant_id == tenant_id,
         Question.document_id == document_id,
         Question.section_id == section_id,
         Question.number == number,
@@ -331,13 +353,15 @@ async def patch_question(
 ) -> QuestionOut:
     """局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。
 
-    三条要点：
+    四条要点：
 
     1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。
     2. **``status=approved`` 清标记**：领域不变量（docs/rebuild/04）是二者互斥，所以显式置
        ``approved`` 时把 ``needs_human_review`` 置假；其余状态不动它（可能是 pending 的
        一道本来就没标记的题）。
-    3. **题号/分节变更重校验唯一性**：先做一次"先查后改"的预检给出干净的 409，再用
+    3. **``answer`` 变更重算 ``answer_status``**（R18）：规则与
+       ``review.decide_review()`` 逐字一致，理由见下方写入循环里的注释。
+    4. **题号/分节变更重校验唯一性**：先做一次"先查后改"的预检给出干净的 409，再用
        SAVEPOINT 包住 flush、捕获 ``IntegrityError`` 后回查一次——两个并发请求都读了
        "不存在"、又都写进去的窗口由数据库唯一约束兜住，抢输的那个同样翻译成
        ``duplicate_question_number``，不会冒成 500（与 ``create_document`` 的
@@ -374,6 +398,7 @@ async def patch_question(
     if "number" in updates or "section_id" in updates:
         if await question_number_taken(
             session,
+            tenant_id=ctx.tenant_id,
             document_id=document_id,
             section_id=new_section_id,
             number=new_number,
@@ -418,6 +443,19 @@ async def patch_question(
         if "status" in updates and updates["status"] == QuestionStatus.APPROVED:
             question.needs_human_review = False
 
+        # R18：只要 ``answer`` 出现在请求体里，就按**落库后的最终文本**重算
+        # ``answer_status``（空/纯空白 → missing，否则 present）。判定规则与
+        # ``jianti_domains.ingestion.review.decide_review()`` 和
+        # ``create_document_question`` 逐字一致。不做这一步，教师在审核页把答案删空之后
+        # 题目会永远停在 present——而 ``questions_only`` 文档"答案尚未补录"这个状态
+        # （决策 21）正是靠这一位表达的，它不该只在手动补题那一条路径上被维护。
+        # 从 ``question.answer``（刚刚被上面循环写过的最终值）读，而不是从 ``updates``
+        # 里取，避免两条取值路径分叉。
+        if "answer" in updates:
+            question.answer_status = (
+                AnswerStatus.MISSING if not question.answer.strip() else AnswerStatus.PRESENT
+            )
+
         if new_tag_ids is not None:
             existing_links = (
                 (
@@ -449,6 +487,7 @@ async def patch_question(
         # 回查为空说明撞的不是题号唯一约束——原样抛出，不冒认。
         if await question_number_taken(
             session,
+            tenant_id=ctx.tenant_id,
             document_id=document_id,
             section_id=new_section_id,
             number=new_number,
@@ -458,9 +497,9 @@ async def patch_question(
         raise
     await nested.commit()
 
-    tags = (await _load_tags_for_questions(session, [question_id_value])).get(
-        question_id_value, []
-    )
+    tags = (
+        await _load_tags_for_questions(session, [question_id_value], tenant_id=ctx.tenant_id)
+    ).get(question_id_value, [])
     return _question_out(question, tags)
 
 

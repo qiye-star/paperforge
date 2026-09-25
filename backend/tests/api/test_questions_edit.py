@@ -256,31 +256,127 @@ async def test_patch_text_group_stem_and_analysis(
     assert after.status == before.status
 
 
-async def test_patch_answer_does_not_recompute_answer_status(
+async def test_patch_answer_recomputes_answer_status_to_present(
     client: AsyncClient,
     mint_token: MintTokenFn,
     seeded_teacher: SeededTeacher,
     seeded_questions: SeededQuestions,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """``answer`` 改了、``answerStatus`` **不动**——brief 只对"手动补题"规定了 answerStatus
+    """R18：请求体里出现 ``answer`` 就按"最终落库的文本"重算 ``answerStatus``。
 
-    的派生规则，对 PATCH 一个字没提。这里按"不添加计划外行为"处理：只写请求里给的字段。
-    本测试把这个决定钉在代码里（见任务报告"自审发现"）。
+    判定规则与 ``jianti_domains.ingestion.review.decide_review()`` 逐字一致——空/纯空白
+    才是 ``missing``。方向一：原本空答案（``missing``）→ 填入 ``B`` → ``present``。
     """
-    target = seeded_questions.questions[0]
-    before = await _question_state(session_factory, target.id)
-    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    async with session_factory() as session:
+        question = Question(
+            tenant_id=seeded_teacher.home_tenant.id,
+            document_id=seeded_questions.document.id,
+            section_id=seeded_questions.questions[0].section_id,
+            number="90",
+            type=QuestionType.SINGLE,
+            stem="还没填答案的题",
+            answer="",
+            page_number=1,
+            bbox=_BBOX,
+            status=QuestionStatus.PENDING,
+            answer_status=AnswerStatus.MISSING,
+        )
+        session.add(question)
+        await session.commit()
+        question_id = question.id
 
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
     response = await client.patch(
-        f"/questions/{target.id}", headers=_auth_headers(token), json={"answer": "A"}
+        f"/questions/{question_id}", headers=_auth_headers(token), json={"answer": "B"}
     )
     assert response.status_code == 200, response.text
-    assert response.json()["answer"] == "A"
+    assert response.json()["answer"] == "B"
+    assert response.json()["answerStatus"] == "present"
 
-    after = await _question_state(session_factory, target.id)
-    assert after.answer == "A"
-    assert after.answer_status == before.answer_status
+    after = await _question_state(session_factory, question_id)
+    assert after.answer == "B"
+    assert after.answer_status == AnswerStatus.PRESENT
+
+
+async def test_patch_answer_recomputes_answer_status_to_missing(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """方向二：把答案清成纯空白（不是空串也同判）→ ``missing``。"""
+    async with session_factory() as session:
+        question = Question(
+            tenant_id=seeded_teacher.home_tenant.id,
+            document_id=seeded_questions.document.id,
+            section_id=seeded_questions.questions[0].section_id,
+            number="91",
+            type=QuestionType.SINGLE,
+            stem="本来有答案的题",
+            answer="A",
+            page_number=1,
+            bbox=_BBOX,
+            status=QuestionStatus.PENDING,
+            answer_status=AnswerStatus.PRESENT,
+        )
+        session.add(question)
+        await session.commit()
+        question_id = question.id
+
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    response = await client.patch(
+        f"/questions/{question_id}", headers=_auth_headers(token), json={"answer": "  \n "}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["answerStatus"] == "missing"
+
+    after = await _question_state(session_factory, question_id)
+    assert after.answer == "  \n "
+    assert after.answer_status == AnswerStatus.MISSING
+
+
+async def test_patch_without_answer_leaves_answer_status_alone(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """重算的触发条件是"``answer`` 在请求体里"，不是"这一行现在不自洽"。
+
+    这里刻意造一行**不自洽**的数据（空答案 + ``present``）来钉住这一点：改题干不会顺手
+    把它"修好"，重算只发生在教师真的动了答案的那次请求里。
+    """
+    async with session_factory() as session:
+        question = Question(
+            tenant_id=seeded_teacher.home_tenant.id,
+            document_id=seeded_questions.document.id,
+            section_id=seeded_questions.questions[0].section_id,
+            number="92",
+            type=QuestionType.SINGLE,
+            stem="不自洽的旧行",
+            answer="",
+            page_number=1,
+            bbox=_BBOX,
+            status=QuestionStatus.PENDING,
+            answer_status=AnswerStatus.PRESENT,
+        )
+        session.add(question)
+        await session.commit()
+        question_id = question.id
+
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    response = await client.patch(
+        f"/questions/{question_id}", headers=_auth_headers(token), json={"stem": "改题干不动答案"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["answerStatus"] == "present"
+
+    after = await _question_state(session_factory, question_id)
+    assert after.answer == ""
+    assert after.answer_status == AnswerStatus.PRESENT
 
 
 async def test_patch_type_and_score_group(
