@@ -11,7 +11,9 @@
  * 1. **页图确认请求带的是像素尺寸，不是 pt**（T11 review 点名的陷阱）——`PageArtifacts`
  *    的 `width/height` 是 `page.view` 的 pt，`RenderedPage` 的才是解码像素；用例刻意让两者
  *    不同（600×800 pt vs 990×1320 px），并断言**整个请求体逐字段相等**。
- * 2. **`dedup: true` 立即短路**——不请求原卷票据、不上传、不确认、不渲染、不入队。
+ * 2. **去重命中的分流**——真终态（状态非 `uploading`）立即短路，不请求原卷票据、不上传、不确认、
+ *    不渲染、不入队；但复用一份**上次停在 `waiting_model`** 的文档（`dedup: true` 且状态仍是
+ *    `uploading`）时**续跑**，走到模型检查与入队（docs/rebuild/10 §1.5）。
  * 3. **`page_content_locked` 收敛成专属标记**，并带上规格里那句文案与页码。
  *
  * 另外把"批量里一份坏文件不会中止整批"也放在这里（用真流水线跑 `runUploadBatch`），因为
@@ -59,7 +61,17 @@ const PAGE_BYTES = "page-jpeg-bytes";
  * 反过来就不满足 `FilePipelineDeps` 的联合字面量类型了。
  */
 const CREATE_RESULT: DocumentCreateResult = { documentId: DOC_ID, dedup: false, status: "uploading" };
+/** 真终态复用：既有文档已经导完（`complete` / `extracting` / `reviewing`）——短路成 `deduped`。 */
 const DEDUP_RESULT: DocumentCreateResult = { documentId: DOC_ID, dedup: true, status: "complete" };
+/**
+ * 复用一份**上次停在 `waiting_model`** 的文档：后端去重命中了它（状态非 `failed`），但它的状态
+ * 仍是 `uploading`——必须续跑，不能短路（docs/rebuild/10 §1.5）。
+ */
+const DEDUP_RESUME_RESULT: DocumentCreateResult = {
+  documentId: DOC_ID,
+  dedup: true,
+  status: "uploading",
+};
 const CONFIRM_RESULT: ConfirmOriginalUploadResult = { documentId: DOC_ID, status: "uploading" };
 const QUEUE_RESULT: QueueDocumentResult = { documentId: DOC_ID, queued: true };
 const TEXT_PARSE_RESULT: TextParseResult = { source: "text", sections: [], questions: [] };
@@ -384,8 +396,8 @@ describe("XObject 健康计数", () => {
   });
 });
 
-describe("去重短路", () => {
-  it("dedup: true 时不请求票据、不上传、不确认、不渲染、不入队", async () => {
+describe("去重命中（dedup）", () => {
+  it("已导入的既有文档（status 非 uploading）⇒ 终态 deduped：不请求票据、不上传、不确认、不渲染、不入队", async () => {
     const { deps } = makeHarness({
       overrides: { createDocument: vi.fn(async () => DEDUP_RESULT) },
     });
@@ -405,6 +417,58 @@ describe("去重短路", () => {
     expect(deps.queueDocument).not.toHaveBeenCalled();
     // 列表仍要失效一次——后端可能刚建了行，也可能复用了既有行。
     expect(deps.onDocumentsChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("复用上次停在 waiting_model 的文档（dedup 且 status=uploading）⇒ 续跑到模型检查与入队，不短路", async () => {
+    const { deps, renderedPages } = makeHarness({
+      pageCount: 1,
+      overrides: { createDocument: vi.fn(async () => DEDUP_RESUME_RESULT) },
+    });
+    // 续跑时同一页重新渲染出的字节与上次一致——页图 checksum 因此不变。
+    const pageSha = await sha256Hex(renderedPages[0]!.blob);
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("completed");
+    expect(result.documentId).toBe(DOC_ID);
+    expect(result.uploadedPages).toBe(1);
+
+    // 原卷确认（同一 key，幂等）确实重走了一遍。
+    expect(deps.uploadOriginal).toHaveBeenCalledTimes(1);
+    expect(deps.confirmUpload).toHaveBeenCalledWith(DOC_ID, {
+      key: `documents/${DOC_ID}/original.pdf`,
+    });
+
+    // 逐页确认请求带的是这一页 blob 自己的 sha256；它与上次相同 ⇒ 后端
+    // `decide_page_overwrite` 判 NOOP（原样返回既有页面、零写入），重试因此安全。
+    expect(deps.confirmPageUpload).toHaveBeenCalledTimes(1);
+    const [, pageBody] = vi.mocked(deps.confirmPageUpload).mock.calls[0]!;
+    expect(pageBody.checksum).toBe(pageSha);
+    expect(pageBody.checksum).not.toBe(FILE_SHA);
+
+    // 短路版本会漏掉的两步——续跑必须走到。
+    expect(deps.fetchModelProfiles).toHaveBeenCalledTimes(1);
+    expect(deps.queueDocument).toHaveBeenCalledWith(DOC_ID, {
+      textParseResult: { source: "text", sections: [], questions: [] },
+    });
+  });
+
+  it("复用 waiting_model 的文档但此刻仍没有已启用模型 ⇒ 再次 waiting_model（带 documentId），不入队", async () => {
+    const { deps } = makeHarness({
+      overrides: {
+        createDocument: vi.fn(async () => DEDUP_RESUME_RESULT),
+        fetchModelProfiles: vi.fn(async () => NO_PROFILE_LIST),
+      },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("waiting_model");
+    // UI 得凭这个 handle 去找那份暂停的文档。
+    expect(result.documentId).toBe(DOC_ID);
+    expect(result.uploadedPages).toBe(1);
+    expect(deps.fetchModelProfiles).toHaveBeenCalledTimes(1);
+    expect(deps.queueDocument).not.toHaveBeenCalled();
   });
 });
 
@@ -446,6 +510,8 @@ describe("waiting_model（没有已启用的模型配置）", () => {
     expect(result.error).toBeNull();
     // 原卷与页图都已落盘——这才是"配好模型后重试不重传"的前提。
     expect(result.uploadedPages).toBe(1);
+    // 暂停态必须带回 documentId，UI 才有 handle 去找这份文档并续跑（findings fix round 1）。
+    expect(result.documentId).toBe(DOC_ID);
     expect(deps.queueDocument).not.toHaveBeenCalled();
   });
 

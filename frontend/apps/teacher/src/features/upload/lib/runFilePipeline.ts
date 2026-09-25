@@ -15,7 +15,9 @@
  * 1. 读字节、算整卷 SHA-256（纯客户端，不发网络请求）。
  * 2. pdf.js 开卷拿 `numPages`。**不是合法 PDF 就地收敛成 `failed`，不是抛**。
  * 3. `POST /documents {name, pageCount, checksum, …元数据}` → `{documentId, dedup, status}`。
- *    `dedup: true` 立即短路（不票据、不上传、不确认），只做一次 `qk.documents()` 失效。
+ *    `dedup: true` 且状态**不是** `uploading` ⇒ 立即短路（不票据、不上传、不确认），只做一次
+ *    `qk.documents()` 失效；`dedup: true` 且状态**仍是** `uploading` ⇒ 那是上一次「没配模型」
+ *    时停在 `waiting_model` 的同一份文件，**从第 4 步续跑**（docs/rebuild/10 §1.5，见正文注释）。
  * 4. 未去重：`original` 票据 → multipart 直传 MinIO → `POST /documents/{id}/confirm-upload`。
  * 5. 逐页循环，**同一文件内部严格串行**（并发只发生在文件层面，docs/rebuild/10 §1.4）：
  *    渲染（scale 1.65 / JPEG 0.9，canvas 在 toBlob 回调里已释放）→ `buildPageArtifacts`
@@ -73,8 +75,8 @@ import type { ImageContentType, UploadedPage, XobjectImage } from "./uploadTicke
  * | 标记 | 含义 | 后续 |
  * |---|---|---|
  * | `completed` | 已排队识题，SSE 可以绑了 | 跳审核 |
- * | `deduped` | 该租户已有同 checksum 的可用文档，后端直接复用 | 跳审核（既有文档） |
- * | `waiting_model` | 原卷+页图已落盘，但没有任何已启用的模型配置 | 配好模型后重试（不会重传） |
+ * | `deduped` | 该租户已有同 checksum 的**可用**文档（状态非 `uploading`），后端直接复用 | 跳审核（既有文档） |
+ * | `waiting_model` | 原卷+页图已落盘，但没有任何已启用的模型配置（带回 `documentId`） | 配好模型后重试（不会重传） |
  * | `page_locked` | 目标页已有下游数据，拒绝覆盖（409 `page_content_locked`） | 新建试卷重新上传 |
  * | `failed` | 其余一切（损坏 PDF、网络、存储校验失败……） | 看 `error.code` |
  */
@@ -364,7 +366,21 @@ export async function runFilePipeline(input: RunFilePipelineInput): Promise<File
     // 无论是否去重都失效一次列表（docs/plan/10 §2.3 第 3 步）。
     deps.onDocumentsChanged();
 
-    if (created.dedup) {
+    // ── 去重命中 ≠ "这份文件已经导完了"，不能无条件短路 ──────────────────────────
+    //
+    // 后端 `POST /documents` 的去重谓词是 `tenant_id + checksum + status != 'failed'`，命中的
+    // 既有行被原样复用——其中包含上一次「没配模型」时停在 `waiting_model` 的那份：它的状态仍是
+    // `uploading`（原卷与每一页页图都已落盘，只是没入队）。这种命中若直接返回 `deduped`，用户
+    // 配好模型后重试就永远到不了模型检查与入队那两步，而 docs/rebuild/10 §1.5 与验收清单第 8
+    // 条要求的正是「配好模型后直接重试，不用重新上传」。所以必须按状态分流：
+    //
+    //   `uploading`  ⇒ **续跑**：不 return，落到下面第 4 步重走一遍。confirm-upload 对同一个 key
+    //                  幂等；逐页确认会因为这一页的 checksum 与既有页相同而命中后端
+    //                  `decide_page_overwrite` 的 `NOOP`（原样返回既有页面、零写入）——**`NOOP`
+    //                  分支存在的理由就是让这种重试安全**，别把这段"重走"当成多余的网络往返删掉。
+    //   其余状态     ⇒ 真正已导入的既有文档（`extracting` / `reviewing` / `complete`），保持终态
+    //                  `deduped`，绝不重新入队。
+    if (created.dedup && created.status !== "uploading") {
       progress("done", { pageCount });
       return { ...result, status: "deduped" };
     }
