@@ -1,0 +1,528 @@
+/**
+ * 单文件上传流水线的契约测试——docs/plan/10 §2.3、§2.7。
+ *
+ * 全部接缝都是注入的（`FilePipelineDeps`），所以这些用例**不需要浏览器、不需要 jsdom、
+ * 不需要真 pdfjs**：`renderPages` 给一个"逐页调 `onPage`"的假实现，`buildPageArtifacts`
+ * 给一个按页号返回固定产物的假实现，其余是 spy。真实 IO（pdfjs 开卷、`apiFetchJson` 打
+ * `/pages`、MinIO 直传）在 `pipelineIo.test.ts` 里单独测。
+ *
+ * 这里钉死三件最容易写错的事：
+ *
+ * 1. **页图确认请求带的是像素尺寸，不是 pt**（T11 review 点名的陷阱）——`PageArtifacts`
+ *    的 `width/height` 是 `page.view` 的 pt，`RenderedPage` 的才是解码像素；用例刻意让两者
+ *    不同（600×800 pt vs 990×1320 px），并断言**整个请求体逐字段相等**。
+ * 2. **`dedup: true` 立即短路**——不请求原卷票据、不上传、不确认、不渲染、不入队。
+ * 3. **`page_content_locked` 收敛成专属标记**，并带上规格里那句文案与页码。
+ *
+ * 另外把"批量里一份坏文件不会中止整批"也放在这里（用真流水线跑 `runUploadBatch`），因为
+ * 它要的就是本文件这份假 deps。
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type {
+  ConfirmOriginalUploadResult,
+  DocumentCreateResult,
+  ModelProfile,
+  ModelProfileList,
+  QueueDocumentResult,
+  UploadTicket,
+} from "@jianti/api-client";
+
+import type { PageArtifacts, XobjectArtifact } from "../hooks/buildPageArtifacts";
+import type { TextParseResult } from "../hooks/buildTextParseResult";
+import type { RenderedPage, RenderPdfOptions } from "../hooks/usePdfPageRenderer";
+import { runUploadBatch } from "../hooks/useUploadOrchestration";
+import { sha256Hex } from "./checksum";
+import {
+  pageContentLockedMessage,
+  runFilePipeline,
+  type FilePipelineDeps,
+  type PipelinePdfPage,
+} from "./runFilePipeline";
+
+const DOC_ID = "11111111-1111-1111-1111-111111111111";
+/** 整卷校验和与每页 blob 的校验和必须是两个不同的值——确认页图传的该是后者。 */
+const FILE_SHA = "f".repeat(64);
+
+/** pt 页面尺寸（`page.view`）——**不该**出现在确认页图请求里。 */
+const PT_WIDTH = 600;
+const PT_HEIGHT = 800;
+/** 解码像素尺寸（`getViewport({scale:1.65})` 取整）——**才该**出现在确认页图请求里。 */
+const PX_WIDTH = 990;
+const PX_HEIGHT = 1320;
+
+const PAGE_BYTES = "page-jpeg-bytes";
+
+/**
+ * 固定响应都先声明成**带名字的常量**，再交给 `vi.fn(async () => CONST)`——直接内联对象字面量
+ * 时 `vi.fn` 的泛型推断会把 `status`/`source`/`provider` 这类字面量拓宽成 `string`，
+ * 反过来就不满足 `FilePipelineDeps` 的联合字面量类型了。
+ */
+const CREATE_RESULT: DocumentCreateResult = { documentId: DOC_ID, dedup: false, status: "uploading" };
+const DEDUP_RESULT: DocumentCreateResult = { documentId: DOC_ID, dedup: true, status: "complete" };
+const CONFIRM_RESULT: ConfirmOriginalUploadResult = { documentId: DOC_ID, status: "uploading" };
+const QUEUE_RESULT: QueueDocumentResult = { documentId: DOC_ID, queued: true };
+const TEXT_PARSE_RESULT: TextParseResult = { source: "text", sections: [], questions: [] };
+
+function ticket(key: string): UploadTicket {
+  return { url: "https://minio.test/bucket", fields: { key }, key, maxBytes: 1024, method: "POST" };
+}
+
+function makeFile(name: string): File {
+  return new File([`%PDF-1.7 ${name}`], name, { type: "application/pdf" });
+}
+
+function fakePage(): PipelinePdfPage {
+  return {
+    view: [0, 0, PT_WIDTH, PT_HEIGHT],
+    getTextContent: async () => ({ items: [] }),
+    getOperatorList: async () => ({ fnArray: [], argsArray: [] }),
+    objs: { get: () => undefined },
+    getViewport: ({ scale }) => ({ width: PT_WIDTH * scale, height: PT_HEIGHT * scale }),
+    render: () => ({ promise: Promise.resolve() }),
+  };
+}
+
+function defaultArtifacts(pageNumber: number): PageArtifacts {
+  const text = `第 ${pageNumber} 页的阅读顺序纯文本`;
+  return {
+    pageNumber,
+    width: PT_WIDTH,
+    height: PT_HEIGHT,
+    textLayer: { text },
+    imageHypotheses: { hints: [`第 ${pageNumber} 页：2 张图片可能是同一组选项 A-B`] },
+    images: [],
+    lines: [],
+    text,
+  };
+}
+
+function encodedXobject(sha: string): XobjectArtifact {
+  return {
+    imageId: `img-${sha}`,
+    pageNumber: 1,
+    box: { x: 10, y: 20, width: 30, height: 40 },
+    nativeWidth: 200,
+    nativeHeight: 100,
+    encoded: {
+      blob: new Blob([sha], { type: "image/png" }),
+      sha256: sha,
+      size: 3,
+      contentType: "image/png",
+      extension: "png",
+    },
+  };
+}
+
+/** 只有几何、没有位图的那一类（`page.objs` 里没解析出来，或编码失败）。 */
+function degradedXobject(): XobjectArtifact {
+  return {
+    imageId: "img-degraded",
+    pageNumber: 1,
+    box: { x: 50, y: 60, width: 10, height: 10 },
+    nativeWidth: null,
+    nativeHeight: null,
+    encoded: null,
+  };
+}
+
+interface Harness {
+  deps: FilePipelineDeps;
+  renderedPages: RenderedPage[];
+  renderCalls: RenderPdfOptions[];
+}
+
+interface HarnessOptions {
+  pageCount?: number;
+  artifactsByPage?: Map<number, PageArtifacts>;
+  overrides?: Partial<FilePipelineDeps>;
+}
+
+function makeHarness(options: HarnessOptions = {}): Harness {
+  const pageCount = options.pageCount ?? 1;
+  const renderedPages: RenderedPage[] = Array.from({ length: pageCount }, (_, index) => ({
+    pageNumber: index + 1,
+    blob: new Blob([`${PAGE_BYTES}-${index + 1}`], { type: "image/jpeg" }),
+    width: PX_WIDTH,
+    height: PX_HEIGHT,
+  }));
+  const renderCalls: RenderPdfOptions[] = [];
+  const artifactsByPage = options.artifactsByPage ?? new Map<number, PageArtifacts>();
+
+  const deps: FilePipelineDeps = {
+    hash: vi.fn(async () => FILE_SHA),
+    openPdf: vi.fn(async () => ({
+      numPages: pageCount,
+      getPage: vi.fn(async () => fakePage()),
+    })),
+    renderPages: vi.fn(async (renderOptions: RenderPdfOptions) => {
+      renderCalls.push(renderOptions);
+      for (const page of renderedPages) await renderOptions.onPage(page);
+    }),
+    buildPageArtifacts: vi.fn(async ({ pageNumber }: { pageNumber: number }) => {
+      return artifactsByPage.get(pageNumber) ?? defaultArtifacts(pageNumber);
+    }),
+    buildTextParseResult: vi.fn(() => TEXT_PARSE_RESULT),
+    createDocument: vi.fn(async () => CREATE_RESULT),
+    confirmUpload: vi.fn(async () => CONFIRM_RESULT),
+    confirmPageUpload: vi.fn(async (_documentId: string, body: { pageNumber: number }) => ({
+      id: `page-${body.pageNumber}`,
+      pageNumber: body.pageNumber,
+      storageKey: `documents/${DOC_ID}/pages/${body.pageNumber}.jpg`,
+      width: PX_WIDTH,
+      height: PX_HEIGHT,
+    })),
+    queueDocument: vi.fn(async () => QUEUE_RESULT),
+    fetchModelProfiles: vi.fn(async () => ENABLED_PROFILE_LIST),
+    uploadOriginal: vi.fn(async () => ticket(`documents/${DOC_ID}/original.pdf`)),
+    uploadPage: vi.fn(async (documentId: string, pageNumber: number, blob: Blob) => ({
+      ticket: ticket(`documents/${documentId}/pages/${pageNumber}.jpg`),
+      sha256: await sha256Hex(blob),
+      size: blob.size,
+    })),
+    uploadXobject: vi.fn(async () => undefined),
+    onDocumentsChanged: vi.fn(),
+    ...options.overrides,
+  };
+
+  return { deps, renderedPages, renderCalls };
+}
+
+/** `ModelProfileOut` 的最小可用实例——`fetchModelProfiles` 的开关只看 `enabled`。 */
+function enabledProfile(): ModelProfile {
+  return {
+    apiKeyMask: null,
+    baseUrl: "https://api.test",
+    cachedInputPricePerMillion: null,
+    cachedOutputPricePerMillion: null,
+    canManage: true,
+    createdAt: "2026-01-01T00:00:00Z",
+    createdBy: null,
+    displayName: "测试模型",
+    enabled: true,
+    id: "profile-1",
+    inputPricePerMillion: null,
+    isMultimodal: true,
+    lastTestMessage: null,
+    lastTestStatus: null,
+    lastTestedAt: null,
+    model: "test-model",
+    outputPricePerMillion: null,
+    provider: "openai-chat-completions",
+    scope: "tenant",
+    timeoutMs: 60000,
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+}
+
+const ENABLED_PROFILE_LIST: ModelProfileList = {
+  items: [enabledProfile()],
+  defaultProfileId: "profile-1",
+};
+const DISABLED_PROFILE_LIST: ModelProfileList = {
+  items: [{ ...enabledProfile(), enabled: false }],
+  defaultProfileId: "profile-1",
+};
+const NO_PROFILE_LIST: ModelProfileList = { items: [], defaultProfileId: null };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("成功路径", () => {
+  it("注册 → 传原卷 → 逐页渲染上传确认 → 查模型 → 入队，全程零 reject", async () => {
+    const { deps } = makeHarness({ pageCount: 1 });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("completed");
+    expect(result.documentId).toBe(DOC_ID);
+    expect(result.pageCount).toBe(1);
+    expect(result.uploadedPages).toBe(1);
+    expect(result.error).toBeNull();
+
+    // 注册体：文件名 / 页数 / 整卷 checksum，且未传元数据时不出现那些可选键。
+    expect(deps.createDocument).toHaveBeenCalledWith({
+      name: "2020数学试卷.pdf",
+      pageCount: 1,
+      checksum: FILE_SHA,
+    });
+    expect(deps.confirmUpload).toHaveBeenCalledWith(DOC_ID, {
+      key: `documents/${DOC_ID}/original.pdf`,
+    });
+  });
+
+  it("确认页图带**像素**尺寸 + 这一页 blob 自己的 sha256 + T11 的文字层/图片假设", async () => {
+    const artifacts = defaultArtifacts(1);
+    const { deps, renderedPages } = makeHarness({
+      pageCount: 1,
+      artifactsByPage: new Map([[1, artifacts]]),
+    });
+    const pageBlob = renderedPages[0]!.blob;
+    const pageSha = await sha256Hex(pageBlob);
+
+    await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    // 逐字段相等——不是 toMatchObject：少传/多传一个键都该红。
+    expect(deps.confirmPageUpload).toHaveBeenCalledWith(DOC_ID, {
+      key: `documents/${DOC_ID}/pages/1.jpg`,
+      pageNumber: 1,
+      contentType: "image/jpeg",
+      width: PX_WIDTH,
+      height: PX_HEIGHT,
+      checksum: pageSha,
+      textLayer: artifacts.textLayer,
+      imageHypotheses: artifacts.imageHypotheses,
+    });
+
+    const [, body] = vi.mocked(deps.confirmPageUpload).mock.calls[0]!;
+    // 陷阱复核：pt 尺寸（`page.view`）绝不能出现在这里，否则后端 Pillow 断言必炸。
+    expect(body.width).not.toBe(artifacts.width);
+    expect(body.height).not.toBe(artifacts.height);
+    // 传的是页 blob 的 sha，不是整卷的 sha。
+    expect(body.checksum).not.toBe(FILE_SHA);
+  });
+
+  it("入队带文档级 textParseResult；有 profileId 时一并带上", async () => {
+    const { deps } = makeHarness({ pageCount: 1 });
+
+    await runFilePipeline({
+      file: makeFile("2020数学试卷.pdf"),
+      deps,
+      profileId: "profile-1",
+      metadata: { subject: "数学", grade: "高一", sourceYear: 2020 },
+    });
+
+    expect(deps.createDocument).toHaveBeenCalledWith({
+      name: "2020数学试卷.pdf",
+      pageCount: 1,
+      checksum: FILE_SHA,
+      subject: "数学",
+      grade: "高一",
+      sourceYear: 2020,
+    });
+    expect(deps.queueDocument).toHaveBeenCalledWith(DOC_ID, {
+      textParseResult: { source: "text", sections: [], questions: [] },
+      profileId: "profile-1",
+    });
+    // 注册一次、入队一次——列表要在两个时点都失效。
+    expect(deps.onDocumentsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("渲染用 T11 的缺省参数（不覆盖 scale/quality，即 1.65 / 0.9）", async () => {
+    const { deps, renderCalls } = makeHarness({ pageCount: 1 });
+
+    await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(renderCalls).toHaveLength(1);
+    expect(renderCalls[0]!.scale).toBeUndefined();
+    expect(renderCalls[0]!.quality).toBeUndefined();
+  });
+
+  it("逐页严格串行：第 N 页确认完了才请求第 N+1 页", async () => {
+    const order: string[] = [];
+    const { deps } = makeHarness({ pageCount: 2 });
+    vi.mocked(deps.confirmPageUpload).mockImplementation(async (_id, body) => {
+      order.push(`confirm-${body.pageNumber}`);
+      return {
+        id: `page-${body.pageNumber}`,
+        pageNumber: body.pageNumber,
+        storageKey: "k",
+        width: PX_WIDTH,
+        height: PX_HEIGHT,
+      };
+    });
+    vi.mocked(deps.uploadPage).mockImplementation(async (_id, pageNumber, blob) => {
+      order.push(`upload-${pageNumber}`);
+      return {
+        ticket: ticket(`documents/${DOC_ID}/pages/${pageNumber}.jpg`),
+        sha256: await sha256Hex(blob),
+        size: blob.size,
+      };
+    });
+
+    await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(order).toEqual(["upload-1", "confirm-1", "upload-2", "confirm-2"]);
+  });
+});
+
+describe("XObject 健康计数", () => {
+  it("区分编码成功与降级（只有几何），并只直传有字节的那些", async () => {
+    const sha = "a".repeat(64);
+    const { deps } = makeHarness({
+      pageCount: 1,
+      artifactsByPage: new Map([
+        [1, { ...defaultArtifacts(1), images: [encodedXobject(sha), degradedXobject()] }],
+      ]),
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.xobjects).toEqual({ encoded: 1, degraded: 1 });
+    expect(deps.uploadXobject).toHaveBeenCalledTimes(1);
+    expect(deps.uploadXobject).toHaveBeenCalledWith(DOC_ID, {
+      sha256: sha,
+      contentType: "image/png",
+      size: 3,
+      blob: expect.any(Blob),
+    });
+  });
+
+  it("跨页累计", async () => {
+    const { deps } = makeHarness({
+      pageCount: 2,
+      artifactsByPage: new Map([
+        [1, { ...defaultArtifacts(1), images: [encodedXobject("a".repeat(64))] }],
+        [2, { ...defaultArtifacts(2), images: [degradedXobject(), degradedXobject()] }],
+      ]),
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.xobjects).toEqual({ encoded: 1, degraded: 2 });
+  });
+});
+
+describe("去重短路", () => {
+  it("dedup: true 时不请求票据、不上传、不确认、不渲染、不入队", async () => {
+    const { deps } = makeHarness({
+      overrides: { createDocument: vi.fn(async () => DEDUP_RESULT) },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("deduped");
+    expect(result.documentId).toBe(DOC_ID);
+    expect(result.uploadedPages).toBe(0);
+    expect(result.error).toBeNull();
+
+    expect(deps.uploadOriginal).not.toHaveBeenCalled();
+    expect(deps.confirmUpload).not.toHaveBeenCalled();
+    expect(deps.renderPages).not.toHaveBeenCalled();
+    expect(deps.confirmPageUpload).not.toHaveBeenCalled();
+    expect(deps.fetchModelProfiles).not.toHaveBeenCalled();
+    expect(deps.queueDocument).not.toHaveBeenCalled();
+    // 列表仍要失效一次——后端可能刚建了行，也可能复用了既有行。
+    expect(deps.onDocumentsChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("page_content_locked（409）", () => {
+  it("收敛成专属标记，带规格文案与页码，不是普通失败", async () => {
+    const locked = Object.assign(new Error("第 1 页已有识别结果"), {
+      code: "page_content_locked",
+      status: 409,
+    });
+    const { deps } = makeHarness({
+      pageCount: 1,
+      overrides: { confirmPageUpload: vi.fn(async () => Promise.reject(locked)) },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("page_locked");
+    expect(result.error).toEqual({
+      code: "page_content_locked",
+      message: pageContentLockedMessage(1),
+      pageNumber: 1,
+    });
+    // 文案是规格级常量，不是服务端 detail 的透传。
+    expect(result.error!.message).toContain("请新建试卷重新上传");
+    expect(deps.queueDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe("waiting_model（没有已启用的模型配置）", () => {
+  it("停在 waiting_model，不入队——这是合法静止态不是失败", async () => {
+    const { deps } = makeHarness({
+      pageCount: 1,
+      overrides: { fetchModelProfiles: vi.fn(async () => DISABLED_PROFILE_LIST) },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("waiting_model");
+    expect(result.error).toBeNull();
+    // 原卷与页图都已落盘——这才是"配好模型后重试不重传"的前提。
+    expect(result.uploadedPages).toBe(1);
+    expect(deps.queueDocument).not.toHaveBeenCalled();
+  });
+
+  it("一个配置都没有也是 waiting_model", async () => {
+    const { deps } = makeHarness({
+      overrides: { fetchModelProfiles: vi.fn(async () => NO_PROFILE_LIST) },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("waiting_model");
+    expect(deps.queueDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe("永不 reject", () => {
+  it("损坏的 PDF 就地收敛成 failed（invalid_pdf），不抛、不注册文档", async () => {
+    const { deps } = makeHarness({
+      overrides: {
+        openPdf: vi.fn(async () => {
+          throw new Error("Invalid PDF structure");
+        }),
+      },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("坏文件.pdf"), deps });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toEqual({ code: "invalid_pdf", message: "Invalid PDF structure" });
+    expect(result.documentId).toBeNull();
+    expect(deps.createDocument).not.toHaveBeenCalled();
+  });
+
+  it("渲染阶段抛异常也收敛成 failed", async () => {
+    const { deps } = makeHarness({
+      overrides: {
+        renderPages: vi.fn(async () => {
+          throw new Error("canvas 2d 上下文不可用");
+        }),
+      },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2020数学试卷.pdf"), deps });
+
+    expect(result.status).toBe("failed");
+    expect(result.error?.code).toBe("pipeline_error");
+    expect(result.error?.message).toBe("canvas 2d 上下文不可用");
+  });
+
+  it("批量里一份坏文件不中止整批（回传三个标记结果，promise 不 reject）", async () => {
+    const { deps } = makeHarness({
+      pageCount: 1,
+      overrides: {
+        openPdf: vi.fn(async (bytes: ArrayBuffer) => {
+          // 用字节内容当"是不是合法 PDF"的判据——测试不需要真解析。
+          const text = new TextDecoder().decode(bytes);
+          if (text.includes("坏文件")) throw new Error("Invalid PDF structure");
+          return { numPages: 1, getPage: vi.fn(async () => fakePage()) };
+        }),
+      },
+    });
+
+    const files = ["2020数学试卷.pdf", "坏文件.pdf", "2021数学试卷.pdf"].map(makeFile);
+    const batch = runUploadBatch({
+      files,
+      concurrency: 3,
+      runFile: (file) => runFilePipeline({ file, deps }),
+    });
+
+    // 只要有一次 rejection，controller 会把整个 promise reject 掉——这里必须 resolve。
+    const results = await batch.promise;
+
+    expect(results).toHaveLength(3);
+    expect(results.map((r) => r.status)).toEqual(["completed", "failed", "completed"]);
+    expect(results[1]!.error?.code).toBe("invalid_pdf");
+    expect(results[1]!.error?.message).toBe("Invalid PDF structure");
+    expect(results[0]!.documentId).toBe(DOC_ID);
+    expect(results[2]!.documentId).toBe(DOC_ID);
+  });
+});

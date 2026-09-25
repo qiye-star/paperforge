@@ -68,3 +68,66 @@ export {
   type TextParseResultQuestion,
   type TextParseResultSection,
 } from "./hooks/buildTextParseResult";
+// ── T12 上传编排 ─────────────────────────────────────────────
+export {
+  confirmPageUpload,
+  createUploadPipelineDeps,
+  openPdfDocument,
+  uploadXobjectBitmap,
+  type ConfirmPageUploadRequest,
+  type ConfirmPageUploadResult,
+  type CreateUploadPipelineDepsOptions,
+} from "./lib/pipelineIo";
+export {
+  pageContentLockedMessage,
+  runFilePipeline,
+  toPipelineError,
+  type DocumentMetadataInput,
+  type FilePipelineDeps,
+  type FilePipelineResult,
+  type FilePipelineStatus,
+  type FileProgress,
+  type FileSource,
+  type PipelineError,
+  type PipelinePdfDocument,
+  type PipelinePdfPage,
+  type PipelineStage,
+  type RunFilePipelineInput,
+  type XobjectHealth,
+} from "./lib/runFilePipeline";
+export {
+  ANSWER_IMPORT_BATCH_SIZE,
+  ANSWER_JPEG_QUALITY,
+  ANSWER_MAX_BYTES,
+  ANSWER_MAX_PAGES,
+  ANSWER_RENDER_SCALE,
+  ANSWER_TOO_MANY_PAGES_MESSAGE,
+  answerFileTooLargeMessage,
+  chunkPageNumbers,
+  createAnswerImportPipelineDeps,
+  runAnswerImportPipeline,
+  type AnswerImportPipelineDeps,
+  type AnswerImportPipelineResult,
+  type AnswerImportPipelineStatus,
+  type AnswerImportStats,
+  type RunAnswerImportPipelineInput,
+} from "./lib/runAnswerImportPipeline";
+export {
+  runUploadBatch,
+  useUploadOrchestration,
+  type UploadBatch,
+  type UploadBatchOptions,
+  type UploadOrchestration,
+  type UploadOrchestrationOptions,
+} from "./hooks/useUploadOrchestration";
+export {
+  detectSelectionPairs,
+  usePairDetection,
+  type PairDetection,
+} from "./hooks/usePairDetection";
+export {
+  useAnswerImportOrchestration,
+  type AnswerImportOrchestration,
+  type AnswerImportOrchestrationOptions,
+  type AnswerImportRunOptions,
+} from "./hooks/useAnswerImportOrchestration";
