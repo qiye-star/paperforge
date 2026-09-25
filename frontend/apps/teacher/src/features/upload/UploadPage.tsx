@@ -15,7 +15,7 @@
  * 3. **`?resume=:documentId`**（裁定 #10）：文档在队列里可见就高亮，否则只是正常打开拖拽区，
  *    由 checksum 去重接管重复上传——不额外报错。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { normalizeUploadConcurrency, DEFAULT_UPLOAD_CONCURRENCY } from "@jianti/domain";
@@ -101,7 +101,9 @@ export function UploadPage() {
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [answerTargetId, setAnswerTargetId] = useState<string | null>(null);
 
-  const orchestration = useUploadOrchestration({ metadata });
+  // 选中的模型配置随 `ModelSelectPanel` 走，透传给 hook（每一次 `run()` 读最新值）——不选时
+  // 服务端挑默认（findings fix round 1，报告 Concern 1）。
+  const orchestration = useUploadOrchestration({ metadata, profileId: selectedProfileId });
   const pairDetection = usePairDetection(files.map((file) => file.name));
 
   const documentList = useDocumentList({ pageSize: 100 });
@@ -130,6 +132,13 @@ export function UploadPage() {
       setConcurrencyValue(normalizeUploadConcurrency(serverConcurrency));
     }
   }, [serverConcurrency]);
+
+  // 并发值的"当前显示值"镜像（含乐观更新）——`PUT /queue/concurrency` 失败时用它回滚，
+  // 读 ref 而不是把值闭包进 `applyConcurrency`，那样回调会随每次并发变化重建。
+  const concurrencyRef = useRef(concurrencyValue);
+  useEffect(() => {
+    concurrencyRef.current = concurrencyValue;
+  }, [concurrencyValue]);
 
   // `/queue/events` 的 snapshot 也喂进同一个 setConcurrency 入口（docs/rebuild/10 §1.4）。
   useQueueEvents({
@@ -179,9 +188,20 @@ export function UploadPage() {
 
   const applyConcurrency = useCallback(
     (value: number) => {
+      const previous = concurrencyRef.current;
       setConcurrencyValue(value);
       orchestration.setConcurrency(value);
-      setQueueConcurrency.mutate({ concurrency: value });
+      setQueueConcurrency.mutate(
+        { concurrency: value },
+        {
+          // `PUT /queue/concurrency` 失败：**整体回滚**到上一个已生效的值——正在跑的批次与面板
+          // 都不假装新值生效，同时让面板把错误显示出来（findings fix round 1，报告 Concern 4）。
+          onError: () => {
+            setConcurrencyValue(previous);
+            orchestration.setConcurrency(previous);
+          },
+        },
+      );
     },
     [orchestration, setQueueConcurrency],
   );
@@ -286,6 +306,7 @@ export function UploadPage() {
             value={concurrencyValue}
             isRunning={orchestration.isRunning}
             saving={setQueueConcurrency.isPending}
+            error={setQueueConcurrency.error?.message ?? null}
             onApply={applyConcurrency}
           />
         </aside>

@@ -1336,6 +1336,9 @@ body::after {
 .upload-model-fallback {
   margin: -4px 0 0; padding: 0 2px; color: #7c8882; font-size: 9px; line-height: 1.5;
 }
+/* 并发持久化失败提示（findings fix round 1）——与 `.upload-model-setting > p.error` 对称，
+   工作台布局下 `.upload-concurrency > p` 只有基础排版，缺一条 `.error` 着色。 */
+.upload-concurrency > p.error { color: #b34e31; }
 
 /* ---- ?resume=:documentId 提示条（docs/plan/10 契约裁定 #10） ---- */
 .upload-resume-note {

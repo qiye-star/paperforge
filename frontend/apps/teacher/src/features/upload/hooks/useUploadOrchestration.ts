@@ -112,6 +112,12 @@ export interface UploadOrchestrationOptions {
   concurrency?: number;
   /** 教育元数据，逐文件提交给 `POST /documents`。 */
   metadata?: DocumentMetadataInput;
+  /**
+   * 本次上传要用的模型配置——逐文件提交给 `POST /documents/{id}/queue` 的 `profileId`。
+   * 不传（或 `null`）时**省略该键**，由服务端挑默认配置（生成的 `QueueDocumentRequest.profileId`
+   * 是可选字段）。传 `null` 与不传等价，不会序列化出一个 `"profileId": null`。
+   */
+  profileId?: string | null;
   /** 注入接缝（测试用）——逐字段盖过 `createUploadPipelineDeps` 的真实缺省。 */
   deps?: Partial<FilePipelineDeps>;
 }
@@ -163,6 +169,10 @@ export function useUploadOrchestration(
   depsRef.current = options.deps;
   const metadataRef = useRef(options.metadata);
   metadataRef.current = options.metadata;
+  // 选中的模型配置也走 ref：`UploadPage` 的 `useState` 一变，下一次 `run()` 就该用新值，但不该
+  // 让 `run` 的 identity 随选择变化（那会重建 `startUpload`/`retry` 并打断下游 memo）。
+  const profileIdRef = useRef(options.profileId);
+  profileIdRef.current = options.profileId;
 
   const run = useCallback(
     async (files: readonly FileSource[]): Promise<FilePipelineResult[]> => {
@@ -187,6 +197,8 @@ export function useUploadOrchestration(
             file,
             deps,
             metadata: metadataRef.current,
+            // 选中的模型配置随每一次 `run()` 读最新值——不选时留 `undefined`，入队请求省略该键。
+            profileId: profileIdRef.current ?? undefined,
             onProgress: (update) => {
               if (!mountedRef.current) return;
               setProgress((prev) => ({ ...prev, [update.fileName]: update }));

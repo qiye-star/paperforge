@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * `useUploadOrchestration` **React 壳**层的两条契约——T12 只测到了它下面的非 React 核心
- * （`runUploadBatch`，见隔壁 `useUploadOrchestration.test.ts`），壳层这两条此前没有覆盖：
+ * `useUploadOrchestration` **React 壳**层的契约——T12 只测到了它下面的非 React 核心
+ * （`runUploadBatch`，见隔壁 `useUploadOrchestration.test.ts`），壳层此前没有覆盖：
  *
  * 1. **`setConcurrency` 的转发**：hook 暴露的 `setConcurrency` 必须把值转发给**正在跑的**
  *    controller（不只是更新"下一次"的初始值）。断言方式与那一层一致——假 `hash` 自增/自减
@@ -9,6 +9,8 @@
  * 2. **SSE 绑定**：`activeDocumentId` 一变就 `useDocumentEvents(documentId)`。`useDocumentEvents`
  *    是 `@jianti/api-client` 的导出、且 hook 没有把 `createEventSource` 透传出来，所以这里
  *    `vi.mock` 掉它本身（不注入假 EventSource），断言"绑到了哪个文档 id"。
+ * 3. **选中的模型配置透传**（findings fix round 1）：`options.profileId` 必须进到
+ *    `POST /documents/{id}/queue` 的请求体；没选则省略该键。
  *
  * 用一个最小的 `FileSource` 假体而不是真 `File`：本测试要的是"进入 hash 的数目"这个**同步可
  * 观测**的并发代理，`File` 的 `arrayBuffer()` 何时 resolve 会引入不必要的时序不确定性。
@@ -22,6 +24,7 @@ import type {
   ConfirmOriginalUploadResult,
   DocumentCreateResult,
   ModelProfileList,
+  QueueDocumentRequest,
   QueueDocumentResult,
   UploadTicket,
 } from "@jianti/api-client";
@@ -81,18 +84,24 @@ afterEach(async () => {
 /** 把 hook 的当前返回值交给测试——每次渲染都刷新。 */
 const latest: { value: UploadOrchestration | null } = { value: null };
 
-function Harness({ deps }: { deps: Partial<FilePipelineDeps> }) {
-  latest.value = useUploadOrchestration({ deps });
+function Harness({
+  deps,
+  profileId,
+}: {
+  deps: Partial<FilePipelineDeps>;
+  profileId?: string | null;
+}) {
+  latest.value = useUploadOrchestration({ deps, profileId });
   return null;
 }
 
-async function mount(deps: Partial<FilePipelineDeps>): Promise<void> {
+async function mount(deps: Partial<FilePipelineDeps>, profileId?: string | null): Promise<void> {
   await act(async () => {
     root.render(
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(Harness, { deps }),
+        createElement(Harness, { deps, profileId }),
       ),
     );
   });
@@ -165,31 +174,7 @@ describe("setConcurrency 转发给正在跑的批次", () => {
 
 describe("SSE 绑定", () => {
   it("排队成功的文档 id 一路喂给 useDocumentEvents；没有就绑 null", async () => {
-    const deps: Partial<FilePipelineDeps> = {
-      hash: async () => "b".repeat(64),
-      openPdf: async (): Promise<PipelinePdfDocument> => ({
-        numPages: 0,
-        getPage: async () => EMPTY_PAGE,
-      }),
-      createDocument: async (): Promise<DocumentCreateResult> => ({
-        documentId: "doc-7",
-        dedup: false,
-        status: "uploading",
-      }),
-      uploadOriginal: async () => ({ key: "orig-key" }) as unknown as UploadTicket,
-      confirmUpload: async (): Promise<ConfirmOriginalUploadResult> => ({
-        documentId: "doc-7",
-        status: "uploading",
-      }),
-      renderPages: async () => {},
-      buildTextParseResult: () => ({}) as TextParseResult,
-      fetchModelProfiles: async () =>
-        ({ items: [{ enabled: true }], defaultProfileId: null }) as unknown as ModelProfileList,
-      queueDocument: async (): Promise<QueueDocumentResult> => ({
-        documentId: "doc-7",
-        queued: true,
-      }),
-    };
+    const { deps } = queueingDeps();
 
     await mount(deps);
 
@@ -206,7 +191,85 @@ describe("SSE 绑定", () => {
     expect((results as Array<{ status: string }>).map((result) => result.status)).toEqual([
       "completed",
     ]);
-    expect(latest.value!.activeDocumentId).toBe("doc-7");
-    expect(useDocumentEventsMock).toHaveBeenLastCalledWith("doc-7");
+    expect(latest.value!.activeDocumentId).toBe(DOC_ID);
+    expect(useDocumentEventsMock).toHaveBeenLastCalledWith(DOC_ID);
+  });
+});
+
+// ── 选中的模型配置透传（findings fix round 1） ─────────────────
+
+const DOC_ID = "doc-7";
+
+/**
+ * 一份"能一路走到入队"的最小假 deps：`numPages: 0` 所以不渲染任何页，模型列表里有一个启用配置，
+ * 于是每份文件都走到 `queueDocument`。`queueDocument` 是 spy，用来断言入队请求体。
+ */
+function queueingDeps(): {
+  deps: Partial<FilePipelineDeps>;
+  queueDocument: ReturnType<typeof vi.fn>;
+} {
+  const queueDocument = vi.fn(
+    async (_documentId: string, _body: QueueDocumentRequest): Promise<QueueDocumentResult> => ({
+      documentId: DOC_ID,
+      queued: true,
+    }),
+  );
+  const deps: Partial<FilePipelineDeps> = {
+    hash: async () => "b".repeat(64),
+    openPdf: async (): Promise<PipelinePdfDocument> => ({
+      numPages: 0,
+      getPage: async () => EMPTY_PAGE,
+    }),
+    createDocument: async (): Promise<DocumentCreateResult> => ({
+      documentId: DOC_ID,
+      dedup: false,
+      status: "uploading",
+    }),
+    uploadOriginal: async () => ({ key: "orig-key" }) as unknown as UploadTicket,
+    confirmUpload: async (): Promise<ConfirmOriginalUploadResult> => ({
+      documentId: DOC_ID,
+      status: "uploading",
+    }),
+    renderPages: async () => {},
+    buildTextParseResult: () => ({}) as TextParseResult,
+    fetchModelProfiles: async () =>
+      ({ items: [{ enabled: true }], defaultProfileId: null }) as unknown as ModelProfileList,
+    queueDocument,
+  };
+  return { deps, queueDocument };
+}
+
+/**
+ * 报告 Concern 1：`ModelSelectPanel` 选出来的 `profileId` 必须真的进到
+ * `POST /documents/{id}/queue` 的请求体里——否则模型选择 UI 只是装饰，服务端永远挑默认。
+ * `runFilePipeline` 本来就支持 `profileId`（`RunFilePipelineInput`），缺的是 hook → `run()`
+ * 这一跳的透传，所以这两条钉在 hook 层。
+ */
+describe("选中的模型配置透传给入队请求", () => {
+  it("选了 profile 时，queue 请求体带上 profileId", async () => {
+    const { deps, queueDocument } = queueingDeps();
+    await mount(deps, "profile-9");
+
+    await act(async () => {
+      await latest.value!.run([fileSource("试卷.pdf")]);
+    });
+
+    expect(queueDocument).toHaveBeenCalledTimes(1);
+    const [documentId, body] = queueDocument.mock.calls[0]!;
+    expect(documentId).toBe(DOC_ID);
+    expect(body.profileId).toBe("profile-9");
+  });
+
+  it("没选时省略该键（由服务端挑默认），不是显式 null", async () => {
+    const { deps, queueDocument } = queueingDeps();
+    await mount(deps);
+
+    await act(async () => {
+      await latest.value!.run([fileSource("试卷.pdf")]);
+    });
+
+    expect(queueDocument).toHaveBeenCalledTimes(1);
+    const [, body] = queueDocument.mock.calls[0]!;
+    expect(body).not.toHaveProperty("profileId");
   });
 });
