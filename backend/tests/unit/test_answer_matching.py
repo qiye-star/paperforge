@@ -8,7 +8,8 @@
   ``test_section_label_*``（R19：节名经 ``section_keys`` 解析成 section id，解析不出退回全卷唯一候选）
 - 规则 3（不分 status，去掉 approved 门槛）：``test_no_approved_gate_*``
 - 规则 4（四类分区、稳定顺序）：``test_four_partitions_*`` / ``test_missing_numbers_*`` /
-  ``test_output_order_*`` / ``test_empty_number_extraction_is_dropped``
+  ``test_output_order_*`` / ``test_empty_number_extraction_is_dropped`` /
+  ``test_illegal_extracted_number_lands_in_unknown_numbers``
 - 规则 5（写不写）：``test_decide_answer_write``
 - 规则 6（置信度 clamp + NaN）：``test_confidence_is_clamped`` / ``test_low_confidence_*``
 
@@ -140,6 +141,25 @@ def test_section_hint_scopes_to_that_section_without_crossing() -> None:
     assert result.unknown_numbers == ()  # A 节的 1 没有被误配
 
 
+def test_resolved_section_without_the_number_does_not_spill_to_whole_paper() -> None:
+    """节名解析到唯一一节后，**该节内没有这个题号也不外溢到全卷** → 进 unknown 交人工绑定。
+
+    ``_resolve_target`` 解析成功时只用该节的候选：找不到就是找不到，绝不因为全卷别处恰好有唯一
+    同号题就替教师去猜。这里抽取的 "5" 标了「英语」，但英语节只有 "7"，而数学节有唯一的 "5"——
+    若有人给解析成功的分支加回全卷 fallback，这个 "5" 会被误配到数学节，两条断言即失败。
+    """
+    math, english = uuid4(), uuid4()
+    math_five = _target("5", section_id=math, answer="")
+    english_seven = _target("7", section_id=english)
+    result = match_answers(
+        questions=[math_five, english_seven],
+        extracted=[_extracted("5", section="英语")],
+        section_keys={math: ["数学"], english: ["英语"]},
+    )
+    assert result.matches == ()  # 英语节没有 5；数学节的唯一 5 绝不被外溢匹配
+    assert result.unknown_numbers == ("5",)
+
+
 def test_unresolved_section_label_falls_back_to_whole_paper_uniqueness() -> None:
     """节名解析不出唯一一节（对不上任何 key）→ 退回**全卷唯一候选**规则，而非直接进 unknown。
 
@@ -206,14 +226,19 @@ def test_section_label_resolves_to_named_section_so_number_is_not_crossed() -> N
 
 
 def test_section_label_resolves_through_longer_printed_key() -> None:
-    """模型的「英语」要对得上库里更长的「英语部分」（key 互相包含 / 等值）→ 仍能解析。"""
+    """模型的「英语」要对得上库里**印得更长**的「英语部分」（互相包含）→ 仍能解析。
+
+    库里只印 ``"英语部分"``（**不**提供等值的 ``"英语"`` key），所以这条只能靠包含路径解析；
+    若把包含判定删掉退化成精确相等，解析失败 → 全卷两候选 → 哨兵 ``math_five`` 使 "5" 进
+    ``unknown``，断言即失败。
+    """
     english, math = uuid4(), uuid4()
     english_five = _target("5", section_id=english)
     math_five = _target("5", section_id=math)  # 哨兵：解析失败时全卷两候选 → unknown
     result = match_answers(
         questions=[english_five, math_five],
         extracted=[_extracted("5", section="英语")],
-        section_keys={english: ["英语部分", "英语"], math: ["数学"]},
+        section_keys={english: ["英语部分"], math: ["数学"]},
     )
     assert [match.question_id for match in result.matches] == [english_five.question_id]
     assert result.unknown_numbers == ()
@@ -359,6 +384,47 @@ def test_missing_numbers_only_counts_unanswered_and_unmatched() -> None:
     assert [match.number for match in result.matches] == ["3"]
 
 
+def test_missing_numbers_not_suppressed_by_analysis_only_match() -> None:
+    """只带回解析、``answer`` 为空的命中**不算**「拿到答案」：该题仍在 missing_numbers。
+
+    规格 §2.6 的「仍缺答案」读作「现有答案为空 **且** 没有任何命中提供非空 answer 文本」；
+    前端的四类统计依赖这条——一条 analysis-only 命中不是一条可写入的答案（它仍会进 ``matches``
+    供界面展示解析，但不能把该题从缺答案名单里划掉）。
+    """
+    section = uuid4()
+    blank = _target("1", section_id=section, answer="")
+    result = match_answers(
+        questions=[blank],
+        extracted=[_extracted("1", answer="", analysis="解析：由勾股定理得", confidence=0.9)],
+    )
+    assert [match.number for match in result.matches] == ["1"]  # 命中仍记录（供展示解析）
+    assert result.missing_numbers == ("1",)  # 但没拿到答案文本 → 仍缺答案
+
+
+def test_missing_numbers_cleared_by_a_match_that_carries_an_answer() -> None:
+    """带非空 ``answer`` 的命中才算补上：该题不进 missing_numbers（与上一条互为反面）。"""
+    section = uuid4()
+    blank = _target("1", section_id=section, answer="")
+    result = match_answers(
+        questions=[blank],
+        extracted=[_extracted("1", answer="A", analysis="", confidence=0.9)],
+    )
+    assert [match.number for match in result.matches] == ["1"]
+    assert result.missing_numbers == ()
+
+
+def test_missing_numbers_preserve_question_input_order() -> None:
+    """missing_numbers 多元素时按 questions 输入顺序稳定输出（不排序、不洗牌）。"""
+    section = uuid4()
+    questions = [
+        _target("3", section_id=section, answer=""),
+        _target("1", section_id=section, answer=""),  # 题号无序：输出照输入顺序，不按数字排
+        _target("2", section_id=section, answer="已有答案"),  # 有答案 → 不进 missing
+    ]
+    result = match_answers(questions=questions, extracted=[])
+    assert result.missing_numbers == ("3", "1")
+
+
 def test_output_order_follows_input_order() -> None:
     """matches 按 extracted 输入顺序；unknown 去重后仍按首次出现顺序。"""
     section = uuid4()
@@ -387,6 +453,22 @@ def test_empty_number_extraction_is_dropped_not_unknown() -> None:
     )
     assert result.unknown_numbers == ()
     assert [match.number for match in result.matches] == ["1"]
+
+
+def test_illegal_extracted_number_lands_in_unknown_numbers() -> None:
+    """非法题号 ``"5-1"`` 匹配不上任何合法题号 → 连同原样写法进 unknown（不止归一化原样返回）。
+
+    归一化测试只证明 ``normalize_answer_number("5-1") == "5-1"``；这条证明它在**匹配层**的落点：
+    不猜成 "5"、不静默丢弃，原样交给教师人工绑定（硬伤 #5 的场景）。
+    """
+    section = uuid4()
+    question = _target("5", section_id=section)
+    result = match_answers(
+        questions=[question],
+        extracted=[_extracted("5-1")],
+    )
+    assert result.matches == ()
+    assert result.unknown_numbers == ("5-1",)
 
 
 def test_blank_answer_and_analysis_record_is_dropped_from_every_partition() -> None:
@@ -482,18 +564,22 @@ def test_confidence_is_clamped(raw: object, expected: float) -> None:
 
 
 def test_low_confidence_boundary_excludes_the_threshold_itself() -> None:
-    """恰好等于阈值不算低置信；低置信编号回显目标原题号（而非抽取的 "01"）。"""
+    """恰好等于阈值不算低置信；低置信编号回显**目标原题号**（不是抽取的 ``"01"``）。
+
+    低置信项特意用抽取 ``"01"`` / 目标 ``"1"``：这样「回显目标题号」与「回显抽取题号」会产出不同
+    的字符串，翻转实现即失败（若两者同号，两种实现都得到同一结果，钉不住这条不对称）。
+    """
     assert LOW_CONFIDENCE_THRESHOLD == 0.82
     section = uuid4()
     questions = [_target("1", section_id=section), _target("2", section_id=section)]
     result = match_answers(
         questions=questions,
         extracted=[
-            _extracted("01", confidence=LOW_CONFIDENCE_THRESHOLD),  # 等于阈值 → 不算低
-            _extracted("2", confidence=0.8199),
+            _extracted("01", confidence=0.8199),  # 低于阈值 → 低置信；目标原题号是 "1"
+            _extracted("2", confidence=LOW_CONFIDENCE_THRESHOLD),  # 恰好等于阈值 → 不算低
         ],
     )
-    assert result.low_confidence_numbers == ("2",)
+    assert result.low_confidence_numbers == ("1",)  # 目标原题号，不是抽取的 "01"
     assert [match.number for match in result.matches] == ["1", "2"]
 
 

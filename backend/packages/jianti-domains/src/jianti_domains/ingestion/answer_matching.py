@@ -15,7 +15,9 @@
 3. **不分 status**（硬伤 #1）：匹配对全部题目一视同仁，去掉旧实现「仅 approved」的硬门槛。
 4. **四类分区**（验收 52）：``matches`` / ``low_confidence_numbers`` / ``unknown_numbers`` /
    ``missing_numbers``，顺序按输入稳定，便于断言与前端逐批累计。答案与解析**都为空**的抽取项
-   （旧实现 ``answer || analysis ? [...] : []``）整条丢弃，四个分区里都不出现。
+   （旧实现 ``answer || analysis ? [...] : []``）整条丢弃，四个分区里都不出现。``missing_numbers``
+   的口径是**仍缺答案**：目标题现有答案为空，且**没有任何命中提供非空答案文本**——只带回解析
+   （``answer=""``）的命中不是一条可写入的答案，不能把该题从缺答案名单里划掉。
 5. **写不写**（硬伤 #3 + 规格「绝不覆盖已 approved 题目的现有答案」）：见
    ``decide_answer_write``——默认只填空，且已审核题目的现有答案永不被静默改写。
 6. **置信度**：clamp 到 ``[0, 1]``；``NaN`` / 非数字 / ``None`` 一律按 ``0.0``——旧实现
@@ -125,8 +127,8 @@ class AnswerMatch:
 @dataclass(frozen=True, slots=True)
 class AnswerMatchResult:
     """四类分区（规则 4）：``matches`` 是命中集；``low_confidence_numbers`` 是命中里低于阈值
-    的题号；``unknown_numbers`` 是抽到却没匹配上的题号；``missing_numbers`` 是目标卷里仍没有
-    答案（现有答案为空且未命中）的题号。全部按输入顺序输出。
+    的题号；``unknown_numbers`` 是抽到却没匹配上的题号；``missing_numbers`` 是目标卷里**仍缺
+    答案**的题号——现有答案为空且没有任何命中提供非空答案文本。全部按输入顺序输出。
     """
 
     matches: tuple[AnswerMatch, ...]
@@ -225,7 +227,11 @@ def match_answers(
             analysis_text=item.analysis,
         ))
 
-    matched_question_ids = {match.question_id for match in matches}
+    # 「这道题有答案了」只算**带回非空答案文本**的命中：一条只带解析（answer=""）的命中不是
+    # 一条可写入的答案，不能把该题从 missing_numbers 里划掉（规格 §2.6 的「仍缺答案」）。
+    answered_question_ids = {
+        match.question_id for match in matches if match.answer_text.strip()
+    }
 
     # low_confidence_numbers 回显**目标题目**的原题号，与 matches[].number 同一坐标系（教师按卷面
     # 题号核对）；unknown_numbers 相反，保留抽取项原样字符串。这是有意的不对称：前者是「哪道题
@@ -241,8 +247,8 @@ def match_answers(
     missing_numbers: list[str] = []
     seen_missing: set[str] = set()
     for question in questions:
-        # 空答案+空解析的记录已在上面被丢弃，所以这里的「未命中」是真的没有答案可写。
-        if question.question_id in matched_question_ids or question.answer.strip():
+        # 现有答案非空 → 题本就有答案；有命中提供非空答案文本 → 这次补上了。两者都不算「仍缺」。
+        if question.question_id in answered_question_ids or question.answer.strip():
             continue
         if question.number not in seen_missing:
             seen_missing.add(question.number)
