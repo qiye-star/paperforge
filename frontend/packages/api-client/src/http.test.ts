@@ -49,7 +49,10 @@ describe("apiFetch", () => {
 
     await apiFetch("/documents");
 
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    // `fetchMock` 是无参 `vi.fn(async () => ...)`，`mock.calls[0]` 的类型是 `[] | undefined`；
+    // 直接 `as [string, RequestInit]` 会被 tsc 判为非法断言（TS2352）。测试里确认调用参数
+    // 的形状需要先经过 `unknown`——运行时行为与断言语义都不变。
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/documents");
     const headers = new Headers(init.headers);
     expect(headers.get("Authorization")).toBe("Bearer token-123");

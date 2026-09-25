@@ -20,7 +20,10 @@ class FakeSessionStorage {
   }
 }
 
-(globalThis as { sessionStorage?: FakeSessionStorage }).sessionStorage = new FakeSessionStorage();
+// `globalThis` 的 DOM lib 声明里 `sessionStorage` 是 `Storage`，与这个最小假实现不兼容，
+// 直接写 `as { sessionStorage?: FakeSessionStorage }` 会被 tsc 判为"两侧类型都不足以覆盖"
+// （TS2352）。这只是测试里的类型改写，运行时行为不变——先经过 `unknown` 再断言。
+(globalThis as unknown as { sessionStorage?: FakeSessionStorage }).sessionStorage = new FakeSessionStorage();
 
 const { peekPendingAuthApp, savePendingAuth, takePendingAuth } = await import("./storage");
 
