@@ -128,6 +128,9 @@ export function AssetGallery({ question, selectedAssetId = null, dispatch }: Ass
       questionId: question.id,
       assetIds: rebuildable.map((asset) => asset.id),
     });
+    // 派发后立刻清空勾选：否则一次成功重建之后勾选框仍停在勾上、按钮仍是可点状态，再点一下
+    // 会派发第二条 ASSIGN_OPTION_LETTERS——而那时资产角色已变（选项图），语义完全不同。
+    setPicked([]);
   };
 
   return (

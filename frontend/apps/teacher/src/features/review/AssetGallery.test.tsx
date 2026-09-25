@@ -370,21 +370,53 @@ describe("AssetGallery", () => {
     expect(byValue.get("B")!.disabled).toBe(false);
   });
 
-  it("重建按钮在选中数不足 2 或超过 8 时禁用", async () => {
-    const question = makeQuestion([
-      asset({ id: "a-1", bbox: { x: 8, y: 10, width: 60, height: 20 } }),
-      asset({ id: "a-2", bbox: { x: 8, y: 40, width: 60, height: 20 } }),
-    ]);
+  it("重建按钮的禁用矩阵：0/1 张（不足 2）与 9 张（超过 8）禁用，2 张放行", async () => {
+    // 9 张资产，才能在一次挂载里同时走到下界与上界两条禁用分支。
+    const question = makeQuestion(
+      Array.from({ length: 9 }, (_, index) =>
+        asset({ id: `a-${index + 1}`, bbox: { x: 8, y: 10 + index * 10, width: 60, height: 8 } }),
+      ),
+    );
     await mount(question);
 
     const rebuild = container.querySelector<HTMLButtonElement>("[data-asset-rebuild]")!;
     expect(rebuild.disabled).toBe(true); // 一张都没选
 
     await pick("a-1");
-    expect(rebuild.disabled).toBe(true); // 只选了一张
+    expect(rebuild.disabled).toBe(true); // 只选了一张（低于下限 2）
 
     await pick("a-2");
     expect(rebuild.disabled).toBe(false); // 两张 → 可重建
+
+    for (const id of ["a-3", "a-4", "a-5", "a-6", "a-7", "a-8", "a-9"]) {
+      await pick(id);
+    }
+    expect(rebuild.disabled).toBe(true); // 九张，超过上限 8
+  });
+
+  it("重建成功后清空勾选：按钮回到禁用，勾选框全部取消", async () => {
+    const question = makeQuestion([
+      asset({ id: "a-1", bbox: { x: 8, y: 10, width: 60, height: 20 } }),
+      asset({ id: "a-2", bbox: { x: 8, y: 40, width: 60, height: 20 } }),
+    ]);
+    const dispatch = vi.fn();
+    await mount(question, dispatch);
+
+    await pick("a-1");
+    await pick("a-2");
+    const rebuild = container.querySelector<HTMLButtonElement>("[data-asset-rebuild]")!;
+    expect(rebuild.disabled).toBe(false);
+
+    await act(async () => {
+      rebuild.click();
+    });
+
+    // 派发了一条重建，且本地勾选被清空——按钮立刻回到禁用，不会被误点第二下。
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(container.querySelector<HTMLButtonElement>("[data-asset-rebuild]")!.disabled).toBe(true);
+    const boxes = Array.from(container.querySelectorAll<HTMLInputElement>("[data-asset-pick]"));
+    expect(boxes).toHaveLength(2);
+    expect(boxes.every((box) => !box.checked)).toBe(true);
   });
 
   it("空题目：给出空态文案，不画成组操作", async () => {

@@ -902,6 +902,53 @@ describe("资产管理", () => {
     expect(next.dirtyQuestionIds.has("q-1")).toBe(true);
   });
 
+  it("ASSIGN_OPTION_LETTERS 部分勾选时跳过未选中选项图已占用的字母（不产出两张同字母）", () => {
+    // 未选中的 a-hold 已持有 A；重建只勾了两张图——它们必须拿 B、C，而不是 A、B。
+    // 这是验收 43「同一字母不能绑两张」在 reducer 里的落点：字母分配必须感知题内其它选项图。
+    const state = initReviewState(
+      makePayload({
+        sections: [
+          wireSection({
+            id: "s-1",
+            questions: [
+              wireQuestion({
+                id: "q-partial",
+                sectionId: "s-1",
+                number: "1",
+                assets: [
+                  wireAsset({
+                    id: "a-hold",
+                    role: "option",
+                    optionKey: "A",
+                    bbox: { x: 8, y: 10, width: 10, height: 10 },
+                  }),
+                  wireAsset({ id: "a-low", bbox: { x: 8, y: 40, width: 10, height: 10 } }),
+                  wireAsset({ id: "a-high", bbox: { x: 8, y: 70, width: 10, height: 10 } }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    const next = run(state, {
+      type: "ASSIGN_OPTION_LETTERS",
+      questionId: "q-partial",
+      // 传入顺序刻意倒置，证明分配仍按 y 升序。
+      assetIds: ["a-high", "a-low"],
+    });
+
+    expect(assetOf(next, "q-partial", "a-low")).toMatchObject({ role: "option", optionKey: "B" });
+    expect(assetOf(next, "q-partial", "a-high")).toMatchObject({ role: "option", optionKey: "C" });
+    // 未选中的选项图保留原字母，不被顶掉。
+    expect(assetOf(next, "q-partial", "a-hold")).toMatchObject({ role: "option", optionKey: "A" });
+    // 题内没有任何两张选项图共用同一字母。
+    const keys = q(next, "q-partial")
+      .assets.map((asset) => asset.optionKey)
+      .filter((key): key is string => key != null);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it("ASSIGN_OPTION_LETTERS 超过 8 张时退化到数字编号（不产生 undefined 字母）", () => {
     const many = Array.from({ length: 10 }, (_, index) =>
       wireAsset({

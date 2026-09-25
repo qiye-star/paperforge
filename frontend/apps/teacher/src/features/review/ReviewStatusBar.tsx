@@ -11,9 +11,11 @@
  *   整卷每一道题都只有视觉一路（`vision_single`），说明没检测到可用文字层、已降级。
  * - 否则 → **双路（文字层 + 视觉）**。
  *
- * 判定刻意只用 `stats`（而不是逐题重扫 `consistency`）：同一行右侧渲染的「仅视觉 N」也来自
- * `stats.visionSingleCount`，两处同源才能保证不会出现「数字说 68/68 纯视觉、模式却说双路」这种
- * 自相矛盾的显示。`vision_only`（两路都跑了、文字层那路没给出值）不算降级，模式仍是双路。
+ * 判定刻意只用 `stats`（而不是逐题重扫 `consistency`）：`visionSingleCount` 是服务端统计的
+ * 「整卷只有视觉一路」的题数，与 `questionCount` 相等即整卷降级。注意它**不是**同一行右侧
+ * 「仅视觉 N」用的那个指标——后者渲染的是 `stats.visionOnlyCount`（两路都跑了、文字层那路
+ * 没给出值的题数，属于双路而非降级），两者同名易混但含义不同，不要互相代换。
+ * `vision_only` 不算降级，模式仍是双路。
  *
  * 三条规格文案原样渲染（§2.4b）：`文档类型：含答案` / `解析模式：双路（文字层 + 视觉）`，
  * `questions_only` 追加「本文档无答案，答案与解析字段已豁免校验」，降级为 `vision_single`
@@ -21,7 +23,8 @@
  * 格式拼：`68 题 · 自动入库 44 · 待审 24（冲突 6 · 仅视觉 15 · 仅文字 3）`。
  *
  * **批量采纳**：与差异面板 `DiffPanel` 是**同一个 `ADOPT_ALL`** 的第二个入口（顶部一键 +
- * 题内逐字段），本组件只派发那一条动作，绝不复制它的落定逻辑。二次确认的文案与 DiffPanel 一致。
+ * 题内逐字段），本组件只调共享的 `confirmAdoptAll`（`./adoptAll.ts`）——二次确认文案与派发
+ * 逻辑只此一份，不与 DiffPanel 各写一遍。
  * 真正的批量落库（`POST /questions/batch-update`）是保存编排（T18）的事——这里不发起任何网络请求。
  *
  * props-in / callbacks-out：数据（document/stats）与 `dispatch` 从 props 进；「更多」菜单里的
@@ -39,6 +42,7 @@ import {
   type ReviewDocument,
   type ReviewStats,
 } from "./reviewMachine";
+import { confirmAdoptAll } from "./adoptAll";
 
 export interface ReviewStatusBarProps {
   document: ReviewDocument;
@@ -87,14 +91,6 @@ export function ReviewStatusBar({
   const kindLabel = document.contentKind ? (KIND_LABELS[document.contentKind] ?? document.contentKind) : "未知";
   const isQuestionsOnly = document.contentKind === "questions_only";
 
-  const adoptAll = (source: "text" | "vision") => {
-    const label = source === "text" ? "文字层" : "视觉";
-    if (!window.confirm(`将本卷所有未处理的差异字段统一采纳「${label}」的取值？`)) return;
-    // 只派发一条 ADOPT_ALL——与 DiffPanel 的两个按钮是同一条动作，落定逻辑在 reducer 里。
-    // 批量落库交给 T18 的保存编排，这里不发任何请求。
-    dispatch({ type: "ADOPT_ALL", source });
-  };
-
   const zoomBy = (delta: number) => dispatch({ type: "SET_ZOOM", zoom: zoom + delta });
 
   return (
@@ -122,14 +118,19 @@ export function ReviewStatusBar({
 
       <div className="review-status-actions header-actions">
         <div className="review-batch-actions">
-          <button type="button" data-batch-adopt="text" disabled={busy} onClick={() => adoptAll("text")}>
+          <button
+            type="button"
+            data-batch-adopt="text"
+            disabled={busy}
+            onClick={() => confirmAdoptAll(dispatch, "text")}
+          >
             采纳全部文字层
           </button>
           <button
             type="button"
             data-batch-adopt="vision"
             disabled={busy}
-            onClick={() => adoptAll("vision")}
+            onClick={() => confirmAdoptAll(dispatch, "vision")}
           >
             采纳全部视觉
           </button>

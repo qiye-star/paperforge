@@ -1031,9 +1031,29 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         .filter((asset) => selected.has(asset.id))
         .slice()
         .sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x || (a.id < b.id ? -1 : 1));
+      // **这条规则归 reducer，不归调用方（AssetGallery 等）**：字母的最终归属是题目数据本身，
+      // 「同一字母不能绑两张」（验收 43）必须对**每一个**入口生效——画廊的「重建」、将来的
+      // 批量接口/导入流程都要过这一关。把去重放在组件里就变成每个入口各写一份、迟早漂移的
+      // 第二份规则；组件只决定「选了哪几张」，字母怎么排由这里说了算。
+      //
+      // 占用集合只收**不在本次选中集合里**的选项资产：选中资产自己的当前键正被整体重排，
+      // 不构成对自己的占用；而未被选中的选项图保留它们的字母，重建绝不能与它们撞车——否则
+      // 一次部分勾选（未选中的 A + 两张选中图）会让两张选中图拿到 A、B，产出两张同字母的图。
+      const blocked = new Set<string>();
+      for (const asset of question.assets) {
+        if (selected.has(asset.id)) continue;
+        if (asset.role === "option" && asset.optionKey) blocked.add(asset.optionKey);
+      }
       const letters = new Map<string, string>();
-      ordered.forEach((asset, index) => {
-        letters.set(asset.id, OPTION_LETTERS[index] ?? String(index + 1));
+      let cursor = 0;
+      ordered.forEach((asset) => {
+        // 跳过已被未选中选项图占用的字母；A~H 用尽后按原样退化为数字编号。
+        while (cursor < OPTION_LETTERS.length && blocked.has(OPTION_LETTERS[cursor]!)) cursor += 1;
+        letters.set(
+          asset.id,
+          cursor < OPTION_LETTERS.length ? OPTION_LETTERS[cursor]! : String(cursor + 1),
+        );
+        cursor += 1;
       });
       const assets = question.assets.map((asset) => {
         const letter = letters.get(asset.id);

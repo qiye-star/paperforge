@@ -11,7 +11,9 @@
  *    才发 `FieldDiff`（`crossvalidate.py`），所以这里装的是**教师已裁决**的条目，不是「服务端
  *    已一致的字段」——标签因此写「已判定」而非「一致」。
  * 3. **批量采纳**：`采纳全部文字层`/`采纳全部视觉` 需要二次确认，确认后 dispatch 一次
- *    `ADOPT_ALL`。**这里绝不发起任何网络请求**——`ADOPT_ALL` 之后一次可能牵动几百道题，
+ *    `ADOPT_ALL`。确认文案与派发逻辑在 `./adoptAll.ts` 的 `confirmAdoptAll` 里——与顶部
+ *    `ReviewStatusBar` 的批量按钮**共用同一份**，避免两个入口各写一句会漂移的文案。
+ *    **这里绝不发起任何网络请求**——`ADOPT_ALL` 之后一次可能牵动几百道题，
  *    逐题串行 PATCH 会打爆请求数；批量落库（`POST /questions/batch-update`）是保存编排
  *    （Task 18）的职责，本组件只改 reducer 状态。**不要在这里逐题发请求。**
  *
@@ -27,6 +29,7 @@ import {
   type ReviewAction,
   type ReviewQuestion,
 } from "./reviewMachine";
+import { confirmAdoptAll } from "./adoptAll";
 
 export interface DiffPanelProps {
   question: ReviewQuestion;
@@ -87,14 +90,6 @@ export function DiffPanel({ question, dispatch }: DiffPanelProps) {
     dispatch({ type: "RESOLVE_CONFLICT_FIELD", questionId: question.id, field, resolution, value });
   };
 
-  const adoptAll = (source: "text" | "vision") => {
-    const label = source === "text" ? "文字层" : "视觉";
-    if (!window.confirm(`将本卷所有未处理的差异字段统一采纳「${label}」的取值？`)) return;
-    // 只 dispatch；批量落库交给保存编排（Task 18 的 POST /questions/batch-update）。
-    // 切勿在此逐题发 PATCH——一次可能牵动几百道题。
-    dispatch({ type: "ADOPT_ALL", source });
-  };
-
   return (
     <section className="diff-panel" aria-label="双路差异">
       <header className="diff-panel-head">
@@ -102,10 +97,14 @@ export function DiffPanel({ question, dispatch }: DiffPanelProps) {
           <AlertTriangle size={12} /> 双路差异
         </span>
         <div className="diff-batch">
-          <button type="button" data-diff-batch="text" onClick={() => adoptAll("text")}>
+          <button type="button" data-diff-batch="text" onClick={() => confirmAdoptAll(dispatch, "text")}>
             采纳全部文字层
           </button>
-          <button type="button" data-diff-batch="vision" onClick={() => adoptAll("vision")}>
+          <button
+            type="button"
+            data-diff-batch="vision"
+            onClick={() => confirmAdoptAll(dispatch, "vision")}
+          >
             采纳全部视觉
           </button>
         </div>
