@@ -979,6 +979,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/questions/batch-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量编辑题目（每条各自不同的局部更新；全有或全无）
+         * @description 一次请求对本租户的**多道题**做**各自不同的**局部更新——实施计划 §3.5「采纳全部」。
+         *
+         *     "采纳全部文字层/视觉"会把每道题的不同字段设成不同值（题 1 采纳文字层的题干、题 2 采纳
+         *     视觉的答案、……），所以这里是一条 ``updates`` 列表，每条自带 ``questionId``，而**不是**
+         *     "一个 patch 应用到一批 id"。教师点一次按钮因此只发一个请求，而不是几百个串行 PATCH。
+         *
+         *     顺序与全有或全无：
+         *
+         *     1. **O(1) 形状校验**：``extra="forbid"``、上限 500、NOT NULL 字段的显式 ``null`` 都由
+         *        Pydantic 在反序列化阶段挡掉（422）；重复 ``questionId`` 在这里显式拒绝（也是 422）。
+         *     2. **一次 ``IN (...)`` 加载**所有目标题目（不是 N+1），**再**按本租户过滤——少任何一个
+         *        ``questionId`` 一律 404（不存在与跨租户同响应），整批不落库。
+         *     3. **统一应用**：整批夹在**一个外层 SAVEPOINT** 里，逐条调 ``_apply_question_update()``
+         *        （每条内部还有自己的 SAVEPOINT 用于把唯一约束冲突翻译成 409）。任何一条失败，外层
+         *        SAVEPOINT 回滚掉**整批**写入，再把失败原因原样抛出、附上 ``extra.failedIndex`` /
+         *        ``extra.questionId`` 指出是哪一条。
+         *
+         *     为什么不肯"部分成功"：ADOPT_ALL 只应用半批会让审核状态自相矛盾（一半题采纳了文字层、
+         *     一半没有），教师看到的是"点了却只改了一半"，比整批失败更坏。整批失败 + 明确的失败下标，
+         *     教师可以修正那一条再重试。
+         */
+        post: operations["batchUpdateQuestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/questions/{question_id}": {
         parameters: {
             query?: never;
@@ -997,22 +1036,9 @@ export interface paths {
          * 编辑题目字段（局部更新；status=approved 清除 needs_human_review）
          * @description 局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。
          *
-         *     四条要点：
-         *
-         *     1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。
-         *     2. **``status=approved`` 清标记**：领域不变量（docs/rebuild/04）是二者互斥，所以显式置
-         *        ``approved`` 时把 ``needs_human_review`` 置假；其余状态不动它（可能是 pending 的
-         *        一道本来就没标记的题）。
-         *     3. **``answer`` 变更重算 ``answer_status``**（R18）：规则与
-         *        ``review.decide_review()`` 逐字一致，理由见下方写入循环里的注释。
-         *     4. **题号/分节变更重校验唯一性**：先做一次"先查后改"的预检给出干净的 409，再用
-         *        SAVEPOINT 包住 flush、捕获 ``IntegrityError`` 后回查一次——两个并发请求都读了
-         *        "不存在"、又都写进去的窗口由数据库唯一约束兜住，抢输的那个同样翻译成
-         *        ``duplicate_question_number``，不会冒成 500（与 ``create_document`` 的
-         *        INSERT-then-catch 同一形状）。
-         *
-         *     ``tagIds`` 是**整集替换**：请求里给的每个 id 都必须是本租户的标签，否则 404（不静默
-         *     丢弃无效 id——那会让客户端以为标签保存成功了）。空列表 = 清空标签。
+         *     真正干活的逻辑在 ``_apply_question_update()``（批量端点共用同一份，见该函数 docstring）：
+         *     本端点只做三件事——按租户把题取出来（取不到 404）、交给共享函数、再用一次标签查询拼出
+         *     响应。
          */
         patch: operations["patchQuestion"];
         trace?: never;
@@ -1527,6 +1553,64 @@ export interface components {
             deleted: number;
             /** Filecleanupfailures */
             fileCleanupFailures: number;
+        };
+        /**
+         * BatchQuestionUpdateItem
+         * @description 批量请求里的一条：``questionId`` + 与 ``PATCH /questions/{id}`` **完全相同**的可更新字段。
+         *
+         *     **继承 ``QuestionPatchRequest`` 而不是把字段抄一遍**——"语义与单题逐字段一致"这条冻结
+         *     契约因此由类型系统兜住：单题请求体将来加/删字段，批量自动跟上，不会出现"批量能改的
+         *     字段集合偷偷比单题少一个"这种漂移。继承来的 ``extra="forbid"`` 与
+         *     ``_reject_explicit_nulls``（显式 ``null`` 写 NOT NULL 列 → 422）也照常生效。
+         *
+         *     ``questionId`` 是唯一新增字段，因此不会和 ``QuestionPatchRequest`` 里任何字段撞名
+         *     （Pydantic 会直接把重复字段声明报成 ``NameError``）。
+         */
+        BatchQuestionUpdateItem: {
+            /** Analysis */
+            analysis?: string | null;
+            /** Answer */
+            answer?: string | null;
+            /** Number */
+            number?: string | null;
+            /** Options */
+            options?: components["schemas"]["QuestionOption"][] | null;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Score */
+            score?: number | null;
+            /** Sectionid */
+            sectionId?: string | null;
+            status?: components["schemas"]["QuestionStatus"] | null;
+            /** Stem */
+            stem?: string | null;
+            /** Tagids */
+            tagIds?: string[] | null;
+            type?: components["schemas"]["QuestionType"] | null;
+        };
+        /**
+         * BatchUpdateQuestionsRequest
+         * @description ``POST /questions/batch-update`` 的请求体。
+         *
+         *     上限 500 与 ``BatchDeleteQuestionsRequest.ids`` 同一条旧系统依据（``lib/question-bulk-actions.ts``
+         *     一次最多动 500 道题）。**超限是 422、不是截断**——"采纳全部"只应用一半会让审核状态自相
+         *     矛盾，宁可让教师看到一次明确的失败（与 ``listQuestions`` 对越界 ``pageSize`` 的处理同一取舍）。
+         */
+        BatchUpdateQuestionsRequest: {
+            /** Updates */
+            updates: components["schemas"]["BatchQuestionUpdateItem"][];
+        };
+        /**
+         * BatchUpdateQuestionsResult
+         * @description 成功回执只有 ``updatedCount``——前端拿到成功后会失效 ``qk.documentReview(id)`` 重取，
+         *     不需要在这里回传整批题目（省一次序列化与一次网络往返）。
+         */
+        BatchUpdateQuestionsResult: {
+            /** Updatedcount */
+            updatedCount: number;
         };
         /**
          * ConfirmOriginalUploadRequest
@@ -4765,6 +4849,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchDeleteResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batchUpdateQuestions: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchUpdateQuestionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchUpdateQuestionsResult"];
                 };
             };
             /** @description Validation Error */

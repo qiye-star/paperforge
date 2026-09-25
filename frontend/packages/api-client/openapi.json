@@ -522,6 +522,171 @@
         "title": "BatchDeleteResult",
         "type": "object"
       },
+      "BatchQuestionUpdateItem": {
+        "additionalProperties": false,
+        "description": "批量请求里的一条：``questionId`` + 与 ``PATCH /questions/{id}`` **完全相同**的可更新字段。\n\n**继承 ``QuestionPatchRequest`` 而不是把字段抄一遍**——\"语义与单题逐字段一致\"这条冻结\n契约因此由类型系统兜住：单题请求体将来加/删字段，批量自动跟上，不会出现\"批量能改的\n字段集合偷偷比单题少一个\"这种漂移。继承来的 ``extra=\"forbid\"`` 与\n``_reject_explicit_nulls``（显式 ``null`` 写 NOT NULL 列 → 422）也照常生效。\n\n``questionId`` 是唯一新增字段，因此不会和 ``QuestionPatchRequest`` 里任何字段撞名\n（Pydantic 会直接把重复字段声明报成 ``NameError``）。",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sectionid"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stem"
+          },
+          "tagIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagids"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "questionId"
+        ],
+        "title": "BatchQuestionUpdateItem",
+        "type": "object"
+      },
+      "BatchUpdateQuestionsRequest": {
+        "additionalProperties": false,
+        "description": "``POST /questions/batch-update`` 的请求体。\n\n上限 500 与 ``BatchDeleteQuestionsRequest.ids`` 同一条旧系统依据（``lib/question-bulk-actions.ts``\n一次最多动 500 道题）。**超限是 422、不是截断**——\"采纳全部\"只应用一半会让审核状态自相\n矛盾，宁可让教师看到一次明确的失败（与 ``listQuestions`` 对越界 ``pageSize`` 的处理同一取舍）。",
+        "properties": {
+          "updates": {
+            "items": {
+              "$ref": "#/components/schemas/BatchQuestionUpdateItem"
+            },
+            "maxItems": 500,
+            "title": "Updates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "updates"
+        ],
+        "title": "BatchUpdateQuestionsRequest",
+        "type": "object"
+      },
+      "BatchUpdateQuestionsResult": {
+        "description": "成功回执只有 ``updatedCount``——前端拿到成功后会失效 ``qk.documentReview(id)`` 重取，\n不需要在这里回传整批题目（省一次序列化与一次网络往返）。",
+        "properties": {
+          "updatedCount": {
+            "title": "Updatedcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "updatedCount"
+        ],
+        "title": "BatchUpdateQuestionsResult",
+        "type": "object"
+      },
       "ConfirmOriginalUploadRequest": {
         "additionalProperties": false,
         "description": "``POST /documents/{id}/confirm-upload`` 的请求体。\n\n``key`` 是上传票据签发时服务端拼出的 ``documents/{id}/original/source.pdf``\n（``jianti_domains.storage_keys.original_key``），客户端原样带回来——不是自己构造的，\n也不是\"声明\"给服务端一个新 key。服务端只把它解析、校验归属、核对对象真的落地。",
@@ -8519,6 +8684,83 @@
         ]
       }
     },
+    "/questions/batch-update": {
+      "post": {
+        "description": "一次请求对本租户的**多道题**做**各自不同的**局部更新——实施计划 §3.5「采纳全部」。\n\n\"采纳全部文字层/视觉\"会把每道题的不同字段设成不同值（题 1 采纳文字层的题干、题 2 采纳\n视觉的答案、……），所以这里是一条 ``updates`` 列表，每条自带 ``questionId``，而**不是**\n\"一个 patch 应用到一批 id\"。教师点一次按钮因此只发一个请求，而不是几百个串行 PATCH。\n\n顺序与全有或全无：\n\n1. **O(1) 形状校验**：``extra=\"forbid\"``、上限 500、NOT NULL 字段的显式 ``null`` 都由\n   Pydantic 在反序列化阶段挡掉（422）；重复 ``questionId`` 在这里显式拒绝（也是 422）。\n2. **一次 ``IN (...)`` 加载**所有目标题目（不是 N+1），**再**按本租户过滤——少任何一个\n   ``questionId`` 一律 404（不存在与跨租户同响应），整批不落库。\n3. **统一应用**：整批夹在**一个外层 SAVEPOINT** 里，逐条调 ``_apply_question_update()``\n   （每条内部还有自己的 SAVEPOINT 用于把唯一约束冲突翻译成 409）。任何一条失败，外层\n   SAVEPOINT 回滚掉**整批**写入，再把失败原因原样抛出、附上 ``extra.failedIndex`` /\n   ``extra.questionId`` 指出是哪一条。\n\n为什么不肯\"部分成功\"：ADOPT_ALL 只应用半批会让审核状态自相矛盾（一半题采纳了文字层、\n一半没有），教师看到的是\"点了却只改了一半\"，比整批失败更坏。整批失败 + 明确的失败下标，\n教师可以修正那一条再重试。",
+        "operationId": "batchUpdateQuestions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchUpdateQuestionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchUpdateQuestionsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "批量编辑题目（每条各自不同的局部更新；全有或全无）",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
     "/questions/{question_id}": {
       "get": {
         "operationId": "getQuestion",
@@ -8595,7 +8837,7 @@
         ]
       },
       "patch": {
-        "description": "局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。\n\n四条要点：\n\n1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。\n2. **``status=approved`` 清标记**：领域不变量（docs/rebuild/04）是二者互斥，所以显式置\n   ``approved`` 时把 ``needs_human_review`` 置假；其余状态不动它（可能是 pending 的\n   一道本来就没标记的题）。\n3. **``answer`` 变更重算 ``answer_status``**（R18）：规则与\n   ``review.decide_review()`` 逐字一致，理由见下方写入循环里的注释。\n4. **题号/分节变更重校验唯一性**：先做一次\"先查后改\"的预检给出干净的 409，再用\n   SAVEPOINT 包住 flush、捕获 ``IntegrityError`` 后回查一次——两个并发请求都读了\n   \"不存在\"、又都写进去的窗口由数据库唯一约束兜住，抢输的那个同样翻译成\n   ``duplicate_question_number``，不会冒成 500（与 ``create_document`` 的\n   INSERT-then-catch 同一形状）。\n\n``tagIds`` 是**整集替换**：请求里给的每个 id 都必须是本租户的标签，否则 404（不静默\n丢弃无效 id——那会让客户端以为标签保存成功了）。空列表 = 清空标签。",
+        "description": "局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。\n\n真正干活的逻辑在 ``_apply_question_update()``（批量端点共用同一份，见该函数 docstring）：\n本端点只做三件事——按租户把题取出来（取不到 404）、交给共享函数、再用一次标签查询拼出\n响应。",
         "operationId": "patchQuestion",
         "parameters": [
           {

@@ -45,6 +45,7 @@ from jianti_api.schemas import CamelModel
 from jianti_core.errors import (
     ConflictError,
     DuplicateQuestionNumberError,
+    JiantiError,
     NotFoundError,
     NotImplementedYetError,
     StorageObjectMissingError,
@@ -342,19 +343,16 @@ class QuestionPatchRequest(CamelModel):
         return self
 
 
-@router.patch(
-    "/{question_id}",
-    response_model=QuestionOut,
-    operation_id="patchQuestion",
-    summary="编辑题目字段（局部更新；status=approved 清除 needs_human_review）",
-)
-async def patch_question(
-    question_id: UUID,
+async def _apply_question_update(
+    session: AsyncSession,
+    ctx: TenantContext,
+    question: Question,
     payload: QuestionPatchRequest,
-    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> QuestionOut:
-    """局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。
+) -> None:
+    """把一条局部更新落在**一道已按租户取到的题**上——``PATCH /questions/{id}`` 与
+
+    ``POST /questions/batch-update`` 共用这一份实现。批量端点不得把它抄一遍：冻结契约
+    要求两条路径"逐字段一致"，而"一致"这件事只有一处实现能长期保证，两份拷贝迟早漂移。
 
     四条要点：
 
@@ -372,11 +370,12 @@ async def patch_question(
 
     ``tagIds`` 是**整集替换**：请求里给的每个 id 都必须是本租户的标签，否则 404（不静默
     丢弃无效 id——那会让客户端以为标签保存成功了）。空列表 = 清空标签。
-    """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
-    if question is None:
-        raise NotFoundError()
 
+    **调用方责任**：题目必须已经按租户取好再传进来（本函数不重复做归属校验，那是"取题"
+    这一步的职责）；批量调用方还要把本函数夹在**自己那一层** SAVEPOINT 里——本函数内部的
+    SAVEPOINT 只保证"这一条自己写干净"，前一条成功、后一条失败时把前一条撤掉是批量端点
+    的事（见 ``batch_update_questions``）。
+    """
     updates = payload.model_dump(exclude_unset=True)
 
     # 先把下面还要用到的 `question` 列值取成局部变量：``nested.rollback()`` 会把该对象
@@ -500,10 +499,178 @@ async def patch_question(
         raise
     await nested.commit()
 
+
+@router.patch(
+    "/{question_id}",
+    response_model=QuestionOut,
+    operation_id="patchQuestion",
+    summary="编辑题目字段（局部更新；status=approved 清除 needs_human_review）",
+)
+async def patch_question(
+    question_id: UUID,
+    payload: QuestionPatchRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> QuestionOut:
+    """局部更新一道题——docs/rebuild/10 §1.2「题目编辑」。
+
+    真正干活的逻辑在 ``_apply_question_update()``（批量端点共用同一份，见该函数 docstring）：
+    本端点只做三件事——按租户把题取出来（取不到 404）、交给共享函数、再用一次标签查询拼出
+    响应。
+    """
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+
+    await _apply_question_update(session, ctx, question, payload)
+
     tags = (
-        await load_question_tags(session, [question_id_value], tenant_id=ctx.tenant_id)
-    ).get(question_id_value, [])
+        await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)
+    ).get(question.id, [])
     return _question_out(question, tags)
+
+
+class BatchQuestionUpdateItem(QuestionPatchRequest):
+    """批量请求里的一条：``questionId`` + 与 ``PATCH /questions/{id}`` **完全相同**的可更新字段。
+
+    **继承 ``QuestionPatchRequest`` 而不是把字段抄一遍**——"语义与单题逐字段一致"这条冻结
+    契约因此由类型系统兜住：单题请求体将来加/删字段，批量自动跟上，不会出现"批量能改的
+    字段集合偷偷比单题少一个"这种漂移。继承来的 ``extra="forbid"`` 与
+    ``_reject_explicit_nulls``（显式 ``null`` 写 NOT NULL 列 → 422）也照常生效。
+
+    ``questionId`` 是唯一新增字段，因此不会和 ``QuestionPatchRequest`` 里任何字段撞名
+    （Pydantic 会直接把重复字段声明报成 ``NameError``）。
+    """
+
+    question_id: UUID
+
+
+class BatchUpdateQuestionsRequest(CamelModel):
+    """``POST /questions/batch-update`` 的请求体。
+
+    上限 500 与 ``BatchDeleteQuestionsRequest.ids`` 同一条旧系统依据（``lib/question-bulk-actions.ts``
+    一次最多动 500 道题）。**超限是 422、不是截断**——"采纳全部"只应用一半会让审核状态自相
+    矛盾，宁可让教师看到一次明确的失败（与 ``listQuestions`` 对越界 ``pageSize`` 的处理同一取舍）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    updates: list[BatchQuestionUpdateItem] = Field(max_length=500)
+
+
+class BatchUpdateQuestionsResult(CamelModel):
+    """成功回执只有 ``updatedCount``——前端拿到成功后会失效 ``qk.documentReview(id)`` 重取，
+    不需要在这里回传整批题目（省一次序列化与一次网络往返）。"""
+
+    updated_count: int
+
+
+def _duplicate_question_ids(updates: Sequence[BatchQuestionUpdateItem]) -> list[UUID]:
+    """按出现顺序列出**重复出现**的 questionId（每个只列一次，保序）。
+
+    "同一条请求里重复出现同一个 questionId"必须 422 而不是静默合并：两条 update 的字段
+    可能互相矛盾（先改题干、后改回原值），"合并"得先决定谁覆盖谁，而这个决定在客户端看
+    来是隐式的——直接拒绝，让前端把描述"同一道题的多个字段"的那一条 update 拼好再发。
+    """
+    seen: set[UUID] = set()
+    duplicates: list[UUID] = []
+    for item in updates:
+        if item.question_id in seen and item.question_id not in duplicates:
+            duplicates.append(item.question_id)
+        seen.add(item.question_id)
+    return duplicates
+
+
+@router.post(
+    "/batch-update",
+    response_model=BatchUpdateQuestionsResult,
+    operation_id="batchUpdateQuestions",
+    summary="批量编辑题目（每条各自不同的局部更新；全有或全无）",
+)
+async def batch_update_questions(
+    payload: BatchUpdateQuestionsRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> BatchUpdateQuestionsResult:
+    """一次请求对本租户的**多道题**做**各自不同的**局部更新——实施计划 §3.5「采纳全部」。
+
+    "采纳全部文字层/视觉"会把每道题的不同字段设成不同值（题 1 采纳文字层的题干、题 2 采纳
+    视觉的答案、……），所以这里是一条 ``updates`` 列表，每条自带 ``questionId``，而**不是**
+    "一个 patch 应用到一批 id"。教师点一次按钮因此只发一个请求，而不是几百个串行 PATCH。
+
+    顺序与全有或全无：
+
+    1. **O(1) 形状校验**：``extra="forbid"``、上限 500、NOT NULL 字段的显式 ``null`` 都由
+       Pydantic 在反序列化阶段挡掉（422）；重复 ``questionId`` 在这里显式拒绝（也是 422）。
+    2. **一次 ``IN (...)`` 加载**所有目标题目（不是 N+1），**再**按本租户过滤——少任何一个
+       ``questionId`` 一律 404（不存在与跨租户同响应），整批不落库。
+    3. **统一应用**：整批夹在**一个外层 SAVEPOINT** 里，逐条调 ``_apply_question_update()``
+       （每条内部还有自己的 SAVEPOINT 用于把唯一约束冲突翻译成 409）。任何一条失败，外层
+       SAVEPOINT 回滚掉**整批**写入，再把失败原因原样抛出、附上 ``extra.failedIndex`` /
+       ``extra.questionId`` 指出是哪一条。
+
+    为什么不肯"部分成功"：ADOPT_ALL 只应用半批会让审核状态自相矛盾（一半题采纳了文字层、
+    一半没有），教师看到的是"点了却只改了一半"，比整批失败更坏。整批失败 + 明确的失败下标，
+    教师可以修正那一条再重试。
+    """
+    updates = payload.updates
+
+    duplicates = _duplicate_question_ids(updates)
+    if duplicates:
+        raise ValidationError(
+            "同一批里同一个 questionId 只能出现一次",
+            question_ids=[str(question_id) for question_id in duplicates],
+        )
+    if not updates:
+        return BatchUpdateQuestionsResult(updated_count=0)
+
+    question_ids = [item.question_id for item in updates]
+    rows = (
+        (
+            await session.execute(
+                select(Question).where(
+                    Question.tenant_id == ctx.tenant_id, Question.id.in_(question_ids)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_id = {row.id: row for row in rows}
+
+    # 缺失/跨租户在**任何写入之前**就判掉——这类失败不需要 SAVEPOINT，也不会写脏任何行。
+    for position, item in enumerate(updates):
+        if item.question_id not in by_id:
+            raise NotFoundError(failed_index=position, question_id=item.question_id)
+
+    # 外层 SAVEPOINT 把整批写入圈在一起：某一条失败时回滚它，等于把此前若干条已经 flush
+    # 进本事务的写入**全部撤销**。不这么做的话，"全有或全无"就只剩 ``get_session`` 在异常
+    # 时回滚整个请求会话这一道保险——那是对的，但它是**请求作用域**的兜底，不该是这条
+    # 业务约束的唯一实现：把不变量做在本函数自己的事务边界上，改动这里时（比如将来把
+    # 批量端点放进一个更长的事务里）才不会悄悄退化成"点一次改一半"。
+    # ``begin_nested()`` 会先 flush 一次当前 pending 状态，所以要开在任何写入之前（同
+    # ``_apply_question_update`` 里的说明）。
+    nested = await session.begin_nested()
+    # ``position`` 是"已成功应用的条数"，失败时正好是失败那条的 0 基下标。
+    position = 0
+    try:
+        for item in updates:
+            await _apply_question_update(session, ctx, by_id[item.question_id], item)
+            position += 1
+    except JiantiError as exc:
+        await nested.rollback()
+        # 原样保留失败的异常类型/错误码/文案，只补上"是哪一条"——409/422 由失败原因决定，
+        # 前端据此把二次确认弹窗聚焦到那一行（``extra.failedIndex`` 是列表下标，0 基）。
+        raise type(exc)(
+            exc.message, failed_index=position, question_id=updates[position].question_id
+        ) from None
+    except Exception:
+        # 非领域异常（理论上是"别的约束撞了"）：同样先撤销整批再原样抛出，不让半批留在
+        # 事务里——外层 get_session 的异常回滚是最后一道保险，不该是唯一一道。
+        await nested.rollback()
+        raise
+    await nested.commit()
+
+    return BatchUpdateQuestionsResult(updated_count=len(updates))
 
 
 class BatchDeleteQuestionsRequest(CamelModel):
