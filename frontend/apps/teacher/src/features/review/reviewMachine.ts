@@ -856,7 +856,10 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         boxMode: "region",
         currentPage: action.pageNumber ?? question.page,
         drag: null,
-        lastApiError: null,
+        // 刻意**不**清 `lastApiError`：就绪提示条（`review_not_ready`）里**每一个**非法题号都带
+        // 「跳转修正」，改完一个还要回来点下一个。第一次跳转就把整条提示（连同其余非法题号与缺页行）
+        // 抹掉，验收 46/47 的多行工作流一步就断了。提示条只由真正重新入库（`approveNow` 开头显式
+        // 清空）或下一次 409 更新，选中/翻页不影响它。
       });
     }
 

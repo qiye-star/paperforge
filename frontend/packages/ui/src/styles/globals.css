@@ -1610,3 +1610,7 @@ body::after {
 .review-loading .review-notice-panel h2 { margin: 0; font-size: 16px; }
 .review-loading .review-notice-panel p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .review-loading .review-notice-panel .btn { justify-self: center; text-decoration: none; }
+
+/* T18 fix round 1：批量操作回执（reducer 早就算好了，此前没人渲染）+ 标签失败的重试提示。 */
+.review-bulk-notice { flex: 0 0 auto; max-width: 260px; margin: 0; color: #2f6b4f; font-size: 9px; line-height: 1.4; }
+.tag-retry-hint { display: block; margin-top: 2px; color: var(--muted); }

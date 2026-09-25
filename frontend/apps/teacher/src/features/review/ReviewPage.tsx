@@ -39,7 +39,8 @@
  * `Delete`/`Backspace` 只在**不在输入框里**时生效：`input`/`textarea`/`select`/`[contenteditable]`
  * 内一律放行给浏览器（否则在题干里按退格会删掉框选）。它删的是**框选**（region）或**选中资产**
  * （asset），由 `DELETE_SELECTED` 按 `boxMode` 决定，落库分别是 `PUT /questions/{id}/regions` 与
- * `DELETE /questions/{id}/assets/{asset_id}`。
+ * `DELETE /questions/{id}/assets/{asset_id}`。另外两种情形也放行：**模态对话框开着**（答案导入 /
+ * 试卷详情，否则会隔着模态删掉当前页内容）与**带修饰键 / 已被 preventDefault** 的删除。
  *
  * **整题删除不在本阶段范围内**：契约里只有 11 阶段的占位端点（`POST /questions/{id}/delete` 之类
  * 尚未合并），所以这里**不派发任何"本地删掉一道题"的动作**——本地删了刷新就复活，比做不到更糟。
@@ -282,6 +283,24 @@ function buildQuestionPatch(
 interface AssetOps {
   deletes: string[];
   updates: { assetId: string; body: QuestionAssetPatchRequest }[];
+}
+
+/**
+ * 这一题相对基线还有**可落库**的改动吗？
+ *
+ * 「可落库」＝字段 PATCH ∪ 框选 `PUT regions` ∪ 资产增删改——正是 `persistQuestions` 的差异清单。
+ * **标签刻意不在此内**：标签走 `PUT /questions/{id}/tags`，`buildQuestionPatch` 从来不带它。
+ *
+ * 用途是「一道题该不该继续算脏」：`ADD_TAG`/`REMOVE_TAG` 会把它标脏（reducer 语义如此），但标签
+ * 不在差异清单里，于是标签写完后 `persistQuestions` 找不到任何待发请求、**也不会清脏**——脏标记
+ * 就永远挂着（「保存（1）」不消失、每次入库白跑一次空保存、并发 MERGE 永远保留本地版本）。
+ * 标签落库成功后用这个函数判定：没有别的待落库改动，才收起脏标记。
+ */
+function hasUnpersistedChanges(question: ReviewQuestion, base: ReviewQuestion): boolean {
+  if (Object.keys(buildQuestionPatch(question, base)).length > 0) return true;
+  if (!sameRegionGeometry(question.regions, base.regions)) return true;
+  const assets = buildAssetOps(question, base);
+  return assets.deletes.length > 0 || assets.updates.length > 0;
 }
 
 /**
@@ -548,6 +567,20 @@ function ReviewSession({
   const [boundNumbers, setBoundNumbers] = useState<string[]>([]);
   const [bindError, setBindError] = useState<string | null>(null);
 
+  /**
+   * 是否有模态对话框开着（答案导入 / 试卷详情）。
+   *
+   * Delete 监听器读它来决定放行：对话框开着时焦点常落到按钮/控件上（不满足下面的输入框排除），
+   * 这时按 Delete/Backspace 会把**当前页的框选/资产**删掉并立即落库——一个藏在模态后面的破坏性
+   * 动作。
+   *
+   * 判断依据用容器**自己持有的**这两个开关，而不是 DOM 嗅探（`[role="dialog"]` 之类）：这两个
+   * 对话框开没开容器一清二楚，而 DOM 里还混着别的弹层/细节节点，按 DOM 判断反而更容易漏或误伤。
+   * 用 ref 镜像则让监听器保持"挂一次就不重挂"（开/关对话框不重挂监听）。
+   */
+  const dialogOpenRef = useRef(false);
+  dialogOpenRef.current = answerOpen || detailsOpen;
+
   const answerImport = useAnswerImportOrchestration();
   const importId = answerImport.result?.importId ?? "";
 
@@ -664,6 +697,9 @@ function ReviewSession({
       }
 
       if (pending.length === 0) {
+        // 传进来的题一题都没有可落库的改动 ⇒ 它们身上的脏标记已经是**陈旧的**（差异清单为空），
+        // 一并收掉。否则「改了又改回去」这类回退会让「保存（1）」永远挂着，而保存又什么都不发。
+        rawDispatch({ type: "CLEAR_DIRTY_FLAGS", questionIds: [...questionIds] });
         rawDispatch({
           type: "SET_SAVE_STATE",
           status: "saved",
@@ -733,6 +769,31 @@ function ReviewSession({
         }
         return false;
       }
+    },
+    [rawDispatch],
+  );
+
+  /**
+   * 标签落库落定后，收起这一题的脏标记。
+   *
+   * `ADD_TAG`/`REMOVE_TAG` 走 `editQuestion` 会把题标脏，但标签**不在** `buildQuestionPatch` 的
+   * 差异清单里（它走 `PUT /questions/{id}/tags`）。于是纯标签改动在 `persistQuestions` 里算不出任何
+   * 待发请求，保存内核的「清脏」分支根本走不到——脏标记就永远挂着：`保存（1）` 不消失（旁边却写着
+   * 没有要保存的改动）、`入库` 每次都白跑一次空保存、并发 MERGE 因为「脏题保留本地版本」永远不采用
+   * 服务端内容。所以标签写完后由这里显式收脏。
+   *
+   * 只在**没有别的待落库改动**时才收（`hasUnpersistedChanges`）：教师改了题干又挂标签，标签写成功
+   * 不能把题干的脏标记一起抹掉，否则顶部保存会漏掉那次题干编辑。失败分支不回滚脏标记——编辑器已把
+   * 本地标签回滚掉并在这里收尾，下一轮保存/重取会让状态收敛。
+   */
+  const settleQuestionTags = useCallback(
+    (questionId: string) => {
+      const question = stateRef.current.questions[questionId];
+      if (!question) return;
+      const base = baselineRef.current[questionId] ?? question;
+      if (hasUnpersistedChanges(question, base)) return;
+      rawDispatch({ type: "CLEAR_DIRTY_FLAGS", questionIds: [questionId] });
+      rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "标签已保存" });
     },
     [rawDispatch],
   );
@@ -857,7 +918,14 @@ function ReviewSession({
         // `useDocumentEvents` 只失效 `qk.documents()` 与进度查询（上传台的列表），审核组合 GET 是
         // 这一页自己的数据，得在这里失效。重取回来的 payload 由上面的 effect 用 MERGE 合并——
         // 选中项 / 当前页 / 缩放 / 滚动位置都不动，脏题保留本地版本，所以不会打断正在进行的编辑。
-        void queryClient.invalidateQueries({ queryKey: qk.documentReview(documentId) });
+        void queryClient
+          .invalidateQueries({ queryKey: qk.documentReview(documentId) })
+          .then(() => {
+            // 这行提示是「识别完成，正在刷新审核结果…」——刷新落定就该收起。不清的话它会一直挂在
+            // 状态条旁边，成为一条永远不会消失的假实时消息（只有下一个 SSE 事件才会覆盖它）。
+            // 比对当前值：期间若来了更新的提示（别的 SSE 帧），不要顺手把它抹掉。
+            setSseNotice((current) => (current === notice ? "" : current));
+          });
       }
     },
     [documentId, queryClient],
@@ -874,6 +942,14 @@ function ReviewSession({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
+      // 模态对话框（答案导入 / 试卷详情）开着时一律放行：焦点多在对话框的控件上，这时按删除键
+      // 会隔着模态把当前页的框选/资产删掉并落库。容器自己知道开没开，不靠 DOM 嗅探（见上方 ref）。
+      if (dialogOpenRef.current) return;
+      // 带修饰键的删除是别的意图（Shift+Delete 是剪切、Ctrl/Alt/Meta+Delete 是平台/输入法手势），
+      // 不是"删掉当前框选"；已被上游 `preventDefault` 的事件也不再处理。裸 Delete/Backspace 照旧。
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
       const target = event.target;
       // 输入框/多行文本/下拉/可编辑区里的删除键归浏览器——排除掉它们，否则在题干里退格会删框选。
       if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) {
@@ -963,7 +1039,14 @@ function ReviewSession({
       rawDispatch({ type: "SET_SAVE_STATE", status: "error", message: "本卷还没有分节，无法补题" });
       return;
     }
-    const typed = window.prompt("新题的题号（与该节已有题号冲突会被服务端拒绝）", "");
+    // 在「题号空缺处插入」：把该节**第一个缺号**预填进 prompt（验收 27）。补题最常见的场景就是
+    // 识别漏了一题，让教师每次手敲缺号既慢又容易敲成下一个冲突号。仍用 `window.prompt`（本阶段
+    // 无自建输入弹窗的预算），但**带默认值**——空串时才需要教师自己填。
+    const suggestedNumber = current.sections[sectionId]?.missingNumbers[0];
+    const typed = window.prompt(
+      "新题的题号（与该节已有题号冲突会被服务端拒绝）",
+      suggestedNumber === undefined ? "" : String(suggestedNumber),
+    );
     if (typed === null) return;
     const number = typed.trim();
     if (!number) return;
@@ -1176,6 +1259,7 @@ function ReviewSession({
               {sseNotice}
             </p>
           ) : null}
+          <DataBulkNotice />
         </div>
 
         <DataReadinessBanner documentId={documentId} onJumpToQuestion={jumpToQuestion} />
@@ -1190,7 +1274,7 @@ function ReviewSession({
               onManualInsert={manualInsert}
               onReExtract={reExtractSelected}
             />
-            <DataQuestionEditor />
+            <DataQuestionEditor onTagsSettled={settleQuestionTags} />
             <DataAssetGallery />
             <ViewCropPreview />
             <DataDiffPanel />
@@ -1332,6 +1416,31 @@ const DataStatusBar = memo(function DataStatusBar({
   );
 });
 
+/**
+ * 批量操作的回执（「已将 N 道题移出题库」…）。
+ *
+ * reducer 早就算好了 `bulk.notice`/`bulk.showUnapprovedSummary`，但一直**没人渲染**——「全部移出
+ * 题库」成功后的确认就此丢失，教师只看到列表里的入库标记消失，不知道是批量操作生效了还是刷新把
+ * 状态吃掉了。挂在这里（批量入口所在的同一条状态行），紧挨着 SSE 提示。
+ *
+ * `showUnapprovedSummary` 是 `approve_without_review` 那条批量动作的回执附带项：除了入库了几道，
+ * 还要告诉教师还剩几道没入库。本阶段没有那条入口，但状态机有——顺手把它渲染对，避免将来接线时
+ * 再发现"算出来了却没显示"。
+ */
+const DataBulkNotice = memo(function DataBulkNotice() {
+  const { state } = useReviewData();
+  if (!state.bulk.notice) return null;
+  const unapproved = state.questionOrder.filter(
+    (id) => state.questions[id]?.status !== "approved",
+  ).length;
+  return (
+    <p className="review-bulk-notice" data-bulk-notice role="status">
+      {state.bulk.notice}
+      {state.bulk.showUnapprovedSummary && unapproved > 0 ? `（还有 ${unapproved} 道未入库）` : null}
+    </p>
+  );
+});
+
 const DataReadinessBanner = memo(function DataReadinessBanner({
   documentId,
   onJumpToQuestion,
@@ -1355,7 +1464,11 @@ const DataQuestionList = memo(function DataQuestionList() {
   return <QuestionList state={state} dispatch={dispatch} />;
 });
 
-const DataQuestionEditor = memo(function DataQuestionEditor() {
+const DataQuestionEditor = memo(function DataQuestionEditor({
+  onTagsSettled,
+}: {
+  onTagsSettled: (questionId: string) => void;
+}) {
   const { state, dispatch } = useReviewData();
   const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
   if (!question) {
@@ -1377,6 +1490,7 @@ const DataQuestionEditor = memo(function DataQuestionEditor() {
       sections={sections}
       grade={state.document.grade ?? null}
       dispatch={dispatch}
+      onTagsSettled={onTagsSettled}
     />
   );
 });

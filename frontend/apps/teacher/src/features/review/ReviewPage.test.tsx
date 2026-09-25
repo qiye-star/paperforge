@@ -19,7 +19,14 @@
  * 5. **分节改名 / 换节**各自落到 `PATCH /documents/{id}/sections/{id}` 与
  *    `PATCH /questions/{id}`（后者靠 T18 在 `wrappedDispatch` 里补的 `MARK_QUESTION_DIRTY`）。
  * 6. **入库 409 `review_not_ready`** 呈现就绪提示条的可操作行（缺页 + 非法题号），而不是一句
- *    通用错误，也不把顶栏的保存状态卡在"提交中"。
+ *    通用错误，也不把顶栏的保存状态卡在"提交中"；**点「跳转修正」后提示条仍在**（多行工作流
+ *    不能被第一次跳转整条抹掉）。
+ * 7. **挂标签成功**后脏标记收起（标签不在 PATCH 差异里，旧实现清不掉，保存（1）永远挂着）；
+ *    **挂标签失败**时错误可见、这枚标签被回滚回候选列表（一次点击即重试）、脏标记不残留。
+ * 8. **删除键的边界**再加两条：模态对话框开着、或带修饰键的 Delete/Backspace 一律放行；裸
+ *    Delete 仍删当前页框选。
+ * 9. **批量移出题库**的回执（reducer 的 `bulk.notice`）真的渲染出来。
+ * 10. **手动补题**把本节第一个缺号预填进 prompt（验收 27）。
  *
  * `fetch` 是全局打桩的（`apiFetch` 用裸 `fetch`，没有 token 时不带 Authorization，不需要
  * session），按 `method + 路径后缀` 路由到构造好的应答；`/tags` 这类旁路查询也给一份空应答，
@@ -233,10 +240,26 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
   };
 }
 
+/** 夹具第一节 / 第一节第一题——`noUncheckedIndexedAccess` 下就地取下标会是 `T | undefined`。 */
+function firstSectionOf(
+  value: ReviewDocumentPayload,
+): ReviewDocumentPayload["sections"][number] {
+  const section = value.sections[0];
+  if (!section) throw new Error("夹具没有分节");
+  return section;
+}
+
+function firstQuestionOf(
+  value: ReviewDocumentPayload,
+): ReviewDocumentPayload["sections"][number]["questions"][number] {
+  const question = firstSectionOf(value).questions[0];
+  if (!question) throw new Error("夹具第一节没有题目");
+  return question;
+}
+
 // ---------------------------------------------------------------------------
 // 假的 SSE 传输层
 // ---------------------------------------------------------------------------
-
 class FakeEventSource implements EventSourceLike {
   static readonly opened: FakeEventSource[] = [];
 
@@ -455,10 +478,32 @@ async function setControlValue(
   });
 }
 
-async function pressKey(target: Element, key: string): Promise<void> {
+async function pressKey(
+  target: Element,
+  key: string,
+  init: KeyboardEventInit = {},
+): Promise<void> {
   await act(async () => {
-    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+    );
   });
+}
+
+/** 按可见文字找一个按钮（「更多」菜单里的入口没有 data 属性可挂）。 */
+function buttonByText(scope: ParentNode, text: string): HTMLButtonElement {
+  const button = Array.from(scope.querySelectorAll("button")).find((item) =>
+    (item.textContent ?? "").includes(text),
+  );
+  if (!button) throw new Error(`找不到按钮：${text}`);
+  return button as HTMLButtonElement;
+}
+
+/** 候选标签按钮里的名字（去掉可能残留的空白的展示值）。 */
+function suggestionNames(): string[] {
+  return Array.from(container.querySelectorAll(".tag-suggestions button")).map(
+    (item) => (item.textContent ?? "").trim(),
+  );
 }
 
 beforeEach(() => {
@@ -563,6 +608,9 @@ describe("ReviewPage（T18 容器）", () => {
     // 舞台没有被重挂，滚动位置是 DOM 自己的事，MERGE 天然保留。
     expect(requireElement(".page-stage-continuous")).toBe(stage);
     expect(stage.scrollTop).toBe(137);
+
+    // 「识别完成，正在刷新审核结果…」在重取落定后收起，不会永久挂在状态条旁边。
+    await waitFor(() => queryElement("[data-sse-notice]") === null, "SSE 提示在重取后收起");
   });
 
   it("输入框 / 可编辑区里的 Delete 不动框选，别处按才 PUT regions", async () => {
@@ -756,5 +804,151 @@ describe("ReviewPage（T18 容器）", () => {
     expect(invalidRow.querySelector("[data-readiness-jump]")).not.toBeNull();
     // 顶栏的保存状态不能卡在"提交中"——409 是"还不能入库"，不是"正在入库"。
     expect(requireElement("[data-save-status]").dataset.saveStatus).not.toBe("saving");
+
+    // 验收 46/47 的多行工作流：点「跳转修正」跳到该题改号，**提示条必须还在**（含缺页行与其余
+    // 非法题号行）。`SELECT_QUESTION` 若顺手清掉 `lastApiError`，改完一个号提示条就整条消失，
+    // 剩下的行再也回不来。
+    await act(async () => {
+      requireElement("[data-readiness-jump]").click();
+    });
+    await flush();
+    expect(requireElement(".editor-title h2").textContent).toContain("第 2 题");
+    expect(queryElement(".readiness-missing-pages")).not.toBeNull();
+    expect(queryElement('[data-invalid-number="5-1"]')).not.toBeNull();
+  });
+
+  it("挂标签落库成功后收起脏标记（保存（1）不会永远挂着）", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PUT", "/questions/q-1/tags", { body: [] });
+
+    await renderPage({ createEventSource: fakeFactory });
+
+    const suggestion = requireElement<HTMLButtonElement>(".tag-suggestions button");
+    const tagName = (suggestion.textContent ?? "").trim();
+    expect(tagName.length).toBeGreaterThan(0);
+    await act(async () => {
+      suggestion.click();
+    });
+
+    // 标签确实走了 tags 端点（不是 PATCH）。
+    await waitFor(() => callsOf("PUT", "/questions/q-1/tags").length === 1, "标签落库");
+    await flush();
+    expect(callsOf("PUT", "/questions/q-1/tags")[0]?.body).toEqual({ names: [tagName] });
+    expect(requireElement(".tag-list").textContent).toContain(tagName);
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
+
+    // 脏标记收起：保存按钮不再带（N）——标签不在 PATCH 差异里，旧实现里它永远清不掉。
+    await waitFor(
+      () => !requireElement("[data-review-save]").textContent?.includes("（"),
+      "标签成功后脏标记收起",
+    );
+    expect(requireElement("[data-save-status]").dataset.saveStatus).toBe("saved");
+  });
+
+  it("挂标签失败：说出错误、回滚这枚标签（候选里可再点重试）、脏标记不残留", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PUT", "/questions/q-1/tags", {
+      status: 422,
+      body: {
+        type: "about:blank",
+        title: "invalid_tag",
+        status: 422,
+        code: "invalid_tag",
+        detail: "标签名不合法",
+        instance: "/questions/q-1/tags",
+        requestId: "req-tags",
+        retryable: false,
+        extra: {},
+      },
+    });
+
+    await renderPage({ createEventSource: fakeFactory });
+
+    const suggestion = requireElement<HTMLButtonElement>(".tag-suggestions button");
+    const tagName = (suggestion.textContent ?? "").trim();
+    await act(async () => {
+      suggestion.click();
+    });
+    await waitFor(() => queryElement("[data-tag-error]") !== null, "标签错误呈现");
+    await flush();
+
+    // 错误说出来（旧实现静默吞掉）。
+    expect(requireElement("[data-tag-error]").textContent).toContain("标签名不合法");
+    // 回滚：标签没有留在题上……
+    expect(requireElement(".tag-list").textContent).not.toContain(tagName);
+    // ……而是回到候选列表里——一个点击就是重试入口。
+    expect(suggestionNames()).toContain(tagName);
+    // 回滚后没有待落库改动，脏标记不残留。
+    expect(requireElement("[data-review-save]").textContent).not.toContain("（");
+  });
+
+  it("模态对话框开着或带修饰键时删除键放行，裸 Delete 仍然删框选", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PUT", "/questions/q-1/regions", { body: { questionId: "q-1", regions: [] } });
+
+    await renderPage({ createEventSource: fakeFactory });
+    expect(queryElement(".region-edit-box")).not.toBeNull();
+
+    // ① 带修饰键的删除不算「删掉当前框选」。
+    await pressKey(document.body, "Delete", { shiftKey: true });
+    await pressKey(document.body, "Backspace", { ctrlKey: true });
+    await flush();
+    expect(callsOf("PUT", "/questions/q-1/regions")).toHaveLength(0);
+
+    // ② 打开只读的「试卷详情」对话框，隔着模态按 Delete：不许动当前页的框选。
+    await act(async () => {
+      buttonByText(requireElement(".review-more-menu"), "试卷详情").click();
+    });
+    await waitFor(() => queryElement('.delete-dialog[aria-label="试卷详情"]') !== null, "详情对话框");
+    await pressKey(document.body, "Delete");
+    await flush();
+    expect(callsOf("PUT", "/questions/q-1/regions")).toHaveLength(0);
+
+    // 关掉对话框之后，裸 Delete 照常生效（规格要求的删除还在）。
+    await act(async () => {
+      requireElement<HTMLButtonElement>(".delete-dialog .dialog-close").click();
+    });
+    await waitFor(() => queryElement(".delete-dialog") === null, "详情对话框关闭");
+    await pressKey(document.body, "Delete");
+    await waitFor(() => callsOf("PUT", "/questions/q-1/regions").length === 1, "裸 Delete 删除框选");
+  });
+
+  it("批量移出题库后渲染 reducer 算好的回执（bulk.notice 不再是死状态）", async () => {
+    addTagsRoute();
+    const withApproved = payload();
+    firstQuestionOf(withApproved).status = "approved";
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: withApproved });
+    addRoute("POST", "/questions/batch-update", { body: { updatedCount: 1 } });
+    vi.stubGlobal("confirm", () => true);
+
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement("[data-more-remove-all]").click();
+    });
+    await waitFor(() => queryElement("[data-bulk-notice]") !== null, "批量回执渲染");
+    expect(requireElement("[data-bulk-notice]").textContent).toContain("已将 1 道题移出题库");
+    // 走的是批量端点（R22），不是逐题 PATCH。
+    expect(callsOf("POST", "/questions/batch-update")).toHaveLength(1);
+  });
+
+  it("手动补题把该节的第一个缺号预填进输入框（验收 27 在题号空缺处插入）", async () => {
+    addTagsRoute();
+    const withGap = payload();
+    firstSectionOf(withGap).missingNumbers = [3, 4];
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: withGap });
+    const promptSpy = vi.fn((_message?: string, _defaultValue?: string) => null as string | null);
+    vi.stubGlobal("prompt", promptSpy);
+
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement("[data-review-manual-insert]").click();
+    });
+
+    expect(promptSpy).toHaveBeenCalledTimes(1);
+    expect(promptSpy.mock.calls[0]?.[1]).toBe("3");
   });
 });

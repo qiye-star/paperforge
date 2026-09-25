@@ -11,13 +11,15 @@
  * 改节学科后，`section.subject` 变 → 预设侧**重新推导**（验收 27/37）；租户侧不随学科变，
  * 不需要重新请求。**标签只能从这份目录里选**（验收 28）——没有自由输入框，可点的候选即
  * 「预设 ∪ 租户已有」。挂/摘标签按**名字**整体替换：先 dispatch `ADD_TAG`/`REMOVE_TAG`
- * 改本地状态，再调 `useSetQuestionTags`（`PUT /questions/{id}/tags`）落库。
+ * 改本地状态，再调 `useSetQuestionTags`（`PUT /questions/{id}/tags`）落库。落定后回调
+ * `onTagsSettled` 让容器收起脏标记（标签不在 PATCH 差异清单里，脏标记清不掉），失败则**回滚**
+ * 这次本地乐观改动并提示重试（回滚后标签回到候选列表，一次点击即重试）。
  *
  * props-in / callbacks-out：题目/分节/年级与 `dispatch` 从 props 进；标签的取数与落库走
  * api-client 的查询钩子（TanStack Query，不是 Context——双 Context 拆分是 T18 的事）。
  */
 
-import { type Dispatch } from "react";
+import { useRef, type Dispatch } from "react";
 import { Sparkles, Tag, X } from "lucide-react";
 import { stageFromGrade, presetTags, typeLabels } from "@jianti/domain";
 import { MathText } from "@jianti/ui";
@@ -40,6 +42,15 @@ export interface QuestionEditorProps {
   /** 文档年级——`stageFromGrade` 推学段。 */
   grade: string | null;
   dispatch: Dispatch<ReviewAction>;
+  /**
+   * 标签落库**落定**后（成功，或失败且本地已回滚）通知容器收起这一题的脏标记。
+   *
+   * `ADD_TAG`/`REMOVE_TAG` 走 `editQuestion` 会把题标脏，但标签**不在** `buildQuestionPatch`
+   * 的差异清单里（它走 `PUT /questions/{id}/tags`）——纯标签改动在保存内核里算不出任何待发请求，
+   * 也就永远走不到"清脏"分支。脏标记只能由容器在这里显式收。可选：不传时行为退回"标脏但不落库
+   * 之外的编排"（组件单测与旧调用点不受影响）。
+   */
+  onTagsSettled?: (questionId: string) => void;
 }
 
 /** 标签落库失败的文案：`ApiError.message` 就是给人看的 `detail`（判断只走 code，此处仅呈现）。 */
@@ -47,7 +58,14 @@ function tagErrorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "标签保存失败，请稍后重试";
 }
 
-export function QuestionEditor({ question, section, sections, grade, dispatch }: QuestionEditorProps) {
+export function QuestionEditor({
+  question,
+  section,
+  sections,
+  grade,
+  dispatch,
+  onTagsSettled,
+}: QuestionEditorProps) {
   const { data: tenantTags = [] } = useTags();
   const setQuestionTags = useSetQuestionTags(question.id);
 
@@ -68,16 +86,44 @@ export function QuestionEditor({ question, section, sections, grade, dispatch }:
   // 租户标签可能被挤掉，"预设 ∪ 已有"的并集就看不全了。
   const suggestions = catalog.filter((entry) => !attached.has(entry.name));
 
+  // 当前标签的**实时**镜像：mutation 的失败回调要按"此刻还剩哪枚标签"决定回滚哪一枚，
+  // 而不是点击那一刻闭包里捕获的旧数组（否则连续两次挂/摘会互相踩）。
+  const tagsRef = useRef(question.tags);
+  tagsRef.current = question.tags;
+
+  // 落定（成功，或失败且已回滚本地）→ 让容器收起脏标记。标签不在 PATCH 差异里，清脏只能走这里。
+  const settleTags = () => onTagsSettled?.(question.id);
+
   // 标签只能从目录里选（验收 28「标签只能从该学段学科的目录中选」）——没有自由输入，
   // 所以 attachTag 的入参只可能是 suggestions 里的一个名字。
   const attachTag = (name: string) => {
     if (!name || attached.has(name)) return;
     dispatch({ type: "ADD_TAG", questionId: question.id, tag: name });
-    setQuestionTags.mutate([...question.tags, name]);
+    setQuestionTags.mutate([...question.tags, name], {
+      onSuccess: settleTags,
+      onError: () => {
+        // 落库失败 → **回滚**这一枚本地乐观改动，让它重新回到 suggestions。不回滚的话它已被
+        // `attached` 过滤掉，教师眼前只剩"删掉它"这一个动作，而删掉又会把"删"写回服务端——
+        // 于是重试被彻底堵死（评审指出的一点）。回滚后：一个点击就是重试。
+        if (tagsRef.current.includes(name)) {
+          dispatch({ type: "REMOVE_TAG", questionId: question.id, tag: name });
+        }
+        settleTags();
+      },
+    });
   };
   const detachTag = (name: string) => {
     dispatch({ type: "REMOVE_TAG", questionId: question.id, tag: name });
-    setQuestionTags.mutate(question.tags.filter((tag) => tag !== name));
+    setQuestionTags.mutate(question.tags.filter((tag) => tag !== name), {
+      onSuccess: settleTags,
+      onError: () => {
+        // 摘标签失败同理：挂回去，恢复可重试的状态。
+        if (!tagsRef.current.includes(name)) {
+          dispatch({ type: "ADD_TAG", questionId: question.id, tag: name });
+        }
+        settleTags();
+      },
+    });
   };
 
   const options = question.options ?? [];
@@ -279,13 +325,16 @@ export function QuestionEditor({ question, section, sections, grade, dispatch }:
           ))}
         </div>
         {/*
-          标签落库失败必须**说出来**：`useSetQuestionTags` 的 onSuccess 只失效标签目录，
-          失败此前是静默的——教师点一下、标签在界面上出现了，刷新才发现没存上。这里只呈现，
-          不回滚本地乐观改动：`ADD_TAG`/`REMOVE_TAG` 不标脏，下一次重取会用服务端版本覆盖回来。
+          标签落库失败必须**说出来**（旧实现静默吞掉：标签在界面上出现了，刷新才发现没存上）。
+          注意 `ADD_TAG`/`REMOVE_TAG` 经 `editQuestion` 是**会**标脏的（此前注释写成"不标脏"，
+          与 reducer 事实不符）——但标签不在 `buildQuestionPatch` 的差异清单里，脏标记由容器在
+          落定后显式收（`onTagsSettled`）。失败时本地乐观改动已被 `attachTag`/`detachTag` 回滚，
+          所以这里的文案要告诉教师"可以再点一次"。
         */}
         {setQuestionTags.isError ? (
           <p className="editor-inline-error" role="alert" data-tag-error>
             {tagErrorMessage(setQuestionTags.error)}
+            <span className="tag-retry-hint">已还原这次改动，可重新点选该标签重试。</span>
           </p>
         ) : null}
       </div>

@@ -26,5 +26,5 @@ docs/rebuild/09 阶段范围收窄到 AppShell 外壳，不建业务页面（那
 | `UploadWorkbench.tsx:327` | 上传页面后 | `qk.document(id)` | 待 10 阶段 |
 | `UploadWorkbench.tsx:336` | 入队/重试识别后 | `qk.queue()` / `qk.document(id)` | 待 10 阶段 |
 | `UploadWorkbench.tsx:347` | 其他上传流程变更 | `qk.documents()` / `qk.queue()` | 待 10 阶段 |
-| `ReviewWorkspace.tsx:216`（`window.location.reload()`） | 识别完成/进入复核 | 08 阶段 SSE 的 `done` 事件触发 `qk.documentReview(id)` 失效，不整页刷新（见 `sse.ts`） | 待 08 端点合并 + 10 阶段 |
-| `ReviewWorkspace.tsx:719`（`window.location.reload()`） | 有新结果可用提示的按钮 | 同上，`qk.documentReview(id)` | 待 08 端点合并 + 10 阶段 |
+| `ReviewWorkspace.tsx:216`（`window.location.reload()`） | 识别完成/进入复核 | SSE `done` → `invalidateQueries({ queryKey: qk.documentReview(id) })`，重取走 MERGE（保选中/滚动），不整页刷新 | **已替换（T18，`features/review/ReviewPage.tsx` `handleDocumentEvent`）** |
+| `ReviewWorkspace.tsx:719`（`window.location.reload()`） | 有新结果可用提示的按钮 | 同上，`qk.documentReview(id)`（重识别/补题/答案导入等落库路径统一 `invalidateQueries`） | **已替换（T18，同上 + `reviewQueries.ts` 各 mutation 的 `onSuccess`）** |
