@@ -36,3 +36,9 @@ export * from "./pdf/extractImages";
 export * from "./pdf/groupOptions";
 export * from "./pdf/associateImages";
 export * from "./pdf/coords";
+
+// 教师端导入与审核（docs/rebuild/10，T10）：试卷/答案卷配对检测 + 题号归一化。
+// 均为纯逻辑零 IO：前者驱动上传前的配对提示，后者是服务端
+// `answer_matching.normalize_answer_number` 的客户端镜像（仅供绑定建议 UI）。
+export * from "./paper-answer-pairing";
+export * from "./answer-number-matching";
