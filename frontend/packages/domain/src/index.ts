@@ -12,3 +12,27 @@ export * from "./question-types";
 export * from "./ordered-selection";
 export * from "./paper-draft";
 export * from "./upload-concurrency";
+
+// 双路解析路径 A（08b）：文字层/内嵌图片的纯解析逻辑。浏览器上传流程（docs/rebuild/10）
+// 在渲染页面时顺手调用它们，把结果发给后端。除 `pdf/extractImages.ts` 顶层 import
+// `pdfjs-dist` 的 `OPS` 常量外均为纯函数；app 声明同版本 `pdfjs-dist` 后即可安全打包。
+export * from "./pdf/readingOrder";
+export * from "./pdf/parseSections";
+// `pdf/parseQuestions.ts` 自己也导出一个 `QuestionType`，与 `./question-types` 的同名类型
+// 取值完全相同（"single"|"multiple"|"fill"|"answer"）——`export *` 两条会产生重名冲突，
+// 因此这里显式别名成 `ParsedQuestionType`，其余成员正常透出。
+export {
+  parseQuestions,
+  type AnswerSource,
+  type LineSpan,
+  type PageBreak,
+  type ParsedOption,
+  type ParsedQuestion,
+  type QuestionSpan,
+  type QuestionType as ParsedQuestionType,
+} from "./pdf/parseQuestions";
+export * from "./pdf/questionAnchors";
+export * from "./pdf/extractImages";
+export * from "./pdf/groupOptions";
+export * from "./pdf/associateImages";
+export * from "./pdf/coords";

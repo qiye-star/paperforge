@@ -13,9 +13,12 @@
 浏览器渲染 PDF 页面（`pdfjs-dist`，教师端上传流程，见 `docs/rebuild/10`）时顺手产出的
 两类东西——文字层（`getTextContent()`）与内嵌图片（`getOperatorList()` 里的
 XObject）——在这里被解析成与后端 `jianti_domains.ingestion.schema.ParseResult`
-一致的结构。五个文件按依赖顺序：
+一致的结构。八个文件按依赖顺序（`coords.ts` 是最底层的坐标换算，被两处文字/坐标路径
+共用）：
 
 ```
+coords.ts          pt/左下 → 0-100%/左上的两个基础换算（唯一转换点，见下）
+questionAnchors.ts 题号锚点正则（`scanQuestionAnchors`，供 parseSections/parseQuestions 共用）
 readingOrder.ts    text items → 阅读顺序纯文本（分栏检测、页眉页脚剔除）
 parseSections.ts   阅读顺序文本 → 节列表（【英语部分】等锚点，无锚点时退化成单节）
 parseQuestions.ts  阅读顺序文本 + 节列表 → 题目（题号/选项/分值/答案/解析切分，
@@ -24,7 +27,12 @@ extractImages.ts   getOperatorList() → 图片精确坐标（CTM 栈，pt/左�
                    0-100%/左上，与后端 ParsedImage 坐标系对齐）
 groupOptions.ts    图片候选 → 图片选项几何分组假设（x 对齐/y 等距/尺寸相近，
                    交给视觉路径确认，不是最终结论）
+associateImages.ts 提取出的图片按坐标归属到题目（跨页题目的图片关联）
 ```
+
+八个模块都从 `src/index.ts` re-export，app 直接 `import { ... } from "@jianti/domain"` 即可。
+`pdf/parseQuestions.ts` 自带的 `QuestionType` 与 `question-types.ts` 的同名类型取值相同，
+`index.ts` 把它别名成 `ParsedQuestionType` 以免 `export *` 重名冲突。
 
 **坐标系约定必须与后端一致**：`extractImages.ts`/`groupOptions.ts` 一律用 0-100
 百分比、原点左上（`extractImages.ts::toPercentBox` 是唯一的转换点）——PDF 原生的

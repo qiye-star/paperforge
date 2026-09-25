@@ -1,12 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": [],
     // pdf/ 子树的模块也被 scripts/run-path-a.ts 用 `node --experimental-strip-types`
     // 直接跑（不经过打包器）——Node 的 ESM 加载器要求相对导入带真实文件扩展名，
-    // "bundler" 解析模式默认不允许这样写，这里开这个口子只影响本包内部互相 import
-    // 时能不能写 .ts 后缀，不影响真正打进浏览器构建产物的行为（打包器一样能处理）。
-    "allowImportingTsExtensions": true
+    // 所以该子树内部一律写 `.ts` 后缀。允许这种写法的 `allowImportingTsExtensions`
+    // 现在放在 tsconfig.base.json（三个 app 通过 paths 直接编译本包源码，同样要允许它）。
+    "types": []
   },
   "include": ["src"]
 }

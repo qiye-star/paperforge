@@ -142,6 +142,9 @@ importers:
       lucide-react:
         specifier: ^0.468.0
         version: 0.468.0(react@19.3.0)
+      pdfjs-dist:
+        specifier: ^6.2.108
+        version: 6.3.289
       react:
         specifier: ^19.0.0
         version: 19.3.0
@@ -167,6 +170,9 @@ importers:
       vite:
         specifier: ^6.0.1
         version: 6.4.3(@types/node@22.20.4)
+      vitest:
+        specifier: ^2.1.9
+        version: 2.1.9(@types/node@22.20.4)(supports-color@10.2.2)
 
   packages/api-client:
     dependencies:

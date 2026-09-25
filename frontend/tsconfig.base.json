@@ -13,6 +13,10 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
     "noEmit": true,
+    // @jianti/domain 的 pdf/ 子树用 `node --experimental-strip-types` 直接跑（脚本与单测），
+    // 相对导入因此带真实 .ts 后缀。三个 app 通过 tsconfig paths 直接编译该包源码，
+    // 必须允许这种写法才能 typecheck 通过（`noEmit: true` 已满足该选项的前置条件）。
+    "allowImportingTsExtensions": true,
     "paths": {
       "@jianti/ui": ["./packages/ui/src/index.ts"],
       "@jianti/ui/*": ["./packages/ui/src/*"],

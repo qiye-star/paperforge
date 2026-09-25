@@ -19,4 +19,10 @@ export const qk = {
   paperLibrary: () => ["papers", "library"] as const,
   paper: (id: string) => ["papers", id] as const,
   tenantSettings: () => ["tenant", "settings"] as const,
+  // docs/plan/10 §2.2：追加式新增（不改动上面的既有键）。
+  // documentProgress 在 docs/rebuild/09 的示例代码里被引用过，但此前工厂里没有这一项。
+  documentProgress: (id: string) => ["documents", id, "progress"] as const,
+  modelProfiles: () => ["models", "profiles"] as const,
+  answerImport: (documentId: string, importId: string) =>
+    ["documents", documentId, "answer-imports", importId] as const,
 } as const;

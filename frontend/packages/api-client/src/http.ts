@@ -109,3 +109,12 @@ export async function apiFetchJson<T>(path: string, options: ApiFetchOptions = {
   const response = await apiFetch(path, options);
   return (await response.json()) as T;
 }
+
+/**
+ * 组一个 JSON 请求体——写端点（POST/PUT/PATCH）共用。把 `Content-Type` 与
+ * `JSON.stringify` 收在一处，避免每个查询模块各写一遍（漏掉 `Content-Type` 时
+ * FastAPI 会把 body 当表单解析，得到一个莫名其妙的 422）。
+ */
+export function jsonRequest(body: unknown, method: "POST" | "PUT" | "PATCH" = "POST"): ApiFetchOptions {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
