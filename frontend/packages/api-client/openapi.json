@@ -214,6 +214,25 @@
         "title": "AppKey",
         "type": "string"
       },
+      "ApproveDocumentResult": {
+        "description": "完成入库的回执。**只有这两个字段**——题目状态不在这里，见 ``approve_document``。",
+        "properties": {
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DocumentStatus"
+          }
+        },
+        "required": [
+          "documentId",
+          "status"
+        ],
+        "title": "ApproveDocumentResult",
+        "type": "object"
+      },
       "AssetKind": {
         "description": "lib/types.ts:25 逐字移植。",
         "enum": [
@@ -5836,6 +5855,83 @@
         ]
       }
     },
+    "/documents/{document_id}/approve": {
+      "post": {
+        "description": "``docs/rebuild/10`` §2.5 的硬门槛：页码连续 ``1..pageCount`` 且每节题号合法、至少一题。\n\n就绪判定与 ``GET /documents/{id}/review`` / ``/sections`` **共用同一处组装**\n（``_load_section_integrities`` + ``build_integrity`` + ``review_ready``），路由不做第二份\n判断——两处各写一半必然漂移，而\"横幅说就绪、入库说未就绪\"是这一屏最难查的一类 bug。\n节内缺号（``section_gaps``）在这里**不参与**判定：决策 18 把它降级为提示，教师可忽略并\n直接入库（docs/rebuild/10 §2.5）。\n\n成功时**只**把 ``documents.status`` 置为 ``complete``。**刻意不动题目状态**：题目的\n``approved``/``needs_human_review`` 由审核台上的逐题操作决定（T3 的 ``PATCH /questions/{id}``），\n文档级的\"完成入库\"不是一次批量批准——规格里根本没有\"approve 连带批准全部题目\"这条，\n真那么做会把教师明确标为\"待复核\"的题一起放行。所以这里没有题目 UPDATE 语句，也没有\n\"题目进入题库\"的副作用（`docs/rebuild/10` 验收清单第 4 条说的\"题目进入题库\"指的是这道\n门槛放行后教师能继续把题目推进题库，不是这一步替教师做决定）。",
+        "operationId": "approveDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveDocumentResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "完成入库（reviewReady 是硬门槛；成功后原卷置 complete，题目状态不动）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/documents/{document_id}/confirm-upload": {
       "post": {
         "description": "``confirmPageUpload`` 的原卷版，两处刻意的差异：\n\n1. 不做像素尺寸断言（PDF 没有像素尺寸这条校验面）——改断言文件头 5 字节是 ``%PDF-``\n   （``jianti_adapters.storage.validation.confirm_uploaded_pdf``，只读文件头，服务端\n   刻意不做更深的 PDF 解析，与旧系统一致）。\n2. 写 ``document.original_key`` 而不是插入一行 ``pages``。\n\n校验失败（尺寸超限/非 PDF/对象不存在）时 ``confirm_uploaded_pdf`` 会先尽力删除对象再\n抛，与页面上传同款——拒绝的上传不留孤儿对象。",
@@ -5925,6 +6021,7 @@
     },
     "/documents/{document_id}/delete": {
       "post": {
+        "description": "取代旧系统 ``DELETE /api/documents/{id}`` 携带 JSON body 的那一处（06 硬规则：不用\nDELETE 带 body）。\n\n两种模式的区别只在\"题目留不留\"，**响应形状两种模式一样**（``DeleteDocumentResult``）：\n\n- ``with_questions``：整份文档硬删。``documents → document_sections/questions/pages``\n  都是 CASCADE，但 ``paper_items``/``assignment_items``/``submission_scores`` 对\n  ``questions`` 是 **RESTRICT**（docs/rebuild/04 §4.4）——题目一旦被组卷或布置过，\n  数据库会拒绝这次删除。捕获那个 ``IntegrityError``、回滚到 SAVEPOINT，再抛\n  **类型化的** ``document_has_referenced_questions``（409，Task 7 新增的错误码），\n  而不是让旧系统那种裸 500 漏出去。\n- ``source_only``：清 ``original_key`` + 写 ``source_removed_at``，**题目与页面一行不删**。\n  这是\"原卷来源被我删掉了，但已入库的题还要用\"的场景（``files_acl`` 里那条\"来源已移除\n  不能继续上传\"的 409 判定的输入）。\n\n``deleted`` 恒为 ``true``——它是\"这次操作执行成功\"的回执，不是\"某一行是否被删掉\"\n（照旧系统 ``app/api/documents/[documentId]/route.ts`` 的语义）；\"题目还在不在\"由\n``questionsRetained`` 表达。存储删除是尽力而为的，失败个数进 ``fileDeleteFailures``。",
         "operationId": "deleteDocument",
         "parameters": [
           {
@@ -6003,7 +6100,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "删除原卷（契约占位，实现见 10；取代旧系统 DELETE /api/documents/{id} 携带 JSON body）",
+        "summary": "删除原卷（with_questions 连题目硬删 / source_only 只移除原卷来源）",
         "tags": [
           "documents"
         ]

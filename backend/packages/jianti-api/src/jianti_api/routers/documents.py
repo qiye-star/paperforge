@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
@@ -70,16 +70,19 @@ from jianti_api.routers.questions import (
 from jianti_api.schemas import CamelModel
 from jianti_api.sse import iter_progress_events, parse_last_event_id
 from jianti_core.errors import (
+    DocumentHasReferencedQuestionsError,
     DuplicateQuestionNumberError,
     InvalidStorageKeyError,
     NotFoundError,
-    NotImplementedYetError,
     PageContentLockedError,
+    ReviewNotReadyError,
 )
+from jianti_core.time import now
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.document_dedup import DocumentDedupDecision, decide_document_dedup
 from jianti_domains.ingestion.integrity import (
+    DocumentIntegrity,
     IntegrityCode,
     SectionIntegrity,
     build_integrity,
@@ -94,7 +97,7 @@ from jianti_domains.ingestion.page_overwrite import (
 )
 from jianti_domains.ingestion.review_view import review_sort_key, review_stats
 from jianti_domains.ports import StoragePort, TaskQueuePort
-from jianti_domains.storage_keys import DocumentKey, Purpose, parse_key
+from jianti_domains.storage_keys import Bucket, DocumentKey, Purpose, parse_key
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -1557,6 +1560,197 @@ async def get_document_review(
     )
 
 
+# ── 完成入库 / 删除（docs/rebuild/10 §2.5、实施计划 §1.2）─────────────────────────
+
+
+class ApproveDocumentResult(CamelModel):
+    """完成入库的回执。**只有这两个字段**——题目状态不在这里，见 ``approve_document``。"""
+
+    document_id: UUID
+    status: DocumentStatus
+
+
+async def _resolve_invalid_question_numbers(
+    session: AsyncSession,
+    ctx: TenantContext,
+    document_id: UUID,
+    integrities: Sequence[SectionIntegrity],
+) -> list[dict[str, object]]:
+    """把每节的 ``invalid_numbers`` 解析成 ``{number, questionId, sectionId}`` 三元组。
+
+    ``questionId`` 是审核台"跳转修正"按钮的依赖（实施计划 §3.8、docs/rebuild/10 §2.5 的
+    ``第 5 题题号非法（"5-1"）→ [跳转修正]``）：没有它前端只能显示一句"题号非法"，点不过去。
+    一次 ``(section_id, number) IN (...)`` 的联查就够了，不按节循环发查询。
+
+    ``questionId`` 为 ``None`` 是**合法输出**：题号事实来自 ``questions`` 行，同一次读里本该
+    必然查得到，但审核期间题目可能被另一个请求改掉/删掉——那种情况下让前端退化成"只显示
+    题号、不给跳转"远好过编一个不存在的 id 出来（前端拿着它跳过去只会 404）。
+
+    key 用**字面 camelCase**：``jianti_api.errors._camelize_extra()`` 只对 ``extra`` 的
+    顶层键做 camelCase 转换，嵌在列表里的字典原样透传——写成 snake_case 的话前端拿到的是
+    ``question_id``。
+    """
+
+    pairs: list[tuple[UUID | None, str]] = [
+        (section.section_id, number)
+        for section in integrities
+        if section.is_question_section
+        for number in section.invalid_numbers
+    ]
+    # ``questions.section_id`` 是 NOT NULL，``NULL = NULL`` 在 SQL 里恒为假——把无主节的
+    # 题号排除在联查之外，它们的 ``questionId`` 自然是 null（见上面的 docstring）。
+    lookup_pairs = [(section_id, number) for section_id, number in pairs if section_id is not None]
+    question_id_by_pair: dict[tuple[UUID | None, str], UUID] = {}
+    if lookup_pairs:
+        rows = (
+            await session.execute(
+                select(Question.section_id, Question.number, Question.id).where(
+                    Question.tenant_id == ctx.tenant_id,
+                    Question.document_id == document_id,
+                    tuple_(Question.section_id, Question.number).in_(lookup_pairs),
+                )
+            )
+        ).all()
+        question_id_by_pair = {
+            (section_id, number): question_id for section_id, number, question_id in rows
+        }
+
+    return [
+        {
+            "number": number,
+            "questionId": question_id_by_pair.get((section_id, number)),
+            "sectionId": section_id,
+        }
+        for section_id, number in pairs
+    ]
+
+
+def _not_ready_detail(code: IntegrityCode, numbers: Sequence[int | str]) -> str | None:
+    """``review_not_ready`` 面向教师的那句话（RFC7807 的 ``detail``）。
+
+    缺页那一条与 docs/rebuild/06 §1.3 给的实例逐字一致（``缺少第 3、7 页，请重新上传补齐``），
+    其余四条按 docs/rebuild/10 §2.5 横幅的语气给一句**带具体编号**的话——"操作失败"这种文案
+    是同一节明确点名不要的。``numbers`` 为空时返回 ``None``，调用方落回
+    ``ReviewNotReadyError.default_message``（"原卷尚未满足入库条件"），而不是拼出
+    "缺少第  页"这种残缺句子。
+    """
+
+    if not numbers:
+        return None
+    joined = "、".join(str(number) for number in numbers)
+    if code is IntegrityCode.MISSING_PAGES:
+        return f"缺少第 {joined} 页，请重新上传补齐"
+    if code is IntegrityCode.UNEXPECTED_PAGES:
+        return f"第 {joined} 页超出原卷页数，请重新上传补齐"
+    if code is IntegrityCode.INCOMPLETE_PAGES:
+        return f"第 {joined} 页尚未完成识别，请等识别完成后重试"
+    if code is IntegrityCode.INVALID_QUESTION_NUMBERS:
+        return f"题号非法（{joined}），请修正后重试"
+    return "原卷没有可入库的题目，请先完成识别"
+
+
+async def _review_not_ready_error(
+    session: AsyncSession,
+    ctx: TenantContext,
+    document_id: UUID,
+    integrity: DocumentIntegrity,
+) -> ReviewNotReadyError:
+    """把"未就绪"事实翻译成 ``review_not_ready``（409）的 ``extra`` 载荷。
+
+    **三个键恒在**（``failureCode`` / ``missingPageNumbers`` / ``invalidNumbers``）：前端
+    渲染横幅时不需要为"这个键这次有没有"写分支，不适用的一档给空数组。``integrity_failure()``
+    是**排第一位**的阻断原因（五档优先级链），所以 ``missingPageNumbers`` 只在缺页就是那个
+    首要原因时才非空——一档一档地报，修完第一档才看得见第二档，与旧实现的 if/else 链一致。
+    """
+
+    failure = integrity_failure(integrity)
+    failure_code = IntegrityCode.MISSING_PAGES if failure is None else failure.code
+    # 防御分支（`failure is None` 但 `review_ready()` 为假）：``page_count <= 0`` 时 pages_ok
+    # 为假，而五档链一条都不命中（没有缺失页码、没有多余页码、没有未完成页、没有非法题号、
+    # 题目数还可能大于 0）。不是 500 的场景——照样按 review_not_ready 报，档位落到
+    # missing_pages（"一页都没有"正是缺页的极端情形），编号列表为空。
+    numbers: Sequence[int | str] = () if failure is None else failure.numbers
+    return ReviewNotReadyError(
+        _not_ready_detail(failure_code, numbers),
+        failure_code=failure_code.value,
+        missing_page_numbers=list(integrity.missing_page_numbers),
+        invalid_numbers=await _resolve_invalid_question_numbers(
+            session, ctx, document_id, integrity.sections
+        ),
+    )
+
+
+@router.post(
+    "/{document_id}/approve",
+    response_model=ApproveDocumentResult,
+    operation_id="approveDocument",
+    summary="完成入库（reviewReady 是硬门槛；成功后原卷置 complete，题目状态不动）",
+)
+async def approve_document(
+    document_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ApproveDocumentResult:
+    """``docs/rebuild/10`` §2.5 的硬门槛：页码连续 ``1..pageCount`` 且每节题号合法、至少一题。
+
+    就绪判定与 ``GET /documents/{id}/review`` / ``/sections`` **共用同一处组装**
+    （``_load_section_integrities`` + ``build_integrity`` + ``review_ready``），路由不做第二份
+    判断——两处各写一半必然漂移，而"横幅说就绪、入库说未就绪"是这一屏最难查的一类 bug。
+    节内缺号（``section_gaps``）在这里**不参与**判定：决策 18 把它降级为提示，教师可忽略并
+    直接入库（docs/rebuild/10 §2.5）。
+
+    成功时**只**把 ``documents.status`` 置为 ``complete``。**刻意不动题目状态**：题目的
+    ``approved``/``needs_human_review`` 由审核台上的逐题操作决定（T3 的 ``PATCH /questions/{id}``），
+    文档级的"完成入库"不是一次批量批准——规格里根本没有"approve 连带批准全部题目"这条，
+    真那么做会把教师明确标为"待复核"的题一起放行。所以这里没有题目 UPDATE 语句，也没有
+    "题目进入题库"的副作用（`docs/rebuild/10` 验收清单第 4 条说的"题目进入题库"指的是这道
+    门槛放行后教师能继续把题目推进题库，不是这一步替教师做决定）。
+    """
+
+    document = await _get_document_or_404(session, ctx, document_id)
+
+    sections = list(
+        (
+            await session.execute(
+                select(DocumentSection)
+                .where(
+                    DocumentSection.tenant_id == ctx.tenant_id,
+                    DocumentSection.document_id == document_id,
+                )
+                .order_by(DocumentSection.ordinal, DocumentSection.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    section_integrities = await _load_section_integrities(session, ctx, document_id, sections)
+    stored_page_numbers = list(
+        (
+            await session.execute(
+                select(Page.page_number).where(
+                    Page.tenant_id == ctx.tenant_id, Page.document_id == document_id
+                )
+            )
+        ).scalars()
+    )
+    integrity = build_integrity(
+        document_id=document_id,
+        tenant_id=ctx.tenant_id,
+        page_count=document.page_count,
+        sections=section_integrities,
+        stored_page_numbers=stored_page_numbers,
+        complete_page_numbers=await _load_complete_page_numbers(session, ctx, document_id),
+    )
+
+    if not review_ready(integrity):
+        error = await _review_not_ready_error(session, ctx, document_id, integrity)
+        raise error
+
+    document.status = DocumentStatus.COMPLETE
+    await session.flush()
+    return ApproveDocumentResult(document_id=document.id, status=document.status)
+
+
 class DeleteDocumentRequest(CamelModel):
     mode: Literal["with_questions", "source_only"]
 
@@ -1568,15 +1762,140 @@ class DeleteDocumentResult(CamelModel):
     file_delete_failures: int
 
 
+async def _collect_document_object_keys(
+    session: AsyncSession, ctx: TenantContext, document: Document
+) -> list[str]:
+    """这份原卷在对象存储里占用的全部 key（原卷 PDF + 页面图 + 题目裁剪图）。
+
+    只在 ``with_questions`` 分支用：三条来源的行都要随文档一起消失，对象留着只会等 GC。
+    ``source_only`` 只删原卷对象——它**特意保留** pages 行与题目行，把页面对象删掉却留着指向
+    它们的行，会让审核台的页面图签出一堆 404 的 URL。
+
+    ``question_assets.source_key`` 刻意**不收**：它指向页面渲染图或 PDF 里的 XObject 图，
+    与 ``pages`` 行**共享**同一个对象，页面图上面已经收过了。``crop_key`` 才是每道题自己
+    一份的裁剪图（``crop_key(document_id, question_id, asset_id)``），也包含变式生成图的
+    那个前缀（``generated_key`` 同样写在 ``crop_key`` 列上，见 storage_keys 的说明）——
+    本分支删的正是这些题，连带它们的题图一起删是对的。
+    """
+
+    keys: list[str] = [document.original_key] if document.original_key else []
+    keys.extend(
+        (
+            await session.execute(
+                select(Page.storage_key).where(
+                    Page.tenant_id == ctx.tenant_id, Page.document_id == document.id
+                )
+            )
+        ).scalars()
+    )
+    keys.extend(
+        crop_key
+        for crop_key in (
+            await session.execute(
+                select(QuestionAsset.crop_key)
+                .join(Question, Question.id == QuestionAsset.question_id)
+                .where(
+                    QuestionAsset.tenant_id == ctx.tenant_id,
+                    Question.document_id == document.id,
+                )
+            )
+        ).scalars()
+        if crop_key is not None
+    )
+    return keys
+
+
+async def _delete_objects_best_effort(store: StoragePort, keys: Sequence[str]) -> int:
+    """尽力删除对象，返回**没删掉**的个数——永远不抛，永远不阻断这次请求。
+
+    存储删除在本项目里是显式**非事务性**的（实施计划 §1.2、``docs/rebuild/06`` §4.6）：
+    PDF/图片这些字节的正式清理路径是 ``jianti-admin gc-objects`` 的 mark-sweep（没有行再
+    引用它们时自然被扫掉），删除端点顺手删一次只是让常见情况立刻省下空间。因此存储层说
+    "不"（对象不存在、MinIO 连不上、权限不对）都不该让一次已经成功的数据库删除变成 500——
+    行已经没了，报错只会让教师重试一次注定也删不掉的请求。
+
+    去重在这里做（``dict.fromkeys`` 保序）：同一张题图被两道题共用是可能的，
+    ``remove_objects`` 收一份重复 key 只是浪费一次往返。全空（比如 ``source_only`` 时
+    ``original_key`` 本来就没写过）直接返回 0，不去打存储。
+    """
+
+    unique_keys = [key for key in dict.fromkeys(keys) if key]
+    if not unique_keys:
+        return 0
+    try:
+        failed = await store.delete_many(unique_keys, bucket=Bucket.DOCUMENTS)
+    except Exception:  # 存储故障绝不能让已完成的删除变成 500，见 docstring
+        return len(unique_keys)
+    return len(failed)
+
+
 @router.post(
     "/{document_id}/delete",
     response_model=DeleteDocumentResult,
     operation_id="deleteDocument",
-    summary="删除原卷（契约占位，实现见 10；取代旧系统 DELETE /api/documents/{id} 携带 JSON body）",
+    summary="删除原卷（with_questions 连题目硬删 / source_only 只移除原卷来源）",
 )
 async def delete_document(
     document_id: UUID,
     payload: DeleteDocumentRequest,
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
 ) -> DeleteDocumentResult:
-    raise NotImplementedYetError(stage="10")
+    """取代旧系统 ``DELETE /api/documents/{id}`` 携带 JSON body 的那一处（06 硬规则：不用
+    DELETE 带 body）。
+
+    两种模式的区别只在"题目留不留"，**响应形状两种模式一样**（``DeleteDocumentResult``）：
+
+    - ``with_questions``：整份文档硬删。``documents → document_sections/questions/pages``
+      都是 CASCADE，但 ``paper_items``/``assignment_items``/``submission_scores`` 对
+      ``questions`` 是 **RESTRICT**（docs/rebuild/04 §4.4）——题目一旦被组卷或布置过，
+      数据库会拒绝这次删除。捕获那个 ``IntegrityError``、回滚到 SAVEPOINT，再抛
+      **类型化的** ``document_has_referenced_questions``（409，Task 7 新增的错误码），
+      而不是让旧系统那种裸 500 漏出去。
+    - ``source_only``：清 ``original_key`` + 写 ``source_removed_at``，**题目与页面一行不删**。
+      这是"原卷来源被我删掉了，但已入库的题还要用"的场景（``files_acl`` 里那条"来源已移除
+      不能继续上传"的 409 判定的输入）。
+
+    ``deleted`` 恒为 ``true``——它是"这次操作执行成功"的回执，不是"某一行是否被删掉"
+    （照旧系统 ``app/api/documents/[documentId]/route.ts`` 的语义）；"题目还在不在"由
+    ``questionsRetained`` 表达。存储删除是尽力而为的，失败个数进 ``fileDeleteFailures``。
+    """
+
+    document = await _get_document_or_404(session, ctx, document_id)
+
+    if payload.mode == "source_only":
+        original_key = document.original_key
+        document.original_key = None
+        document.source_removed_at = now()
+        await session.flush()
+        failures = await _delete_objects_best_effort(store, [original_key] if original_key else [])
+        return DeleteDocumentResult(
+            deleted=True,
+            mode="source_only",
+            questions_retained=True,
+            file_delete_failures=failures,
+        )
+
+    object_keys = await _collect_document_object_keys(session, ctx, document)
+    # SAVEPOINT 包住这次 DELETE 是必需的（与 ``create_document`` 的 INSERT 同款理由）：
+    # PostgreSQL 在一条语句失败后会把整个事务标记为已中止，后续任何语句都会先炸
+    # ``InFailedSqlTransactionError``——捕获异常本身不够，必须让这次失败待在能单独回滚的
+    # SAVEPOINT 里，session 剩下的部分才可用（也是这个模式能在 tests/api 的内存 SQLite 上
+    # 原样编译、原样工作的原因）。回滚之后**没有任何行被删掉**——不存在"删了一半"的中间态。
+    nested = await session.begin_nested()
+    await session.delete(document)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        raise DocumentHasReferencedQuestionsError() from None
+    await nested.commit()
+
+    failures = await _delete_objects_best_effort(store, object_keys)
+    return DeleteDocumentResult(
+        deleted=True,
+        mode="with_questions",
+        questions_retained=False,
+        file_delete_failures=failures,
+    )

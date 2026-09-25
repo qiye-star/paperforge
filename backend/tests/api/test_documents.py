@@ -1,10 +1,12 @@
-"""``GET /documents/{id}`` —— 06 唯一一个带真实查询的原卷端点，外加两个契约占位。
+"""``GET /documents/{id}`` —— 06 唯一一个带真实查询的原卷端点。
 
 验收 #3（``docs/rebuild/06``）的核心断言在这里之外——无路由 404 在 ``test_errors.py`` 已经
 覆盖；这里测的是有路由、有真实处理器时的 404（不存在的 id / 跨租户 id）与 200 两条路径。
 
 10 阶段 Task 2 在此追加 ``confirmPageUpload`` 的覆盖落点/三分支决策 + ``GET /tenant/settings``
-的读路径（brief 指定扩这个文件，不另建并行文件）。
+的读路径（brief 指定扩这个文件，不另建并行文件）。Task 7 把 ``POST /documents/{id}/delete``
+的真实实现连同它的用例搬去了 ``test_document_approve_delete.py``，这里只留下"mode 不是
+``Literal`` 里的值就 422"这一条（请求体校验与端点实现无关，留在原处即可）。
 """
 
 from __future__ import annotations
@@ -131,23 +133,6 @@ async def test_get_document_missing_id_is_not_found(
 async def test_get_document_without_token_is_unauthenticated(client: AsyncClient) -> None:
     response = await client.get(f"/documents/{uuid4()}")
     assert response.status_code == 401
-
-
-async def test_delete_document_stub_returns_not_implemented(
-    client: AsyncClient,
-    mint_token: MintTokenFn,
-    seeded_teacher: SeededTeacher,
-    seeded_questions: SeededQuestions,
-) -> None:
-    """取代旧系统 DELETE /api/documents/{id} 携带 JSON body 的两处之一——POST + body。"""
-    token = mint_token(sub=seeded_teacher.user.casdoor_id)
-    response = await client.post(
-        f"/documents/{seeded_questions.document.id}/delete",
-        headers=_auth_headers(token),
-        json={"mode": "source_only"},
-    )
-    assert response.status_code == 501
-    assert response.json()["code"] == "not_implemented"
 
 
 async def test_delete_document_rejects_invalid_mode(

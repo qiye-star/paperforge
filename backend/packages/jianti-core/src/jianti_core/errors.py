@@ -350,6 +350,21 @@ class ReviewNotReadyError(ConflictError):
     default_message = "原卷尚未满足入库条件"
 
 
+class DocumentHasReferencedQuestionsError(ConflictError):
+    """原卷的题目已被组卷或作业引用，不能连题目一起硬删。
+
+    ``paper_items`` / ``assignment_items`` / ``submission_scores`` 对 ``questions`` 是
+    ``RESTRICT`` 外键（``docs/rebuild/04`` §4.4：已被组卷或布置引用的题目不能删），
+    ``documents → questions`` 那一条级联删到这些表时会被数据库拒掉。旧系统把那个
+    ``IntegrityError`` 直接漏成一个 500；这里把它翻译成一个**类型化的 409**，让前端能给出
+    "这份卷子里的题目已被引用，请先删除引用（或改用 source_only 只移除原卷来源）"这种可操作
+    提示，而不是一句"服务器内部错误"。
+    """
+
+    code = "document_has_referenced_questions"
+    default_message = "原卷中有题目已被试卷或作业引用，无法连题目一起删除"
+
+
 class DuplicateQuestionNumberError(ConflictError):
     """旧系统对 ``(document_id, number)`` 唯一索引冲突的嗅探式捕获，这里改成主动校验后抛出。"""
 

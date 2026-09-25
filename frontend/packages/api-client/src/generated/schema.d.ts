@@ -250,6 +250,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 完成入库（reviewReady 是硬门槛；成功后原卷置 complete，题目状态不动）
+         * @description ``docs/rebuild/10`` §2.5 的硬门槛：页码连续 ``1..pageCount`` 且每节题号合法、至少一题。
+         *
+         *     就绪判定与 ``GET /documents/{id}/review`` / ``/sections`` **共用同一处组装**
+         *     （``_load_section_integrities`` + ``build_integrity`` + ``review_ready``），路由不做第二份
+         *     判断——两处各写一半必然漂移，而"横幅说就绪、入库说未就绪"是这一屏最难查的一类 bug。
+         *     节内缺号（``section_gaps``）在这里**不参与**判定：决策 18 把它降级为提示，教师可忽略并
+         *     直接入库（docs/rebuild/10 §2.5）。
+         *
+         *     成功时**只**把 ``documents.status`` 置为 ``complete``。**刻意不动题目状态**：题目的
+         *     ``approved``/``needs_human_review`` 由审核台上的逐题操作决定（T3 的 ``PATCH /questions/{id}``），
+         *     文档级的"完成入库"不是一次批量批准——规格里根本没有"approve 连带批准全部题目"这条，
+         *     真那么做会把教师明确标为"待复核"的题一起放行。所以这里没有题目 UPDATE 语句，也没有
+         *     "题目进入题库"的副作用（`docs/rebuild/10` 验收清单第 4 条说的"题目进入题库"指的是这道
+         *     门槛放行后教师能继续把题目推进题库，不是这一步替教师做决定）。
+         */
+        post: operations["approveDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/{document_id}/confirm-upload": {
         parameters: {
             query?: never;
@@ -287,7 +320,27 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 删除原卷（契约占位，实现见 10；取代旧系统 DELETE /api/documents/{id} 携带 JSON body） */
+        /**
+         * 删除原卷（with_questions 连题目硬删 / source_only 只移除原卷来源）
+         * @description 取代旧系统 ``DELETE /api/documents/{id}`` 携带 JSON body 的那一处（06 硬规则：不用
+         *     DELETE 带 body）。
+         *
+         *     两种模式的区别只在"题目留不留"，**响应形状两种模式一样**（``DeleteDocumentResult``）：
+         *
+         *     - ``with_questions``：整份文档硬删。``documents → document_sections/questions/pages``
+         *       都是 CASCADE，但 ``paper_items``/``assignment_items``/``submission_scores`` 对
+         *       ``questions`` 是 **RESTRICT**（docs/rebuild/04 §4.4）——题目一旦被组卷或布置过，
+         *       数据库会拒绝这次删除。捕获那个 ``IntegrityError``、回滚到 SAVEPOINT，再抛
+         *       **类型化的** ``document_has_referenced_questions``（409，Task 7 新增的错误码），
+         *       而不是让旧系统那种裸 500 漏出去。
+         *     - ``source_only``：清 ``original_key`` + 写 ``source_removed_at``，**题目与页面一行不删**。
+         *       这是"原卷来源被我删掉了，但已入库的题还要用"的场景（``files_acl`` 里那条"来源已移除
+         *       不能继续上传"的 409 判定的输入）。
+         *
+         *     ``deleted`` 恒为 ``true``——它是"这次操作执行成功"的回执，不是"某一行是否被删掉"
+         *     （照旧系统 ``app/api/documents/[documentId]/route.ts`` 的语义）；"题目还在不在"由
+         *     ``questionsRetained`` 表达。存储删除是尽力而为的，失败个数进 ``fileDeleteFailures``。
+         */
         post: operations["deleteDocument"];
         delete?: never;
         options?: never;
@@ -1359,6 +1412,18 @@ export interface components {
          * @enum {string}
          */
         AppKey: "teacher" | "student" | "admin" | "admin-ops";
+        /**
+         * ApproveDocumentResult
+         * @description 完成入库的回执。**只有这两个字段**——题目状态不在这里，见 ``approve_document``。
+         */
+        ApproveDocumentResult: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            status: components["schemas"]["DocumentStatus"];
+        };
         /**
          * AssetKind
          * @description lib/types.ts:25 逐字移植。
@@ -3441,6 +3506,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnswerImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approveDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApproveDocumentResult"];
                 };
             };
             /** @description Validation Error */
