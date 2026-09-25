@@ -21,4 +21,12 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["@jianti/ui", "@jianti/api-client", "@jianti/domain"],
   },
+  // @jianti/ui 被排除在预打包之外（上面那条），它自己 import 的 react/react-router
+  // 如果不強制去重，会在浏览器里变成第二份独立的 ESM 模块实例——react-dom 的 hooks
+  // dispatcher 挂在第一份实例上，第二份永远是 null，表现为 "Invalid hook call"
+  // （docs/rebuild/09 落地 AppShell 等真实 hook 时才会踩到，之前 ui 只有占位常量，
+  // 从来没触发过这个坑）。
+  resolve: {
+    dedupe: ["react", "react-dom", "react-router"],
+  },
 });

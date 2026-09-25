@@ -18,4 +18,9 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["@jianti/ui", "@jianti/api-client", "@jianti/domain"],
   },
+  // 见 apps/teacher/vite.config.ts 同一处注释：@jianti/ui 排除在预打包外，
+  // 不强制去重会在浏览器里产生第二份 react 模块实例，hooks dispatcher 读到 null。
+  resolve: {
+    dedupe: ["react", "react-dom", "react-router"],
+  },
 });

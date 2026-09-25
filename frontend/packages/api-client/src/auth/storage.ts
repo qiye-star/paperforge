@@ -40,3 +40,27 @@ export function takePendingAuth(app: AppKeyValue): PendingAuth | null {
     return null;
   }
 }
+
+/**
+ * 不消费地"偷看" `candidates` 里哪一个 app 的待处理登录记录匹配这次回调的 `state`
+ * （admin 端两个认证池 `admin`/`admin-ops` 共用同一个 `/auth/callback` 路由，回调页
+ * 自己不知道这次完成的是哪个池子的登录，得靠存下来的 `state` 反查）。
+ *
+ * 按 `state` 精确匹配，而不是"哪个候选先存在就选哪个"——否则用户点了一个池子的登录、
+ * 中途返回又点了另一个池子，前一个池子未消费的残留记录会被误当成这次回调的来源。
+ * 真正的消费/校验仍然发生在 `handleAuthCallback()` 内部的 `takePendingAuth()`，这里
+ * 只是帮调用方决定该把哪个 `app` 传给它。
+ */
+export function peekPendingAuthApp(candidates: readonly AppKeyValue[], state: string): AppKeyValue | null {
+  for (const app of candidates) {
+    const raw = sessionStorage.getItem(storageKey(app));
+    if (!raw) continue;
+    try {
+      const pending = JSON.parse(raw) as PendingAuth;
+      if (pending.state === state) return app;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}

@@ -470,25 +470,25 @@ uv run pytest tests/api -q
 
 逐条勾选：
 
-- [ ] OpenAPI 可导出，`operation_id` 全部存在且无重复
-- [ ] `make contract` 后 `git diff --exit-code` 通过
-- [ ] 错误响应包含 `code` / `status` / `detail` / `requestId`
-- [ ] **旧错误码对照表**里 14 条已全部有对应异常类且有测试
-- [ ] 分页响应统一为 `{items, pagination}`
-- [ ] `pageSize` 超过 100 返回 422
-- [ ] 预签名 POST 上传成功，对象出现在 MinIO
-- [ ] 预签名 GET URL 在**宿主机浏览器**能直接打开（验证 `S3_PUBLIC_ENDPOINT`）
-- [ ] 上传后 `stat()` 校验生效：上传一个声明为 800x600 实际 400x300 的图，被拒
-- [ ] `xobjects/{sha256}` key 规则生效，同内容的图只存一份
-- [ ] 带 SMask 的图存为 PNG，透明区未变黑
-- [ ] **对象回收**：`gc-objects --dry-run` 能列出无引用对象；被多题引用的 `xobjects/` 对象在删除其中一题后仍存在
-- [ ] 超过 24 小时未确认的上传对象被识别为孤儿
-- [ ] 全文无 base64 内联图片的接口
-- [ ] 路径穿越 key 被拒绝
-- [ ] 跨租户 key 签发返回 404
-- [ ] 7 个补齐端点的契约（response model）已定义并出现在 OpenAPI 中
-- [ ] `/platform/*` 用业务池 token 访问返回 404
-- [ ] 两个 `DELETE with body` 已改为 POST 形式
+- [x] OpenAPI 可导出，`operation_id` 全部存在且无重复（实跑 `export_openapi`；`tests/api/test_openapi_contract.py::test_every_operation_has_an_operation_id` / `test_operation_ids_are_globally_unique`）
+- [ ] `make contract` 后 `git diff --exit-code` 通过——契约本身是干净的（重新导出的 `openapi.json`/`schema.d.ts` 与已提交版本逐字节一致），但 `make contract` 最后一步 `tsc --noEmit` 目前因两个未纳入版本管理的新测试文件（`storage.test.ts`/`http.test.ts`）里的 2 个 TS2352 报错而跑不完，命令本身跑不通
+- [x] 错误响应包含 `code` / `status` / `detail` / `requestId`（`tests/api/test_errors.py::test_jianti_error_envelope_has_all_rfc7807_fields`）
+- [x] **旧错误码对照表**里 14 条已全部有对应异常类且有测试（`tests/unit/test_error_catalog.py`，14 条参数化全覆盖）
+- [x] 分页响应统一为 `{items, pagination}`（`tests/api/test_pagination_contract.py::test_default_page_shape_is_items_and_pagination`）
+- [x] `pageSize` 超过 100 返回 422（`tests/api/test_pagination_contract.py::test_page_size_over_100_is_422_not_silently_clamped`）
+- [ ] 预签名 POST 上传成功，对象出现在 MinIO——目前只在 `InMemoryStorage` 上跑通（`tests/api/test_files.py`、`tests/unit/test_in_memory_storage.py`），`MinioStorage` 实现完整但未对真实 MinIO 实例验证过
+- [ ] 预签名 GET URL 在**宿主机浏览器**能直接打开（验证 `S3_PUBLIC_ENDPOINT`）——需要真实 MinIO + 浏览器，未执行
+- [x] 上传后 `stat()` 校验生效：上传一个声明为 800x600 实际 400x300 的图，被拒（`tests/unit/test_image_validation.py::test_declared_dimensions_800x600_but_actual_400x300_is_rejected` + `tests/api/test_files.py::test_confirm_page_upload_declared_800x600_actual_400x300_is_rejected`，422 且对象被移除）
+- [x] `xobjects/{sha256}` key 规则生效，同内容的图只存一份（`tests/unit/test_storage_keys.py::test_xobject_key_round_trip` / `test_xobject_key_is_scoped_per_document_not_global`；真实抽图管线是 08b 阶段范围，尚未接线）
+- [x] 带 SMask 的图存为 PNG，透明区未变黑（`tests/unit/test_image_validation.py::test_encode_bitmap_rgba_produces_png_with_alpha_intact`）
+- [x] **对象回收**：`gc-objects --dry-run` 能列出无引用对象；被多题引用的 `xobjects/` 对象在删除其中一题后仍存在（`tests/unit/test_gc_plan.py` 三个用例分别覆盖孤儿判定/被多引用后删其一仍存活/共享对象存活）
+- [x] 超过 24 小时未确认的上传对象被识别为孤儿（`tests/unit/test_gc_plan.py::test_object_older_than_grace_period_is_orphaned` 含边界用例）
+- [x] 全文无 base64 内联图片的接口（`grep -rln base64` 只命中注释，源码零实际 base64 编解码调用）
+- [x] 路径穿越 key 被拒绝（`tests/unit/test_storage_keys.py` 20 例参数化拒绝语料；`tests/api/test_files.py::test_download_url_path_traversal_is_422_never_200`）
+- [x] 跨租户 key 签发返回 404（`tests/api/test_files.py::test_upload_url_for_cross_tenant_document_is_not_found` 等 3 例）
+- [x] 7 个补齐端点的契约（response model）已定义并出现在 OpenAPI 中（`tests/api/test_openapi_contract.py::test_all_9_contract_stub_operations_are_in_openapi`）
+- [x] `/platform/*` 用业务池 token 访问返回 404（`tests/api/test_auth.py::test_biz_pool_token_on_ops_endpoint_is_not_found`；路由层 `Depends(require_ops)`）
+- [x] 两个 `DELETE with body` 已改为 POST 形式（全仓 `@router.delete` 零命中；`documents.py`/`questions.py` 的 `deleteDocument`/`batchDeleteQuestions` 均为 `@router.post`）
 
 ---
 

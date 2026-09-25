@@ -2,15 +2,24 @@
 
 教师工作台。**MVP 的主体**，承载旧系统的全部题库与组卷能力。
 
-> 当前状态：骨架 + 登录壳（`src/auth/`，docs/rebuild/05）。功能区（`src/features/`）
-> 实施见 `docs/rebuild/10`、`11`、`12`。
+> 当前状态：骨架 + 登录壳（`src/auth/`，docs/rebuild/05）+ AppShell 接线
+> （`src/ShellLayout.tsx`，docs/rebuild/09）。功能区（`src/features/`）尚未创建，
+> 各导航项目前是 `@jianti/ui` 的 `PlaceholderPage`，实施见 `docs/rebuild/10`、`11`、`12`。
 
 ## 登录壳
 
 `src/auth/CallbackPage.tsx` 是 `/auth/callback` 的路由组件，`App.tsx` 用
 `createBrowserRouter` 把它跟 `<RequireAuth app="teacher">` 包起来的首页分开注册。
 真正的鉴权逻辑在 `@jianti/api-client` 的 `auth/`，这里只是接线——三个 app 的接线方式应该
-完全一样，`student`/`admin` 在 09 落地页面时照抄这个文件的结构。
+完全一样，`student`/`admin` 09 阶段落地页面时照抄了这个文件的结构（admin 因为双认证池
+多了 `AdminGate`/`LoginChoice`，见 `apps/admin/CLAUDE.md`）。
+
+## AppShell 接线
+
+`src/ShellLayout.tsx` 组合 `@jianti/ui` 的 `<AppShell>` 与 `@jianti/api-client` 的
+`useShellSession()`，只持有教师端自己的 `navItems` 数组（照抄旧 `components/AppShell.tsx`
+的 `navigation`，图标不变）。账号菜单、教学范围选择器、教师模式展示都在 `<AppShell>`
+内部，这里不重复实现。
 
 ## 功能区
 

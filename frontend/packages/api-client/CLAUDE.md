@@ -2,12 +2,15 @@
 
 后端契约的唯一入口：生成的类型 + 带鉴权的 fetch 封装 + 登录壳。
 
-> **当前状态：`auth/`（登录壳）已按 [`docs/rebuild/05`](../../../docs/rebuild/05-认证与多租户.md) 落地**，
-> 只接了教师端；`generated/`（openapi-typescript 生成的类型）已按
-> [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md) 第三节落地，`make contract`
-> 可从仓库根跑通。`http.ts`、`errors.ts`、`queries/` 仍是骨架，实施见
-> [`docs/rebuild/09`](../../../docs/rebuild/09-前端骨架与设计系统.md) 第三节——09 接学生端/管理后台的
-> 回调页时直接复用 `auth/`，不要重写。
+> **当前状态：`auth/`（05）、`generated/`（06 第三节）、`http.ts`/`errors.ts`/`queries/`
+> （[`docs/rebuild/09`](../../../docs/rebuild/09-前端骨架与设计系统.md) 第三、四、五节）均已落地。**
+> 三个 app 的登录壳接线方式完全一样（`RequireAuth` 或 admin 自己的 `AdminGate`）。
+> `auth/session.ts` 新增 `getSessionApp()`、`auth/storage.ts` 新增 `peekPendingAuthApp()`——
+> 都是只加不改的扩展，专门解决 admin 双认证池（`admin`/`admin-ops` 共用同一个回调路由）的
+> 问题，教师端/学生端不受影响。`queries/` 目前只有 `tenantSettings.ts`（真用）、`sse.ts`
+> （通用 SSE+轮询降级基础设施，08 阶段端点未合并，暂无具体资源绑定）、
+> `useShellSession.ts`（AppShell 账号菜单的数据接线，三个 app 共用一份）——具体资源的
+> `useQuery`/`useMutation` 留给 10~12 阶段按需添加，对照 `queries/MIGRATION_CHECKLIST.md`。
 
 ## 结构
 
@@ -15,9 +18,15 @@
 src/
 ├─ generated/schema.d.ts   openapi-typescript 生成，不手改
 ├─ http.ts                 baseURL、token、错误、重试
-├─ errors.ts               ApiError
+├─ errors.ts               ApiError + parseApiError（解析后端 RFC7807 信封）
 ├─ auth/                   PKCE、登录跳转、回调、session、路由守卫、回跳校验
-└─ queries/                每个资源一组 useQuery / useMutation
+└─ queries/
+   ├─ keys.ts               qk 工厂，供三个 app 共用
+   ├─ tenantSettings.ts      GET /tenant/settings（501 时落回默认值，见下）
+   ├─ sse.ts / useSseWithPollingFallback.ts   通用 SSE+轮询降级基础设施（无具体资源绑定）
+   ├─ useShellSession.ts     AppShell 账号菜单的数据接线，三个 app 共用一份
+   ├─ queryClient.ts         createQueryClient() 工厂
+   └─ MIGRATION_CHECKLIST.md 旧 19 处 router.refresh()/reload() 的迁移对照清单
 ```
 
 ## 类型从 OpenAPI 生成
@@ -43,6 +52,7 @@ export class ApiError extends Error {
     readonly detail: string,    // 中文，给人看
     readonly extra: Record<string, unknown>,
     readonly requestId?: string,
+    readonly retryable: boolean = false,   // 后端算出来的"值不值得重试"，http.ts 的重试判断直接读这个
   ) { super(detail); }
 }
 ```
@@ -69,10 +79,20 @@ if (err.message.includes("缺少")) { /* ... */ }                               
 
 ## 重试
 
-从旧系统 `UploadWorkbench.tsx` 的私有 `fetchWithBackoff` 泛化而来：408/425/429/5xx 重试，尊重 `Retry-After`，指数退避上限 8 秒，最多 5 次。**只对幂等请求自动重试。**
+从旧系统 `UploadWorkbench.tsx` 的私有 `fetchWithBackoff` 泛化而来，但判断依据不是写死的状态码
+列表：优先看后端 RFC7807 信封里的 `retryable` 字段（`jianti_core.errors.JiantiError.retryable`），
+只有解析失败（非 JSON 错误体）时才退回状态码启发式（408/425/429/500/502/503/504——**故意不含
+501**，"还没实现"重试没有意义）。尊重 `Retry-After`（秒数或 HTTP-date），指数退避上限 8 秒，
+最多 5 次。**只对幂等请求自动重试**（GET/HEAD/PUT/DELETE/OPTIONS 默认幂等，POST/PATCH 需要
+显式 `idempotent: true`）。401 的刷新重试是单独一条路径，不占用这个重试预算。
 
 ## 查询层
 
-统一的 query key 定义在这里，供三个 app 共用。旧系统 **20 处 `router.refresh()` / `location.reload()`** 全部替换为 `invalidateQueries`，对照表见 `docs/rebuild/09` 第 4.3 节。
+`qk` 工厂在 `queries/keys.ts`，供三个 app 共用。旧系统 **19 处**（穷举 grep 实测，不是文档估的
+"20 处"）`router.refresh()`/`window.location.reload()` 该替换成哪个 `invalidateQueries`，对照表
+见 `queries/MIGRATION_CHECKLIST.md`——本阶段只是清单，业务页面本身是 10~12 阶段的范围。
 
-实时数据用 SSE（`/api/documents/{id}/events`、`/api/queue/events`），连续失败 3 次降级为 3 秒轮询。
+实时数据用 SSE（`/api/documents/{id}/events`、`/api/queue/events`），连续失败 3 次降级为 3 秒
+轮询：通用基础设施在 `queries/sse.ts`（`SseWithPollingFallback`，`EventSource` 可注入方便测试），
+但 08 阶段那两个真实端点还没合并进来，具体资源的绑定（`useDocumentEvents` 之类）留给用到它们的
+阶段。

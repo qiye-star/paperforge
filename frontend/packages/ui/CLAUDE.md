@@ -2,16 +2,21 @@
 
 三个应用共用的展示层：全局样式、布局壳、基础组件。
 
-> 当前状态：骨架。实施见 [`docs/rebuild/09`](../../../docs/rebuild/09-前端骨架与设计系统.md)。
+> **当前状态：docs/rebuild/09 已执行。** `AppShell`/`AccountMenu`/`MathText`/
+> `useEducationScope`/`PlaceholderPage` 均已落地；按钮/卡片/pill/进度条等直接复用
+> `globals.css` 里已有的 `.btn`/`.card`/`.pill`/`.progress` 类，没有另建组件包一层。
 
 ## 结构
 
 ```
 src/
-├─ styles/globals.css   从旧系统 app/globals.css 原样搬运
-├─ AppShell.tsx         侧栏布局 + 账号菜单
-├─ MathText.tsx         KaTeX 渲染
-└─ （按钮、卡片、标签、进度条等）
+├─ styles/globals.css   从旧系统 app/globals.css 原样搬运，另加账号菜单一节新样式
+├─ AppShell.tsx         侧栏布局，渲染 <AccountMenu> + 教学范围选择器 + 导航（navItems prop）
+├─ AccountMenu.tsx      账号菜单（新增，旧系统没有账号体系），纯展示，数据由 app 层注入
+├─ MathText.tsx         KaTeX 渲染（加了 useMemo，避免每次按键重渲染）
+├─ NavItem.types.ts     <AppShell> 的导航项类型
+├─ PlaceholderPage.tsx  三个 app 共用的"骨架阶段"占位页
+└─ useEducationScope.tsx 学段/学科偏好（纯 localStorage，见下方"从旧代码搬运"）
 ```
 
 ## globals.css 的搬运

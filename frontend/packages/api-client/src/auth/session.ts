@@ -42,6 +42,15 @@ export function getActiveTenantId(): string | null {
   return state?.activeTenantId ?? null;
 }
 
+/**
+ * 当前会话是从哪个 `AppKeyValue` 登录建立的（`setSession()` 时记下的 `currentApp`）。
+ * admin 端有两个认证池（`admin`/`admin-ops`），`logout(app, ...)` 需要知道传哪个值，
+ * 不能像 teacher/student 那样硬编码一个固定的 app 字面量。
+ */
+export function getSessionApp(): AppKeyValue | null {
+  return currentApp;
+}
+
 /** 切换当前请求要带的 `X-Tenant-Id`（docs/rebuild/05 §3.2：一个教师可能兼任多校）。 */
 export function setActiveTenantId(tenantId: string): void {
   if (!state) return;

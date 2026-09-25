@@ -2,14 +2,16 @@
 
 前端共享的**纯逻辑**：零 IO、零 React、零框架依赖。
 
-> 当前状态：骨架。实施见 [`docs/rebuild/09`](../../../docs/rebuild/09-前端骨架与设计系统.md) 第六节。
+> **当前状态：docs/rebuild/09 第六节已执行。** 下表五个文件均已逐字/近似逐字移植。
+> `question-types.ts` 的 `QuestionType` 联合类型是手写的（不能反向 import
+> `@jianti/api-client` 的生成类型），取值需要跟后端契约手动保持同步。
 
 ## 从旧代码直接搬运
 
 | 旧文件 | 内容 | 改动 |
 |---|---|---|
 | `lib/education-taxonomy.ts` | 学段/学科/地区/教材版本、`stageFromGrade` | 原样 |
-| `lib/question-labels.ts` | 题型到中文标签的映射 | 原样 |
+| `lib/question-labels.ts` | 题型到中文标签的映射 | 落地为 `question-types.ts`，`QuestionType` 手写取值需与生成类型保持一致 |
 | `lib/ordered-selection.ts` | `moveOrderedItem` | 原样 |
 | `lib/paper-draft.ts` | `resolveInitialPaperQuestions`（去重保序） | 原样 |
 | `lib/upload-concurrency.ts` | `createDynamicConcurrencyController` | 只要浏览器那部分 |

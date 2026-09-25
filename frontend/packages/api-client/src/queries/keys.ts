@@ -1,0 +1,22 @@
+/**
+ * TanStack Query 的 query-key 工厂，三个 app 共用（docs/rebuild/09 第四节）。
+ *
+ * 这是取代旧系统 19 处 `router.refresh()`/`window.location.reload()` 的机制——
+ * 具体哪个旧调用点该失效哪个 key，见同目录下的 `MIGRATION_CHECKLIST.md`。
+ *
+ * 大部分资源相关的 key（`documents`/`bankOverview`/`paper` 等）本阶段只是定义，还没有
+ * 对应的 `useQuery`/`useMutation`——那些资源的业务页面是 10~12 阶段的范围，届时对着这份
+ * 工厂写查询，不要另起一套 key 命名。`tenantSettings` 是本阶段唯一真正被使用的 key
+ * （见 `tenantSettings.ts`）。
+ */
+export const qk = {
+  documents: () => ["documents"] as const,
+  document: (id: string) => ["documents", id] as const,
+  documentReview: (id: string) => ["documents", id, "review"] as const,
+  queue: () => ["queue"] as const,
+  bankOverview: (filters: Record<string, unknown>) => ["bank", "overview", filters] as const,
+  question: (id: string) => ["questions", id] as const,
+  paperLibrary: () => ["papers", "library"] as const,
+  paper: (id: string) => ["papers", id] as const,
+  tenantSettings: () => ["tenant", "settings"] as const,
+} as const;

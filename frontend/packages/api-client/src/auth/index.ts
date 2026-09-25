@@ -8,11 +8,13 @@ export { startLogin } from "./login";
 export { logout } from "./logout";
 export { deriveCodeChallenge, generateCodeVerifier, generateState } from "./pkce";
 export { safeReturnTo, type SafeReturnToOptions } from "./returnTo";
+export { peekPendingAuthApp } from "./storage";
 export {
   clearSession,
   getAccessToken,
   getActiveTenantId,
   getSession,
+  getSessionApp,
   setActiveTenantId,
   silentRefresh,
   subscribeSession,

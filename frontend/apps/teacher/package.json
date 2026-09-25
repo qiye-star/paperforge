@@ -13,6 +13,8 @@
     "@jianti/api-client": "workspace:*",
     "@jianti/domain": "workspace:*",
     "@jianti/ui": "workspace:*",
+    "@tanstack/react-query": "^5.62.7",
+    "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router": "^7.0.1"

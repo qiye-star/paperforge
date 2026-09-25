@@ -2,14 +2,13 @@
 
 pnpm workspace：3 个 SPA + 3 个共享包。
 
-> **当前状态：骨架 + 生产构建配置（docs/rebuild/03）+ 登录壳（docs/rebuild/05）。**
-> `packages/api-client/src/auth/` 已落地并接了**教师端**（`/auth/callback` +
-> `<RequireAuth>`），学生端/管理后台仍是纯骨架占位——05 只接一个 app 验证登录壳，
-> 09 落地那两个 app 的真实页面时直接复用 `auth/`，参照
-> `apps/teacher/src/auth/CallbackPage.tsx` 接线，**不要用 `window.location.assign()`
-> 做回调后跳转**（会清空内存里的 session，见该文件与
-> `packages/api-client/CLAUDE.md` 的说明）。其余页面内容仍是骨架占位，实施见
-> [`docs/rebuild/09-前端骨架与设计系统.md`](../docs/rebuild/09-前端骨架与设计系统.md)。
+> **当前状态：骨架 + 生产构建配置（docs/rebuild/03）+ 登录壳（docs/rebuild/05）+
+> 前端骨架与设计系统（docs/rebuild/09）已执行。** 三个 app 都接好了登录壳
+> （`<RequireAuth>`/admin 自己的 `<AdminGate>` + 双入口 `<LoginChoice>`）、共享
+> `<AppShell>`/`<AccountMenu>`（`@jianti/ui`）、通用 `http.ts`/`errors.ts`/查询层
+> （`@jianti/api-client`）。业务页面仍是 `PlaceholderPage` 占位，实施见 10~14 阶段文档；
+> 具体范围收窄与已知缺口见 `docs/rebuild/09-前端骨架与设计系统.md`（teacherMode 写路径、
+> 学段/学科服务端化都留给 10 阶段——后端契约要么还没实现要么压根没有对应字段）。
 > 三个 `vite.config.ts` 的 `base` 已按 03 阶段的 Nginx 路由表配好，见下表。
 
 ## 结构与端口

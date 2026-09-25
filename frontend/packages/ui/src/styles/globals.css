@@ -1072,3 +1072,235 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .dashboard-library .document-delete,
   .dashboard-library .document-retry { width: 23px; height: 23px; }
 }
+
+/* Account menu（新增，docs/rebuild/09——旧系统没有账号体系，这是全新 UI，视觉上跟随
+   .education-switcher/.scope-trigger/.scope-settings 已有的侧栏下拉面板样式语言，
+   不是照搬旧代码的分区，故单独成节） */
+.account-menu { position: relative; margin: 0 4px 9px; }
+.account-trigger { width: 100%; min-height: 52px; display: grid; grid-template-columns: 30px minmax(0,1fr) 16px; gap: 9px; align-items: center; padding: 8px 9px; border: 1px solid rgba(255,255,255,.1); border-radius: 11px; background: rgba(255,255,255,.045); color: white; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.account-trigger:hover { border-color: rgba(217,243,99,.24); background: rgba(255,255,255,.065); }
+.account-trigger:focus-visible { outline: 2px solid #d9f363; outline-offset: 2px; }
+.account-avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: #d9f363; color: #173a31; font-size: 12px; font-weight: 800; }
+.account-trigger > div { min-width: 0; }
+.account-trigger strong, .account-trigger small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-trigger strong { font-size: 12px; color: #eaf2ef; }
+.account-trigger small { margin-top: 2px; font-size: 9px; color: #8fa49e; }
+.account-panel { position: relative; z-index: 8; margin-top: 7px; padding: 11px; border: 1px solid rgba(217,243,99,.15); border-radius: 12px; background: #19342f; box-shadow: 0 18px 35px rgba(2,16,13,.3), inset 0 1px rgba(255,255,255,.045); }
+.account-panel-section { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.account-panel-section:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.account-panel-section span { display: block; color: #80958f; font-size: 8px; font-weight: 700; letter-spacing: .04em; margin-bottom: 6px; }
+.account-tenant-list { display: grid; gap: 3px; }
+.account-tenant-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; border-radius: 7px; padding: 7px 8px; background: transparent; color: #c7d6d1; font-size: 10px; text-align: left; cursor: pointer; }
+.account-tenant-list button:hover { background: rgba(255,255,255,.06); }
+.account-tenant-list button[aria-current="true"] { background: #d9f363; color: #15352e; font-weight: 800; }
+.account-logout { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 8px; padding: 9px 8px; background: rgba(255,255,255,.06); color: #f0c9c0; font-size: 11px; font-weight: 700; cursor: pointer; }
+.account-logout:hover { background: rgba(255,255,255,.09); }
+
+/* ============================================================
+   卷匠改版（新增）——磨砂玻璃侧栏、单一蓝色系、React Bits 手感的微交互
+   组件、教师端工作台首页。
+
+   只加新 token、只改 AppShell/AccountMenu/教学范围选择器专属的选择器
+   （不被业务页面复用），不碰 .btn/.card/.pill/.eyebrow 这类通用类，也不
+   改 --green/--navy/--orange 的值——globals.css 前面还有 100+ 处业务页面
+   样式在引用它们，10~12 阶段落地那些页面时再决定要不要跟着换色。
+
+   放在文件最后，靠源码顺序自然覆盖前面两层 :root/.sidebar（基础层 + 2026
+   视觉刷新层），不需要 !important。
+   ============================================================ */
+
+:root {
+  --accent: #3b5bdb;
+  --accent-dark: #2c46ad;
+  --accent-soft: #e7ebfb;
+  --accent-rgb: 59, 91, 219;
+  --surface-raised: #ffffff;
+  --surface-sunken: #edf0fa;
+  --line-strong: #c5cbe6;
+  --shadow-lift: 0 22px 48px rgba(23, 33, 59, .14);
+}
+
+body { position: relative; }
+body::before {
+  content: ''; position: fixed; top: -160px; left: -160px; width: 520px; height: 520px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(var(--accent-rgb), .14), transparent 70%); pointer-events: none; z-index: 0;
+}
+body::after {
+  content: ''; position: fixed; bottom: -220px; left: 90px; width: 440px; height: 440px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(var(--accent-rgb), .08), transparent 70%); pointer-events: none; z-index: 0;
+}
+.app-frame { position: relative; z-index: 1; }
+
+/* ---- 侧栏：磨砂玻璃，单一蓝色系，文字改深色 ---- */
+.sidebar {
+  background: rgba(255, 255, 255, .6); backdrop-filter: blur(28px) saturate(1.4); -webkit-backdrop-filter: blur(28px) saturate(1.4);
+  border-right: 1px solid rgba(255, 255, 255, .7); box-shadow: inset -1px 0 0 rgba(199, 203, 230, .35), 10px 0 36px rgba(23, 33, 59, .05);
+  color: var(--ink);
+}
+.brand-mark { background: var(--accent); color: #fff; box-shadow: 0 8px 18px rgba(var(--accent-rgb), .32), inset 0 1px rgba(255,255,255,.25); }
+.brand strong { color: var(--ink); }
+.brand small { color: var(--muted); }
+
+.education-switcher .scope-trigger {
+  background: rgba(255,255,255,.5); border-color: rgba(23,33,59,.08); color: var(--ink);
+}
+.scope-trigger:hover { border-color: rgba(var(--accent-rgb), .3); background: #fff; }
+.scope-trigger:focus-visible { outline-color: var(--accent); }
+.scope-trigger small { color: var(--muted); }
+.scope-trigger strong { color: var(--ink); }
+.scope-trigger i { background: var(--accent-soft); color: var(--accent-dark); }
+.scope-trigger:hover i, .education-switcher.open .scope-trigger i { background: var(--accent); color: #fff; }
+.scope-settings {
+  background: #fff; border-color: var(--line); box-shadow: var(--shadow-lift);
+}
+.scope-field-heading span, .subject-picker > span { color: var(--ink); }
+.scope-field-heading small { color: var(--muted); }
+.stage-switch { background: var(--surface-sunken); border-color: var(--line); }
+.stage-switch button { color: var(--muted); }
+.stage-switch button:hover { color: var(--ink); background: rgba(23,33,59,.05); }
+.stage-switch button.active { background: var(--accent); color: #fff; }
+.subject-trigger { background: rgba(255,255,255,.6); border-color: rgba(23,33,59,.1); color: var(--ink); }
+.subject-trigger svg { color: var(--muted); }
+.subject-trigger:hover { border-color: rgba(var(--accent-rgb), .3); background: #fff; }
+.subject-trigger:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .12); }
+
+.nav-kicker { color: var(--muted); }
+.side-nav { position: relative; padding-left: 6px; }
+.side-nav a { position: relative; color: var(--muted); }
+.side-nav a::before {
+  content: ''; position: absolute; left: -9px; top: 50%; width: 8px; height: 10px;
+  border-left: 1px solid rgba(23,33,59,.14); border-bottom: 1px solid rgba(23,33,59,.14);
+  border-radius: 0 0 0 6px; transform: translateY(-100%);
+}
+.side-nav a i { background: transparent; color: var(--muted); }
+.side-nav a:hover { color: var(--ink); background: rgba(var(--accent-rgb), .06); }
+.side-nav a:hover i { color: var(--ink); }
+.side-nav a.active { background: var(--accent); color: #fff; box-shadow: 0 6px 16px rgba(var(--accent-rgb), .3); }
+.side-nav a.active i { background: transparent; color: #fff; }
+
+.sidebar-footnote { color: var(--muted); border-top: 1px solid rgba(23,33,59,.08); }
+.sidebar-footnote > span { background: var(--accent-soft); color: var(--accent-dark); }
+.sidebar-footnote strong { color: var(--ink); }
+
+/* ---- 账号菜单：浅色重制 ---- */
+.account-trigger { background: rgba(255,255,255,.55); border-color: rgba(23,33,59,.08); color: var(--ink); }
+.account-trigger:hover { background: #fff; border-color: rgba(var(--accent-rgb), .3); }
+.account-trigger:focus-visible { outline-color: var(--accent); }
+.account-avatar { background: var(--accent); color: #fff; }
+.account-trigger strong { color: var(--ink); }
+.account-trigger small { color: var(--muted); }
+.account-panel { background: #fff; border-color: var(--line); box-shadow: var(--shadow-lift); }
+.account-panel-section { border-bottom-color: var(--line); }
+.account-panel-section span { color: var(--muted); }
+.account-tenant-list button { color: var(--ink); }
+.account-tenant-list button:hover { background: var(--accent-soft); }
+.account-tenant-list button[aria-current="true"] { background: var(--accent); color: #fff; }
+.account-logout { background: rgba(23,33,59,.045); color: var(--muted); }
+.account-logout:hover { background: var(--accent-soft); color: var(--accent-dark); }
+
+/* ---- Click Spark：点击火花，sparkColor 默认 currentColor，颜色由调用方决定 ---- */
+.click-spark { position: relative; display: block; }
+.click-spark-dot {
+  position: absolute; width: 3px; height: 3px; border-radius: 1px; pointer-events: none;
+  transform-origin: center; animation: click-spark-fly .5s ease-out forwards;
+}
+@keyframes click-spark-fly { to { transform: translate(var(--dx), var(--dy)) scale(0); opacity: 0; } }
+
+/* ---- Glare Hover：鼠标悬浮触发一次对角扫光，纯 CSS ---- */
+.glare-hover { position: relative; overflow: hidden; }
+.glare-hover::before {
+  content: ''; position: absolute; top: -50%; left: -60%; width: 60%; height: 200%;
+  background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.28) 50%, transparent 70%);
+  transform: translateX(-120%); transition: transform .6s ease; pointer-events: none;
+}
+.glare-hover:hover::before { transform: translateX(220%); }
+@media (prefers-reduced-motion: reduce) { .glare-hover::before { display: none; } }
+
+/* ---- Bento Card：鼠标跟随柔光 + 描边发光 ---- */
+.bento-card {
+  position: relative; overflow: hidden; padding: 18px 20px; border-radius: 14px; background: var(--surface-raised);
+  border: 1px solid var(--line); box-shadow: var(--shadow); transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.bento-card::before {
+  content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity .25s ease; pointer-events: none;
+  background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 50%), rgba(var(--accent-rgb), .13), transparent 62%);
+}
+.bento-card:hover { border-color: var(--accent); box-shadow: var(--shadow-lift); transform: translateY(-3px); }
+.bento-card:hover::before { opacity: 1; }
+.bento-card-cat { position: relative; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.bento-card-value {
+  position: relative; font-family: Georgia, "Songti SC", serif; font-size: 32px; font-weight: 600; margin: 8px 0 4px;
+  font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.bento-card-value small { font-size: 14px; color: var(--muted); margin-left: 3px; font-family: inherit; font-weight: 500; }
+.bento-card-desc { position: relative; margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) { .bento-card, .bento-card::before { transition: none; } }
+
+/* ---- Dot Grid Backdrop：canvas 点阵背景 ---- */
+.dot-grid-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+/* ---- Login Transition：RequireAuth 未登录时的品牌化过渡页 ---- */
+.login-transition {
+  position: relative; min-height: 100vh; display: grid; place-items: center; overflow: hidden;
+  background: linear-gradient(165deg, #eef1fc 0%, #f5f6fb 45%, #f6f7fb 100%);
+}
+.login-transition-content { position: relative; z-index: 1; text-align: center; padding: 20px; }
+.login-transition-mark {
+  width: 56px; height: 56px; margin: 0 auto 18px; border-radius: 16px; display: grid; place-items: center;
+  background: linear-gradient(155deg, var(--accent), var(--accent-dark)); color: #fff; font-size: 23px; font-weight: 700;
+  box-shadow: 0 12px 26px rgba(var(--accent-rgb), .3);
+}
+.login-transition-content strong { display: block; font-family: Georgia, "Songti SC", serif; font-size: 19px; color: var(--ink); }
+.login-transition-content p { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+.login-transition-dots { display: flex; gap: 5px; justify-content: center; margin-top: 18px; }
+.login-transition-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .3; animation: login-transition-blink 1.2s infinite; }
+.login-transition-dots i:nth-child(2) { animation-delay: .15s; }
+.login-transition-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes login-transition-blink { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .login-transition-dots i { animation: none; opacity: .6; } }
+
+/* ---- 工作台首页（教师端专属，apps/teacher 的 Home 组件用） ---- */
+.workbench-head { margin-bottom: 26px; }
+.workbench-headline {
+  font-family: Georgia, "Songti SC", serif; font-weight: 700; font-size: clamp(26px, 3vw, 36px); line-height: 1.24;
+  margin: 0 0 10px; letter-spacing: -.01em;
+}
+.workbench-sub { max-width: 54ch; color: var(--muted); font-size: 14px; line-height: 1.7; margin: 0; }
+
+.hero-cta {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  padding: 24px 28px; border-radius: 18px; margin-bottom: 30px; cursor: pointer;
+  background: linear-gradient(155deg, var(--accent) 0%, var(--accent-dark) 100%); color: #fff;
+  box-shadow: 0 14px 32px rgba(var(--accent-rgb), .28); border: 0; text-align: left; width: 100%; font: inherit;
+}
+.hero-cta-text strong { display: block; font-family: Georgia, "Songti SC", serif; font-size: 17px; }
+.hero-cta-text span { display: block; margin-top: 5px; font-size: 12px; color: rgba(255,255,255,.72); }
+.hero-cta-action {
+  flex: 0 0 auto; border: 1px solid #fff; border-radius: 10px; padding: 11px 18px; background: #fff; color: var(--accent-dark);
+  font-weight: 700; font-size: 13px; cursor: pointer;
+}
+.hero-cta-action:hover { box-shadow: 0 10px 24px rgba(0,0,0,.18); }
+
+.bento-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 12px; }
+.workbench-note { margin: 0 0 34px; font-size: 11px; color: var(--muted); }
+
+.workspace-ledger { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.workspace-ledger li { display: flex; align-items: flex-start; gap: 12px; padding: 13px 2px; border-bottom: 1px solid var(--line); }
+.ledger-mark {
+  flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; margin-top: 1px;
+  background: var(--accent-soft); color: var(--accent-dark); font-size: 11px; font-weight: 800; font-family: Georgia, "Songti SC", serif;
+}
+.ledger-body strong { display: block; font-size: 13px; font-weight: 600; }
+.ledger-body span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.ledger-count {
+  margin-left: auto; font-family: Georgia, "Songti SC", serif; font-variant-numeric: tabular-nums; font-size: 18px;
+  font-weight: 600; color: var(--ink); align-self: center; flex: 0 0 auto; padding-left: 10px;
+}
+
+@media (max-width: 880px) {
+  .bento-row { grid-template-columns: 1fr 1fr; }
+  .hero-cta { flex-direction: column; align-items: flex-start; }
+}
+@media (max-width: 560px) {
+  .bento-row { grid-template-columns: 1fr; }
+}

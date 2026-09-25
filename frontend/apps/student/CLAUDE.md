@@ -2,8 +2,11 @@
 
 学生端。**全新功能**，旧系统没有对应实现。
 
-> 当前状态：骨架。实施见 [`docs/rebuild/13`](../../../docs/rebuild/13-学生端-作业闭环.md)。
-> 先做**电脑 Web 端**（决策 4），移动端与小程序留后。
+> 当前状态：骨架 + 登录壳与 AppShell 接线（docs/rebuild/09，结构照抄
+> `apps/teacher`：`src/auth/CallbackPage.tsx`、`src/ShellLayout.tsx`）。`navItems` 用本文件
+> `features/` 目录名占位，链接到 `PlaceholderPage`；真实业务页面实施见
+> [`docs/rebuild/13`](../../../docs/rebuild/13-学生端-作业闭环.md)。先做**电脑 Web 端**
+> （决策 4），移动端与小程序留后。
 
 ## 功能区
 

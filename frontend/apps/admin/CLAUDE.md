@@ -2,7 +2,8 @@
 
 管理后台。**一个应用，两类使用者，两个认证池。**
 
-> 当前状态：骨架。实施见 [`docs/rebuild/14`](../../../docs/rebuild/14-B端-运营与学校管理.md)。
+> 当前状态：骨架 + 双认证池登录壳与 AppShell 接线（docs/rebuild/09）。业务页面实施见
+> [`docs/rebuild/14`](../../../docs/rebuild/14-B端-运营与学校管理.md)。
 
 ## 两类使用者
 
@@ -12,7 +13,21 @@
 | 数据范围 | 全平台 | 仅本校 |
 | 典型职责 | 租户、模型池、配额、账单、系统健康、公共题库 | 教师、班级、学生名单、校本题库、作业报表 |
 
-登录页提供两个入口，分别带不同的 `organization` 参数发起 OIDC。
+登录页（`src/auth/LoginChoice.tsx`）提供两个入口，分别调用 `startLogin("admin", ...)` /
+`startLogin("admin-ops", ...)`，带不同的 `organization` 参数发起 OIDC。
+
+## 登录壳（与 teacher/student 的关键区别）
+
+admin **不用** `<RequireAuth>`（那个组件无条件自动跳单一 `app`，admin 需要先让用户选身份）：
+
+- `src/auth/AdminGate.tsx` 替代 `<RequireAuth>`：没有会话时导航到本应用内的 `/login`
+  （`<LoginChoice>`），不是自动整页跳 Casdoor。
+- 两个登录入口共用同一个 `/admin/auth/callback` 路由（`jianti_adapters/auth/apps.py`：
+  "admin 与 admin-ops 共用同一个回调页"），`src/auth/CallbackPage.tsx` 用
+  `@jianti/api-client` 新增的 `peekPendingAuthApp(["admin","admin-ops"], state)` 按 URL 的
+  `state` 参数反查这次完成的是哪个池子的登录，再传给 `handleAuthCallback`。
+- 登出要知道当前会话是从哪个池子登录的，靠 `@jianti/api-client` 新增的 `getSessionApp()`
+  （`useShellSession()` 内部已经处理，`ShellLayout.tsx` 不需要关心）。
 
 ## 最重要的一条
 
