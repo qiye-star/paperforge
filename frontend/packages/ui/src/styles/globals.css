@@ -1427,3 +1427,88 @@ body::after {
   .answer-import-unknown-row { grid-template-columns: 1fr 1fr; }
 }
 
+/* ============================================================
+   docs/rebuild/10 审核工作台（新增）——分节标题、按节分组的题目列表、
+   双路差异面板、跨页 region 标签。
+
+   只追加新类，不碰现有规则（.question-rail、.editor-panel、.tag-* 系列、
+   .cross-page-regions 等旧类原样复用）。标签选择器继续用旧系统的
+   .tag-editor/.tag-list/.tag-suggestions/.tag-input，本块不再重复。
+   ============================================================ */
+
+/* ---- 分节标题（.section-header） ---- */
+.section-header { margin: 10px 0 6px; padding: 8px; border: 1px solid #e2e8e5; border-radius: 9px; background: #fff; }
+.question-list-group:first-child .section-header { margin-top: 0; }
+.section-header-top { display: flex; align-items: center; gap: 6px; }
+.section-name-input { min-width: 0; flex: 1; border: 1px solid transparent; border-radius: 6px; padding: 5px 7px; background: transparent; color: var(--ink); font-size: 11px; font-weight: 800; outline: 0; }
+.section-name-input:hover { border-color: #e0e6e2; background: #fbfcfb; }
+.section-name-input:focus { border-color: var(--green); background: #fff; box-shadow: 0 0 0 3px rgba(31,122,90,.08); }
+.section-question-count { flex: 0 0 auto; padding: 3px 7px; font-size: 9px; }
+.section-header-action { flex: 0 0 auto; }
+.section-header-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
+.section-subject-field { display: inline-flex; align-items: center; gap: 4px; color: #6c7b75; font-size: 9px; }
+.section-subject-field select { border: 1px solid #d5ddd8; border-radius: 6px; padding: 3px 5px; background: #fbfcfb; color: var(--ink); font-size: 9px; outline: 0; }
+.section-subject-field select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(31,122,90,.08); }
+.section-question-toggle { display: inline-flex; align-items: center; gap: 4px; color: #52615b; font-size: 9px; font-weight: 700; cursor: pointer; }
+.section-question-toggle:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+.section-gap-pill { gap: 4px; padding: 3px 7px; font-size: 9px; }
+.section-header-hint { display: block; margin-top: 6px; color: #8a9590; font-size: 8px; line-height: 1.45; }
+
+/* ---- 按节分组的题目列表（.question-list-group / .question-list-item） ---- */
+.question-list-group { margin-bottom: 12px; }
+.question-list-item { width: 100%; border: 1px solid transparent; background: transparent; border-radius: 10px; padding: 8px 7px; display: grid; grid-template-columns: 28px minmax(0, 1fr) 15px; gap: 7px; align-items: center; text-align: left; color: #5e6964; cursor: pointer; margin-bottom: 4px; }
+.question-list-item:hover { background: #fff; }
+.question-list-item.active { background: #fff; border-color: #bdd1c7; box-shadow: 0 8px 18px rgba(28,60,51,.07); color: var(--ink); }
+.question-list-main { min-width: 0; }
+.question-list-item strong, .question-list-item small { display: block; }
+.question-list-item strong { font-size: 10px; }
+.question-list-item small { margin-top: 3px; color: #8a9590; font-size: 8px; }
+.question-list-empty { margin: 2px 0 4px; padding-left: 4px; }
+
+/* ---- 双路差异面板（.diff-panel） ---- */
+.diff-panel { margin-top: 14px; padding: 11px; border: 1px solid #e6d9c8; border-radius: 10px; background: #fffdf8; }
+.diff-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+.diff-panel-head .field-label { justify-content: flex-start; gap: 5px; color: #8a6320; }
+.diff-batch { display: flex; gap: 5px; }
+.diff-batch button { border: 1px solid #e0cbad; border-radius: 7px; padding: 4px 8px; background: #fff; color: #8a6320; font-size: 8px; font-weight: 800; cursor: pointer; }
+.diff-batch button:hover { border-color: #cbb189; background: #fff7e9; }
+.diff-empty { margin: 4px 0; color: #8a9590; font-size: 9px; }
+.diff-rows { display: grid; gap: 8px; }
+.diff-row { padding: 9px; border: 1px solid #ece0cf; border-radius: 8px; background: #fff; }
+.diff-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.diff-row-head strong { color: #5a4a2a; font-size: 10px; }
+.diff-similarity { color: #9a8a6a; font-size: 8px; font-variant-numeric: tabular-nums; }
+.diff-values { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 7px 0; }
+.diff-value { min-width: 0; display: grid; gap: 3px; padding: 6px 7px; border-radius: 7px; background: #f8faf9; }
+.diff-value b { color: #7d8a84; font-size: 8px; }
+.diff-value span { color: var(--ink); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.diff-value-text { border-left: 3px solid #7ba7d6; }
+.diff-value-vision { border-left: 3px solid #d6a06b; }
+.diff-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.diff-actions button { border: 1px solid #d5ddd8; border-radius: 7px; padding: 4px 9px; background: #fff; color: #52615b; font-size: 9px; cursor: pointer; }
+.diff-actions button:hover { border-color: var(--green); color: var(--green-dark); }
+.diff-actions button[aria-checked="true"] { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); font-weight: 800; }
+.diff-manual { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px; margin-top: 7px; }
+.diff-manual input { min-width: 0; border: 1px solid #d5ddd8; border-radius: 7px; padding: 6px 8px; background: #fff; color: var(--ink); font-size: 10px; outline: 0; }
+.diff-manual input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(31,122,90,.07); }
+.diff-manual button { border: 1px solid #9ec5b3; border-radius: 7px; padding: 6px 10px; background: #f5fbf7; color: var(--green); font-size: 9px; font-weight: 800; cursor: pointer; }
+
+/* ---- 已一致字段的折叠（.diff-agreed）——沿用 .review-more-menu 的 marker 隐藏写法 ---- */
+.diff-agreed { margin-top: 9px; border-top: 1px dashed #e4e9e6; padding-top: 8px; }
+.diff-agreed > summary { display: flex; align-items: center; gap: 5px; list-style: none; color: var(--green-dark); font-size: 9px; font-weight: 800; cursor: pointer; }
+.diff-agreed > summary::-webkit-details-marker { display: none; }
+.diff-agreed-list { display: grid; gap: 2px; margin-top: 7px; }
+.diff-agreed-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 5px 2px; border-bottom: 1px solid #f1f4f2; }
+.diff-agreed-row:last-child { border-bottom: 0; }
+.diff-agreed-row strong { color: #6c7b75; font-size: 9px; }
+.diff-agreed-row span { color: #46564f; font-size: 9px; overflow-wrap: anywhere; }
+
+/* ---- 跨页 region 标签（复用 .cross-page-regions 骨架，补主语标记） ---- */
+.region-label-head span, .region-label-head small { display: block; white-space: nowrap; }
+.region-label-head span { color: #53605a; font-size: 10px; font-weight: 700; }
+.region-label-head small { margin-top: 2px; color: #8a9892; font-size: 7px; }
+.cross-page-regions .region-chip { display: inline-flex; align-items: center; gap: 4px; }
+.cross-page-regions .region-chip.primary { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); font-weight: 800; }
+.region-primary-badge { border-radius: 99px; padding: 1px 4px; background: var(--green); color: #fff; font-size: 7px; font-style: normal; font-weight: 800; }
+
+
