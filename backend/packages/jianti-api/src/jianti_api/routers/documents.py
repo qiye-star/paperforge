@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import ConfigDict, Field
 from sqlalchemy import func, select
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sse_starlette import EventSourceResponse
@@ -155,8 +155,34 @@ async def create_document(
         source_textbook=payload.source_textbook,
         source_school=payload.source_school,
     )
+    # INSERT-then-catch，与 ``jianti_adapters.ingestion.repository._insert_if_absent`` 同一
+    # 模式（理由见那条 docstring）：上面的查重是"先查再插"，两个并发的同 checksum 请求可以
+    # 双双读到"不存在"、然后都走到 INSERT——正是 `WHERE status <> 'failed'` 那条部分唯一索引
+    # （迁移 0007 的 ``ix_documents_tenant_id_checksum``）要拦下的窗口。这里不改成"直接插、
+    # 冲突即复用"的单语句形状，是因为上面的查重让常见路径只需一次往返、并且能原样返回既有
+    # 行的 ``status``（``decide_document_dedup`` 的输入），保留它、由数据库的唯一约束兜住
+    # 剩下那个竞态窗口即可。抢输的 INSERT 撞 ``IntegrityError`` → 回查已经落库的那一行 →
+    # 当成 dedup 命中返回。
+    #
+    # 用 ``begin_nested()``（SAVEPOINT）包住这次 INSERT 是必需的，不是风格选择：PostgreSQL
+    # 在一条语句失败后会把整个事务标记为已中止，后续任何语句（**包括这条回查**）都会先炸
+    # ``InFailedSqlTransactionError``——捕获异常本身不够，必须让这次失败的 INSERT 待在一个
+    # 能单独回滚的 SAVEPOINT 里，session 剩下的部分才可用。这也是这个模式能在 ``tests/api``
+    # 的内存 SQLite 上原样编译、原样工作的原因（同 ``_insert_if_absent`` 的注记）。
+    #
+    # 回查为空才原样抛出：说明撞的不是这条去重索引（或对方在我们回查前又撤了），是一个我们
+    # 没理解的 IntegrityError，不能吞成一个假的 dedup 命中。
+    nested = await session.begin_nested()
     session.add(document)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        existing = await _find_non_failed_by_checksum(session, ctx.tenant_id, payload.checksum)
+        if existing is None:
+            raise
+        return DocumentCreateResult(document_id=existing.id, dedup=True, status=existing.status)
+    await nested.commit()
     return DocumentCreateResult(document_id=document.id, dedup=False, status=document.status)
 
 

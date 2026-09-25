@@ -64,7 +64,17 @@ class Document(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
         Index("ix_documents_tenant_id_created_at", "tenant_id", "created_at"),
         # 迁移 0007：``POST /documents`` 的去重查询谓词就是 ``tenant_id + checksum``
         # （``jianti_domains.ingestion.document_dedup``），没有这条索引就是一次全表扫描。
-        Index("ix_documents_tenant_id_checksum", "tenant_id", "checksum"),
+        # **部分唯一**（``WHERE status <> 'failed'``）——查询侧的谓词有三个条件，唯一性
+        # 只覆盖前两个，因为 ``failed`` 的行必须允许同 checksum 再建一行（重传）。这条
+        # 索引同时是并发 ``POST /documents`` 竞态的结构性修复：数据库自己做原子的
+        # "检查并占坑"，见迁移 0007 的 docstring。
+        Index(
+            "ix_documents_tenant_id_checksum",
+            "tenant_id",
+            "checksum",
+            unique=True,
+            postgresql_where=text("status <> 'failed'"),
+        ),
     )
 
 

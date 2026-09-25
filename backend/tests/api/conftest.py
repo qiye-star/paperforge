@@ -155,11 +155,20 @@ def mint_token() -> MintTokenFn:
 #: ``model_profiles`` 的两条 ``uq_model_profiles_tenant_id_..._display_name_*``（07 阶段，
 #: 迁移 0004）是第三例——``created_by IS NULL`` / ``IS NOT NULL`` 分别圈出 platform/tenant
 #: scope 与 personal scope 两个互不重叠的子集，各自要求组合唯一。同一个降级问题，同一个办法。
+#:
+#: ``documents`` 的 ``ix_documents_tenant_id_checksum``（10 阶段 Task 1B，迁移 0007）是第四例
+#: ——``postgresql_where=text("status <> 'failed'")`` 排除掉失败行，让同一份 PDF 在 ``failed``
+#: 之后能重传建新行。它名字以 ``ix_`` 开头、不是 ``uq_``，是唯一一条由普通索引升级来的
+#: （``docs/plan/10-教师端-导入与审核-实施计划.md`` 按旧名登记，改名会让那份文档失真），
+#: 但降级行为与上面三条完全一样：SQLite 会把部分条件丢掉、把它变成无条件的唯一索引，于是
+#: ``test_create_document_failed_does_not_dedup`` 那样同 checksum 的先 failed 行 + 后重传行
+#: 就插不进去了。同一个办法处理。
 _SQLITE_INCOMPATIBLE_INDEXES = {
     "uq_tenants_platform_singleton",
     "uq_question_assets_question_id_option_key",
     "uq_model_profiles_tenant_id_display_name_shared",
     "uq_model_profiles_tenant_id_created_by_display_name",
+    "ix_documents_tenant_id_checksum",
 }
 
 
@@ -240,6 +249,9 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
         _discard_sqlite_incompatible_indexes(tenants_table)
         + _discard_sqlite_incompatible_indexes(question_assets_table)
         + _discard_sqlite_incompatible_indexes(model_profiles_table)
+        # 10 阶段 Task 1B：documents 的部分唯一索引（迁移 0007）降级到 SQLite 后会变成
+        # 无条件的唯一约束，先摘掉——见 _SQLITE_INCOMPATIBLE_INDEXES 的 docstring。
+        + _discard_sqlite_incompatible_indexes(documents_table)
     )
     try:
         async with engine.begin() as conn:
