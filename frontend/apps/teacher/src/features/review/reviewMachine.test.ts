@@ -823,9 +823,13 @@ describe("分段（region）管理", () => {
     expect(next.dirtyQuestionIds.has("q-1")).toBe(true);
   });
 
-  it("targeted：删掉不存在的页码是空操作性的（分段不变）", () => {
+  it("targeted：删掉不存在的页码是**真正的空操作**（返回原 state，不标脏、不产生假变更）", () => {
+    // q-1 只有第 1 页的 r-1a；对第 2 页调 REMOVE_REGION 什么都没删，必须原样返回 state。
     const next = run(HYDRATED, { type: "REMOVE_REGION", questionId: "q-1", pageNumber: 2 });
+    expect(next).toBe(HYDRATED);
     expect(q(next, "q-1").regions).toHaveLength(1);
+    expect(next.dirtyQuestionIds.has("q-1")).toBe(false);
+    expect(next.adjustedQuestionIds.has("q-1")).toBe(false);
   });
 });
 
@@ -1241,6 +1245,60 @@ describe("ADOPT_ALL", () => {
   it("没有任何待处理差异时是空操作", () => {
     const clean = run(HYDRATED, { type: "ADOPT_ALL", source: "text" });
     expect(run(clean, { type: "ADOPT_ALL", source: "vision" })).toBe(clean);
+  });
+
+  it("只落定能写回的字段：images 这类纯服务端维度保持未处理，题目不翻成 both_agree", () => {
+    const state = initReviewState(
+      makePayload({
+        sections: [
+          wireSection({
+            id: "s-1",
+            questions: [
+              wireQuestion({
+                id: "q-diff",
+                sectionId: "s-1",
+                agreement: "conflict",
+                fieldDiff: [
+                  { field: "stem", textValue: "文字层题干", visionValue: "视觉题干", similarity: 0.4 },
+                  { field: "images", textValue: [{ role: "option" }], visionValue: [], similarity: null },
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    const next = run(state, { type: "ADOPT_ALL", source: "text" });
+    const diff = q(next, "q-diff");
+    // 能自动写回的 stem 落定；`images` 不是 `applyFieldResolution` 能写的维度 → 保持 null。
+    expect(diff.fieldDiffs.map((entry) => entry.resolution)).toEqual(["text", null]);
+    expect(diff.stem).toBe("文字层题干");
+    // 仍有未处理维度 → 不得降级为 both_agree（docs/rebuild/08b §6.3 的逐维度仲裁）。
+    expect(diff.consistency).toBe("conflict");
+  });
+
+  it("唯一待处理差异是 images 时 ADOPT_ALL 是空操作（不算已落定，返回原 state）", () => {
+    const state = initReviewState(
+      makePayload({
+        sections: [
+          wireSection({
+            id: "s-1",
+            questions: [
+              wireQuestion({
+                id: "q-img",
+                sectionId: "s-1",
+                agreement: "conflict",
+                fieldDiff: [{ field: "images", textValue: [1], visionValue: [2], similarity: null }],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(run(state, { type: "ADOPT_ALL", source: "text" })).toBe(state);
+    expect(run(state, { type: "ADOPT_ALL", source: "vision" })).toBe(state);
+    expect(q(state, "q-img").fieldDiffs[0]?.resolution).toBeNull();
+    expect(q(state, "q-img").consistency).toBe("conflict");
   });
 });
 

@@ -67,15 +67,16 @@ export type ReviewDocumentPayload = Schemas["DocumentReviewOut"];
 export type ConflictResolution = "text" | "vision" | "manual";
 
 /**
- * 差异行 —— 服务端 `QuestionDiffField` + 客户端独有的 `resolution`。
+ * 差异行 —— 服务端 `QuestionDiffField`（`WireFieldDiff`）+ 客户端独有的 `resolution`。
  * `resolution === null` 表示尚未处理；全部处理完后该题的一致性重算为 `both_agree`
  * （docs/plan/10 §3.2 的 `RESOLVE_CONFLICT_FIELD`）。
+ *
+ * 直接复用线上的 `WireFieldDiff` 别名，不再手抄 `field`/`textValue`/`visionValue`/`similarity`
+ * 四个字段。`Required<>` 只是把 wire 上可选的 `textValue`/`visionValue`/`similarity` 还原成
+ * 客户端归一化后的必填形态——`mapFieldDiff` hydrate 时已把所有缺省补成 `null`，正文里字段
+ * 一定存在。
  */
-export interface FieldDiffEntry {
-  field: string;
-  textValue: unknown;
-  visionValue: unknown;
-  similarity: number | null;
+export interface FieldDiffEntry extends Required<WireFieldDiff> {
   resolution: ConflictResolution | null;
 }
 
@@ -688,12 +689,18 @@ export function initReviewState(payload: ReviewDocumentPayload): ReviewState {
 // 双路差异：把「择一」的结果写回题目字段
 // ---------------------------------------------------------------------------
 
-/** 字段名 → 题目字段的写入映射；未知字段只记录 resolution，不动正文。 */
+/**
+ * 字段名 → 题目字段的写入映射。返回 `null` 表示该字段**无法自动写回正文**——服务端产出的
+ * `images`/`option_count`/`existence`/`section_label` 这类纯结构维度不在这里（docs/rebuild/08b
+ * §6.3 的逐维度仲裁：位置用 A、语义用 B）。调用方据此判断「是否真的算处理掉了」：
+ * `RESOLVE_CONFLICT_FIELD` 只是记下 resolution，而 `ADOPT_ALL` 会跳过这些字段，不把它们
+ * 静默标成已处理。
+ */
 function applyFieldResolution(
   question: ReviewQuestion,
   field: string,
   value: unknown,
-): Partial<ReviewQuestion> {
+): Partial<ReviewQuestion> | null {
   switch (field) {
     case "stem":
       return { stem: value == null ? "" : String(value) };
@@ -710,7 +717,7 @@ function applyFieldResolution(
     case "options":
       return { options: Array.isArray(value) ? (value as ReviewQuestionOption[]) : question.options };
     default:
-      return {};
+      return null;
   }
 }
 
@@ -973,6 +980,9 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
     case "REMOVE_REGION": {
       const question = state.questions[action.questionId];
       if (!question) return state;
+      // 该页本就没有分段 → 什么都没删，是真正的空操作（返回原 state 身份）：
+      // 不标脏、不产生「未保存更改」，也就不会为一道没变的题多发一次 PATCH。
+      if (!question.regions.some((region) => region.pageNumber === action.pageNumber)) return state;
       const regions = sortRegions(
         question.regions.filter((region) => region.pageNumber !== action.pageNumber),
       );
@@ -1190,7 +1200,9 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       let next: ReviewQuestion = {
         ...question,
         fieldDiffs,
-        ...applyFieldResolution(question, action.field, value),
+        // 教师逐条显式裁决：无法自动写回的字段（`applyFieldResolution` 返回 null）只记
+        // resolution，正文不动——`?? {}` 让这条路径的行为与改动前完全一致。
+        ...(applyFieldResolution(question, action.field, value) ?? {}),
       };
       // 全部差异项都处理完 → 该题降为 both_agree（docs/plan/10 §3.2）。
       if (fieldDiffs.every((diff) => diff.resolution !== null)) {
@@ -1213,15 +1225,32 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         if (!question) continue;
         const pending = question.fieldDiffs.filter((diff) => diff.resolution === null);
         if (pending.length === 0) continue;
+        // 只落定**能自动写回**的字段。`images`/`option_count`/`existence`/`section_label`
+        // 这类纯服务端维度不在 `applyFieldResolution` 里（docs/rebuild/08b §6.3：位置用 A、
+        // 语义用 B），把它们也标成已处理会让题目带着未解决的冲突静默翻成 `both_agree`。
+        // 所以这些条目保持 `resolution: null`，题目继续停在冲突态等人工裁决。
+        const applicable = pending.filter(
+          (entry) =>
+            applyFieldResolution(
+              question,
+              entry.field,
+              source === "text" ? entry.textValue : entry.visionValue,
+            ) !== null,
+        );
+        // 这一题一条能落定的都没有 → 完全不动它。
+        if (applicable.length === 0) continue;
+        const resolvableFields = new Set(applicable.map((entry) => entry.field));
         let next: ReviewQuestion = {
           ...question,
           fieldDiffs: question.fieldDiffs.map((diff) =>
-            diff.resolution === null ? { ...diff, resolution: source } : diff,
+            diff.resolution === null && resolvableFields.has(diff.field)
+              ? { ...diff, resolution: source }
+              : diff,
           ),
         };
-        for (const entry of pending) {
+        for (const entry of applicable) {
           const value = source === "text" ? entry.textValue : entry.visionValue;
-          next = { ...next, ...applyFieldResolution(next, entry.field, value) };
+          next = { ...next, ...(applyFieldResolution(next, entry.field, value) ?? {}) };
         }
         if (next.fieldDiffs.every((diff) => diff.resolution !== null)) {
           next = { ...next, consistency: "both_agree" };

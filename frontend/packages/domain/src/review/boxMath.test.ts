@@ -94,8 +94,9 @@ describe("applyResize —— w ∈ [3, 100-x]、h ∈ [3, 100-y]", () => {
   });
 
   it("框已贴住右缘（x 很大）时，最小边长仍优先于 100-x", () => {
-    // x=99 → 100-x=1 < MIN_BOX_SIZE_PERCENT(3)，此刻取 max 语义 → 1。
-    // 这是刻意的：宁可让框超出页面一点点，也不让它变成抓不住的零宽线。
+    // x=99 → 100-x=1，比最小边长 MIN_BOX_SIZE_PERCENT(3) 还小；clamp(1, 3, 1) 的 max<min
+    // 语义取 max → width=1，右缘恰好停在 100（并未越出页面）。也就是说页面右缘这条硬边界
+    // 比最小边长更强，贴着右缘时允许把框压成 1 个百分点宽，而不是撑破页面。
     const hugged: Box = { x: 99, y: 30, width: 1, height: 20 };
     expect(applyResize(hugged, 0, 0).width).toBe(1);
   });
