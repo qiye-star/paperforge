@@ -8,11 +8,12 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sse_starlette import EventSourceResponse
 
 from jianti_adapters.db.enums import ContentKind, DocumentStatus
@@ -22,9 +23,15 @@ from jianti_adapters.db.session import session_scope
 from jianti_adapters.ingestion.repository import enqueue_document_extraction
 from jianti_adapters.queue.events import ProgressSnapshot
 from jianti_adapters.queue.progress import ProgressBus, load_snapshot
-from jianti_adapters.storage.validation import confirm_uploaded_image
+from jianti_adapters.storage.validation import confirm_uploaded_image, confirm_uploaded_pdf
 from jianti_api.deps import get_session, progress_bus, require, storage, task_queue
 from jianti_api.files_acl import authorize_key
+
+# 分页信封的 ``Page`` 与本文件顶层 import 的 ORM 模型 ``Page``（jianti_adapters.db.models.
+# ingestion）同名——本文件是唯一同时用到两者的路由，给信封这一侧起个别名。别名不影响
+# OpenAPI 里的 schema 名（FastAPI 用 ``Page`` 类自己的 ``__name__``，仍是 Page_DocumentListItemOut_）。
+from jianti_api.pagination import Page as PageResult
+from jianti_api.pagination import PageParams, Pagination, SortKey, parse_sort
 from jianti_api.routers.questions import QuestionOut
 from jianti_api.schemas import CamelModel
 from jianti_api.sse import iter_progress_events, parse_last_event_id
@@ -36,6 +43,7 @@ from jianti_core.errors import (
 )
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
+from jianti_domains.ingestion.document_dedup import DocumentDedupDecision, decide_document_dedup
 from jianti_domains.ports import StoragePort, TaskQueuePort
 from jianti_domains.storage_keys import DocumentKey, Purpose, parse_key
 
@@ -61,6 +69,177 @@ class DocumentOut(CamelModel):
 
 class _DocumentRepository(TenantRepository[Document]):
     model = Document
+
+
+class DocumentCreateRequest(CamelModel):
+    """``POST /documents`` 的请求体——docs/rebuild/10 §1.3 第 2 步。
+
+    浏览器先用 pdf.js 打开 PDF 拿到 ``pageCount`` 与 SHA-256，再把这两样连同展示名与
+    教育元数据一起提交；原卷字节本身走 ``POST /files/upload-url`` 的 ``original`` 票据
+    直传 MinIO，**不经过这里**。``extra="forbid"``：客户端永远不提供 ``originalKey``/
+    ``status``/``id`` 这类服务端字段，多传一个就是 422，不给"覆盖服务端决策"留缝。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1)
+    #: pdf.js 的 ``numPages``。至少 1——0 页的 PDF 不是合法输入；11 阶段为变式题建合成的
+    #: ``page_count=0`` 文档走的是直接写库，不经过这条端点。
+    page_count: int = Field(ge=1)
+    checksum: str = Field(min_length=1)
+    subject: str | None = None
+    grade: str | None = None
+    source_year: int | None = None
+    source_exam_type: str | None = None
+    source_region: str | None = None
+    source_textbook: str | None = None
+    source_school: str | None = None
+
+
+class DocumentCreateResult(CamelModel):
+    document_id: UUID
+    #: ``True`` = 命中既有文档，客户端应立即跳过后续上传步骤（docs/rebuild/10 §1.3）。
+    dedup: bool
+    status: DocumentStatus
+
+
+async def _find_non_failed_by_checksum(
+    session: AsyncSession, tenant_id: UUID, checksum: str
+) -> Document | None:
+    """去重候选查询：``tenant_id + checksum + status != 'failed'``，最新的一行。
+
+    ``status != 'failed'`` 是 ``decide_document_dedup`` 文档字符串里那条裁定谓词的字面
+    实现——被 ``source_only`` 移除过来源的文档（行还在，``original_key`` 为空）**仍然**
+    参与去重，因为它没有任何东西可以让这个谓词把它排除掉。排序只是为了在同 checksum 有
+    多行（一次 failed + 一次成功重传）时结果稳定，不是业务规则。
+    """
+    stmt = (
+        select(Document)
+        .where(
+            Document.tenant_id == tenant_id,
+            Document.checksum == checksum,
+            Document.status != DocumentStatus.FAILED,
+        )
+        .order_by(Document.created_at.desc(), Document.id.asc())
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+@router.post(
+    "",
+    response_model=DocumentCreateResult,
+    status_code=200,
+    operation_id="createDocument",
+    summary="注册原卷（按租户 + checksum 去重）",
+)
+async def create_document(
+    payload: DocumentCreateRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.DOCUMENT_UPLOAD))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DocumentCreateResult:
+    existing = await _find_non_failed_by_checksum(session, ctx.tenant_id, payload.checksum)
+    if existing is not None and decide_document_dedup(existing.status) is DocumentDedupDecision.REUSE:
+        return DocumentCreateResult(document_id=existing.id, dedup=True, status=existing.status)
+
+    document = Document(
+        tenant_id=ctx.tenant_id,
+        name=payload.name,
+        mime_type="application/pdf",
+        page_count=payload.page_count,
+        checksum=payload.checksum,
+        subject=payload.subject,
+        grade=payload.grade,
+        source_year=payload.source_year,
+        source_exam_type=payload.source_exam_type,
+        source_region=payload.source_region,
+        source_textbook=payload.source_textbook,
+        source_school=payload.source_school,
+    )
+    session.add(document)
+    await session.flush()
+    return DocumentCreateResult(document_id=document.id, dedup=False, status=document.status)
+
+
+class DocumentListItemOut(CamelModel):
+    """``GET /documents`` 的列表项——刻意只有六个字段。
+
+    它存在的理由是上传工作台的 ``QueueView``：页面刷新后要展示"仍在处理中的已上传文档"，
+    只需要够画一行 + 恢复轮询/SSE 的最小集合，不需要 ``DocumentOut`` 的全套元数据与错误串。
+    """
+
+    id: UUID
+    name: str
+    status: DocumentStatus
+    page_count: int
+    created_at: datetime
+    content_kind: ContentKind | None
+
+
+class DocumentListParams(PageParams):
+    """``GET /documents`` 的全部 query 参数都留在这一个模型里——见 ``pagination.py``
+
+    的模块文档字符串：FastAPI 只在 query 依赖模型是唯一 query 字段时才展开成独立参数，
+    另加裸 query 参数会得到一个要求传整个 JSON 对象的诡异 422。
+    """
+
+    status: DocumentStatus | None = None
+    subject: str | None = None
+    grade: str | None = None
+
+
+_DOCUMENT_SORT_COLUMNS: dict[str, InstrumentedAttribute[Any]] = {
+    "createdAt": Document.created_at,
+    "name": Document.name,
+    "id": Document.id,
+}
+_DOCUMENT_SORT_ALLOWED = frozenset(_DOCUMENT_SORT_COLUMNS) - {"id"}  # id 由 parse_sort 自动追加
+
+
+@router.get(
+    "",
+    response_model=PageResult[DocumentListItemOut],
+    operation_id="listDocuments",
+    summary="原卷列表（上传工作台刷新后仍在处理中的文档）",
+)
+async def list_documents(
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    params: Annotated[DocumentListParams, Query()],
+) -> PageResult[DocumentListItemOut]:
+    """鉴权沿用 ``GET /documents/{id}`` 在本路由里已有的读侧先例（``QUESTION_APPROVE``），
+
+    不为一个新列表端点另立一套读权限；分页/排序/超限 422 全部复用 ``PageParams`` 与
+    ``parse_sort``，与 ``GET /questions`` 逐字一致（超限一律 422，不静默截断）。
+    """
+    sort_keys = parse_sort(
+        params.sort,
+        allowed=_DOCUMENT_SORT_ALLOWED,
+        default=(SortKey(field="createdAt", descending=True),),
+    )
+
+    filters = [Document.tenant_id == ctx.tenant_id]
+    if params.status is not None:
+        filters.append(Document.status == params.status)
+    if params.subject is not None:
+        filters.append(Document.subject == params.subject)
+    if params.grade is not None:
+        filters.append(Document.grade == params.grade)
+
+    total = (
+        await session.execute(select(func.count()).select_from(Document).where(*filters))
+    ).scalar_one()
+
+    stmt = select(Document).where(*filters)
+    for key in sort_keys:
+        column = _DOCUMENT_SORT_COLUMNS[key.field]
+        stmt = stmt.order_by(column.desc() if key.descending else column.asc())
+    stmt = stmt.offset((params.page - 1) * params.page_size).limit(params.page_size)
+    rows = (await session.execute(stmt)).scalars().all()
+
+    return PageResult[DocumentListItemOut](
+        items=[DocumentListItemOut.model_validate(row) for row in rows],
+        pagination=Pagination.build(params, total=total),
+    )
 
 
 @router.get("/{document_id}", response_model=DocumentOut, operation_id="getDocument", summary="原卷详情")
@@ -89,6 +268,69 @@ async def _get_document_or_404(session: AsyncSession, ctx: TenantContext, docume
     if document is None:
         raise NotFoundError()
     return document
+
+
+class ConfirmOriginalUploadRequest(CamelModel):
+    """``POST /documents/{id}/confirm-upload`` 的请求体。
+
+    ``key`` 是上传票据签发时服务端拼出的 ``documents/{id}/original/source.pdf``
+    （``jianti_domains.storage_keys.original_key``），客户端原样带回来——不是自己构造的，
+    也不是"声明"给服务端一个新 key。服务端只把它解析、校验归属、核对对象真的落地。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    key: str
+
+
+class ConfirmOriginalUploadResult(CamelModel):
+    document_id: UUID
+    #: **刻意不在这里变状态**——状态迁移归队列/入库流程所有（``POST /documents/{id}/queue``
+    #: 与 ``POST /documents/{id}/approve``）。这条端点只做一件事：确认原卷 PDF 真的在
+    #: 存储里、真的是 PDF，然后写 ``original_key``。返回当前 status 只是给客户端一个回执。
+    status: DocumentStatus
+
+
+@router.post(
+    "/{document_id}/confirm-upload",
+    response_model=ConfirmOriginalUploadResult,
+    operation_id="confirmDocumentUpload",
+    summary="确认原卷 PDF 已落地（文件头魔数校验，写入 originalKey）",
+)
+async def confirm_document_upload(
+    document_id: UUID,
+    payload: ConfirmOriginalUploadRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.DOCUMENT_UPLOAD))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> ConfirmOriginalUploadResult:
+    """``confirmPageUpload`` 的原卷版，两处刻意的差异：
+
+    1. 不做像素尺寸断言（PDF 没有像素尺寸这条校验面）——改断言文件头 5 字节是 ``%PDF-``
+       （``jianti_adapters.storage.validation.confirm_uploaded_pdf``，只读文件头，服务端
+       刻意不做更深的 PDF 解析，与旧系统一致）。
+    2. 写 ``document.original_key`` 而不是插入一行 ``pages``。
+
+    校验失败（尺寸超限/非 PDF/对象不存在）时 ``confirm_uploaded_pdf`` 会先尽力删除对象再
+    抛，与页面上传同款——拒绝的上传不留孤儿对象。
+    """
+    document = await _get_document_or_404(session, ctx, document_id)
+
+    parsed = parse_key(payload.key)
+    if (
+        not isinstance(parsed, DocumentKey)
+        or parsed.purpose is not Purpose.ORIGINAL
+        or parsed.document_id != document_id
+    ):
+        raise InvalidStorageKeyError("key 与用途或所属文档不匹配")
+
+    # 归属行再确认一次（跨租户 404 / 来源已移除 409），桶从这次读取推出来——与 pages 确认同一形状。
+    bucket = await authorize_key(session, ctx, parsed, write=True)
+    await confirm_uploaded_pdf(store, payload.key, bucket=bucket)
+
+    # ORM 行已经 attach 在这个事务的 session 上，直接赋值即可，unit-of-work 会写出 UPDATE。
+    document.original_key = payload.key
+    await session.flush()
+    return ConfirmOriginalUploadResult(document_id=document.id, status=document.status)
 
 
 async def _assert_job_exists(session: AsyncSession, document_id: UUID) -> None:

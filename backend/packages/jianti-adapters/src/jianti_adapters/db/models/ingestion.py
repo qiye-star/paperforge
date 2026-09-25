@@ -60,7 +60,12 @@ class Document(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
     #: 方案」的字面实现：停止在前端填充这个字段即可整体退回纯视觉，不需要改任何代码。
     text_parse_result: Mapped[dict[str, Any] | None]
 
-    __table_args__ = (Index("ix_documents_tenant_id_created_at", "tenant_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_documents_tenant_id_created_at", "tenant_id", "created_at"),
+        # 迁移 0007：``POST /documents`` 的去重查询谓词就是 ``tenant_id + checksum``
+        # （``jianti_domains.ingestion.document_dedup``），没有这条索引就是一次全表扫描。
+        Index("ix_documents_tenant_id_checksum", "tenant_id", "checksum"),
+    )
 
 
 class DocumentSection(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
@@ -232,6 +237,13 @@ class AnswerImport(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
     __tablename__ = "answer_imports"
 
     document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    #: 答案卷作为它自己独立的 ``Document`` 上传（同任何其他文档的完整流程，这样它才有真正的
+    #: 存储 key 与 ``pages`` 行——裁剪 role=answer 的图的前提，见 docs/rebuild/10 §1.2），
+    #: 这一列把它关联回本批导入。``document_id`` 指向被填充答案的原卷，语义不同，故分开两列。
+    #: ``SET NULL`` 而不是 ``CASCADE``：删掉那份"答案卷文档"不该连带删掉这次导入的记录。
+    source_document_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL")
+    )
     source_name: Mapped[str]
     status: Mapped[AnswerImportStatus] = mapped_column(
         enum_col(AnswerImportStatus, "answer_imports_status"), default=AnswerImportStatus.PROCESSING
@@ -241,4 +253,8 @@ class AnswerImport(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
     lease_owner: Mapped[str | None]
     lease_expires_at: Mapped[datetime | None]
 
-    __table_args__ = (Index("ix_answer_imports_document_id_created_at", "document_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_answer_imports_document_id_created_at", "document_id", "created_at"),
+        # 迁移 0007：按 source_document_id 反查"这份答案卷文档参与了哪些导入"。
+        Index("ix_answer_imports_source_document_id", "source_document_id"),
+    )

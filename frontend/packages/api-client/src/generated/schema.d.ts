@@ -120,6 +120,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 原卷列表（上传工作台刷新后仍在处理中的文档）
+         * @description 鉴权沿用 ``GET /documents/{id}`` 在本路由里已有的读侧先例（``QUESTION_APPROVE``），
+         *
+         *     不为一个新列表端点另立一套读权限；分页/排序/超限 422 全部复用 ``PageParams`` 与
+         *     ``parse_sort``，与 ``GET /questions`` 逐字一致（超限一律 422，不静默截断）。
+         */
+        get: operations["listDocuments"];
+        put?: never;
+        /** 注册原卷（按租户 + checksum 去重） */
+        post: operations["createDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/{document_id}": {
         parameters: {
             query?: never;
@@ -131,6 +155,34 @@ export interface paths {
         get: operations["getDocument"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/confirm-upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认原卷 PDF 已落地（文件头魔数校验，写入 originalKey）
+         * @description ``confirmPageUpload`` 的原卷版，两处刻意的差异：
+         *
+         *     1. 不做像素尺寸断言（PDF 没有像素尺寸这条校验面）——改断言文件头 5 字节是 ``%PDF-``
+         *        （``jianti_adapters.storage.validation.confirm_uploaded_pdf``，只读文件头，服务端
+         *        刻意不做更深的 PDF 解析，与旧系统一致）。
+         *     2. 写 ``document.original_key`` 而不是插入一行 ``pages``。
+         *
+         *     校验失败（尺寸超限/非 PDF/对象不存在）时 ``confirm_uploaded_pdf`` 会先尽力删除对象再
+         *     抛，与页面上传同款——拒绝的上传不留孤儿对象。
+         */
+        post: operations["confirmDocumentUpload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -972,6 +1024,27 @@ export interface components {
             /** Filecleanupfailures */
             fileCleanupFailures: number;
         };
+        /**
+         * ConfirmOriginalUploadRequest
+         * @description ``POST /documents/{id}/confirm-upload`` 的请求体。
+         *
+         *     ``key`` 是上传票据签发时服务端拼出的 ``documents/{id}/original/source.pdf``
+         *     （``jianti_domains.storage_keys.original_key``），客户端原样带回来——不是自己构造的，
+         *     也不是"声明"给服务端一个新 key。服务端只把它解析、校验归属、核对对象真的落地。
+         */
+        ConfirmOriginalUploadRequest: {
+            /** Key */
+            key: string;
+        };
+        /** ConfirmOriginalUploadResult */
+        ConfirmOriginalUploadResult: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            status: components["schemas"]["DocumentStatus"];
+        };
         /** ConfirmPageUploadRequest */
         ConfirmPageUploadRequest: {
             /** Checksum */
@@ -1043,6 +1116,73 @@ export interface components {
             mode: "with_questions" | "source_only";
             /** Questionsretained */
             questionsRetained: boolean;
+        };
+        /**
+         * DocumentCreateRequest
+         * @description ``POST /documents`` 的请求体——docs/rebuild/10 §1.3 第 2 步。
+         *
+         *     浏览器先用 pdf.js 打开 PDF 拿到 ``pageCount`` 与 SHA-256，再把这两样连同展示名与
+         *     教育元数据一起提交；原卷字节本身走 ``POST /files/upload-url`` 的 ``original`` 票据
+         *     直传 MinIO，**不经过这里**。``extra="forbid"``：客户端永远不提供 ``originalKey``/
+         *     ``status``/``id`` 这类服务端字段，多传一个就是 422，不给"覆盖服务端决策"留缝。
+         */
+        DocumentCreateRequest: {
+            /** Checksum */
+            checksum: string;
+            /** Grade */
+            grade?: string | null;
+            /** Name */
+            name: string;
+            /** Pagecount */
+            pageCount: number;
+            /** Sourceexamtype */
+            sourceExamType?: string | null;
+            /** Sourceregion */
+            sourceRegion?: string | null;
+            /** Sourceschool */
+            sourceSchool?: string | null;
+            /** Sourcetextbook */
+            sourceTextbook?: string | null;
+            /** Sourceyear */
+            sourceYear?: number | null;
+            /** Subject */
+            subject?: string | null;
+        };
+        /** DocumentCreateResult */
+        DocumentCreateResult: {
+            /** Dedup */
+            dedup: boolean;
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            status: components["schemas"]["DocumentStatus"];
+        };
+        /**
+         * DocumentListItemOut
+         * @description ``GET /documents`` 的列表项——刻意只有六个字段。
+         *
+         *     它存在的理由是上传工作台的 ``QueueView``：页面刷新后要展示"仍在处理中的已上传文档"，
+         *     只需要够画一行 + 恢复轮询/SSE 的最小集合，不需要 ``DocumentOut`` 的全套元数据与错误串。
+         */
+        DocumentListItemOut: {
+            contentKind: components["schemas"]["ContentKind"] | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Pagecount */
+            pageCount: number;
+            status: components["schemas"]["DocumentStatus"];
         };
         /** DocumentOut */
         DocumentOut: {
@@ -1360,6 +1500,12 @@ export interface components {
             message: string;
             /** Ok */
             ok: boolean;
+        };
+        /** Page[DocumentListItemOut] */
+        Page_DocumentListItemOut_: {
+            /** Items */
+            items: components["schemas"]["DocumentListItemOut"][];
+            pagination: components["schemas"]["Pagination"];
         };
         /** Page[QuestionOut] */
         Page_QuestionOut_: {
@@ -2242,6 +2388,81 @@ export interface operations {
             };
         };
     };
+    listDocuments: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                status?: components["schemas"]["DocumentStatus"] | null;
+                subject?: string | null;
+                grade?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_DocumentListItemOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCreateResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getDocument: {
         parameters: {
             query?: never;
@@ -2263,6 +2484,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmDocumentUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmOriginalUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmOriginalUploadResult"];
                 };
             };
             /** @description Validation Error */
