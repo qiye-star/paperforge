@@ -864,6 +864,7 @@ dependencies = [
     { name = "minio" },
     { name = "pillow" },
     { name = "pyjwt" },
+    { name = "redis" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
 
@@ -879,6 +880,7 @@ requires-dist = [
     { name = "minio", specifier = ">=7.2" },
     { name = "pillow", specifier = ">=11.0" },
     { name = "pyjwt", specifier = ">=2.10" },
+    { name = "redis", specifier = ">=5.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
 ]
 

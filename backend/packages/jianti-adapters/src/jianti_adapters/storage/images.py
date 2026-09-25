@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass
 from io import BytesIO
@@ -138,9 +139,12 @@ def encode_bitmap(image: Image.Image) -> tuple[bytes, str, str]:
     展平成 RGB → JPEG quality=92。供 08 阶段 worker 的服务端裁剪路径使用（旧系统
     ``app/api/extract/route.ts::prepareAssetCrops`` 证明这一步本来就是服务端做的）。
 
-    **输出不会与旧系统逐字节一致，也不该去凑**：旧系统用 sharp 的 mozjpeg 编码器，
-    这里是 libjpeg-turbo（Pillow 内置），视觉等价但字节不同。仓库里唯一的黄金哈希是
-    变式**内容**哈希（docs/rebuild/11 §3），没有任何东西依赖图片字节本身。
+    **输出不会与旧系统逐字节一致，也不该去凑**：旧系统用 sharp 的 mozjpeg 编码器
+    （``.jpeg({ quality: 92, mozjpeg: true })``），这里是 Pillow 内置的 libjpeg-turbo，
+    视觉等价但字节不同。仓库里唯一的黄金哈希是变式**内容**哈希（docs/rebuild/11 §3），
+    没有任何东西依赖图片字节本身。``optimize=True, progressive=True`` 是 mozjpeg 那个
+    选项在 libjpeg-turbo 这边最接近的等价物（哈夫曼表二次优化 + 渐进式编码），stage 08
+    T12 的题图裁剪路径（``jianti_adapters.ingestion.cropper``）要求这两个标志。
     """
     has_alpha = image.mode in _ALPHA_MODES or "transparency" in image.info
     if has_alpha:
@@ -151,5 +155,40 @@ def encode_bitmap(image: Image.Image) -> tuple[bytes, str, str]:
 
     buffer = BytesIO()
     rgb = image if image.mode == "RGB" else image.convert("RGB")
-    rgb.save(buffer, format="JPEG", quality=92)
+    rgb.save(buffer, format="JPEG", quality=92, optimize=True, progressive=True)
     return buffer.getvalue(), "image/jpeg", "jpg"
+
+
+def percent_box_to_pixels(
+    image_width: int, image_height: int, *, x: float, y: float, width: float, height: float
+) -> tuple[int, int, int, int]:
+    """0-100 百分比 bbox → 像素框 ``(left, top, box_width, box_height)``。
+
+    与旧系统 ``app/api/extract/route.ts:54-57``（sharp ``.extract()`` 调用点）逐行对齐：
+
+    ```
+    left   = min(W-1, max(0, floor(W * x/100)))
+    top    = min(H-1, max(0, max(0, floor(H * y/100))))
+    width  = max(1, min(W-left, round(W * width/100)))
+    height = max(1, min(H-top,  round(H * height/100)))
+    ```
+
+    ``round()`` 用的是 JS ``Math.round`` 语义（非负数时恒为「四舍五入进一」），不是
+    Python 内置 ``round()`` 的银行家舍入（``round(2.5) == 2``，``Math.round(2.5) == 3``）——
+    这里用 ``math.floor(v + 0.5)`` 精确复刻前者，避免半整数边界上的裁剪框差一像素。
+    """
+    left = min(image_width - 1, max(0, math.floor(image_width * x / 100)))
+    top = min(image_height - 1, max(0, math.floor(image_height * y / 100)))
+    box_width = max(1, min(image_width - left, math.floor(image_width * width / 100 + 0.5)))
+    box_height = max(1, min(image_height - top, math.floor(image_height * height / 100 + 0.5)))
+    return left, top, box_width, box_height
+
+
+def crop_percent_box(
+    image: Image.Image, *, x: float, y: float, width: float, height: float
+) -> Image.Image:
+    """按 0-100 百分比 bbox 从一张已解码的位图裁出子图。像素框换算见 ``percent_box_to_pixels``。"""
+    left, top, box_width, box_height = percent_box_to_pixels(
+        image.width, image.height, x=x, y=y, width=width, height=height
+    )
+    return image.crop((left, top, left + box_width, top + box_height))

@@ -3,9 +3,23 @@
 **业务规则的唯一归属地。** 纯逻辑，零 IO，零框架依赖——这是整个后端最需要守住边界的一层。
 
 > **当前状态：06（后端骨架与 API 契约）执行时补齐了 `storage_keys.py` 与
-> `StoragePort` 的完整定义**，其余仍是骨架。实施见
+> `StoragePort` 的完整定义；07（模型网关与计量计费）补全了 `ports.ModelPort`、
+> 新增顶层 `model_calls.py`（三协议 `StrEnum` + 值对象）与 `billing/` 全部纯逻辑；
+> 08（异步任务与识题管道）落地了 `ingestion/` 全部纯逻辑**（schema/prompts/
+> stream_parser/normalize/numbering/review/retry/ports/service）**，并新增顶层
+> `enums.py`（14 个共享枚举，从 `jianti_adapters.db.enums` 移出）**；08b（双路解析与
+> 交叉校验）补上 `ingestion/{doc_kind,degrade,crossvalidate,parse_result_json}.py`
+> ——`doc_kind.py` 判定文档类型，`degrade.py` 判定要不要退回单路视觉、单张图片走
+> XObject 还是渲染裁剪，`crossvalidate.py` 是核心：7 字段比对 + 5 级一致性判定 +
+> `questions_only` 答案豁免 + 图片四维裁决，`parse_result_json.py` 是
+> `ParsedQuestion`/`ParseResult` 的 JSON 线上格式（序列化给 `service.py` 用、
+> 反序列化给 `jianti_adapters` 用，两个方向共享一份字段定义，避免两处分叉）——
+> `bank`/`papers`/`teaching` 三个领域仍是骨架。实施见
 > [`docs/rebuild/02`](../../../docs/rebuild/02-仓库骨架与包解耦.md)、
-> [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)。
+> [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)、
+> [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)、
+> [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)、
+> [`docs/rebuild/08b`](../../../docs/rebuild/08b-双路解析与交叉校验.md)文末执行记录。
 
 ## 结构
 
@@ -16,8 +30,9 @@ src/jianti_domains/
 ├─ bank/         题目、标签、文件夹、变式
 ├─ papers/       试卷、模板、排版
 ├─ teaching/     班级、学生、作业、批改
-├─ billing/      用量、配额、成本
-├─ ports.py         向外声明的接口（Protocol）——StoragePort 已完整定义
+├─ billing/      用量归一化、成本、计费周期、配额规则、降级判定、细粒度授权（07，已落地）
+├─ ports.py         向外声明的接口（Protocol）——StoragePort / ModelPort 均已完整定义
+├─ model_calls.py   ModelPort 签名用到的枚举与值对象（07，见下）
 └─ storage_keys.py  对象 key 的语法：构造、解析、穿越防护（06，见下）
 ```
 
@@ -49,11 +64,23 @@ class StoragePort(Protocol):
     def list_objects(self, *, bucket, prefix="") -> AsyncIterator[ObjectStat]: ...
 
 class ModelPort(Protocol):
-    async def stream_vision(self, *, profile, system, images) -> AsyncIterator[ModelDelta]: ...
+    def stream(self, request: ModelCallRequest) -> AsyncIterator[ModelDelta]: ...
+    async def complete(self, request: ModelCallRequest) -> ModelCallResult: ...
 ```
 
 领域逻辑只认 Protocol，不认 MinIO 或 httpx。测试时传假实现（`jianti_adapters.storage.
-memory.InMemoryStorage`，`StoragePort` 唯一的假实现，见该模块文档字符串）。
+memory.InMemoryStorage` 是 `StoragePort` 唯一的假实现；`jianti_adapters.models.fake.
+ScriptedModel` 是 `ModelPort` 唯一的假实现，见各自模块文档字符串）。
+
+`ModelPort` 按「流式与否」切分，不按「视觉与否」——`ModelCallRequest`（住顶层
+`model_calls.py`，`ports.py` 不能 import `jianti_domains.billing`，否则会在 08
+`ingestion` import `ports` 时造出一条间接的 `domain-isolation` 违规）里 `images`
+为空即是纯文本调用。`billing/` 子包是这条 Port 唯一的计量/计费纯逻辑归属地：
+`protocols.py`（三协议 body 构建）、`stream_events.py`（SSE 解帧）、`usage.py`
+（token 用量归一化）、`cost.py`（成本计算）、`periods.py`（Asia/Shanghai 计费周期，
+固定 `+08:00` 不用 `ZoneInfo`——本机无 `tzdata`）、`quota.py`（配额规则）、
+`retry.py`（400 降级判定）、`base_url.py`（连接地址纯语法校验）、`access.py`
+（细粒度授权，`ProfileOwnership` 由调用方从 ORM 行翻译而来，不镜像枚举）。
 
 `presigned_upload` 签发的是**预签名 POST**（`method` 字段恒为 `"POST"`），不是 PUT——
 PUT 的 URL 无法在服务端限制上传体积。`storage_keys.py` 的 key 语法只产出纯 ASCII 字符串，

@@ -3,11 +3,36 @@
 
 取值全部从旧系统实测（见各枚举的来源注释），不是照 docs/rebuild/04 的描述臆造——
 文档给的是"新增字段"清单，具体取值要去 lib/*.ts 的实际字符串字面量里找。
+
+``ModelProtocol``/``ModelProfileScope``/``UsagePurpose``/``QuotaPeriod``/``QuotaOnExceed``
+（billing 一节）是本文件里从别处 re-export 而不是本地定义的五个——见该节注释的详细理由。
+``as`` 自我别名（``X as X``）是 mypy/ruff 公认的"这是一次有意的 re-export"写法，效果等价于
+给整个模块维护一份 ``__all__``，但不需要把其余三十多个本地定义的类名也罗列进去。
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
+
+from jianti_domains.billing.quota import QuotaOnExceed as QuotaOnExceed
+from jianti_domains.billing.quota import QuotaPeriod as QuotaPeriod
+from jianti_domains.enums import AnswerSource as AnswerSource
+from jianti_domains.enums import AnswerStatus as AnswerStatus
+from jianti_domains.enums import AssetKind as AssetKind
+from jianti_domains.enums import AssetRole as AssetRole
+from jianti_domains.enums import AssetSource as AssetSource
+from jianti_domains.enums import ContentKind as ContentKind
+from jianti_domains.enums import DocumentJobStatus as DocumentJobStatus
+from jianti_domains.enums import DocumentStatus as DocumentStatus
+from jianti_domains.enums import ExtractionAgreement as ExtractionAgreement
+from jianti_domains.enums import ExtractionRunStatus as ExtractionRunStatus
+from jianti_domains.enums import ExtractionVariantSource as ExtractionVariantSource
+from jianti_domains.enums import QuestionStatus as QuestionStatus
+from jianti_domains.enums import QuestionType as QuestionType
+from jianti_domains.enums import QuestionVisibility as QuestionVisibility
+from jianti_domains.model_calls import ModelProfileScope as ModelProfileScope
+from jianti_domains.model_calls import ModelProtocol as ModelProtocol
+from jianti_domains.model_calls import UsagePurpose as UsagePurpose
 
 
 # ── identity ────────────────────────────────────────────────────────────
@@ -53,46 +78,6 @@ class MembershipStatus(StrEnum):
 
 
 # ── ingestion ───────────────────────────────────────────────────────────
-class DocumentStatus(StrEnum):
-    """lib/types.ts:66 逐字移植。"""
-
-    UPLOADING = "uploading"
-    EXTRACTING = "extracting"
-    REVIEWING = "reviewing"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
-class ContentKind(StrEnum):
-    """docs/rebuild/08b：决策 21。由 detect_content_kind() 在识题时自动判定。"""
-
-    WITH_ANSWERS = "with_answers"
-    QUESTIONS_ONLY = "questions_only"
-    ANSWERS_ONLY = "answers_only"
-
-
-class ExtractionRunStatus(StrEnum):
-    """lib/extraction-run.ts + lib/extraction-queue.ts 实测的 extraction_runs.status 取值。"""
-
-    QUEUED = "queued"
-    RUNNING = "running"
-    RETRY_WAIT = "retry_wait"
-    PAUSED = "paused"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
-class DocumentJobStatus(StrEnum):
-    """lib/extraction-queue.ts + lib/document-finalization.ts 实测的 document_jobs.status 取值。"""
-
-    QUEUED = "queued"
-    PROCESSING = "processing"
-    RETRY_WAIT = "retry_wait"
-    PAUSED = "paused"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
 class AnswerImportStatus(StrEnum):
     """db/schema.ts 默认值 'processing'；db/bootstrap.ts 崩溃修复 #13 处理卡在
     processing 的行——三态与 extraction_runs 系同构。"""
@@ -103,92 +88,12 @@ class AnswerImportStatus(StrEnum):
 
 
 # ── bank ────────────────────────────────────────────────────────────────
-class QuestionType(StrEnum):
-    """lib/types.ts:13 逐字移植。"""
-
-    SINGLE = "single"
-    MULTIPLE = "multiple"
-    FILL = "fill"
-    ANSWER = "answer"
-
-
-class QuestionStatus(StrEnum):
-    """lib/types.ts:57 逐字移植。"""
-
-    PENDING = "pending"
-    APPROVED = "approved"
-    NEEDS_ATTENTION = "needs_attention"
-
-
-class QuestionVisibility(StrEnum):
-    """docs/rebuild/01 §2.2：个人题库 / 校本题库 / 平台公共题库三层。"""
-
-    PRIVATE = "private"
-    SCHOOL = "school"
-    PUBLIC = "public"
-
-
-class AnswerStatus(StrEnum):
-    """决策 21：questions_only 文档入库的题目标记 missing，答案补录后翻正。"""
-
-    PRESENT = "present"
-    MISSING = "missing"
-
-
 class VariationReviewStatus(StrEnum):
     """lib/types.ts:17，双 Agent 审校（生成器 → 规则检查 → 独立审校模型）的结论。"""
 
     RULES_PASSED = "rules_passed"
     PASSED = "passed"
     REVISED = "revised"
-
-
-class AssetKind(StrEnum):
-    """lib/types.ts:25 逐字移植。"""
-
-    FIGURE = "figure"
-    TABLE = "table"
-    GRAPH = "graph"
-
-
-class AssetRole(StrEnum):
-    """决策 20：从 question|answer 扩展为 question|option|answer，支撑图片选项。"""
-
-    QUESTION = "question"
-    OPTION = "option"
-    ANSWER = "answer"
-
-
-class AssetSource(StrEnum):
-    """docs/rebuild/08b：决策 19。优先从 PDF 的 XObject 直接提取，矢量图走渲染裁剪回退。"""
-
-    PDF_XOBJECT = "pdf_xobject"
-    RENDERED_CROP = "rendered_crop"
-
-
-class ExtractionVariantSource(StrEnum):
-    """docs/rebuild/08b：决策 17 双路解析的两条路径。"""
-
-    TEXT = "text"
-    VISION = "vision"
-
-
-class ExtractionAgreement(StrEnum):
-    """docs/rebuild/08b：双路交叉校验的一致性结论，both_agree 才自动入库。"""
-
-    BOTH_AGREE = "both_agree"
-    CONFLICT = "conflict"
-    VISION_ONLY = "vision_only"
-    TEXT_ONLY = "text_only"
-    VISION_SINGLE = "vision_single"
-
-
-class AnswerSource(StrEnum):
-    """docs/rebuild/08b：路径 A 从解析文字里反推出的答案标记为 inferred，
-    权重低于路径 B 从图形标注直接读出的答案。"""
-
-    ORIGINAL = "original"
-    INFERRED = "inferred"
 
 
 class VariationQualityMode(StrEnum):
@@ -272,22 +177,9 @@ class GradedBy(StrEnum):
 
 
 # ── billing ─────────────────────────────────────────────────────────────
-class ModelProtocol(StrEnum):
-    """lib/model-protocols.ts 逐字移植。旧系统的 'openai-compatible' 别名
-    （normalizeModelProtocol 里归一化为 openai-chat-completions）不带入新系统，
-    存量数据不迁移（决策 3），新写入一律用这三个规范值。"""
-
-    OPENAI_CHAT_COMPLETIONS = "openai-chat-completions"
-    OPENAI_RESPONSES = "openai-responses"
-    ANTHROPIC_MESSAGES = "anthropic-messages"
-
-
-class ModelProfileScope(StrEnum):
-    """docs/rebuild/04 §2.6：决策 9「平台统一供给 + 允许自带 Key」的数据层落点。"""
-
-    PLATFORM = "platform"
-    TENANT = "tenant"
-    PERSONAL = "personal"
+#
+# ModelProtocol / ModelProfileScope / UsagePurpose 是文件顶部 re-export 的三个名字
+# （见模块 docstring）；这里只放这一节剩下的本地定义。
 
 
 class ModelTestStatus(StrEnum):
@@ -297,24 +189,11 @@ class ModelTestStatus(StrEnum):
     FAILED = "failed"
 
 
-class UsagePurpose(StrEnum):
-    """lib/model-usage.ts 实测 page_extraction/variation_generation/variation_review；
-    submission_grading 是本阶段为 13 阶段 AI 批改预留的列值，本阶段不产生该值的行。"""
-
-    PAGE_EXTRACTION = "page_extraction"
-    VARIATION_GENERATION = "variation_generation"
-    VARIATION_REVIEW = "variation_review"
-    SUBMISSION_GRADING = "submission_grading"
-
-
-class QuotaPeriod(StrEnum):
-    DAY = "day"
-    MONTH = "month"
-
-
-class QuotaOnExceed(StrEnum):
-    BLOCK = "block"
-    WARN = "warn"
+# QuotaPeriod/QuotaOnExceed 是本文件顶部 re-export 的另外两个名字（见模块 docstring）；
+# 定义在 jianti_domains.billing.quota，不在顶层 model_calls.py——它们不出现在 ModelPort
+# 的签名里，不需要顶层放置，billing 子包内部就是自然归属；adapters 可以合法 import 任意
+# 一个具体领域子包，不受 domain-isolation 契约约束（那条契约只管六个 jianti_domains.<domain>
+# 互不 import，不管 jianti_adapters 单向 import 它们）。
 
 
 class TeacherMode(StrEnum):

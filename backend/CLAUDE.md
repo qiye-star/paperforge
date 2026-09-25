@@ -3,7 +3,7 @@
 Python 后端，uv workspace，5 个可独立安装的包。
 
 > **当前状态：02（仓库骨架）、04（数据模型与迁移）、05（认证与多租户）、
-> 06（后端骨架与 API 契约）已执行。**
+> 06（后端骨架与 API 契约）、07（模型网关与计量计费）已执行。**
 > `jianti_core`/`jianti_domains`/`jianti_adapters.db`（40 张表 + 3 个 Alembic 迁移 +
 > 触发器与视图）均已落地；05 新增 `jianti_adapters/auth/`（Casdoor JWT 校验、JWKS 缓存、
 > OIDC token 交换/刷新、用户镜像同步）、`jianti_domains/identity/policy.py`（27 个
@@ -20,7 +20,49 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 的 `MinioStorage`/`InMemoryStorage`/图片校验、`/files` 预签名端点、对象回收
 > `jianti-admin gc-objects`）。执行记录见 `docs/rebuild/06` 文末。
 >
-> 07 起的阶段（模型网关与计量计费……）尚未开始。
+> 07 新增：`jianti_domains/model_calls.py`（三协议枚举 + 值对象，`ports.ModelPort`
+> 补全）+ `jianti_domains/billing/`（协议构建、SSE 解帧、用量归一化、成本计算、
+> Asia/Shanghai 计费周期、配额规则、重试/降级判定、base_url 校验、细粒度授权，全部
+> 零 IO）+ `jianti_adapters/models/`（`HttpModelGateway` 真实网关：空闲超时、400
+> 三级降级阶梯、假流式回退；`MeteredModel` 计量装饰器；AES-GCM 密钥加密；SSRF 防护；
+> `ScriptedModel` 假实现）+ `jianti_api/routers/{models,usage}.py`（六个租户域端点 +
+> 三个用量端点）+ `/platform/*` 增量（model-profile CRUD、租户配额 upsert，重算/
+> 跨租户用量汇总仍是 14 阶段占位）+ `jianti-admin reprice`（历史用量重算 CLI，`docs/rebuild/07`
+> §4.4/§7）。执行记录见 `docs/rebuild/07` 文末。
+>
+> 08 新增：识题服务层（`jianti_domains/ingestion/`：schema/prompts/stream_parser/
+> normalize/numbering/review/retry/ports/service，纯逻辑，零 IO）+ 顶层
+> `jianti_domains/enums.py`（14 个共享枚举，从 `jianti_adapters.db.enums` 移出）+
+> 队列适配器（`jianti_adapters/queue/`：lease/maintenance/circuit/events/progress/
+> pool，实现 `TaskQueuePort`）+ 识题仓储与裁剪（`jianti_adapters/ingestion/`：
+> `SqlExtractionRepository` 实现 `ExtractionRepositoryPort`、`PillowCropper` 实现
+> `ImageCropPort`）+ arq worker 进程（`jianti_worker/`：`settings.WorkerSettings`、
+> `lifecycle`、`heartbeat`、`tasks.dispatch`/`tasks.extraction`）+ API 层的识题队列
+> 端点（`jianti_api/routers/{documents,queue}.py`：入队、SSE 进度流、轮询兜底、
+> 队列总览/暂停/恢复）+ `deploy/api.Dockerfile` 拆分 `api`/`worker` 两个 target、
+> `deploy/docker-compose.yml` 新增 `worker` 服务。本阶段恒为 `vision_single`
+> 单路视觉识别，08b（双路解析与交叉校验）尚未开始。执行记录见
+> `docs/rebuild/08` 文末。
+>
+> 08b 新增：`jianti_domains/ingestion/{doc_kind,degrade,crossvalidate,
+> parse_result_json}.py`（文档类型判定、降级判定、7 字段交叉校验 + 图片四维裁决、
+> `ParsedQuestion`/`ParseResult` 的 JSON 序列化/反序列化，全部纯逻辑零 IO）+ `schema.
+> ParsedQuestion` 新增 `answer_source`，`ParseResult.content_kind` 改为可选（这是一个
+> 跨路径判定，不该由单条路径的 dataclass 强制填出一个自己判断不了的值）+
+> `service.py` 接线：`assemble_extraction_request()` 从 `ctx.pages`/`ctx.
+> text_parse_result` 派生 `text_layers`/`image_hypotheses`/`content_kind`/
+> `text_questions_by_key`（并对 `text_parse_result` 做一次服务端降级复核，不信任
+> 前端已经做过的判断）；`_handle_question()` 用 `crossvalidate.compare_question()`
+> 替换掉两处硬编码的 `VISION_SINGLE`；新增 `_ingest_text_only_questions()`（挂在
+> `done` 事件上，路径 A 找到但视觉从未发出 `question` 事件的题目，落库进独立的
+> `ExtractionState.text_only_completed`，不并入 `completed`——那会打乱视觉自报
+> `questionCount` 的自洽性校验）+ `QuestionDraft.vision_variant_payload`/
+> `text_variant_payload`/`field_diff`/`answer_source` 四个新字段，`persist_question()`
+> 按 payload 是否存在决定要不要写对应的 `question_extraction_variants` 行 + 新迁移
+> `0006`（`pages.image_hypotheses`、`documents.text_parse_result`，均可空——为空即
+> 08b 的「回退方案」字面实现）+ `jianti_api/routers/documents.py` 的
+> `ConfirmPageUploadRequest`/`QueueDocumentRequest` 各新增可选字段承接路径 A 的产出。
+> 执行记录见 `docs/rebuild/08b` 文末。
 
 ## 依赖方向（由工具强制，不靠自觉）
 
@@ -60,6 +102,7 @@ uv run pytest -m "not integration" -q        # 只跑断网可用的部分
 uv run alembic upgrade head                  # 迁移，读 jianti_core.config.settings.database_url
 uv run jianti-admin repair --list            # 运维修复命令（docs/rebuild/04 §4.6）
 uv run jianti-admin gc-objects --dry-run     # 对象回收，mark-sweep（docs/rebuild/06 §4.6）
+uv run jianti-admin reprice --profile-id <id> --dry-run   # 历史用量重算（docs/rebuild/07 §4.4）
 uv run uvicorn jianti_api.main:app --reload --port 8000
 uv run arq jianti_worker.settings.WorkerSettings
 ```

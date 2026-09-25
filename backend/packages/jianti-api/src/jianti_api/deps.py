@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
@@ -35,15 +36,28 @@ from jianti_adapters.auth.sync import get_user_by_casdoor_id
 from jianti_adapters.auth.verify import is_ops_organization, verify_token
 from jianti_adapters.db.models.identity import User
 from jianti_adapters.db.session import session_scope
+from jianti_adapters.models.factory import get_model_gateway
+from jianti_adapters.models.metered import MeteredModel
+from jianti_adapters.models.repository import SqlQuotaRepository, SqlUsageRepository
+from jianti_adapters.queue.pool import get_task_queue
+from jianti_adapters.queue.progress import ProgressBus
 from jianti_adapters.storage.factory import get_storage
 from jianti_core.errors import ForbiddenError, NotFoundError, UnauthenticatedError
 from jianti_core.logging import tenant_id_var
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action, can
 from jianti_domains.identity.ports import Membership
-from jianti_domains.ports import StoragePort
+from jianti_domains.ports import ModelPort, StoragePort, TaskQueuePort
 
 _BEARER_PREFIX = "Bearer "
+
+#: ``progress_bus()`` 的模块级惰性单例——见该函数 docstring。``None`` 表示"还没建过"。
+_progress_bus: ProgressBus | None = None
+#: 守住"只建一次"这件事的锁——``ProgressBus.create()`` 本身是协程（需要真的 await 一次
+#: Redis 连接池的懒构造），不能像 ``get_model_gateway()``/``get_task_queue()`` 那样直接
+#: ``@lru_cache`` 包一个同步函数；两个并发请求同时打进这个依赖时，如果不加锁，可能会各自
+#: 都判断"还没建过"然后各建一份连接池，泄漏掉其中一份永远不会被关闭的连接。
+_progress_bus_lock = asyncio.Lock()
 
 
 async def storage() -> StoragePort:
@@ -59,6 +73,59 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     """每请求一个会话，正常返回提交、异常回滚（见 db/session.py::session_scope 的语义）。"""
     async with session_scope() as session:
         yield session
+
+
+async def model(
+    ctx: Annotated[TenantContext, Depends(current_tenant)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ModelPort:
+    """与 ``storage()`` 同一形状——``get_model_gateway()`` 是唯一实现，测试用
+
+    ``app.dependency_overrides[model]`` 覆盖成 ``ScriptedModel(...)``。
+
+    返回的不是裸网关，而是包了配额检查与用量落库的 ``MeteredModel``——领域服务
+    （08 的识题管道、11 的变式生成）拿到的永远是"计量过的" ``ModelPort``，没有第二条
+    绕开计量的路径。``SqlQuotaRepository`` 用这个请求的 session（纯读取，读失败不会被
+    悄悄吞掉）；``SqlUsageRepository.insert()`` 内部另开短事务，见该类的说明。
+    """
+    return MeteredModel(
+        get_model_gateway(),
+        quota=SqlQuotaRepository(session),
+        sink=SqlUsageRepository(session, ctx.tenant_id),
+        ctx=ctx,
+    )
+
+
+async def task_queue() -> TaskQueuePort:
+    """``jianti_adapters.queue.pool.get_task_queue()`` 是唯一实现——与 ``storage()``/
+    ``model()`` 同一个"生产只有一种实现，测试用 ``app.dependency_overrides`` 换成假的"
+    形状。``get_task_queue()`` 自己已经是一个惰性单例（``jianti_adapters/queue/pool.py``
+    模块级 ``_pool``），这里不需要重复加一层缓存。
+    """
+    return await get_task_queue()
+
+
+async def progress_bus() -> ProgressBus:
+    """``ProgressBus.create()`` 是唯一实现，惰性单例——与 ``get_model_gateway()``
+    （``jianti_adapters/models/factory.py``）同一个"生产环境只有一种实现，进程内只建一次"
+    的形状，但不能照抄它的 ``@lru_cache`` 写法：``get_model_gateway()`` 包的是一个**同步**
+    构造函数（``HttpModelGateway()`` 的裸构造不需要 IO），``@lru_cache`` 缓存的是它的返回值
+    本身；而 ``ProgressBus.create()`` 是一个**协程**——``@lru_cache`` 只能缓存"调用这个
+    同步函数拿到的结果"，包不住"第一次调用时需要真的 await 一次"这件事。
+
+    这里改用一把模块级 ``asyncio.Lock`` 守住的双重检查锁定：多数请求直接读全局变量
+    （无锁、零开销）；只有"确实还没建过"时才进锁，且进锁后重新检查一遍（防止两个并发
+    请求都在锁外看到 ``None``、都排队等锁、第一个建好之后第二个不需要再建一次）。
+
+    测试用 ``app.dependency_overrides[progress_bus]`` 换成假的 ``ProgressBus``-like 对象
+    （只需要满足 ``subscribe()``/``current_seq()`` 两个方法的结构，不需要真的是这个类）。
+    """
+    global _progress_bus
+    if _progress_bus is None:
+        async with _progress_bus_lock:
+            if _progress_bus is None:
+                _progress_bus = await ProgressBus.create()
+    return _progress_bus
 
 
 async def current_claims(authorization: Annotated[str | None, Header()] = None) -> TokenClaims:

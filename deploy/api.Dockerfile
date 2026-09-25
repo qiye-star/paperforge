@@ -53,6 +53,14 @@ COPY backend/alembic alembic
 RUN useradd --create-home --uid 1000 jianti && chown -R jianti:jianti /opt/venv /app
 USER jianti
 
+# ── 三个 leaf：api 与 worker 共用以上全部依赖/源码层 ──────
+# （docs/rebuild/08）本镜像本来就同时装好了 jianti-api 与 jianti-worker 两个包
+# （`--all-packages` + 两份 src 都拷了），api/worker 只是 HEALTHCHECK 与 CMD 不同
+# ——worker 不对外提供 HTTP 面，复用 api 的 `curl /healthz:8080` 健康检查会让它
+# 永久 unhealthy，因此拆成两个 leaf stage 而不是共用一个 CMD。
+FROM base AS runtime
+
+FROM runtime AS api
 EXPOSE 8080
 
 HEALTHCHECK --interval=5s --timeout=3s --retries=10 --start-period=5s \
@@ -67,3 +75,13 @@ CMD ["uvicorn", "jianti_api.main:app", \
      "--host", "0.0.0.0", "--port", "8080", \
      "--proxy-headers", "--forwarded-allow-ips", "*", \
      "--timeout-graceful-shutdown", "30"]
+
+FROM runtime AS worker
+
+# arq 自带的健康检查靠 worker 主循环定期写一个 sentinel 值到 Redis
+# （`Worker.health_check_key`），`--check` 只是读一次这个值判断新不新鲜——
+# 不发 HTTP 请求，worker 没有 HTTP 面这件事对它无影响。
+HEALTHCHECK --interval=10s --timeout=5s --retries=3 --start-period=15s \
+    CMD ["arq", "--check", "jianti_worker.settings.WorkerSettings"]
+
+CMD ["arq", "jianti_worker.settings.WorkerSettings"]

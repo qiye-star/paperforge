@@ -135,6 +135,210 @@ class ModelRateLimitedError(ModelError):
     code, status = "model_rate_limited", 429
     default_message = "模型调用被限流，请稍后重试"
 
+    def __init__(
+        self, message: str | None = None, *, retry_after_seconds: int | None = None, **extra: object
+    ) -> None:
+        """``retry_after_seconds`` 必须是**实例**属性——基类上它是**类**属性（够
+
+        ``ExportBusyError`` 那种固定 5 秒的场景用），但上游的 ``Retry-After`` 每次都不一样。
+        不加这个 ``__init__`` 的话 ``ModelRateLimitedError("...", retry_after_seconds=30)``
+        会跟裸 ``code=`` 一样掉进 ``self.extra``，``jianti_api.errors`` 读的
+        ``exc.retry_after_seconds`` 仍是 ``None``，429 响应就不带 ``Retry-After`` 头——
+        一个完全静默的退化。纯超集改动：现有的 ``raise ModelRateLimitedError()`` 调用点
+        行为不变。
+        """
+        super().__init__(message, **extra)
+        if retry_after_seconds is not None:
+            self.retry_after_seconds = retry_after_seconds
+
+
+class ExtractionProtocolError(ModelError):
+    """模型流事件违反 meta/question/done 协议（重复 meta、done 后来题、收尾残留……）。
+
+    继承 ModelError 而不是 ValidationError：worker 的重试驱动写成
+    ``except ModelError as exc: ... if exc.retryable``，协议违约是典型的
+    「换一次调用就好了」，必须落在这一支里。
+
+    ``status=502`` / ``retryable=True`` 从 ``ModelError`` 继承，不重复声明。
+    """
+
+    code = "extraction_protocol_error"
+    default_message = "模型流事件违反了提取协议"
+
+
+# ── 模型网关（docs/rebuild/07）────────────────────────────────────────
+#
+# 全部继承 ModelError 家族而不是散落到 ValidationError/ConflictError，是为了 08 阶段的
+# 重试驱动能写成一句 `except ModelError as exc: ... if exc.retryable`。少数例外
+# （ThinkingModeIncompatibleError）在各自 docstring 里说明理由。
+#
+# 杀掉旧系统的动态 code `provider_http_{status}`，映射到下面这几个固定 code——
+# "前端只认 code" 的规则让动态 code 反而有害：前端要写 ~20 个 provider_http_* 分支，
+# 类似 __subclasses__() 的错误码枚举测试根本看不到它们。上游状态码放 extra.providerStatus；
+# 上游响应体只进服务端日志不进响应（它可能回显请求片段）。
+
+
+class StreamIdleTimeoutError(ModelTimeoutError):
+    """流式调用连续 90 秒没有产出任何 delta（含 thinking）。
+
+    与 ``ModelTimeoutError`` 的分界是 07 §2.1 全文最重要的一条：这是**空闲**超时不是**总**
+    超时。一个跑了 10 分钟但持续吐 token 的请求不该落到这里；落到这里意味着对端真的卡住了，
+    退避重试是对的，所以继承 504 + retryable（从 ``ModelTimeoutError`` 继承）。
+    """
+
+    code = "stream_idle_timeout"
+    default_message = "模型连续 90 秒没有输出，已中止本次流式调用"
+
+
+class StreamAbortedError(ModelError):
+    """流被对端提前断开（旧实现靠 ``idleTimedOut`` 标志位与上一条区分）。
+
+    必须和 ``stream_idle_timeout`` 分成两个 code：同样是"流断了"，一个说明模型卡死
+    （该换模型或降并发），一个说明网络/网关抖动（重试大概率就好了），运营排查时靠这一位区分。
+    """
+
+    code = "stream_aborted"
+    default_message = "模型流被中途中断"
+
+
+class ThinkingModeIncompatibleError(ModelError):
+    """该模型无法关闭推理，与本项目固定 ``reasoning_effort: "none"`` 不兼容（07 §2.4 第二级）。
+
+    **``retryable = False``，且 ``status`` 覆盖成 422。** 这是本家族里唯一不是 502 的一个：
+    上游没有坏，是这条 profile 选错了模型，重试一万次也一样，用户要做的是去改配置——
+    这正是 422「请求本身合法但业务规则不接受这个值」的语义，这里"值"是被选中的模型。
+    仍然继承 ``ModelError`` 而不是 ``ValidationError``：08 阶段的重试驱动写的是
+    ``except ModelError``，改挂到 ``ValidationError`` 名下会让它直接穿透 worker 的重试逻辑，
+    变成一个没人处理的异常。
+    """
+
+    code, status, retryable = "thinking_mode_incompatible", 422, False
+    default_message = "该模型无法关闭推理模式，与本项目不兼容"
+
+
+class ModelNetworkError(ModelError):
+    """连不上模型网关：DNS 失败、TCP 连接失败、TLS 握手失败、连接池耗尽。
+
+    对应旧实现 ``error instanceof TypeError``（fetch 的连接异常，含 ``error.cause``），
+    新实现是 ``httpx.TransportError`` 那一支。旧 code 是裸的 ``network_error``——这里改叫
+    ``model_network_error``：新系统里"网络错误"不止一处（Casdoor JWKS 拉取也会有），
+    一个不带命名空间的 code 迟早撞车。旧 code 不在 06 §1.4 的 14 条对照表里，改名不破契约。
+    """
+
+    code = "model_network_error"
+    default_message = "无法连接模型服务"
+
+
+class ModelAuthError(ModelError):
+    """上游返回 401/403：API Key 无效、过期、或没有该模型的权限。
+
+    ``retryable = False``——重试只会把一个已经失效的 key 再打十次。前端见到这个 code
+    要给的是"去模型配置更新 API Key"的入口，不是"请稍后重试"。
+    """
+
+    code, retryable = "model_auth_failed", False
+    default_message = "模型 API Key 无效或无权访问该模型"
+
+
+class ModelRequestRejectedError(ModelError):
+    """上游返回 400/404/422，且已经走完 07 §2.4 第一级的兼容重发仍然失败。
+
+    ``retryable = False``。多半是 base URL 拼错、模型名不存在、或这个网关不认某个字段——
+    全部要人去改配置。``extra.providerStatus`` 带上游真实状态码供运营排查；
+    **上游响应体只进服务端日志不进响应**（它可能回显请求片段）。
+    """
+
+    code, retryable = "model_request_rejected", False
+    default_message = "模型服务拒绝了本次请求"
+
+
+class ProviderStreamError(ModelError):
+    """SSE 帧自身携带了错误对象（三家各有各的形状，见 ``jianti_domains.billing.stream_events``）。
+
+    旧系统的字面量 code，保留。``extract_delta()`` 直接抛这个而不是往 ``ModelDelta``
+    上挂一个 ``error`` 字段——理由见 ``jianti_domains.ports.ModelDelta`` 的 docstring。
+    """
+
+    code = "provider_stream_error"
+    default_message = "模型流返回错误"
+
+
+class EmptyModelResponseError(ModelError):
+    """整个调用结束但没解析出任何可用文本（旧实现两处 ``empty_stream`` 合并成一个）。
+
+    可重试：实测多数情况是网关抽风回了一个空 choices，重来一次就好。
+    """
+
+    code = "model_empty_response"
+    default_message = "模型没有返回可解析内容"
+
+
+class ModelRedirectBlockedError(ModelError):
+    """调用过程中被重定向到了私有网段，已中止（07 §3.3 第三条）。
+
+    **不放在下面的 422 三兄弟里**：那三个是保存配置时对用户输入的校验；这一条发生在调用途中，
+    此刻没有任何"请求参数"可以指摘，是一次被拦下的 SSRF 尝试。``retryable = False``——
+    重试只会把同一个重定向再走一遍。
+    """
+
+    code, retryable = "model_redirect_blocked", False
+    default_message = "模型服务重定向到内网地址，已拒绝"
+
+
+# 模型配置的前置条件（409）：资源状态不允许继续，不是请求参数错。与 upload_not_completed /
+# review_not_ready 同一类，三个分开是因为前端要给三个不同的引导动作。
+
+
+class ModelNotConfiguredError(ConflictError):
+    """租户既没有指定 profile、也没有默认设置、平台池里也没有可用的（旧实现的第一句报错）。"""
+
+    code = "model_not_configured"
+    default_message = "尚未配置可用的模型，请先在模型配置中添加"
+
+
+class ModelProfileDisabledError(ConflictError):
+    """选中的 profile 存在但 ``enabled = false``。
+
+    "不存在"与"跨租户"走 ``NotFoundError``（全系统规则），只有"确实是你的、只是被停用了"
+    才走这里——否则就把"这条配置是否存在"泄露给了别的租户。
+    """
+
+    code = "model_profile_disabled"
+    default_message = "所选模型配置已停用"
+
+
+class ModelKeyMissingError(ConflictError):
+    """profile 存在且启用，但 ``api_key_ciphertext``/``api_key_iv`` 为空。"""
+
+    code = "model_key_missing"
+    default_message = "该模型配置缺少 API Key"
+
+
+# Base URL 的 SSRF 防护（422）：保存配置时对用户输入的校验，三条分开给三种不同的提示文案。
+
+
+class InvalidModelBaseUrlError(ValidationError):
+    code = "model_base_url_invalid"
+    default_message = "API Base URL 格式不正确"
+
+
+class InsecureModelBaseUrlError(ValidationError):
+    """必须 HTTPS，例外只有 ``localhost``/``127.0.0.1``/``::1``（旧实现 ``validateModelBaseUrl``）。"""
+
+    code = "model_base_url_insecure"
+    default_message = "API Base URL 必须使用 HTTPS，仅本机地址允许 HTTP"
+
+
+class PrivateNetworkBaseUrlError(ValidationError):
+    """域名解析到 10/8、172.16/12、192.168/16、169.254/16、fd00::/8 等私有网段。
+
+    07 §3.3 只对 ``tenant``/``personal`` scope 生效；``platform`` scope 由运营负责，
+    这个分支判断在 ``jianti_adapters.models.ssrf`` 里做，不在异常类里。
+    """
+
+    code = "model_base_url_private_network"
+    default_message = "API Base URL 指向内网地址，已拒绝"
+
 
 # ── 旧系统 14 条错误码对照表里的 8 个 409 叶子（docs/rebuild/06 §1.4）────
 
@@ -230,6 +434,29 @@ class DuplicateNameError(ConflictError):
     default_message = "名称已存在"
 
 
+class WorkerInternalError(JiantiError):
+    """worker 在识题过程中撞上一个**没有**被包装成 ``JiantiError`` 的异常。
+
+    08 阶段终审复核 Important 2：``jianti_worker.tasks.extraction._run_claimed`` 此前只
+    捕获 ``LeaseLostError``/``JiantiError``，任何别的异常（``PillowCropper.crop`` 没有把
+    ``PIL.UnidentifiedImageError`` 之类的 ``OSError`` 包成 ``JiantiError``；流跑到一半撞上
+    一个裸 ``asyncpg.OperationalError`` 同理）会整个逃出任务，于是这次失败**完全没有被
+    记账**：不走 ``_report_failure``（熔断计数不涨、``document_jobs`` 也不落真实错因），
+    任务卡在 ``processing`` 直到 90 秒租约自然过期，最后由回收器写下一句
+    ``"工作进程中断，等待自动恢复"``——告诉运营"进程被打断了"，而真相是它撞上了一个
+    真实的 bug。这个类的存在就是为了让那条路径有一个诚实的落点。
+
+    ``retryable = True``：一次未预期的异常最可能的成因是瞬时的（某一页图片恰好损坏会在
+    重试里稳定复现并最终走到 ``failed``，而连接抖动重试一次就好），退避重试的代价远小于
+    把一次可自愈的故障钉死成终态。真实的 Python traceback 由抛出点用
+    ``logger.exception`` 记进服务端日志——``message`` 只带异常类型与文案，不把整段
+    traceback 写进教师可见的 ``document_jobs.last_error``。
+    """
+
+    code, retryable = "worker_internal_error", True
+    default_message = "识题任务因内部错误中止"
+
+
 class NotImplementedYetError(JiantiError):
     """契约占位端点的统一反馈：response_model 已经定好、进了 OpenAPI，但业务逻辑要等对应阶段落地。
 
@@ -257,6 +484,29 @@ class UploadNotCompletedError(ConflictError):
 
     code = "upload_not_completed"
     default_message = "上传尚未完成，请稍候重试"
+
+
+class StorageObjectMissingError(ConflictError):
+    """已经入库的资源行指向的存储对象读不到——``stat()`` 返回 ``None``。
+
+    与 ``UploadNotCompletedError`` 的分界：那一条发生在**确认上传**的那一刻（字节还在
+    路上是完全正常的中间状态，教师重试一次就好）；这一条发生在**很久以后**真正要用这个
+    对象的时候（识题要读页图、导出要读裁剪图），此刻 ``pages``/``question_assets`` 的行
+    早已经是 completed 状态，对象却不在——要么是一次存储侧的瞬时读失败，要么是行与对象
+    之间真的不一致了。两种原因运营的处置完全不同，混成同一个 code 就没法区分。
+
+    ``retryable = True``（覆盖 ``ConflictError`` 继承来的 ``False``）：瞬时读失败是这两种
+    原因里更常见、也更容易自愈的那一种，而真正的不一致会在重试耗尽后照样落到
+    ``failed``，只是多花几次退避——反过来把一次网络抖动钉死成不可重试的终态则救不回来。
+
+    08 阶段终审复核 T8 Finding 4：``assemble_extraction_request`` 此前把
+    ``stat() is None`` 和 ``stat().size > 上限`` 合并成同一条 ``PayloadTooLargeError``，
+    对一份存储对象缺失的原卷给出"图片超过大小上限"这个事实上错误的诊断，且顺带把它标成
+    不可重试。
+    """
+
+    code, retryable = "storage_object_missing", True
+    default_message = "存储对象缺失，无法读取"
 
 
 class ResourceNotWritableError(ConflictError):

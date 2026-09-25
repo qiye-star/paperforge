@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from jianti_adapters.db.enums import (
@@ -23,6 +24,7 @@ from jianti_adapters.db.enums import (
     UserStatus,
 )
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
+from jianti_adapters.db.models.ingestion import Page
 from jianti_adapters.db.models.teaching import Student, Submission
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_domains.storage_keys import Bucket, page_key, submission_image_key
@@ -263,6 +265,54 @@ async def test_confirm_page_upload_happy_path(
     assert body["width"] == 800
     assert body["height"] == 600
     assert body["pageNumber"] == 1
+
+
+async def test_confirm_page_upload_persists_text_layer_and_image_hypotheses(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    memory_storage: InMemoryStorage,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """08b：路径 A 的文字层/图片候选随确认上传一起写入 pages 表——教师端未来的上传流程
+    唯一的写入口。
+    """
+    from io import BytesIO
+
+    from PIL import Image
+
+    document_id = seeded_questions.document.id
+    key = page_key(document_id, 3, "d" * 64, "png")
+    image = Image.new("RGB", (800, 600), (0, 0, 255))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    await memory_storage.put_bytes(key, buffer.getvalue(), bucket=Bucket.DOCUMENTS, content_type="image/png")
+
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    response = await client.post(
+        f"/documents/{document_id}/pages",
+        headers=_auth_headers(token),
+        json={
+            "key": key,
+            "pageNumber": 3,
+            "contentType": "image/png",
+            "width": 800,
+            "height": 600,
+            "textLayer": {"text": "第一题 已知函数……"},
+            "imageHypotheses": {"hints": ["后 4 张图可能是同一组选项 A-D"]},
+        },
+    )
+    assert response.status_code == 200
+
+    async with session_factory() as session:
+        page = (
+            await session.execute(
+                select(Page).where(Page.document_id == document_id, Page.page_number == 3)
+            )
+        ).scalar_one()
+    assert page.text_layer == {"text": "第一题 已知函数……"}
+    assert page.image_hypotheses == {"hints": ["后 4 张图可能是同一组选项 A-D"]}
 
 
 async def test_confirm_page_upload_declared_800x600_actual_400x300_is_rejected(

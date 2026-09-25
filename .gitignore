@@ -49,3 +49,12 @@ next-env.d.ts
 /data.pre-restore-*/
 /backups/
 .worktrees/
+
+# 实机端到端验证（docs/rebuild/08 阶段起）留下的一次性观测产物：状态轮询日志、
+# 状态快照转储。它们只在那一次验证的当场有意义，结论已经写进阶段文档与执行记录，
+# 不该被 `git add -A` 顺手带进提交。**不要**在这里忽略 deploy/docker-compose.e2e.yml、
+# deploy/jwks-mock/、deploy/scripts/init-e2e-* —— 那套脚手架（尤其是自托管的 JWKS mock，
+# 它让 e2e 不需要一个真实 Casdoor 实例）对后续阶段的本地/CI 验证是可复用的，是否入库
+# 留给人来决定，只是不该被误伤。
+/*_transitions.log
+/state_dump.json

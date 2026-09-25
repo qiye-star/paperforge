@@ -103,6 +103,20 @@ class Settings(BaseSettings):
     extraction_lease_seconds: int = 90
     extraction_heartbeat_seconds: int = 25
     extraction_max_attempts: int = 8
+    #: 流事件异常触发熔断的阈值。供应商抖动时运维需要临时放宽。
+    extraction_circuit_threshold: int = 3
+    #: 单个 worker 进程内并发处理的任务上限。整卷请求体可达 120MB，与「按租户并发」正交。
+    extraction_worker_max_jobs: int = 4
+    #: 单跳调度的信号量上限。防止大租户独占队列。
+    extraction_dispatch_fanout: int = 64
+    #: worker 优雅关闭的最长等待秒数。必须严格小于 compose 的 ``stop_grace_period: 120s``。
+    extraction_shutdown_wait_seconds: int = 100
+    #: 08b 第二阶段：清单驱动核实协议的总开关，默认关闭。打开后 `assemble_extraction_
+    #: request` 在路径 A 有可用解析结果时改用 `VERIFY_SYSTEM_PROMPT`（视觉逐条核实
+    #: 已知清单，而不是整卷自行分节、自报总数）；关闭时（或路径 A 结果不可用/被服务端
+    #: 降级复核判定不可信）行为与 08 阶段完全一致。旧协议永久保留，这个开关只决定
+    #: 走哪一条，不删除、不替换任何现有代码路径。
+    extraction_verify_protocol_enabled: bool = False
 
 
 settings = Settings()

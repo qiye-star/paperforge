@@ -120,3 +120,36 @@ def test_not_implemented_yet_carries_stage_in_extra() -> None:
     assert exc.extra == {"stage": "11"}
     assert exc.status == 501
     assert exc.code == "not_implemented"
+
+
+def test_thinking_mode_incompatible_is_not_retryable() -> None:
+    """唯一一个 retryable=True 会造成生产事故的成员——识题队列会在一个永远不可能成功
+
+    的模型上烧完 8 次重试尝试才放弃。这条不兼容是配置问题，不是网络抖动。
+    """
+    assert errors_module.ThinkingModeIncompatibleError.retryable is False
+    assert errors_module.ThinkingModeIncompatibleError.status == 422
+
+
+def test_no_dynamic_provider_http_status_codes() -> None:
+    """锁住 07 阶段的一个决定：杀掉旧系统 ``provider_http_{status}`` 那种动态 code，
+
+    映射到固定 code 集合（``model_auth_failed``/``model_request_rejected``/
+    ``model_rate_limited``/``model_error``/``model_timeout``）。前端只认 code，一个随
+    上游状态码变化的动态 code 前端永远接不完；上游状态码改放 ``extra.providerStatus``。
+    """
+    classes = _all_subclasses(JiantiError) | {JiantiError}
+    assert not any(c.code.startswith("provider_http_") for c in classes)
+
+
+def test_model_rate_limited_retry_after_is_an_instance_attribute() -> None:
+    """基类 ``retry_after_seconds`` 是类属性，``ModelRateLimitedError`` 必须能按次覆盖——
+
+    上游的 ``Retry-After`` 每次都不一样，不像 ``ExportBusyError`` 固定 5 秒。
+    """
+    exc = errors_module.ModelRateLimitedError("限流", retry_after_seconds=30)
+    assert exc.retry_after_seconds == 30
+    # 不传时落回类属性（默认 None），且不会静默塞进 extra。
+    bare = errors_module.ModelRateLimitedError()
+    assert bare.retry_after_seconds is None
+    assert bare.extra == {}

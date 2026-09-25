@@ -1,10 +1,10 @@
 # deploy/
 
-Docker Compose 本地开发环境：Redis + api + web（nginx 内置三个前端）。Casdoor
+Docker Compose 本地开发环境：Redis + api + worker + web（nginx 内置三个前端）。Casdoor
 使用运维方自己部署的外部实例，见 [`docs/rebuild/03`](../docs/rebuild/03-基础设施与本地环境.md)「五、Casdoor 初始化」。
 
-> **当前状态：已执行（docs/rebuild/03）。** 本机复用宿主已有的 PostgreSQL 与
-> MinIO，不在 compose 里起这两个服务；worker 服务留给
+> **当前状态：已执行（docs/rebuild/03；08 补上 `worker` 服务）。** 本机复用宿主
+> 已有的 PostgreSQL 与 MinIO，不在 compose 里起这两个服务；`worker` 服务见
 > [`docs/rebuild/08`](../docs/rebuild/08-异步任务与识题管道.md)。
 
 ## 服务与端口
@@ -12,12 +12,12 @@ Docker Compose 本地开发环境：Redis + api + web（nginx 内置三个前端
 | 服务 | 镜像/构建 | 宿主端口 | 说明 |
 |---|---|---|---|
 | `redis` | `redis:7-alpine` | 127.0.0.1:16379 | compose 自己的独立实例，不复用宿主 6379 |
-| `api` | `deploy/api.Dockerfile` | 不发布，经 web(nginx) | 容器内 8080 |
+| `api` | `deploy/api.Dockerfile`（`target: api`） | 不发布，经 web(nginx) | 容器内 8080 |
+| `worker` | `deploy/api.Dockerfile`（`target: worker`） | 不发布 | arq，`jianti_worker.settings.WorkerSettings`（08） |
 | `web` | `deploy/web.Dockerfile` | 80 | nginx + 三个 SPA 构建产物，一个镜像 |
 | ~~postgres~~ | 复用宿主 18.6 | 已有 5432 | 见 `scripts/init-host-postgres.sql` |
 | ~~minio~~ | 复用宿主 `C:\minio.exe` | 已有 9000/9001 | 见 `scripts/init-minio.sh` |
 | ~~casdoor~~ | 运维方自己的外部实例 | 用户自行提供 | 见 `docs/rebuild/03` §五 |
-| ~~worker~~ | 尚未实现 | — | `jianti_worker.settings.WorkerSettings` 属于 08 阶段 |
 
 容器访问宿主服务统一走 `host.docker.internal`（`extra_hosts: host-gateway`）。
 
@@ -86,8 +86,16 @@ Casdoor 启动时会先建出 `admin/app-built-in`（默认 `enableSignUp: true`
 `jianti-admin-ops` 自己的注册表单」——那条从来不是真正的攻击面。完整
 步骤见 `docs/rebuild/03`「五、Casdoor 初始化」。
 
-**4. `worker` 需要 `stop_grace_period: 120s`**（08 阶段接入时）
-识题任务持有 90 秒租约，粗暴 kill 会让任务卡到租约过期才被接管。
+**4. `worker` 需要 `stop_grace_period: 120s`**
+识题任务持有 90 秒租约，粗暴 kill 会让任务卡到租约过期才被接管；`docker-compose.yml`
+已经这样配置，且必须**严格大于** `WorkerSettings.job_completion_wait`
+（`app_settings.extraction_shutdown_wait_seconds`，默认 100 秒）——否则 arq 自己的
+SIGTERM 收尾窗口都还没走完，compose 就先送了 SIGKILL，`jianti_worker.lifecycle.
+on_shutdown` 主动释放租约的代码根本来不及跑。`api`/`worker` 两个服务共用同一份
+`deploy/api.Dockerfile`（多阶段，分别 `target: api`/`target: worker`）——两者的区别
+只在 `HEALTHCHECK` 与 `CMD`：worker 没有 HTTP 面，健康检查复用 arq 自带的
+`arq --check jianti_worker.settings.WorkerSettings`（读 Redis 里的心跳 sentinel），
+不是 `curl /healthz`。
 
 **5. 所有环境变量必须在 `deploy/.env.example` 里声明**
 代码里禁止出现未声明的 `os.getenv`。核对方式：
@@ -135,7 +143,7 @@ cd deploy && set -a && source .env && set +a && ./scripts/init-minio.sh
 ```bash
 cd deploy
 docker compose up -d --build
-docker compose ps                       # redis / api / web 全部 healthy
+docker compose ps                       # redis / api / worker / web 全部 healthy
 docker compose logs -f api
 set -a && source .env && set +a && ./scripts/healthcheck.sh   # 自动跑一遍验收清单里能自动化的部分
 ./scripts/reset-data.sh                 # 清空 jianti 应用数据（开发用，需输入 RESET 确认）

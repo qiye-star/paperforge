@@ -7,9 +7,16 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.2.108"
   },
   "devDependencies": {
-    "typescript": "^5.7.2"
+    "@napi-rs/canvas": "^1.0.9",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.9"
   }
 }

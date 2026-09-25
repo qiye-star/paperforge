@@ -2,8 +2,15 @@
 
 **FastAPI 装配层。** 把 adapters 的实现插进 domains 的接口，暴露成 HTTP。
 
-> **当前状态：06（后端骨架与 API 契约）已执行。** 见
-> [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)。
+> **当前状态：06（后端骨架与 API 契约）、07（模型网关与计量计费）已执行。** 见
+> [`docs/rebuild/06`](../../../docs/rebuild/06-后端骨架与API契约.md)、
+> [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)。
+>
+> 08b 增量：`routers/documents.py` 的 `ConfirmPageUploadRequest` 新增可选
+> `textLayer`/`imageHypotheses`（写进 `Page` 对应两列），`QueueDocumentRequest` 新增
+> 可选 `textParseResult`（直接赋值给已经 attach 在当前事务 session 上的 `Document`
+> ORM 对象，不需要单独一条 UPDATE）——三者都省略时是路径 A 不可用的默认状态，管道
+> 行为与 08 现状完全一致。改动后跑过 `make contract`，前端类型已重新生成。
 
 ## 结构
 
@@ -28,18 +35,28 @@ src/jianti_api/
 | 异常到状态码的映射 | 任何 worker 才需要的逻辑 |
 | 跨领域的应用服务编排 | |
 
-## 路由分组：06 之后的实际落地状态
+## 路由分组：07 之后的实际落地状态
 
 ```
 /healthz          真实（02 落地，06 补齐 response_model/operation_id）
-/auth  /platform   真实（05）；/platform/* 挂 require_ops 在 router 级 dependencies
+/auth              真实（05）
+/platform          真实（05 骨架 + 07 增量）；挂 require_ops 在 router 级 dependencies；
+                   model-profile CRUD/test、租户配额 list/upsert 真实；
+                   repricePlatformModelProfileUsage/getPlatformUsageSummary 占位（14）
 /questions         listQuestions/getQuestion 真实；approved/batch-delete 占位
 /documents         getDocument/confirmPageUpload 真实；review/delete 占位
 /bank  /paper-library  /papers  /tenant   全部占位（501 not_implemented）
 /files             真实：createUploadTicket（预签名 POST）/ createDownloadUrl
+/models            真实（07）：listModelProfiles/createModelProfile/setDefaultModelProfile/
+                   updateModelProfile/deleteModelProfile/testModelProfile，全部
+                   require(Action.MODEL_KEY_CONFIGURE)；test 走 Depends(model) 的
+                   MeteredModel，不是裸网关——连接测试也要写用量、也要过配额
+/usage             真实（07）：listUsageRecords/getUsageSummary/getQuotaStatus，全部
+                   require(Action.USAGE_VIEW)；getQuotaStatus 是 ◐ 的显式例外
+                   （教师能看租户级 limits/used 聚合，看不到别人的明细）
 
 question-folders / paper-folders / paper-templates / classes / assignments /
-submissions / practice / models / usage   预留，本阶段不建文件
+submissions / practice   预留，本阶段不建文件
 ```
 
 ## 硬规则
@@ -59,3 +76,11 @@ submissions / practice / models / usage   预留，本阶段不建文件
 ## 存储层集成
 
 `/files` 端点、`files_acl.py`、`confirmPageUpload` 都依赖 `jianti_adapters.storage`（`MinioStorage`/`InMemoryStorage` 都实现 `jianti_domains.ports.StoragePort`）。客户端**永远不提供对象 key**——服务端从类型化字段（`purpose`/`documentId`/`pageNumber`/`sha256`/…）构造，上传路径因此没有路径穿越面；下载端点的 key 走 query 参数，不走 `{key:path}`。
+
+## 模型网关集成
+
+`deps.py::model()` 组装 `MeteredModel(get_model_gateway(), quota=..., sink=..., ctx=...)`
+注入进 `/models/{id}/test` 与未来 08/11/13 的调用点——路由层/领域服务只认识
+`jianti_domains.ports.ModelPort`，从不直接拿 `get_model_gateway()` 的裸网关（拿了就
+意味着跳过配额检查与用量写入，`test_model_profile` 端点第一版就踩过这个坑）。测试用
+`app.dependency_overrides[model] = lambda: ScriptedModel(...)`，与 `storage()` 一致。
