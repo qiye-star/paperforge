@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Any, Final
@@ -25,37 +27,70 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
 from jianti_adapters.db.enums import (
+    AnswerSource,
     AnswerStatus,
     AssetKind,
     AssetRole,
     AssetSource,
+    ContentKind,
+    ExtractionAgreement,
+    ExtractionVariantSource,
     QuestionStatus,
     QuestionType,
     QuestionVisibility,
 )
-from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionTag, Tag
-from jianti_adapters.db.models.ingestion import DocumentSection
+from jianti_adapters.db.models.bank import (
+    Question,
+    QuestionAsset,
+    QuestionExtractionVariant,
+    QuestionRegion,
+    QuestionTag,
+    Tag,
+)
+from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_adapters.db.models.ingestion import Page as PageRow
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.ingestion.cropper import PillowCropper
-from jianti_api.deps import get_session, require, storage
+from jianti_adapters.models.registry import resolve_profile
+from jianti_api.deps import get_session, model, require, storage
 from jianti_api.files_acl import sign_download_urls
 from jianti_api.pagination import Page, PageParams, Pagination, SortKey, parse_sort
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import (
     ConflictError,
     DuplicateQuestionNumberError,
+    EmptyModelResponseError,
+    ImageUndecodableError,
+    InvalidStorageKeyError,
     JiantiError,
+    ModelTimeoutError,
     NotFoundError,
     NotImplementedYetError,
+    PayloadTooLargeError,
     StorageObjectMissingError,
     ValidationError,
 )
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
+from jianti_domains.ingestion.crossvalidate import compare_question
+from jianti_domains.ingestion.normalize import normalize_question, safe_extraction_box
+from jianti_domains.ingestion.parse_result_json import (
+    deserialize_parsed_question,
+    serialize_parsed_question,
+)
 from jianti_domains.ingestion.ports import ImageCropPort, PercentBox
-from jianti_domains.ports import StoragePort
-from jianti_domains.storage_keys import LIMITS, Purpose, bucket_for, crop_key, parse_key
+from jianti_domains.ingestion.prompts import SYSTEM_PROMPT, build_user_text, page_label
+from jianti_domains.ingestion.stream_parser import ExtractionStreamParser, QuestionRecord
+from jianti_domains.model_calls import ModelCallRequest, ModelImage, UsageContext, UsagePurpose
+from jianti_domains.ports import ModelPort, StoragePort
+from jianti_domains.storage_keys import (
+    LIMITS,
+    DocumentKey,
+    Purpose,
+    bucket_for,
+    crop_key,
+    parse_key,
+)
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
@@ -1216,3 +1251,426 @@ async def delete_question_asset(
     """
     asset = await _load_question_asset(session, ctx, question_id=question_id, asset_id=asset_id)
     await session.delete(asset)
+
+
+# ── 单题窄范围重识别（docs/rebuild/10 §2.4d、实施计划 §1.2 末条）──────────────
+#
+# 验收原文：「调整框选后可重新识别该题，结果需教师确认才保存」。所以本端点是"读 + 重跑 +
+# 写草稿"三件事，**不写 questions 行**：
+#
+# 1. 输入是这道题**当前**的框选区域——``question_regions``（跨页分段框选，按 position 排序）；
+#    没有 region 行时退回 ``questions.page_number`` + ``questions.bbox``。后者不是异常状态，
+#    单块区域是绝大多数题的原貌，管道落库时也只写 questions.bbox，region 行只在教师事后
+#    把一道题拆成多块时才存在。
+# 2. 识别本身**不是第二套实现**：提示词用的是整卷识题那一份 ``SYSTEM_PROMPT`` /
+#    ``build_user_text``（只是喂进去的图少了几张），事件流解的是同一个
+#    ``ExtractionStreamParser``，题目归一化走同一个 ``normalize_question``，两路一致性仍是
+#    同一个 ``compare_question``。差异只有"喂几张图"与"落哪里"两处——窄范围重识别就是
+#    同一次识别作用在更窄的输入上，为它写第二份提示词/解析器正是要避免的那件事。
+# 3. 结果写进 ``question_extraction_variants`` 的 ``source=vision`` 行（``payload`` /
+#    ``agreement`` / ``field_diff`` / ``answer_source`` 四列一起替换）。审核台读 variant 行
+#    是 vision 优先、text 兜底（``documents._load_agreement_facts``），所以替换这一行就足以
+#    让教师看到新结论。``source=text`` 那一行**不动**：管道写两条行时两行带的是同一份比较
+#    结论，而这里那次比较确实是拿 text 行的 payload 做的、同步更新它那三列也说得通；不更新
+#    是因为——它的 payload 这一轮没有重算，把"结论"换成新的、"依据"留在旧的，只会让那一行
+#    内部不自洽；而它的比较列只在**没有** vision 行时才会被读到（本端点永远留下 vision 行），
+#    留在旧值不会通过任何接口暴露出去。
+
+_REEXTRACT_MAX_OUTPUT_TOKENS: Final[int] = 32_768
+
+
+class QuestionReExtractOut(CamelModel):
+    """``POST /questions/{id}/re-extract`` 的 202 响应——契约只有这两个字段（实施计划 §1.2）。
+
+    完整结果已经落进 variant 行、审核页读得到，没有必要在这里再回一份：那会让这个响应的
+    形状跟着 ParsedQuestion 一起漂移，而前端此刻真正需要的只是"这次比对结论是什么"。
+    """
+
+    question_id: UUID
+    agreement: ExtractionAgreement
+
+
+async def _load_reextract_regions(
+    session: AsyncSession, ctx: TenantContext, question: Question
+) -> list[tuple[int, dict[str, Any]]]:
+    """这道题当前要重识别的区域，按 ``(page_number, bbox)`` 返回。
+
+    顺序与 ``documents._load_questions_regions`` 一致（``position, page_number, id``）——
+    跨页题的"第几块"是教师框选时的顺序，模型收到的图片顺序应当与之一致。
+    """
+    regions = (
+        (
+            await session.execute(
+                select(QuestionRegion)
+                .where(
+                    QuestionRegion.tenant_id == ctx.tenant_id,
+                    QuestionRegion.question_id == question.id,
+                )
+                .order_by(QuestionRegion.position, QuestionRegion.page_number, QuestionRegion.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if regions:
+        return [(region.page_number, dict(region.bbox)) for region in regions]
+    return [(question.page_number, dict(question.bbox))]
+
+
+async def _crop_region_image(
+    session: AsyncSession,
+    store: StoragePort,
+    crop_tool: ImageCropPort,
+    ctx: TenantContext,
+    *,
+    document_id: UUID,
+    page_number: int,
+    bbox: dict[str, Any],
+) -> tuple[ModelImage, int, int]:
+    """一页一框 → 一张 ``ModelImage``（外加裁剪后的宽高，拼 ``page_sizes`` 用）。
+
+    读页图的顺序与 ``answer_imports._load_page_image`` 逐句一致：``parse_key`` →
+    ``isinstance(parsed, DocumentKey)`` → ``bucket_for`` → ``stat``（先探在不在、多大）→
+    ``get_bytes``。那条注释里的原因是硬的——``get_bytes(max_bytes=...)`` 是**截断**不是拒绝，
+    25MB 的页图传 20MB 上限只会静默拿到前 20MB 字节。
+
+    裁剪**不落存储**：``create_question_asset`` 写 ``crop_key`` 是因为那是一次持久化的资产
+    创建，这里的字节只喂给模型，落一个等着被 GC 捡走的对象没有意义。
+
+    ``PillowCropper.crop`` 把 ``PIL.UnidentifiedImageError``（一个 ``OSError``）原样抛出，
+    它是 ``ImageUndecodableError`` 的文案所说的"图片无法解码、已损坏"——在这里翻成那个类型化
+    异常，页图损坏是 422 而不是 500（``questions`` 的资产端点没做这一步，本端点做，是因为
+    它读的页图不经过任何上传校验：框选区域直接决定了裁哪一块，损坏的页图必须先说清楚）。
+    """
+    page = (
+        await session.execute(
+            select(PageRow).where(
+                PageRow.document_id == document_id,
+                PageRow.page_number == page_number,
+                PageRow.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if page is None:
+        raise NotFoundError(f"第 {page_number} 页不存在")
+
+    parsed = parse_key(page.storage_key)
+    if not isinstance(parsed, DocumentKey) or parsed.document_id != document_id:
+        raise InvalidStorageKeyError(
+            f"第 {page_number} 页的存储 key 与所属文档不匹配", page_number=page_number
+        )
+    bucket = bucket_for(parsed, tenant_id=ctx.tenant_id)
+    stat = await store.stat(page.storage_key, bucket=bucket)
+    if stat is None:
+        raise StorageObjectMissingError(
+            f"第 {page_number} 页图片的存储对象缺失，无法裁剪",
+            page_number=page_number,
+            storage_key=page.storage_key,
+        )
+    if stat.size > LIMITS[Purpose.PAGE].max_bytes:
+        raise PayloadTooLargeError(
+            f"第 {page_number} 页图片超过单页"
+            f" {LIMITS[Purpose.PAGE].max_bytes // (1024 * 1024)}MB 上限",
+            page_number=page_number,
+        )
+    page_bytes = await store.get_bytes(
+        page.storage_key, bucket=bucket, max_bytes=LIMITS[Purpose.PAGE].max_bytes
+    )
+
+    x, y, width, height = safe_extraction_box(bbox)
+    try:
+        crop_result = await crop_tool.crop(
+            page_bytes, PercentBox(x=x, y=y, width=width, height=height)
+        )
+    except OSError as exc:
+        raise ImageUndecodableError(
+            f"第 {page_number} 页的页图无法解码，未能裁出这道题的区域", page_number=page_number
+        ) from exc
+
+    return (
+        ModelImage(
+            # 标签沿用协议层唯一的那份文案（``page_label``）。这里的页码是**区域所在的
+            # 真实页码**而不是"第几张图"，跨页题的两块因此各自带着自己的页码。
+            label=page_label(page_number),
+            # 用裁剪结果自己报的 media type，而不是从页图 key 的扩展名反推——字节是
+            # cropper 刚编码出来的，它说什么就是什么。
+            media_type=crop_result.content_type,
+            data_base64=base64.b64encode(crop_result.data).decode("ascii"),
+        ),
+        crop_result.width,
+        crop_result.height,
+    )
+
+
+async def _run_reextraction_stream(
+    model_port: ModelPort, request: ModelCallRequest, *, timeout_seconds: float
+) -> dict[str, Any] | None:
+    """跑完这次窄范围识别的流，返回**第一条** ``question`` 事件的原始 dict（没有则 ``None``）。
+
+    消费方式与 ``ingestion.service.run_extraction_stream`` 完全一致（``parser.push`` 逐帧、
+    收尾 ``parser.finish``），区别只是没有 ``_handle_record`` 那一套落库副作用：本端点只问
+    "这一道题是什么"，meta/verify/extra/done 四个事件在这里没有接收方（分节、题量对账都是
+    整卷识题的概念）。**不提前 break**：`MeteredModel` 靠 ``done`` 那一帧的归一化 usage 写
+    用量记录，半路跳出去等于这次调用不计费。
+
+    超过一条 question 事件时取第一条——窄范围输入（一道题的几个裁剪块）正常只会产出一条；
+    万一模型把小题 a/b 也拆出来，取第一条是这里唯一说得通的选择，多余的不会静默写坏任何
+    已有数据（这一整行 payload 就是本次结果）。
+
+    ## 为什么要一个总超时
+
+    ``ModelPort.stream()`` 的真实网关（``HttpModelGateway``）只有两个上界：**首次发送**用
+    ``profile.timeout_seconds``，以及**相邻两帧的空闲间隔**（``STREAM_IDLE_TIMEOUT_SECONDS``
+    = 90 秒）。**没有总时长上界**——整卷识题跑在 worker 里、由租约与重试驱动，可以接受这一点；
+    本端点是在一个同步 HTTP 请求里驱动流式调用，没有总上界就意味着一个持续吐 token 的请求
+    能把一个连接挂到天荒地老。所以这里补一个，用 ``profile.timeout_seconds``（DB 列
+    ``timeout_ms``，默认 90000，就是这条 profile 为**一次模型请求**配置的超时），既有机制、
+    不新造常量。
+
+    超时落到既有的 ``ModelTimeoutError``（504 ``model_timeout``），**不是**
+    ``StreamIdleTimeoutError``——后者的 docstring 明确划定了"空闲"与"总"的分界，借用它会让
+    运营把"对端卡死"和"我们主动掐断一个太长的请求"看成同一种故障。没有任何部分写落库：本
+    函数的唯一副作用是返回值，写库发生在它返回之后。
+    """
+    parser = ExtractionStreamParser()
+    first: dict[str, Any] | None = None
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            async for delta in model_port.stream(request):
+                if not delta.text:
+                    continue
+                for record in parser.push(delta.text):
+                    if first is None and isinstance(record, QuestionRecord):
+                        first = record.question
+            for record in parser.finish():
+                if first is None and isinstance(record, QuestionRecord):
+                    first = record.question
+    except TimeoutError as exc:
+        raise ModelTimeoutError(
+            f"窄范围重识别超过 {timeout_seconds:.0f} 秒，已中止"
+        ) from exc
+    return first
+
+
+async def _load_variant(
+    session: AsyncSession, ctx: TenantContext, *, question_id: UUID, source: ExtractionVariantSource
+) -> QuestionExtractionVariant | None:
+    return (
+        await session.execute(
+            select(QuestionExtractionVariant).where(
+                QuestionExtractionVariant.tenant_id == ctx.tenant_id,
+                QuestionExtractionVariant.question_id == question_id,
+                QuestionExtractionVariant.source == source,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _replace_vision_variant(
+    session: AsyncSession,
+    ctx: TenantContext,
+    *,
+    question_id: UUID,
+    payload: dict[str, Any],
+    agreement: ExtractionAgreement,
+    field_diff: list[dict[str, Any]] | None,
+    answer_source: AnswerSource | None,
+) -> None:
+    """把 ``source=vision`` 那一行**替换**成本次重识别的结果。
+
+    **替换不是新增**：``question_extraction_variants`` 有 ``UniqueConstraint(question_id,
+    source)``（docs/rebuild/04），一道题一条路只有一行；重识别更新的是"视觉这条路最后看到的
+    结论"，语义与整卷识题 ``persist_question`` 里的 ``_upsert_extraction_variant`` 一致。
+    那个私有方法不可直接复用（``pg_insert(...).on_conflict_do_update(...)`` 是 Postgres 专属，
+    而且仓储的每个方法自开一个 ``session_scope()``、拿的不是本请求的事务），所以这里是同一
+    语义的可移植重写：先查后写，并发窗口由 ``UniqueConstraint`` 兜住（``IntegrityError`` 回滚
+    SAVEPOINT 后重查、改走更新分支）。
+
+    **本函数是这次请求里唯一的写**：``questions`` 行的任何一列在任何路径上都没有被赋值过。
+    这正是本端点的核心不变量——"结果需教师确认才保存"，题目行只由教师的确认动作改。
+    """
+    existing = await _load_variant(
+        session, ctx, question_id=question_id, source=ExtractionVariantSource.VISION
+    )
+    # SAVEPOINT 在写之前开好（``begin_nested()`` 自己会先 flush 一次当前 pending 状态，
+    # 放在 add 之后开就会让那次隐式 flush 落在 try 之外——同 patch_question 的说明）。
+    nested = await session.begin_nested()
+    target = existing
+    if target is None:
+        target = QuestionExtractionVariant(
+            tenant_id=ctx.tenant_id,
+            question_id=question_id,
+            source=ExtractionVariantSource.VISION,
+            payload=payload,
+            agreement=agreement,
+            field_diff=field_diff,
+            answer_source=answer_source,
+        )
+        session.add(target)
+    target.payload = payload
+    target.agreement = agreement
+    target.field_diff = field_diff
+    target.answer_source = answer_source
+    try:
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        # 预检说"没有 vision 行"、写下去仍撞唯一约束（并发窗口）：重查确认撞的确实是它，
+        # 改走更新；重查为空说明撞的是别的约束，原样抛出，不冒认。
+        target = await _load_variant(
+            session, ctx, question_id=question_id, source=ExtractionVariantSource.VISION
+        )
+        if target is None:
+            raise
+        target.payload = payload
+        target.agreement = agreement
+        target.field_diff = field_diff
+        target.answer_source = answer_source
+        await session.flush()
+    await nested.commit()
+
+
+@router.post(
+    "/{question_id}/re-extract",
+    response_model=QuestionReExtractOut,
+    status_code=202,
+    operation_id="reExtractQuestion",
+    summary="按该题当前的框选区域重新识别一次，结果作为草稿写进视觉 variant 行",
+)
+async def re_extract_question(
+    question_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+    crop_tool: Annotated[ImageCropPort, Depends(cropper)],
+    model_port: Annotated[ModelPort, Depends(model)],
+) -> QuestionReExtractOut:
+    """调整框选后重新识别这一道题（docs/rebuild/10 验收项、实施计划 §1.2）。
+
+    ``202`` + ``{questionId, agreement}``。**结果只是草稿**：只替换该题 ``source=vision``
+    的 variant 行，``questions`` 行的 stem/options/answer/analysis/status/
+    needs_human_review 一个字段都不动，教师通过正常的差异界面确认后再由别的端点落库。
+
+    没有请求体：要识别什么完全由题目当前的位置事实决定（``question_regions``，或题的
+    ``page_number``+``bbox``）。让客户端传坐标就多了一条"框选和题目行不一致"的路径，而
+    "调整框选后再识别"的前提恰恰是框选**已经**被保存进了这些事实。
+
+    顺序：题目 404 → 文档 404 → 模型配置（409/501 家族，在读任何页图之前——一条"没配模型"
+    的请求不该先花掉几次存储读）→ 读区域 → 裁剪 → 调用 → 归一化 → 交叉校验 → 替换 variant 行。
+    失败（模型报错、超时、协议违约、页图缺失）全部走既有类型化异常，且没有任何部分写。
+    """
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    document = (
+        await session.execute(
+            select(Document).where(
+                Document.id == question.document_id, Document.tenant_id == ctx.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if document is None:
+        raise NotFoundError()
+
+    profile = await resolve_profile(session, tenant_id=ctx.tenant_id, requires_vision=True)
+
+    regions = await _load_reextract_regions(session, ctx, question)
+    images: list[ModelImage] = []
+    page_sizes: list[tuple[int, int, int]] = []
+    for page_number, bbox in regions:
+        image, width, height = await _crop_region_image(
+            session,
+            store,
+            crop_tool,
+            ctx,
+            document_id=question.document_id,
+            page_number=page_number,
+            bbox=bbox,
+        )
+        images.append(image)
+        page_sizes.append((page_number, width, height))
+
+    request = ModelCallRequest(
+        profile=profile,
+        system=SYSTEM_PROMPT,
+        # ``page_count`` 在这条提示词里说的是"这次一共给了几张图"。窄范围重识别给的是一道题
+        # 的几个裁剪块，所以它就是 ``len(images)``；下面 ``normalize_question`` 需要的
+        # ``page_count`` 是另一个东西（模型输出里的页码要落在什么范围内），那个必须用文档的
+        # 真实页数，不能用图片张数——第 7 页的一道题只送 1 张图，拿 1 当上界会把页码钳到 1。
+        text=build_user_text(
+            file_name=document.name, page_count=len(images), page_sizes=page_sizes
+        ),
+        images=tuple(images),
+        meter=UsageContext(
+            # 用途沿用 PAGE_EXTRACTION：``UsagePurpose`` 没有 re_extract 成员，而它的取值要落进
+            # ``usage_records`` 的 CHECK 约束（加一个成员就是一条迁移）。按页计费也说得通——
+            # 这次调用花的正是"再识一遍这一页"的钱。
+            purpose=UsagePurpose.PAGE_EXTRACTION,
+            document_id=document.id,
+            page_number=question.page_number,
+            page_count=len(images),
+        ),
+        max_output_tokens=_REEXTRACT_MAX_OUTPUT_TOKENS,
+    )
+
+    raw_question = await _run_reextraction_stream(
+        model_port, request, timeout_seconds=profile.timeout_seconds
+    )
+    if raw_question is None:
+        raise EmptyModelResponseError("模型没有为这次框选返回任何题目")
+
+    # 模型输出里的页码上界：文档真实页数与本次送达的最大页码取大值。后者只在文档
+    # ``page_count`` 落后于实际页行时才有意义（变式题所在的"无原卷文档" page_count=0，
+    # 但那种题没有页图、走不到这里）。
+    vision_question, _diagnostics = normalize_question(
+        raw_question,
+        # ``sections`` 就地被 ``normalize_question`` 追加、从不被读回，传空列表与传文档的真实
+        # 节列表对返回值**完全等价**（``_resolve_section`` 只 append）——传空是刻意的：本端点
+        # 绝不创建 ``document_sections`` 行。
+        sections=[],
+        page_count=max([document.page_count, *(page_number for page_number, _bbox in regions)]),
+        # 标签白名单传空：提示词从来不告诉模型"哪几个标签可用"，管道那份白名单来自
+        # ``tag_catalog``（本端点读不到、也不该在主表之外多读一张目录表）。标签不在
+        # ``compare_question`` 的比对字段里，教师真正的标签在 ``question_tags`` 上，不受影响。
+        allowed_tags=(),
+    )
+
+    text_variant = await _load_variant(
+        session, ctx, question_id=question_id, source=ExtractionVariantSource.TEXT
+    )
+    text_question = (
+        deserialize_parsed_question(text_variant.payload) if text_variant is not None else None
+    )
+    # 这两支的映射与 ``ingestion.service._handle_question`` 逐字一致（那是这个映射的权威出处）：
+    # 没有文本路结果就是 ``vision_single``（"只有一条路，没有对照"），不是 ``vision_only``
+    # （那个说的是"路径 A 跑了、没找到这道题"）——重识别压根没跑路径 A。
+    field_diff: list[dict[str, Any]] | None = None
+    if text_question is None:
+        agreement = ExtractionAgreement.VISION_SINGLE
+        answer_source = None
+    else:
+        comparison = compare_question(
+            text_question, vision_question, content_kind=document.content_kind or ContentKind.WITH_ANSWERS
+        )
+        agreement = comparison.agreement
+        answer_source = comparison.answer_source
+        field_diff = [
+            {
+                "field": diff.field,
+                "textValue": diff.text_value,
+                "visionValue": diff.vision_value,
+                "similarity": diff.similarity,
+            }
+            for diff in comparison.field_diffs
+        ] or None
+
+    await _replace_vision_variant(
+        session,
+        ctx,
+        question_id=question_id,
+        payload=serialize_parsed_question(vision_question),
+        agreement=agreement,
+        field_diff=field_diff,
+        answer_source=answer_source,
+    )
+    return QuestionReExtractOut(question_id=question_id, agreement=agreement)

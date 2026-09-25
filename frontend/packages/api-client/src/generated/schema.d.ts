@@ -1127,6 +1127,38 @@ export interface paths {
         patch: operations["updateQuestionAsset"];
         trace?: never;
     };
+    "/questions/{question_id}/re-extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 按该题当前的框选区域重新识别一次，结果作为草稿写进视觉 variant 行
+         * @description 调整框选后重新识别这一道题（docs/rebuild/10 验收项、实施计划 §1.2）。
+         *
+         *     ``202`` + ``{questionId, agreement}``。**结果只是草稿**：只替换该题 ``source=vision``
+         *     的 variant 行，``questions`` 行的 stem/options/answer/analysis/status/
+         *     needs_human_review 一个字段都不动，教师通过正常的差异界面确认后再由别的端点落库。
+         *
+         *     没有请求体：要识别什么完全由题目当前的位置事实决定（``question_regions``，或题的
+         *     ``page_number``+``bbox``）。让客户端传坐标就多了一条"框选和题目行不一致"的路径，而
+         *     "调整框选后再识别"的前提恰恰是框选**已经**被保存进了这些事实。
+         *
+         *     顺序：题目 404 → 文档 404 → 模型配置（409/501 家族，在读任何页图之前——一条"没配模型"
+         *     的请求不该先花掉几次存储读）→ 读区域 → 裁剪 → 调用 → 归一化 → 交叉校验 → 替换 variant 行。
+         *     失败（模型报错、超时、协议违约、页图缺失）全部走既有类型化异常，且没有任何部分写。
+         */
+        post: operations["reExtractQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/queue": {
         parameters: {
             query?: never;
@@ -2638,6 +2670,21 @@ export interface components {
             /** Tagids */
             tagIds?: string[] | null;
             type?: components["schemas"]["QuestionType"] | null;
+        };
+        /**
+         * QuestionReExtractOut
+         * @description ``POST /questions/{id}/re-extract`` 的 202 响应——契约只有这两个字段（实施计划 §1.2）。
+         *
+         *     完整结果已经落进 variant 行、审核页读得到，没有必要在这里再回一份：那会让这个响应的
+         *     形状跟着 ParsedQuestion 一起漂移，而前端此刻真正需要的只是"这次比对结论是什么"。
+         */
+        QuestionReExtractOut: {
+            agreement: components["schemas"]["ExtractionAgreement"];
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
         };
         /**
          * QuestionRegionOut
@@ -5101,6 +5148,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reExtractQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionReExtractOut"];
                 };
             };
             /** @description Validation Error */

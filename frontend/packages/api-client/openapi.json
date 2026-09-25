@@ -3572,6 +3572,25 @@
         "title": "QuestionPatchRequest",
         "type": "object"
       },
+      "QuestionReExtractOut": {
+        "description": "``POST /questions/{id}/re-extract`` 的 202 响应——契约只有这两个字段（实施计划 §1.2）。\n\n完整结果已经落进 variant 行、审核页读得到，没有必要在这里再回一份：那会让这个响应的\n形状跟着 ParsedQuestion 一起漂移，而前端此刻真正需要的只是\"这次比对结论是什么\"。",
+        "properties": {
+          "agreement": {
+            "$ref": "#/components/schemas/ExtractionAgreement"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "agreement"
+        ],
+        "title": "QuestionReExtractOut",
+        "type": "object"
+      },
       "QuestionRegionOut": {
         "description": "跨页题目的一个分段框选（``question_regions`` 行）。",
         "properties": {
@@ -9258,6 +9277,83 @@
           }
         },
         "summary": "编辑资产的角色/选项绑定/标签/几何/顺序（局部更新）",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
+    "/questions/{question_id}/re-extract": {
+      "post": {
+        "description": "调整框选后重新识别这一道题（docs/rebuild/10 验收项、实施计划 §1.2）。\n\n``202`` + ``{questionId, agreement}``。**结果只是草稿**：只替换该题 ``source=vision``\n的 variant 行，``questions`` 行的 stem/options/answer/analysis/status/\nneeds_human_review 一个字段都不动，教师通过正常的差异界面确认后再由别的端点落库。\n\n没有请求体：要识别什么完全由题目当前的位置事实决定（``question_regions``，或题的\n``page_number``+``bbox``）。让客户端传坐标就多了一条\"框选和题目行不一致\"的路径，而\n\"调整框选后再识别\"的前提恰恰是框选**已经**被保存进了这些事实。\n\n顺序：题目 404 → 文档 404 → 模型配置（409/501 家族，在读任何页图之前——一条\"没配模型\"\n的请求不该先花掉几次存储读）→ 读区域 → 裁剪 → 调用 → 归一化 → 交叉校验 → 替换 variant 行。\n失败（模型报错、超时、协议违约、页图缺失）全部走既有类型化异常，且没有任何部分写。",
+        "operationId": "reExtractQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionReExtractOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "按该题当前的框选区域重新识别一次，结果作为草稿写进视觉 variant 行",
         "tags": [
           "questions"
         ]
