@@ -7,6 +7,11 @@ export {
   type SseWithPollingFallbackOptions,
 } from "./sse";
 export { useSseWithPollingFallback } from "./useSseWithPollingFallback";
+export {
+  createFetchEventSource,
+  type FetchEventSourceFetch,
+  type FetchEventSourceOptions,
+} from "./fetchEventSource";
 export { useShellSession, type ShellSessionResult, type ShellSessionTenant } from "./useShellSession";
 export { createQueryClient, QueryClientProvider } from "./queryClient";
 // docs/plan/10 §2.2：上传/审核工作台用到的具体资源查询模块。

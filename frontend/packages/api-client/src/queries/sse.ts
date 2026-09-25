@@ -5,10 +5,18 @@
  * （只在独立 worktree 里），所以这里**只写通用原语**，不写 `useDocumentEvents` 这类绑定具体
  * 资源的封装——那个端点存在之后，10 阶段照这里的模式接一个薄封装即可，本阶段无法端到端验证。
  *
- * 纯类、零 React、`EventSource` 可通过 `createEventSource` 注入——`frontend/` 没有 jsdom，
+ * 纯类、零 React、传输层可通过 `createEventSource` 注入——`frontend/` 没有 jsdom，
  * 纯 Node vitest 环境里没有全局 `EventSource`，靠依赖注入让 `sse.test.ts` 不需要新增测试
  * 基础设施就能跑。
+ *
+ * ## 默认传输层是 fetch 版，不是原生 `EventSource`（R24）
+ *
+ * 后端只认 `Authorization: Bearer` 请求头，而原生 `EventSource` 不能自定义请求头——用它
+ * 这条流永远 401。默认走 `createFetchEventSource`（见该文件顶部），经 `apiFetch` 带上
+ * Bearer/租户头。**不要**把它"简化"回 `new EventSource(url)`。
  */
+
+import { createFetchEventSource } from "./fetchEventSource";
 
 export interface EventSourceLike {
   addEventListener(type: string, listener: (event: MessageEvent) => void): void;
@@ -31,7 +39,8 @@ export interface SseWithPollingFallbackOptions {
   createEventSource?: EventSourceFactory;
 }
 
-const defaultCreateEventSource: EventSourceFactory = (url) => new EventSource(url);
+// R24：原生 EventSource 无法携带 Authorization 头，见文件顶部。
+const defaultCreateEventSource: EventSourceFactory = (url) => createFetchEventSource(url);
 
 type Mode = "sse" | "polling" | "stopped";
 

@@ -9,6 +9,11 @@
  * `done` 触发 `qk.documents()` 失效——识题完成后列表/进度自动刷新，取代旧系统的
  * `window.location.reload()`（见 `MIGRATION_CHECKLIST.md`）。
  *
+ * 传输层默认是 fetch 版 `createFetchEventSource`（经 `apiFetch` 带 Bearer 头），**不是**
+ * 原生 `EventSource`——后者不能自定义请求头、在后端只认 Bearer 的鉴权下永远 401（R24，
+ * 见 `sse.ts`/`fetchEventSource.ts` 顶部）。URL 因此是不带 `/api` 前缀的相对路径，
+ * `/api` 由 `apiFetch` 补。要"简化"回去之前先读 R24。
+ *
  * 纯函数 `buildDocumentEventsOptions` 与 `documentEventsUrl` 单独导出，让测试可以注入假的
  * `EventSourceLike` 直接断言 URL、注册的事件名与 `done` 回调，不需要 React 渲染环境
  * （照 `sse.test.ts` 的写法）。
@@ -29,13 +34,10 @@ export const DOCUMENT_EVENT_NAMES = ["snapshot", "phase", "question", "job", "do
 export type DocumentEventName = (typeof DOCUMENT_EVENT_NAMES)[number];
 
 /**
- * `EventSource` 只接受绝对 URL 或同源相对路径，且**不能自定义请求头**（拿不到
- * `Authorization`）。这里拼成经 Nginx/开发代理转发的 `/api/...` 同源地址——鉴权走
- * cookie / 反向代理，不是 `http.ts` 的 Bearer 头。开发期 `vite.config.ts` 已把 `/api`
- * 代理到 8000。
+ * SSE 流的路径（相对约定，**不带** `/api` 前缀——由 `apiFetch` 补，见文件顶部 R24 说明）。
  */
 export function documentEventsUrl(documentId: string): string {
-  return `/api/documents/${encodeURIComponent(documentId)}/events`;
+  return `/documents/${encodeURIComponent(documentId)}/events`;
 }
 
 /** SSE 降级后的轮询路径（相对 `apiFetchJson` 的约定，不带 `/api` 前缀——由 http.ts 补）。 */

@@ -9,10 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildDocumentEventsOptions,
+  buildQueueEventsOptions,
   createDocument,
   DOCUMENT_EVENT_NAMES,
   documentEventsUrl,
   documentProgressPath,
+  QUEUE_EVENT_NAMES,
+  queueEventsUrl,
   requestUploadTicket,
   SseWithPollingFallback,
   submitToTicket,
@@ -143,7 +146,7 @@ describe("files.ts", () => {
 });
 
 describe("documentEvents.ts", () => {
-  it("绑定到 /api/documents/{id}/events，注册五个事件名", () => {
+  it("绑定到 /documents/{id}/events（相对路径，/api 由 apiFetch 补），注册五个事件名", () => {
     const fakeSource = new FakeEventSource();
     const createEventSource = vi.fn(() => fakeSource);
 
@@ -156,7 +159,7 @@ describe("documentEvents.ts", () => {
     const controller = new SseWithPollingFallback(options);
     controller.start();
 
-    expect(createEventSource).toHaveBeenCalledWith("/api/documents/doc-1/events");
+    expect(createEventSource).toHaveBeenCalledWith("/documents/doc-1/events");
     for (const name of DOCUMENT_EVENT_NAMES) {
       expect(fakeSource.listeners.has(name)).toBe(true);
     }
@@ -185,7 +188,44 @@ describe("documentEvents.ts", () => {
   });
 
   it("URL 与轮询兜底路径（progress）按约定前缀拼装", () => {
-    expect(documentEventsUrl("doc-1")).toBe("/api/documents/doc-1/events");
+    expect(documentEventsUrl("doc-1")).toBe("/documents/doc-1/events");
     expect(documentProgressPath("doc-1")).toBe("/documents/doc-1/progress");
+  });
+});
+
+describe("queue.ts 的队列 SSE 绑定", () => {
+  it("绑定到 /queue/events，注册 snapshot/job/done", () => {
+    const fakeSource = new FakeEventSource();
+    const createEventSource = vi.fn(() => fakeSource);
+
+    const options = buildQueueEventsOptions({
+      onEvent: vi.fn(),
+      poll: vi.fn(),
+      createEventSource,
+    });
+    new SseWithPollingFallback(options).start();
+
+    expect(createEventSource).toHaveBeenCalledWith("/queue/events");
+    for (const name of QUEUE_EVENT_NAMES) {
+      expect(fakeSource.listeners.has(name)).toBe(true);
+    }
+    expect(fakeSource.listeners.has("error")).toBe(true);
+    // 队列频道只转发 job/done（逐题的 phase/question 不会出现在这条流上）。
+    expect(QUEUE_EVENT_NAMES).toEqual(["snapshot", "job", "done"]);
+    expect(queueEventsUrl()).toBe("/queue/events");
+  });
+
+  it("snapshot 事件原样透传给 onEvent（回调交由调用方自己接线）", () => {
+    const fakeSource = new FakeEventSource();
+    const onEvent = vi.fn();
+    const options = buildQueueEventsOptions({
+      onEvent,
+      poll: vi.fn(),
+      createEventSource: () => fakeSource,
+    });
+    new SseWithPollingFallback(options).start();
+
+    fakeSource.emit("snapshot", '{"concurrency":4,"paused":false,"total":0}');
+    expect(onEvent).toHaveBeenCalledWith("snapshot", '{"concurrency":4,"paused":false,"total":0}');
   });
 });
