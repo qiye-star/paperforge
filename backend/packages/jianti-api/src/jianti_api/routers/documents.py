@@ -16,8 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sse_starlette import EventSourceResponse
 
-from jianti_adapters.db.enums import ContentKind, DocumentStatus
-from jianti_adapters.db.models.ingestion import Document, DocumentJob, Page
+from jianti_adapters.db.enums import ContentKind, DocumentStatus, ExtractionRunStatus
+from jianti_adapters.db.models.bank import QuestionAsset, QuestionRegion
+from jianti_adapters.db.models.ingestion import Document, DocumentJob, ExtractionRun, Page
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.ingestion.repository import enqueue_document_extraction
@@ -44,6 +45,10 @@ from jianti_core.errors import (
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.document_dedup import DocumentDedupDecision, decide_document_dedup
+from jianti_domains.ingestion.page_overwrite import (
+    PageOverwriteDecision,
+    decide_page_overwrite,
+)
 from jianti_domains.ports import StoragePort, TaskQueuePort
 from jianti_domains.storage_keys import DocumentKey, Purpose, parse_key
 
@@ -566,6 +571,51 @@ class ConfirmPageUploadResult(CamelModel):
     storage_key: str
 
 
+async def _page_has_downstream_data(
+    session: AsyncSession, *, document_id: UUID, page: Page
+) -> bool:
+    """该页是否已有下游数据——``docs/rebuild/10`` §三 / 实施计划 §1.3 的三个存在性检查。
+
+    三条谓词逐字移植旧实现 ``lib/page-record.ts:29-34``：
+
+    - ``extraction_runs`` 用 ``document_id + page_number + status = 'complete'``，**不是**
+      ``page_id``。这是旧实现的原始谓词，也是唯一走索引的写法——``document_id`` 是
+      ``ix_extraction_runs_document_id_created_at`` 的前导列，而 ``extraction_runs.page_id``
+      **没有**索引，用它就是一次全表扫描。``page_id`` 还带 ``ON DELETE SET NULL``，比
+      ``(document_id, page_number)`` 这个业务键更易失（页行被删后它自会变 NULL）。
+    - ``question_regions`` / ``question_assets`` 用 ``page_id``——它们指向页的引用只有
+      这一条路。``question_regions.page_id`` 有 ``ix_question_regions_page_id`` 支撑；
+      ``question_assets.page_id`` 目前没有独立索引（实施计划 §1.4 明确本阶段不加 schema
+      改动），它的存在性查询只在页面确认这条低频路径上跑，可接受。
+
+    三次都是 ``LIMIT 1`` 的存在性查询，命中第一条就短路返回，不取整行。
+    """
+    run_exists = (
+        await session.execute(
+            select(ExtractionRun.id)
+            .where(
+                ExtractionRun.document_id == document_id,
+                ExtractionRun.page_number == page.page_number,
+                ExtractionRun.status == ExtractionRunStatus.COMPLETE,
+            )
+            .limit(1)
+        )
+    ).first()
+    if run_exists is not None:
+        return True
+
+    region_exists = (
+        await session.execute(select(QuestionRegion.id).where(QuestionRegion.page_id == page.id).limit(1))
+    ).first()
+    if region_exists is not None:
+        return True
+
+    asset_exists = (
+        await session.execute(select(QuestionAsset.id).where(QuestionAsset.page_id == page.id).limit(1))
+    ).first()
+    return asset_exists is not None
+
+
 @router.post(
     "/{document_id}/pages",
     response_model=ConfirmPageUploadResult,
@@ -584,6 +634,25 @@ async def confirm_page_upload(
     这条断言（``question_assets.bbox`` 是百分比，识题时乘回页面像素尺寸；声明尺寸撒谎
     会让整页的裁剪永久错位）。其余资源的确认端点（原卷、裁剪图、变式题图、答题卡照片）
     是资源特定的，留给各自的功能阶段照这个模式各写一条，不在这里长成万能端点。
+
+    本页已有页面行时，走向由纯函数 ``decide_page_overwrite`` 决定（实施计划 §1.3）：
+
+    - ``NOOP``（checksum 相同且有值）——原样返回已有页面，**不写任何东西**，也不做尺寸
+      断言；断网重试因此幂等。
+    - ``OVERWRITE``（checksum 不同/无法比较，且无下游数据）——删旧行、插新行（下游外键
+      都是 ``SET NULL``，此场景下没有下游行，删旧是空操作级联）。
+    - ``LOCKED``（有下游数据）——抛 ``page_content_locked``，文案带页码（规格 §三）。
+      该判定放在尺寸断言**之前**，即"尽早失败"：一页一旦有识别结果，就不该为它解码一张
+      注定被拒的图。
+
+    ``LOCKED`` 时被拒绝的这张上传对象**不在这里删除**——与周围代码一致：本端点原本的
+    "已有页面行即 409"分支、以及同文件的 ``confirm_document_upload``（key 不匹配 /
+    ``authorize_key`` 失败）都是直接抛、不删对象；``confirm_uploaded_image`` 的删除只针对
+    **对象本身校验失败**（非图片/尺寸不符）那类"这张图是坏的"的拒绝，而这里的对象本身没
+    问题，问题在页面状态。真正成为孤儿的对象（checksum 不同时它的 key 与既有页不同）由
+    ``jianti-admin gc-objects`` 的 mark-sweep 回收。刻意不做删除还有一条硬理由：checksum
+    相同时 ``page_key`` 会算出**同一个 key**——那正是既有页正在使用的对象，删掉它等于毁掉
+    那个页面图。
     """
     parsed = parse_key(payload.key)
     if (
@@ -600,10 +669,34 @@ async def confirm_page_upload(
             select(Page).where(Page.document_id == document_id, Page.page_number == payload.page_number)
         )
     ).scalar_one_or_none()
-    if existing is not None:
-        # 移植旧系统 lib/page-record.ts 的 PageContentLockedError：该页已有识别结果，
-        # 不能用不同图片覆盖；请新建试卷重新上传。
-        raise PageContentLockedError()
+
+    # 没有既存行就谈不上"引用该页的下游数据"——三个存在性检查只在存在页面行时才做。
+    has_downstream_data = existing is not None and await _page_has_downstream_data(
+        session, document_id=document_id, page=existing
+    )
+    decision = decide_page_overwrite(
+        existing_checksum=existing.checksum if existing is not None else None,
+        new_checksum=payload.checksum,
+        has_downstream_data=has_downstream_data,
+    )
+
+    if decision is PageOverwriteDecision.LOCKED:
+        # 移植旧系统 lib/page-record.ts 的 PageContentLockedError，文案补上页码（规格 §三）：
+        # 第 N 页已有识别结果，不能用不同图片覆盖；请新建试卷重新上传。
+        raise PageContentLockedError(
+            f"第 {payload.page_number} 页已有识别结果，不能用不同图片覆盖；请新建试卷重新上传"
+        )
+
+    if decision is PageOverwriteDecision.NOOP:
+        # 纯函数只在 existing_checksum is not None 时给出 NOOP，因此这里 existing 必非空。
+        assert existing is not None  # noqa: S101 —— 缩小类型，不是运行时校验
+        return ConfirmPageUploadResult(
+            id=existing.id,
+            page_number=existing.page_number,
+            width=existing.width,
+            height=existing.height,
+            storage_key=existing.storage_key,
+        )
 
     _stat, facts = await confirm_uploaded_image(
         store,
@@ -614,6 +707,13 @@ async def confirm_page_upload(
         declared_width=payload.width,
         declared_height=payload.height,
     )
+
+    # 先删旧行并 flush，再插新行：pages 上有 UNIQUE(document_id, page_number)，两条写入若
+    # 落在同一次 flush 里，谁先谁后由 unit-of-work 决定，不能依赖它保证新 INSERT 不与旧行
+    # 撞唯一约束。显式 flush 把顺序钉死。
+    if existing is not None:
+        await session.delete(existing)
+        await session.flush()
 
     page = Page(
         tenant_id=ctx.tenant_id,

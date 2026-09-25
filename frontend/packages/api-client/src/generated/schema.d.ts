@@ -243,6 +243,25 @@ export interface paths {
          *     这条断言（``question_assets.bbox`` 是百分比，识题时乘回页面像素尺寸；声明尺寸撒谎
          *     会让整页的裁剪永久错位）。其余资源的确认端点（原卷、裁剪图、变式题图、答题卡照片）
          *     是资源特定的，留给各自的功能阶段照这个模式各写一条，不在这里长成万能端点。
+         *
+         *     本页已有页面行时，走向由纯函数 ``decide_page_overwrite`` 决定（实施计划 §1.3）：
+         *
+         *     - ``NOOP``（checksum 相同且有值）——原样返回已有页面，**不写任何东西**，也不做尺寸
+         *       断言；断网重试因此幂等。
+         *     - ``OVERWRITE``（checksum 不同/无法比较，且无下游数据）——删旧行、插新行（下游外键
+         *       都是 ``SET NULL``，此场景下没有下游行，删旧是空操作级联）。
+         *     - ``LOCKED``（有下游数据）——抛 ``page_content_locked``，文案带页码（规格 §三）。
+         *       该判定放在尺寸断言**之前**，即"尽早失败"：一页一旦有识别结果，就不该为它解码一张
+         *       注定被拒的图。
+         *
+         *     ``LOCKED`` 时被拒绝的这张上传对象**不在这里删除**——与周围代码一致：本端点原本的
+         *     "已有页面行即 409"分支、以及同文件的 ``confirm_document_upload``（key 不匹配 /
+         *     ``authorize_key`` 失败）都是直接抛、不删对象；``confirm_uploaded_image`` 的删除只针对
+         *     **对象本身校验失败**（非图片/尺寸不符）那类"这张图是坏的"的拒绝，而这里的对象本身没
+         *     问题，问题在页面状态。真正成为孤儿的对象（checksum 不同时它的 key 与既有页不同）由
+         *     ``jianti-admin gc-objects`` 的 mark-sweep 回收。刻意不做删除还有一条硬理由：checksum
+         *     相同时 ``page_key`` 会算出**同一个 key**——那正是既有页正在使用的对象，删掉它等于毁掉
+         *     那个页面图。
          */
         post: operations["confirmPageUpload"];
         delete?: never;
@@ -848,7 +867,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 当前租户设置（契约占位，实现见 10） */
+        /**
+         * 当前租户设置
+         * @description 读 ``tenant_settings`` 当前租户那一行，只回 ``teacherMode``。
+         *
+         *     租户**不会**在被创建时自动获得一行 ``tenant_settings``（seed 路径只建 ``tenants`` 行；
+         *     其余列有 ``mapped_column(default=...)`` 的 ORM 侧默认值，但那是 INSERT 时才生效的服务端
+         *     /客户端默认，没有行就等于没有值）——所以"没有行"是常见路径，不是异常。GET 不得写库，
+         *     这里直接返回列默认值 ``TeacherMode.PERSONAL``（``TenantSettings.teacher_mode`` 的声明
+         *     默认，与旧系统 ``getTeacherMode()`` 缺省一致），**不**走 ``models.py::_ensure_tenant_settings``
+         *     那种 get-or-create——那会把一次读取变成一次 INSERT。
+         */
         get: operations["getTenantSettings"];
         put?: never;
         post?: never;

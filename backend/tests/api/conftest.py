@@ -38,7 +38,7 @@ from jianti_adapters.db.enums import (
     UserPool,
     UserStatus,
 )
-from jianti_adapters.db.models.bank import Question, QuestionAsset
+from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionRegion
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import (
@@ -213,6 +213,9 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # students/submissions/submission_answers 是 SubmissionKey ACL 分支要查的三张表。
     pages_table = cast(Table, Page.__table__)
     question_assets_table = cast(Table, QuestionAsset.__table__)
+    # 10 阶段 Task 2：``confirmPageUpload`` 的下游检查要读 question_regions（判断该页是否
+    # 已有框选数据），锁页 409 的 API 测试需要往这张表里种一行。
+    question_regions_table = cast(Table, QuestionRegion.__table__)
     students_table = cast(Table, Student.__table__)
     submissions_table = cast(Table, Submission.__table__)
     submission_answers_table = cast(Table, SubmissionAnswer.__table__)
@@ -266,6 +269,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     questions_table,
                     pages_table,
                     question_assets_table,
+                    question_regions_table,
                     students_table,
                     submissions_table,
                     submission_answers_table,
