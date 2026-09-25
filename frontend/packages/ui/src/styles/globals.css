@@ -1304,3 +1304,123 @@ body::after {
 @media (max-width: 560px) {
   .bento-row { grid-template-columns: 1fr; }
 }
+
+/* ============================================================
+   上传工作台（docs/rebuild/10，T13 追加）
+   ------------------------------------------------------------
+   只新增类，不改任何既有规则。多数容器复用旧系统的
+   .upload-card / .drop-zone / .upload-task / .upload-concurrency /
+   .upload-model-setting / .delete-dialog，这里补的是旧系统没有的
+   概念：配对提示、任务状态标签、?resume= 高亮、答案导入弹窗内部。
+   ============================================================ */
+
+/* ---- 布局 ---- */
+.upload-workbench-grid {
+  display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, .85fr);
+  gap: 16px; align-items: start; margin-bottom: 20px;
+}
+.upload-workbench-main, .upload-workbench-side { min-width: 0; display: grid; gap: 14px; }
+.upload-dropzone-wrap { min-width: 0; }
+.upload-dropzone-rejected { margin: 8px 2px 0; color: #a15435; font-size: 10px; }
+.upload-selection-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 12px; padding: 0 2px;
+}
+.upload-selection-actions > span { color: var(--muted); font-size: 11px; }
+.upload-selection-actions > span b { color: var(--ink); }
+.upload-source-grid select {
+  min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 8px 9px;
+  background: #fbfcfb; outline: 0; font-size: 10px; color: var(--ink);
+}
+.upload-source-grid select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(31,122,90,.06); }
+.upload-model-fallback {
+  margin: -4px 0 0; padding: 0 2px; color: #7c8882; font-size: 9px; line-height: 1.5;
+}
+
+/* ---- ?resume=:documentId 提示条（docs/plan/10 契约裁定 #10） ---- */
+.upload-resume-note {
+  margin: 0 0 15px; padding: 10px 13px; border: 1px solid #e3d6b8; border-radius: 10px;
+  background: #fdf8ec; color: #7a5f1c; font-size: 11px; line-height: 1.6;
+}
+.upload-resume-note.found { border-color: #bfe0cf; background: #f1f9f4; color: #21684a; }
+
+/* ---- 配对提示（文案逐字照抄 §1.3b，样式新增） ---- */
+.upload-pair-prompt {
+  margin-bottom: 16px; padding: 15px 17px; border: 1px solid #cfe0d6; border-radius: 13px;
+  background: linear-gradient(150deg, #f5fbf7, #eef7f1);
+}
+.upload-pair-prompt-count { margin: 0; color: #1d4a39; font-size: 12.5px; font-weight: 800; }
+.upload-pair-prompt-hint { margin: 5px 0 11px; color: #5d7269; font-size: 11px; line-height: 1.5; }
+.upload-pair-prompt-options { display: grid; gap: 7px; }
+.upload-pair-prompt-option {
+  display: flex; align-items: center; gap: 9px; padding: 9px 11px; cursor: pointer;
+  border: 1px solid #dbe6df; border-radius: 9px; background: #fff; font-size: 11.5px; color: #33443d;
+}
+.upload-pair-prompt-option:hover { border-color: #a9cdb9; }
+.upload-pair-prompt-option.selected { border-color: var(--green); background: #eaf6ef; color: #14523a; font-weight: 700; }
+.upload-pair-prompt-option input { accent-color: var(--green); }
+
+/* ---- 任务行：状态标签 / 重试 / 高亮 ---- */
+.upload-task-body { min-width: 0; }
+.upload-task-state {
+  display: inline-block; padding: 1px 6px; border-radius: 20px; font-size: 9px; font-weight: 800;
+  background: var(--green-soft); color: var(--green-dark);
+}
+.upload-task-state.running { background: #e8eef4; color: #33556f; }
+.upload-task-state.waiting { background: #fdf3d5; color: #7d6112; }
+.upload-task-state.locked { background: #fbe7da; color: #945033; }
+.upload-task-state.failed { background: #fbe0d5; color: #a2411f; }
+.upload-task-state.ok, .upload-task-state.deduped { background: #e2f3e8; color: #1a6746; }
+.upload-task-state.server { background: #eceeed; color: #57635d; }
+.upload-task-detail { margin-left: 7px; }
+.upload-task-note { margin-top: 3px; color: #74857c; font-size: 8px; font-style: normal; line-height: 1.4; }
+.upload-task-actions { display: flex; align-items: center; gap: 6px; }
+.upload-task-retry, .upload-task-import {
+  border: 1px solid #cfd9d3; border-radius: 7px; padding: 4px 9px; background: #fff; color: #2f6a52;
+  font-size: 9px; font-weight: 800; cursor: pointer;
+}
+.upload-task-retry:hover, .upload-task-import:hover { border-color: var(--green); background: #f1f8f4; }
+.upload-task-retry:disabled, .upload-task-import:disabled { opacity: .5; cursor: not-allowed; }
+.upload-task.warning { border-color: #e8d9a6; background: #fffdf4; }
+.upload-task.warning .upload-task-icon { color: #a9852a; }
+.upload-task.is-resumed { border-color: var(--green); box-shadow: 0 0 0 2px rgba(31,122,90,.16); }
+.upload-queue > section + section { margin-top: 14px; }
+.upload-queue-empty { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+
+/* ---- 答案卷导入弹窗（复用 .delete-dialog 骨架，内部布局新增） ---- */
+.answer-import-dialog { width: min(600px, 100%); max-height: min(86vh, 760px); overflow-y: auto; }
+.answer-import-target { margin: 4px 0 6px; color: #46564f; font-size: 11px; overflow-wrap: anywhere; }
+.answer-import-note { margin: 0 0 14px; padding: 9px 11px; border-radius: 8px; background: #f1f7f3; color: #33604c; font-size: 10px; line-height: 1.5; }
+.answer-import-file { display: grid; gap: 5px; margin-bottom: 12px; }
+.answer-import-file > span { color: #55635c; font-size: 10px; font-weight: 800; }
+.answer-import-file > small { color: var(--muted); font-size: 9px; }
+.answer-import-overwrite { margin: 0; font-size: 11px; }
+.answer-import-warning { margin: 5px 0 12px; color: #a15435; font-size: 10px; line-height: 1.45; }
+.answer-import-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.answer-import-progress { margin: 0 0 8px; color: var(--green-dark); font-size: 10px; }
+.answer-import-error { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #fff4ef; color: #a2411f; font-size: 10px; line-height: 1.5; }
+.answer-import-stats { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+.answer-import-stat { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fbfcfb; color: var(--muted); font-size: 10px; }
+.answer-import-stat b { color: var(--ink); font-size: 12px; }
+.answer-import-low, .answer-import-missing { margin: 0 0 6px; color: #7a5f1c; font-size: 10px; line-height: 1.45; }
+.answer-import-missing { color: #8a5a3c; }
+.answer-import-unknown { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.answer-import-unknown h3 { margin: 0 0 5px; font-size: 12px; }
+.answer-import-unknown-hint { margin: 0 0 9px; color: var(--muted); font-size: 9px; line-height: 1.5; }
+.answer-import-unknown-list { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.answer-import-unknown-row {
+  display: grid; grid-template-columns: 72px minmax(80px, .7fr) minmax(160px, 1.6fr) auto;
+  gap: 7px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: #fbfcfb;
+}
+.answer-import-unknown-number { color: #33443d; font-size: 10px; font-weight: 800; }
+.answer-import-search, .answer-import-picker {
+  min-width: 0; height: 32px; border: 1px solid #d5ddd8; border-radius: 7px;
+  padding: 0 8px; background: #fff; color: var(--ink); font-size: 10px; outline: 0;
+}
+.answer-import-search:focus, .answer-import-picker:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(31,122,90,.07); }
+.answer-import-bind { height: 32px; padding: 0 12px; }
+@media (max-width: 880px) {
+  .upload-workbench-grid { grid-template-columns: 1fr; }
+  .answer-import-unknown-row { grid-template-columns: 1fr 1fr; }
+}
+

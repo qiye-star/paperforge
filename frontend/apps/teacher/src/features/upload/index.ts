@@ -131,3 +131,28 @@ export {
   type AnswerImportOrchestrationOptions,
   type AnswerImportRunOptions,
 } from "./hooks/useAnswerImportOrchestration";
+
+// ── T13 上传 UI 与路由接线 ────────────────────────────────────
+export { UploadPage } from "./UploadPage";
+export { UploadDropzone } from "./components/UploadDropzone";
+export { SourceMetaPanel } from "./components/SourceMetaPanel";
+export { ModelSelectPanel } from "./components/ModelSelectPanel";
+export { ConcurrencyPanel } from "./components/ConcurrencyPanel";
+export {
+  PairDetectionPrompt,
+  PAIR_CHOICE_OPTIONS,
+  DEFAULT_PAIR_CHOICE,
+} from "./components/PairDetectionPrompt";
+export { QueueView } from "./components/QueueView";
+export { UploadTaskRow, describeTask, type QueueTask, type TaskRowState } from "./components/UploadTaskRow";
+export { AnswerImportDialog } from "./components/AnswerImportDialog";
+export {
+  applyPairChoice,
+  resolveResumedDocumentId,
+  type PairChoice,
+} from "./lib/fileSelection";
+export {
+  flattenReviewQuestions,
+  useAnswerQuestionOptions,
+  type AnswerQuestionOption,
+} from "./lib/answerImportQuestions";

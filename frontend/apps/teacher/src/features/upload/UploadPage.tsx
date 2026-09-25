@@ -1,0 +1,320 @@
+/**
+ * 上传工作台——挂 `/`（docs/plan/10 §2.2、契约裁定 #10）。这一层只做**接线**：编排、取数、
+ * SSE、路由参数都在这里组合，展示交给 `components/*`。业务逻辑早就在 T10~T12 落地
+ * （`useUploadOrchestration` / `usePairDetection` / `useAnswerImportOrchestration` /
+ * `runFilePipeline`），本文件不重新实现任何一条。
+ *
+ * ## 三个接线要点
+ *
+ * 1. **并发值有两个来源**：`ConcurrencyPanel` 的「应用」直接喂 `orchestration.setConcurrency`
+ *    （批次中途也立刻生效），同时 `PUT /queue/concurrency` 持久化；`/queue/events` 的
+ *    `snapshot` 把别的标签页的改动喂回同一个入口（docs/rebuild/10 §1.4 明确要求）。
+ * 2. **队列视图合并两个来源**：当前批次（本地流水线结果/进度）与 `GET /documents`（刷新后仍在
+ *    处理中的服务端文档）。本地结果按文件名累积进 `tasks` map，所以"重试单个文件"不会把同批
+ *    其余行从视图里抹掉（`run()` 本身会重置 hook 的 results 数组）。
+ * 3. **`?resume=:documentId`**（裁定 #10）：文档在队列里可见就高亮，否则只是正常打开拖拽区，
+ *    由 checksum 去重接管重复上传——不额外报错。
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
+
+import { normalizeUploadConcurrency, DEFAULT_UPLOAD_CONCURRENCY } from "@jianti/domain";
+import { useEducationScope } from "@jianti/ui";
+import {
+  useBindUnknownAnswer,
+  useDocumentList,
+  useModelProfiles,
+  useQueueEvents,
+  useQueueOverview,
+  useSetQueueConcurrency,
+} from "@jianti/api-client";
+
+import { AnswerImportDialog } from "./components/AnswerImportDialog";
+import { ConcurrencyPanel } from "./components/ConcurrencyPanel";
+import { ModelSelectPanel } from "./components/ModelSelectPanel";
+import { PairDetectionPrompt } from "./components/PairDetectionPrompt";
+import { QueueView } from "./components/QueueView";
+import { SourceMetaPanel } from "./components/SourceMetaPanel";
+import { UploadDropzone } from "./components/UploadDropzone";
+import type { QueueTask } from "./components/UploadTaskRow";
+import { useAnswerQuestionOptions } from "./lib/answerImportQuestions";
+import {
+  DEFAULT_PAIR_CHOICE,
+  applyPairChoice,
+  resolveResumedDocumentId,
+  type PairChoice,
+} from "./lib/fileSelection";
+import { useAnswerImportOrchestration } from "./hooks/useAnswerImportOrchestration";
+import { usePairDetection } from "./hooks/usePairDetection";
+import { useUploadOrchestration } from "./hooks/useUploadOrchestration";
+import type { DocumentMetadataInput, FilePipelineResult, FileProgress } from "./lib/runFilePipeline";
+
+function emptyTask(fileName: string): QueueTask {
+  return { key: fileName, fileName, documentId: null, result: null, progress: null };
+}
+
+/** 把 hook 的结果并进累积的 `tasks`（无变化时返回原 map，避免多余重渲染）。 */
+function mergeResults(
+  previous: Map<string, QueueTask>,
+  results: ReadonlyArray<FilePipelineResult | null>,
+): Map<string, QueueTask> {
+  let next = previous;
+  for (const result of results) {
+    if (!result) continue;
+    const existing = next.get(result.fileName);
+    if (existing?.result === result) continue;
+    if (next === previous) next = new Map(previous);
+    next.set(result.fileName, {
+      ...(existing ?? emptyTask(result.fileName)),
+      documentId: result.documentId,
+      result,
+    });
+  }
+  return next;
+}
+
+/** 把 hook 的进度并进 `tasks`（进度先于结果到达，所以这里可能新建行）。 */
+function mergeProgress(
+  previous: Map<string, QueueTask>,
+  progress: Record<string, FileProgress>,
+): Map<string, QueueTask> {
+  let next = previous;
+  for (const [fileName, update] of Object.entries(progress)) {
+    const existing = next.get(fileName);
+    if (existing?.progress === update) continue;
+    if (next === previous) next = new Map(previous);
+    next.set(fileName, { ...(existing ?? emptyTask(fileName)), progress: update });
+  }
+  return next;
+}
+
+export function UploadPage() {
+  const [searchParams] = useSearchParams();
+  const scope = useEducationScope();
+
+  const [metadata, setMetadata] = useState<DocumentMetadataInput>(() => ({ subject: scope.subject }));
+  const [files, setFiles] = useState<File[]>([]);
+  const [filesByName, setFilesByName] = useState<Map<string, File>>(() => new Map());
+  const [tasks, setTasks] = useState<Map<string, QueueTask>>(() => new Map());
+  const [pairChoice, setPairChoice] = useState<PairChoice>(DEFAULT_PAIR_CHOICE);
+  const [concurrencyValue, setConcurrencyValue] = useState(DEFAULT_UPLOAD_CONCURRENCY);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [answerTargetId, setAnswerTargetId] = useState<string | null>(null);
+
+  const orchestration = useUploadOrchestration({ metadata });
+  const pairDetection = usePairDetection(files.map((file) => file.name));
+
+  const documentList = useDocumentList({ pageSize: 100 });
+  const queueOverview = useQueueOverview();
+  const setQueueConcurrency = useSetQueueConcurrency();
+  const modelProfiles = useModelProfiles();
+  const answerImport = useAnswerImportOrchestration();
+  const questionOptions = useAnswerQuestionOptions(answerTargetId);
+  const bindUnknownAnswer = useBindUnknownAnswer(
+    answerTargetId ?? "",
+    answerImport.result?.importId ?? "",
+  );
+
+  // 累积本地结果/进度——重试单文件时不会丢掉同批其余行。
+  useEffect(() => {
+    setTasks((previous) => mergeResults(previous, orchestration.results));
+  }, [orchestration.results]);
+  useEffect(() => {
+    setTasks((previous) => mergeProgress(previous, orchestration.progress));
+  }, [orchestration.progress]);
+
+  // 服务端是权威现值（可能被别的标签页改过）——展示跟随它。
+  const serverConcurrency = queueOverview.data?.concurrency;
+  useEffect(() => {
+    if (typeof serverConcurrency === "number") {
+      setConcurrencyValue(normalizeUploadConcurrency(serverConcurrency));
+    }
+  }, [serverConcurrency]);
+
+  // `/queue/events` 的 snapshot 也喂进同一个 setConcurrency 入口（docs/rebuild/10 §1.4）。
+  useQueueEvents({
+    onEvent: (eventName, data) => {
+      if (eventName !== "snapshot") return;
+      try {
+        const overview = JSON.parse(data) as { concurrency?: unknown };
+        if (typeof overview.concurrency === "number") {
+          setConcurrencyValue(normalizeUploadConcurrency(overview.concurrency));
+          orchestration.setConcurrency(overview.concurrency);
+        }
+      } catch {
+        // 畸形快照忽略——下一次快照/轮询会覆盖。
+      }
+    },
+  });
+
+  const handleFiles = useCallback((incoming: File[]) => {
+    setFiles(incoming);
+    setPairChoice(DEFAULT_PAIR_CHOICE);
+    setFilesByName((previous) => {
+      const next = new Map(previous);
+      for (const file of incoming) next.set(file.name, file);
+      return next;
+    });
+  }, []);
+
+  const startUpload = useCallback(async () => {
+    const chosen = applyPairChoice(files, pairDetection, pairChoice);
+    if (chosen.length === 0) return;
+    setFilesByName((previous) => {
+      const next = new Map(previous);
+      for (const file of chosen) next.set(file.name, file);
+      return next;
+    });
+    await orchestration.run(chosen);
+  }, [files, orchestration, pairChoice, pairDetection]);
+
+  const retry = useCallback(
+    async (fileName: string) => {
+      const file = filesByName.get(fileName);
+      if (!file) return;
+      await orchestration.run([file]);
+    },
+    [filesByName, orchestration],
+  );
+
+  const applyConcurrency = useCallback(
+    (value: number) => {
+      setConcurrencyValue(value);
+      orchestration.setConcurrency(value);
+      setQueueConcurrency.mutate({ concurrency: value });
+    },
+    [orchestration, setQueueConcurrency],
+  );
+
+  const submitAnswerImport = useCallback(
+    (file: File, overwrite: boolean) => {
+      if (!answerTargetId) return;
+      void answerImport.run(file, answerTargetId, { overwrite });
+    },
+    [answerImport, answerTargetId],
+  );
+
+  const bindUnknown = useCallback(
+    (number: string, questionId: string) => {
+      if (!answerTargetId || !answerImport.result?.importId) return;
+      bindUnknownAnswer.mutate({ number, questionId, overwrite: false });
+    },
+    [answerImport.result?.importId, answerTargetId, bindUnknownAnswer],
+  );
+
+  const queueTasks = useMemo(() => [...tasks.values()], [tasks]);
+  // 提成 useMemo：`documentList.data?.items ?? []` 每次渲染都是一个新数组字面量，
+  // 直接喂下面的 `visibleDocumentIds` 会让那个 useMemo 每帧重算（`react-hooks/exhaustive-deps`）。
+  const serverDocuments = useMemo(() => documentList.data?.items ?? [], [documentList.data]);
+  const resumeId = searchParams.get("resume");
+  const visibleDocumentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const task of tasks.values()) if (task.documentId) ids.add(task.documentId);
+    for (const document of serverDocuments) ids.add(document.id);
+    return ids;
+  }, [serverDocuments, tasks]);
+  const resumedDocumentId = resolveResumedDocumentId(resumeId, visibleDocumentIds);
+
+  const answerTargetName = answerTargetId
+    ? (serverDocuments.find((document) => document.id === answerTargetId)?.name ?? null)
+    : null;
+  const enabledProfileCount = (modelProfiles.data?.items ?? []).filter((p) => p.enabled).length;
+
+  return (
+    <div className="page-shell upload-workbench">
+      <header className="page-header">
+        <div>
+          <span className="eyebrow">导入</span>
+          <h1>上传试卷</h1>
+          <p>
+            拖入 PDF，在浏览器本地渲染成页面图后上传；原卷与页面图先落盘，模型没配好也不会丢。
+          </p>
+        </div>
+      </header>
+
+      {resumeId ? (
+        <p className={resumedDocumentId ? "upload-resume-note found" : "upload-resume-note"}>
+          {resumedDocumentId
+            ? "已定位到要恢复的文档，下方队列中已高亮。"
+            : "队列里暂时看不到该文档。请重新拖入修正后的 PDF——内容寻址去重会识别出它是同一份，不会重复导入。"}
+        </p>
+      ) : null}
+
+      {pairDetection.hasPairs && files.length > 0 ? (
+        <PairDetectionPrompt
+          groups={pairDetection.groups}
+          choice={pairChoice}
+          onChoiceChange={setPairChoice}
+        />
+      ) : null}
+
+      <div className="upload-workbench-grid">
+        <div className="upload-workbench-main">
+          <UploadDropzone onFiles={handleFiles} disabled={orchestration.isRunning} />
+          <div className="upload-selection-actions">
+            <span>
+              已选择 <b>{applyPairChoice(files, pairDetection, pairChoice).length}</b> 个文件
+              {pairDetection.hasPairs ? "（已按配对选择过滤）" : ""}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              disabled={files.length === 0 || orchestration.isRunning}
+              onClick={() => void startUpload()}
+            >
+              {orchestration.isRunning ? "上传中…" : "开始上传"}
+            </button>
+          </div>
+        </div>
+        <aside className="upload-workbench-side">
+          <SourceMetaPanel
+            metadata={metadata}
+            disabled={orchestration.isRunning}
+            onChange={(patch) => setMetadata((previous) => ({ ...previous, ...patch }))}
+          />
+          <ModelSelectPanel
+            profiles={modelProfiles.data?.items ?? []}
+            isLoading={modelProfiles.isLoading}
+            hasError={modelProfiles.isError}
+            selectedProfileId={selectedProfileId}
+            onSelect={setSelectedProfileId}
+          />
+          {enabledProfileCount === 0 && !modelProfiles.isLoading ? (
+            <p className="upload-model-fallback">未启用模型时任务会停在「等待模型配置」，重试不重传。</p>
+          ) : null}
+          <ConcurrencyPanel
+            value={concurrencyValue}
+            isRunning={orchestration.isRunning}
+            saving={setQueueConcurrency.isPending}
+            onApply={applyConcurrency}
+          />
+        </aside>
+      </div>
+
+      <QueueView
+        tasks={queueTasks}
+        serverDocuments={serverDocuments}
+        serverLoading={documentList.isLoading}
+        highlightDocumentId={resumedDocumentId}
+        onRetry={(fileName) => void retry(fileName)}
+        retryDisabled={orchestration.isRunning}
+        onImportAnswers={setAnswerTargetId}
+      />
+
+      <AnswerImportDialog
+        open={answerTargetId !== null}
+        targetDocumentId={answerTargetId}
+        targetDocumentName={answerTargetName}
+        questionOptions={questionOptions.data ?? []}
+        optionsLoading={questionOptions.isLoading}
+        isRunning={answerImport.isRunning}
+        progress={answerImport.progress}
+        result={answerImport.result}
+        onClose={() => setAnswerTargetId(null)}
+        onSubmit={submitAnswerImport}
+        onBind={bindUnknown}
+        bindPending={bindUnknownAnswer.isPending}
+      />
+    </div>
+  );
+}
