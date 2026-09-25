@@ -24,6 +24,12 @@ FastAPI/arq 进程，但走的是与真实 worker 完全相同的 `jianti_domain
     export BENCH_MODEL_NAME=deepseek-flash            # 必填
     export BENCH_MODEL_API_KEY=sk-...                 # 必填，只从环境变量读，
                                                        # 绝不写进代码/提交记录
+    export EXTRACTION_VERIFY_PROTOCOL_ENABLED=true    # 可选，默认 false（走旧协议）；
+                                                       # 08b 第二阶段复测时打开，走清单驱动
+                                                       # 核实协议——直接读同一个
+                                                       # `jianti_core.config.settings` 开关，
+                                                       # 与真实 worker 完全一致，不是这个
+                                                       # 脚本自己另开的一个参数。
     uv run python scripts/bench_08b.py \
         ../frontend/packages/domain/tmp-bench-out \
         --stem 2020答案 --stem 2021答案
@@ -42,6 +48,7 @@ import asyncio
 import hashlib
 import json
 import os
+import secrets
 import sys
 from collections import Counter
 from pathlib import Path
@@ -65,6 +72,8 @@ from jianti_adapters.models.repository import ScopedQuotaRepository, ScopedUsage
 from jianti_adapters.models.secret_box import encrypt_secret
 from jianti_adapters.queue.lease import claim_job
 from jianti_adapters.storage.factory import get_storage
+from jianti_core.config import settings as app_settings
+from jianti_core.errors import JiantiError, LeaseLostError, WorkerInternalError
 from jianti_core.time import now
 from jianti_core.types import Role, TenantContext
 from jianti_domains.enums import (
@@ -73,6 +82,7 @@ from jianti_domains.enums import (
     ExtractionAgreement,
 )
 from jianti_domains.ingestion.service import (
+    ExtractionFailure,
     IdempotentReplay,
     assemble_extraction_request,
     reconcile_document,
@@ -167,8 +177,16 @@ async def _create_document(*, tenant_id: UUID, profile_id: UUID, stem: str, out_
     return document_id
 
 
-async def _run_extraction(*, tenant_id: UUID, document_id: UUID) -> str:
-    """镜像 `jianti_worker.tasks.extraction._run_claimed` 的调用序列——见本文件顶部说明。"""
+async def _run_extraction(*, tenant_id: UUID, document_id: UUID) -> tuple[str, dict[str, object]]:
+    """镜像 `jianti_worker.tasks.extraction._run_claimed` 的调用序列——见本文件顶部说明。
+
+    失败路径同样镜像 `_run_claimed`/`_report_failure`：真实截断/协议违约发生时必须
+    调用一次带 `failure=...` 的 `reconcile_document()` 把这次尝试落成 `FAILED`/
+    `RETRY_WAIT`。这不是抄近路的装饰——第一次省略这一步复测时就真的踩到了：前两份
+    文档失败后 `document_jobs` 永远卡在 `processing`，吃光了这个基准测试租户的并发
+    容量（`extraction_default_concurrency` 默认 2），第三份起全部因为"并发容量
+    不足"连 `claim_job` 都拿不到，一份文档的失败连锁拖垮了后面全部文档。
+    """
     worker_id = f"bench-{uuid4()}"
     async with session_scope() as session:
         claimed = await claim_job(session, document_id, worker_id=worker_id, now=now())
@@ -180,32 +198,69 @@ async def _run_extraction(*, tenant_id: UUID, document_id: UUID) -> str:
 
     repo = SqlExtractionRepository(tenant_id=tenant_id, document_id=document_id, lease_owner=worker_id)
     storage = get_storage()
+    state = None
 
-    async with session_scope() as session:
-        profile = await resolve_profile(
-            session, tenant_id=tenant_id, requested_id=claimed.profile_id, requires_vision=True
+    try:
+        async with session_scope() as session:
+            profile = await resolve_profile(
+                session, tenant_id=tenant_id, requested_id=claimed.profile_id, requires_vision=True
+            )
+
+        ctx = TenantContext(tenant_id=tenant_id, role=Role.TEACHER, user_id=None)
+        model = MeteredModel(
+            get_model_gateway(), quota=ScopedQuotaRepository(), sink=ScopedUsageRepository(tenant_id), ctx=ctx
         )
+        cropper = PillowCropper()
 
-    ctx = TenantContext(tenant_id=tenant_id, role=Role.TEACHER, user_id=None)
-    model = MeteredModel(
-        get_model_gateway(), quota=ScopedQuotaRepository(), sink=ScopedUsageRepository(tenant_id), ctx=ctx
-    )
-    cropper = PillowCropper()
+        # 与 `_run_claimed` 一致：整卷流式调用可能跑到接近/超过 90 秒的租约有效期
+        # （尤其是响应更慢的"pro"档模型处理大卷子时），必须用同一个心跳机制每 25 秒
+        # 续租一次，否则脚本自己领的租约会在流没跑完时就被判定丢失。
+        host_task = asyncio.current_task()
+        assert host_task is not None  # noqa: S101 -- 恒运行在 asyncio.run() 起的 Task 里
+        async with LeaseHeartbeat(document_id=document_id, worker_id=worker_id, host_task=host_task):
+            plan = await assemble_extraction_request(
+                repo=repo,
+                storage=storage,
+                profile=profile,
+                verify_protocol_enabled=app_settings.extraction_verify_protocol_enabled,
+            )
+            if isinstance(plan, IdempotentReplay):
+                result = await reconcile_document(repo=repo, storage=storage)
+                return str(result.decision.job_status.value), dict(result.diagnostics)
 
-    # 与 `_run_claimed` 一致：整卷流式调用可能跑到接近/超过 90 秒的租约有效期
-    # （尤其是响应更慢的"pro"档模型处理大卷子时），必须用同一个心跳机制每 25 秒
-    # 续租一次，否则脚本自己领的租约会在流没跑完时就被判定丢失。
-    host_task = asyncio.current_task()
-    assert host_task is not None  # noqa: S101 -- 恒运行在 asyncio.run() 起的 Task 里
-    async with LeaseHeartbeat(document_id=document_id, worker_id=worker_id, host_task=host_task):
-        plan = await assemble_extraction_request(repo=repo, storage=storage, profile=profile)
-        if isinstance(plan, IdempotentReplay):
-            result = await reconcile_document(repo=repo, storage=storage)
-            return str(result.decision.job_status.value)
-
-        state = await run_extraction_stream(plan, model=model, repo=repo, storage=storage, cropper=cropper)
-        result = await reconcile_document(repo=repo, storage=storage, state=state)
-        return str(result.decision.job_status.value)
+            state = await run_extraction_stream(
+                plan, model=model, repo=repo, storage=storage, cropper=cropper
+            )
+            result = await reconcile_document(repo=repo, storage=storage, state=state)
+            return str(result.decision.job_status.value), dict(result.diagnostics)
+    except LeaseLostError:
+        raise
+    except JiantiError as exc:
+        failure_result = await reconcile_document(
+            repo=repo,
+            storage=storage,
+            state=state,
+            failure=ExtractionFailure(
+                code=exc.code,
+                message=str(exc),
+                retryable=exc.retryable,
+                attempt=claimed.attempt,
+                retry_after_seconds=exc.retry_after_seconds,
+                rnd=secrets.randbelow(1_000_000) / 1_000_000,
+            ),
+        )
+        return str(failure_result.decision.job_status.value), dict(failure_result.diagnostics)
+    except Exception as exc:
+        wrapped = WorkerInternalError(f"08b 基准脚本内部错误：{type(exc).__name__}: {exc}")
+        failure_result = await reconcile_document(
+            repo=repo,
+            storage=storage,
+            state=state,
+            failure=ExtractionFailure(
+                code=wrapped.code, message=str(wrapped), retryable=wrapped.retryable, attempt=claimed.attempt
+            ),
+        )
+        return str(failure_result.decision.job_status.value), dict(failure_result.diagnostics)
 
 
 async def _collect_stats(document_id: UUID) -> dict[str, object]:
@@ -297,10 +352,12 @@ async def _main() -> int:
             document_id = await _create_document(
                 tenant_id=tenant_id, profile_id=profile_id, stem=stem, out_dir=out_dir
             )
-            outcome = await _run_extraction(tenant_id=tenant_id, document_id=document_id)
+            outcome, diagnostics = await _run_extraction(tenant_id=tenant_id, document_id=document_id)
             stats = await _collect_stats(document_id)
             stats["documentId"] = str(document_id)
             stats["outcome"] = outcome
+            stats["protocol"] = "verify" if app_settings.extraction_verify_protocol_enabled else "legacy"
+            stats["diagnostics"] = diagnostics
             report[stem] = stats
             print(f"document_id={document_id} outcome={outcome}")
             print(json.dumps(stats, ensure_ascii=False, indent=2))
