@@ -1614,3 +1614,21 @@ body::after {
 /* T18 fix round 1：批量操作回执（reducer 早就算好了，此前没人渲染）+ 标签失败的重试提示。 */
 .review-bulk-notice { flex: 0 0 auto; max-width: 260px; margin: 0; color: #2f6b4f; font-size: 9px; line-height: 1.4; }
 .tag-retry-hint { display: block; margin-top: 2px; color: var(--muted); }
+
+/* ---- 队列暂停 / 继续条（.queue-controls，挂在 QueueView 顶部） ---- */
+/* 排版照搬 `.upload-concurrency`（同一个「文案 + 操作 + 行内错误」的形态），
+   错误像那边一样行内呈现，不用 toast。 */
+.queue-controls { display: grid; grid-template-columns: minmax(190px,1fr) auto auto; gap: 8px 10px; align-items: center; margin-bottom: 12px; padding: 11px; border: 1px solid #d9e1dc; border-radius: 9px; background: #fafbfa; }
+.queue-controls-copy { min-width: 0; }
+.queue-controls-copy strong, .queue-controls-copy small { display: block; }
+.queue-controls-copy strong { font-size: 10px; }
+.queue-controls-copy small { margin-top: 2px; color: var(--muted); font-size: 8px; line-height: 1.4; }
+.queue-controls .btn { justify-content: center; white-space: nowrap; }
+.queue-controls button:disabled { cursor: not-allowed; opacity: .55; }
+.queue-controls > p.error { grid-column: 1 / -1; margin: 0; color: #b34e31; font-size: 9px; line-height: 1.45; }
+@media (max-width: 700px) { .queue-controls { grid-template-columns: 1fr; } }
+
+/* ---- 框选数值编辑（.bbox-editor，QuestionEditor 里的 X/Y/宽/高 输入） ---- */
+/* `.bbox-grid` 本体在旧样式里已经有了（四列 label + 右对齐 input），这里只补外层留白。 */
+.bbox-editor { margin-top: 10px; }
+.bbox-editor .field-label { margin-bottom: 2px; }

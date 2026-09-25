@@ -8,6 +8,7 @@
  *    错误文案/样式（docs/rebuild/10 §1.5）。
  * 3. `page_locked` 用 §三 那条逐字文案，并保留重试入口（重试安全，但覆盖仍需新建试卷）。
  * 4. `?resume=:documentId` 命中的行加高亮（`aria-current` + `.is-resumed`），别的行不受影响。
+ * 5. **队列暂停 / 继续**控件与队列同屏：`paused` 只读权威值（决定哪个按钮可点），失败行内呈现。
  *
  * 组件里有 react-router 的 `<Link>`，所以整棵渲染在 `<MemoryRouter>` 里；断言只看文字/`href`/
  * `aria-current`，不看内部结构。
@@ -307,5 +308,75 @@ describe("?resume=:documentId 的高亮", () => {
     });
     expect(container.querySelectorAll(".is-resumed")).toHaveLength(0);
     expect(container.querySelectorAll("[aria-current]")).toHaveLength(0);
+  });
+});
+
+describe("队列暂停 / 继续", () => {
+  it("运行中：暂停可点、继续置灰，点了只回调", async () => {
+    const onPause = vi.fn();
+    const onResume = vi.fn();
+    await renderQueue({ tasks: [], serverDocuments: [], paused: false, onPause, onResume });
+
+    expect(container.querySelector("[data-queue-controls]")).not.toBeNull();
+    expect(container.textContent).toContain("队列运行中");
+    const pause = container.querySelector<HTMLButtonElement>("[data-queue-pause]")!;
+    const resume = container.querySelector<HTMLButtonElement>("[data-queue-resume]")!;
+    expect(pause.disabled).toBe(false);
+    expect(resume.disabled).toBe(true);
+
+    await act(async () => {
+      pause.click();
+    });
+    expect(onPause).toHaveBeenCalledTimes(1);
+    expect(onResume).not.toHaveBeenCalled();
+  });
+
+  it("已暂停：继续可点、暂停置灰，并显示暂停原因", async () => {
+    const onPause = vi.fn();
+    const onResume = vi.fn();
+    await renderQueue({
+      tasks: [],
+      serverDocuments: [],
+      paused: true,
+      pauseReason: "教师手动暂停",
+      onPause,
+      onResume,
+    });
+
+    expect(container.textContent).toContain("队列已暂停");
+    expect(container.textContent).toContain("暂停原因：教师手动暂停");
+    const pause = container.querySelector<HTMLButtonElement>("[data-queue-pause]")!;
+    const resume = container.querySelector<HTMLButtonElement>("[data-queue-resume]")!;
+    expect(pause.disabled).toBe(true);
+    expect(resume.disabled).toBe(false);
+
+    await act(async () => {
+      resume.click();
+    });
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onPause).not.toHaveBeenCalled();
+  });
+
+  it("请求进行中时两个按钮都禁用，失败时行内呈现错误", async () => {
+    await renderQueue({
+      tasks: [],
+      serverDocuments: [],
+      paused: false,
+      pausePending: true,
+      resumePending: false,
+      error: "暂停失败：服务端 500",
+      onPause: () => {},
+      onResume: () => {},
+    });
+
+    expect(container.querySelector<HTMLButtonElement>("[data-queue-pause]")!.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>("[data-queue-resume]")!.disabled).toBe(true);
+    const alert = container.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("暂停失败：服务端 500");
+  });
+
+  it("不传回调就完全不渲染这块（旧调用点不受影响）", async () => {
+    await renderQueue({ tasks: [], serverDocuments: [] });
+    expect(container.querySelector("[data-queue-controls]")).toBeNull();
   });
 });

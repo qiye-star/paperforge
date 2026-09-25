@@ -1,18 +1,20 @@
 /**
  * `GET /tenant/settings`（`teacherMode`：个人/学校模式）。契约里这个端点是真的（进了 OpenAPI），
- * 但后端处理函数目前 `raise NotImplementedYetError(stage="10")`——501。
+ * 但后端处理函数目前 `raise NotImplementedYetError(stage="10")`——**501**。
  *
- * `queryFn` 因此**永远 resolve**，不 reject：请求成功就用真实值，失败（501 或任何网络问题）
- * 就落回默认值 `"personal"`（与旧系统 `getTeacherMode()` 的默认值语义一致）。10 阶段后端把
- * 这个端点实现之后，这里不需要改一行代码就会自动变成真实的、按用户持久化的值——catch 块
- * 只是简单地不再被真正触发。
+ * `queryFn` 只在 501（"这个端点还不存在"）时落回默认值 `"personal"`（与旧系统
+ * `getTeacherMode()` 的默认值语义一致）。**其它失败一律原样抛出**——401/403/404/网络错误
+ * 都可能意味着"这个教师其实用的是学校模式，只是这次没读到"，静默回落到个人模式会渲染出一套
+ * 错误的界面（个人模式的题库入口 vs 学校模式的班级/作业入口），比一个可见的错误糟得多。
+ * 端点真正实现之后，这条 501 分支自然不再触发，不需要改一行。
  *
  * 契约里没有 PATCH（不是"没实现"，是压根没有这个操作），所以本阶段没有对应的 mutation——
- * 个人/学校模式切换按钮跟着一起没有，等 10 阶段两者一起补上。
+ * 个人/学校模式切换按钮跟着一起没有。
  */
 import { useQuery } from "@tanstack/react-query";
 
 import type { components } from "../generated/schema";
+import { ApiError } from "../errors";
 import { apiFetchJson } from "../http";
 import { qk } from "./keys";
 
@@ -20,13 +22,20 @@ export type TenantSettings = components["schemas"]["TenantSettingsOut"];
 
 const FALLBACK_SETTINGS: TenantSettings = { teacherMode: "personal" };
 
-async function fetchTenantSettingsWithFallback(): Promise<TenantSettings> {
+/** 501 = 端点尚未实现（`not_implemented`）；只有这一种情况可以静默回落。 */
+function isNotImplemented(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 501;
+}
+
+/**
+ * 导出仅为单测可断言「只有 501 才回落」；生产路径是下面的 `useTenantSettings`。
+ */
+export async function fetchTenantSettingsWithFallback(): Promise<TenantSettings> {
   try {
     return await apiFetchJson<TenantSettings>("/tenant/settings");
-  } catch {
-    // TODO(stage-10): 端点落地后，区分"确实是 501"和"真的网络失败"，后者可以考虑重试/报错
-    // 而不是静默回落——现在两者都回落，因为 501 是唯一会发生的情况。
-    return FALLBACK_SETTINGS;
+  } catch (error) {
+    if (isNotImplemented(error)) return FALLBACK_SETTINGS;
+    throw error;
   }
 }
 

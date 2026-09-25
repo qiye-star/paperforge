@@ -10,6 +10,8 @@
  *    整卷 `vision_single` → 「未检测到可用文字层，已降级为纯视觉识别，全部题目需人工确认」且
  *    解析模式读作「纯视觉」。
  * 3. **缩放 ±8（55~120）派发 `SET_ZOOM`；批量采纳先确认再派发一条 `ADOPT_ALL`，且不发请求**。
+ * 4. **「更多」菜单的两处门槛**：`导入答案` **没有**"已入库 > 0"这条客户端门槛（规格里没有）；
+ *    `全部标记为已入库` 有待入库题才可点，点了只回调、不发请求（批量落库是 T18 的编排）。
  *
  * 解析模式靠 `stats.visionSingleCount === stats.questionCount` 判定（与同一行的「仅视觉」数字
  * 同源），所以用例直接构造 stats——不需要题目夹具。
@@ -80,7 +82,8 @@ async function render(
     zoom: number;
     dispatch: (action: unknown) => void;
     busy: boolean;
-    canImportAnswers: boolean;
+    unapprovedCount: number;
+    onApproveAll: () => void;
   }> = {},
 ) {
   const dispatch = extra.dispatch ?? vi.fn();
@@ -94,12 +97,22 @@ async function render(
         onImportAnswers: vi.fn(),
         onOpenDocumentDetails: vi.fn(),
         onRemoveAllFromBank: vi.fn(),
+        onApproveAll: extra.onApproveAll ?? vi.fn(),
         busy: extra.busy,
-        canImportAnswers: extra.canImportAnswers,
+        unapprovedCount: extra.unapprovedCount,
       }),
     );
   });
   return dispatch;
+}
+
+/** 「更多」菜单里按可见文字找按钮。 */
+function menuButton(text: string): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll<HTMLButtonElement>(".review-more-menu button")).find(
+    (item) => (item.textContent ?? "").includes(text),
+  );
+  if (!button) throw new Error(`找不到「更多」菜单按钮：${text}`);
+  return button;
 }
 
 describe("ReviewStatusBar", () => {
@@ -181,5 +194,31 @@ describe("ReviewStatusBar", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "ADOPT_ALL", source: "vision" });
     // 批量落库是 T18 的保存编排，这里不逐题发请求。
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("「导入答案」不再以已入库题目数为门槛（0 道入库也能点）", async () => {
+    await render(doc("with_answers"), stats({ autoIngestCount: 0 }), { unapprovedCount: 68 });
+
+    // 旧实现的客户端门槛（已入库 > 0）已删除：没有这条要求，且服务端本就按节给出候选题。
+    expect(menuButton("导入答案").disabled).toBe(false);
+  });
+
+  it("「全部标记为已入库」：有待入库题时可点并回调；为 0 时置灰", async () => {
+    const onApproveAll = vi.fn();
+    await render(doc("with_answers"), stats(), { unapprovedCount: 3, onApproveAll });
+
+    const entry = menuButton("全部标记为已入库");
+    expect(entry.disabled).toBe(false);
+    expect(entry.textContent).toContain("把当前 3 道尚未入库的题一次入库");
+    await act(async () => {
+      entry.click();
+    });
+    expect(onApproveAll).toHaveBeenCalledTimes(1);
+
+    // 全部已入库 → 没有可入库的题，入口禁用（点了也是空请求）。
+    await render(doc("with_answers"), stats(), { unapprovedCount: 0, onApproveAll });
+    const disabled = menuButton("全部标记为已入库");
+    expect(disabled.disabled).toBe(true);
+    expect(disabled.textContent).toContain("没有待入库的题目");
   });
 });

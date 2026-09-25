@@ -7,8 +7,8 @@
  *    `useReducer` 的初始化器（`HYDRATE`）；**后续重取走 `MERGE_SERVER_QUESTIONS`**（见下）。
  * 2. **状态机的唯一持有者**：`reviewReducer` 的 `state` 在这里，T15~T17 的组件全部是
  *    props-in / callbacks-out，靠双 Context 拿到 state 与 dispatch。
- * 3. **落库编排**：保存 / 批量入库 / 删除框选与资产 / 手动补题 / 重新识别 / 文档删除 /
- *    答案导入，以及 SSE `done` → 重取。
+ * 3. **落库编排**：保存 / 单题通过 / 批量标记入库 / 移出题库 / 删除框选与资产 / 手动补题 /
+ *    重新识别 / 文档删除 / 答案导入，以及 SSE `done` → 重取。
  *
  * ## 双 Context 拆分（§3.3）
  *
@@ -261,8 +261,11 @@ function sameRegionGeometry(
  * - `options` 按**身份**比：reducer 只在选项真的变了才铸新数组，所以身份比较既快又准；发出去的
  *   值是 `question.options ?? []`，**绝不显式发 `null`**——`options` 在库里是 NOT NULL，
  *   发 `null` 会换回一个 422（契约注解写明了）。
- * - `status`/`tagIds` 刻意不发：入库走 `POST /documents/{id}/approve` 与批量端点，标签走 tags
- *   端点，让两个写入方各管一处，避免同一列两条路径互相覆盖。
+ * - `status` 现在**会**发：单题「保存并通过此题」改的就是它（`PATCH_QUESTION_FIELD{field:"status"}`
+ *   把它标脏），服务端收到 `approved` 时会同步清 `needs_human_review`。批量入库仍走批量端点，
+ *   不是这条路。
+ * - `tagIds` 刻意不发：标签走 `PUT /questions/{id}/tags`，让两个写入方各管一处，避免同一列两条
+ *   路径互相覆盖。
  */
 function buildQuestionPatch(
   question: ReviewQuestion,
@@ -277,6 +280,7 @@ function buildQuestionPatch(
   if (question.score !== base.score) body.score = question.score;
   if (question.sectionId !== base.sectionId) body.sectionId = question.sectionId;
   if (question.options !== base.options) body.options = question.options ?? [];
+  if (question.status !== base.status) body.status = question.status;
   return body;
 }
 
@@ -562,6 +566,8 @@ function ReviewSession({
   const [sseNotice, setSseNotice] = useState("");
   const [editorError, setEditorError] = useState<ReviewApiError | null>(null);
   const [reextractingId, setReextractingId] = useState<string | null>(null);
+  /** 单题「保存并通过此题」进行中——给按钮一个 disabled/文案状态，与批量入库互不干扰。 */
+  const [approvingQuestion, setApprovingQuestion] = useState(false);
   const [answerOpen, setAnswerOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [boundNumbers, setBoundNumbers] = useState<string[]>([]);
@@ -1134,8 +1140,74 @@ function ReviewSession({
     }
   }, [documentId, queryClient, rawDispatch]);
 
-  const deleteDocumentNow = useCallback(
-    async (mode: DeleteDocumentMode) => {
+  /**
+   * 单题「保存并通过此题」：把这一题标为已入库并**立即落库**。
+   *
+   * 走的是既有的单题保存内核（`persistQuestions([id], {batch:false})`），差别只在于先派发一条
+   * `PATCH_QUESTION_FIELD{field:"status"}` —— 这一步把题标脏、`buildQuestionPatch` 因此带上
+   * `status:"approved"`，服务端顺手清掉 `needs_human_review`（0002 迁移的互斥约束）。草稿里
+   * 那些还没保存的字段会被同一条 PATCH 一起带上去，所以「改完题干直接点通过」不会漏字段。
+   *
+   * dispatch 不能等：`useReducer` 是异步的，而 `persistQuestions` 读 `stateRef`。所以用
+   * `applyDispatch`（派发的同时同步推进 `stateRef`，与删除键那条路径同一手法）。
+   */
+  const approveSelectedQuestion = useCallback(async () => {
+    const current = stateRef.current;
+    const questionId = current.selectedQuestionId;
+    const question = questionId ? current.questions[questionId] : undefined;
+    if (!questionId || !question) return;
+    if (question.status === "approved") {
+      rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "本题已在题库中" });
+      return;
+    }
+    setApprovingQuestion(true);
+    try {
+      applyDispatch({
+        type: "PATCH_QUESTION_FIELD",
+        questionId,
+        field: "status",
+        value: "approved",
+      });
+      await persistQuestions([questionId], { batch: false, emptyMessage: "已通过此题" });
+    } finally {
+      setApprovingQuestion(false);
+    }
+  }, [applyDispatch, persistQuestions, rawDispatch]);
+
+  /**
+   * 批量「全部标记为已入库」：一次 `POST /questions/batch-update`，逐题 `status:"approved"`。
+   *
+   * 与 `removeAllFromBank` 对称（同一个批量生命周期、同一条端点），差别是目标集合取
+   * 「当前加载的、还没入库的题」，reducer 侧用新的 `approve_all` 分支翻转本地状态。
+   * 只发一条请求（R22）——绝不退化成 N 条单题 PATCH。
+   */
+  const approveAll = useCallback(async () => {
+    const current = stateRef.current;
+    const targets = current.questionOrder.filter(
+      (id) => current.questions[id]?.status !== "approved",
+    );
+    if (targets.length === 0) {
+      rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "全部题目都已在题库中" });
+      return;
+    }
+    if (!window.confirm(`把当前 ${targets.length} 道尚未入库的题目全部标记为已入库？`)) return;
+    rawDispatch({ type: "BULK_STARTED", action: "approve_all" });
+    try {
+      const result = await opsRef.current.batchUpdateAsync({
+        updates: targets.map((id) => ({ questionId: id, status: "approved" as const })),
+      });
+      rawDispatch({
+        type: "BULK_SUCCEEDED",
+        action: "approve_all",
+        changed: result.updatedCount,
+      });
+      await queryClient.invalidateQueries({ queryKey: qk.documentReview(documentId) });
+    } catch (error) {
+      rawDispatch({ type: "BULK_FAILED", message: toReviewApiError(error).detail });
+    }
+  }, [documentId, queryClient, rawDispatch]);
+
+  const deleteDocumentNow = useCallback(    async (mode: DeleteDocumentMode) => {
       const message =
         mode === "with_questions"
           ? "删除这份试卷，并连同它识别出的题目一起删除？已入库的题目也会受影响，且不可恢复。"
@@ -1213,10 +1285,16 @@ function ReviewSession({
   const openDetails = useCallback(() => setDetailsOpen(true), []);
   const closeDetails = useCallback(() => setDetailsOpen(false), []);
 
-  const busy = state.saveState.status === "saving" || approving || state.bulk.action !== null;
+  const busy =
+    state.saveState.status === "saving" ||
+    approving ||
+    approvingQuestion ||
+    state.bulk.action !== null;
   const approvedCount = state.questionOrder.filter(
     (id) => state.questions[id]?.status === "approved",
   ).length;
+  /** 批量「全部标记为已入库」的目标数——菜单项的文案与禁用态都看它。 */
+  const unapprovedCount = state.questionOrder.length - approvedCount;
 
   return (
     <ReviewStateProviders state={state} dispatch={wrappedDispatch}>
@@ -1248,10 +1326,11 @@ function ReviewSession({
         <div className="review-status-row no-print">
           <DataStatusBar
             busy={busy}
-            canImportAnswers={approvedCount > 0}
+            unapprovedCount={unapprovedCount}
             onImportAnswers={openImport}
             onOpenDocumentDetails={openDetails}
             onRemoveAllFromBank={removeAllFromBank}
+            onApproveAll={approveAll}
             onDeleteDocument={deleteDocumentNow}
           />
           {sseNotice ? (
@@ -1270,9 +1349,11 @@ function ReviewSession({
           <div className="editor-column no-print">
             <DataEditorActions
               reextracting={reextractingId !== null}
+              approvingQuestion={approvingQuestion}
               error={editorError}
               onManualInsert={manualInsert}
               onReExtract={reExtractSelected}
+              onApproveQuestion={approveSelectedQuestion}
             />
             <DataQuestionEditor onTagsSettled={settleQuestionTags} />
             <DataAssetGallery />
@@ -1384,19 +1465,22 @@ const DataSaveControls = memo(function DataSaveControls({
 
 interface DataStatusBarProps {
   busy: boolean;
-  canImportAnswers: boolean;
+  /** 还没入库的题数——批量「全部标记为已入库」的文案与禁用态。 */
+  unapprovedCount: number;
   onImportAnswers: () => void;
   onOpenDocumentDetails: () => void;
   onRemoveAllFromBank: () => void;
+  onApproveAll: () => void;
   onDeleteDocument: (mode: DeleteDocumentMode) => void;
 }
 
 const DataStatusBar = memo(function DataStatusBar({
   busy,
-  canImportAnswers,
+  unapprovedCount,
   onImportAnswers,
   onOpenDocumentDetails,
   onRemoveAllFromBank,
+  onApproveAll,
   onDeleteDocument,
 }: DataStatusBarProps) {
   const { state, dispatch } = useReviewData();
@@ -1409,9 +1493,10 @@ const DataStatusBar = memo(function DataStatusBar({
       onImportAnswers={onImportAnswers}
       onOpenDocumentDetails={onOpenDocumentDetails}
       onRemoveAllFromBank={onRemoveAllFromBank}
+      onApproveAll={onApproveAll}
       onDeleteDocument={onDeleteDocument}
       busy={busy}
-      canImportAnswers={canImportAnswers}
+      unapprovedCount={unapprovedCount}
     />
   );
 });
@@ -1424,8 +1509,9 @@ const DataStatusBar = memo(function DataStatusBar({
  * 状态吃掉了。挂在这里（批量入口所在的同一条状态行），紧挨着 SSE 提示。
  *
  * `showUnapprovedSummary` 是 `approve_without_review` 那条批量动作的回执附带项：除了入库了几道，
- * 还要告诉教师还剩几道没入库。本阶段没有那条入口，但状态机有——顺手把它渲染对，避免将来接线时
- * 再发现"算出来了却没显示"。
+ * 还要告诉教师还剩几道没入库。本阶段的两条真入口是「全部标记为已入库」（`approve_all`，不带此项）
+ * 与「全部移出题库」，但状态机里 `approve_without_review` 那条分支也渲染对，避免将来接线时再发现
+ * "算出来了却没显示"。
  */
 const DataBulkNotice = memo(function DataBulkNotice() {
   const { state } = useReviewData();
@@ -1491,6 +1577,13 @@ const DataQuestionEditor = memo(function DataQuestionEditor({
       grade={state.document.grade ?? null}
       dispatch={dispatch}
       onTagsSettled={onTagsSettled}
+      currentPage={state.currentPage}
+      pageNumbers={state.pageOrder.flatMap((id) => {
+        const page = state.pages[id];
+        return page ? [page.pageNumber] : [];
+      })}
+      boxMode={state.boxMode}
+      selectedAssetId={state.selectedAssetId}
     />
   );
 });
@@ -1519,20 +1612,27 @@ const DataDiffPanel = memo(function DataDiffPanel() {
 
 interface DataEditorActionsProps {
   reextracting: boolean;
+  approvingQuestion: boolean;
   error: ReviewApiError | null;
   onManualInsert: () => void;
   onReExtract: () => void;
+  /** 单题「保存并通过此题」——把当前题标为已入库并立即落库（`status:"approved"`）。 */
+  onApproveQuestion: () => void;
 }
 
 const DataEditorActions = memo(function DataEditorActions({
   reextracting,
+  approvingQuestion,
   error,
   onManualInsert,
   onReExtract,
+  onApproveQuestion,
 }: DataEditorActionsProps) {
   const { state } = useReviewData();
   const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
   const adjusted = question ? state.adjustedQuestionIds.has(question.id) : false;
+  // 已经入库的题不再提示"通过"，按钮改为禁用并把当前状态说出来，避免重复点击发空 PATCH。
+  const alreadyApproved = question?.status === "approved";
   return (
     <div className="editor-column-actions">
       {error ? (
@@ -1543,6 +1643,20 @@ const DataEditorActions = memo(function DataEditorActions({
       <div className="editor-action-buttons">
         <button type="button" className="btn btn-small" data-review-manual-insert onClick={onManualInsert}>
           <FilePlus2 size={13} /> 手动补题
+        </button>
+        <button
+          type="button"
+          className="btn btn-small btn-primary"
+          data-review-approve-question
+          disabled={!question || approvingQuestion || alreadyApproved}
+          title={
+            alreadyApproved
+              ? "本题已在题库中"
+              : "把当前题目标记为已入库，并连同未保存的编辑一起落库"
+          }
+          onClick={onApproveQuestion}
+        >
+          <Check size={13} /> {approvingQuestion ? "保存中…" : "保存并通过此题"}
         </button>
         <button
           type="button"

@@ -217,12 +217,22 @@ export async function deleteDocument(
 // 查询 / 变更 hook
 // ---------------------------------------------------------------------------
 
-/** 审核页的取数（`GET /documents/{id}/review`）。404/403 是终态，不重试。 */
+/**
+ * 审核页的取数（`GET /documents/{id}/review`）。404/403 是终态，不重试。
+ *
+ * `refetchInterval` 是**签名 URL 的保鲜**：`GET …/review` 把每一张页面图/题图的 URL 都签成
+ * 300 秒有效（后端 TTL 固定，前端不去改它），教师在一页上停留超过 5 分钟再点开某张图就会拿到
+ * 一个已过期的链接。240 秒（< 300s）定时重取把这个窗口压在 TTL 之内，且重取走
+ * `MERGE_SERVER_QUESTIONS`——脏题保留本地版本、选中项/当前页/缩放/滚动位置都不动，所以它不会
+ * 打断正在进行的编辑。窗口重新聚焦时 TanStack 默认还会再取一次（`refetchOnWindowFocus`），
+ * 覆盖"切走再回来"这另一种过期场景。**不调大后端 TTL**：那是把问题推给 URL 的生命周期。
+ */
 export function useDocumentReview(documentId: string) {
   return useQuery({
     queryKey: qk.documentReview(documentId),
     queryFn: () => fetchDocumentReview(documentId),
     enabled: Boolean(documentId),
+    refetchInterval: 240_000,
     retry: (failureCount, error) => !isMissingDocumentError(error) && failureCount < 1,
   });
 }

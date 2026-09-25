@@ -118,10 +118,19 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+/** 框选入口（跨页补框 / 数值微调）需要的舞台侧上下文；测试默认停在第 1 页、region 模式。 */
+const BOX_CONTEXT = {
+  pageNumbers: [1, 2, 3] as readonly number[],
+  currentPage: 1,
+  boxMode: "region" as const,
+  selectedAssetId: null,
+};
+
 function renderEditor(
   question: ReviewQuestion,
   section: ReviewSection,
   dispatch: (action: ReviewAction) => void,
+  boxContext: typeof BOX_CONTEXT = BOX_CONTEXT,
 ) {
   root.render(
     createElement(
@@ -133,6 +142,7 @@ function renderEditor(
         sections: [SECTION, OTHER_SECTION],
         grade: "高三",
         dispatch,
+        ...boxContext,
       }),
     ),
   );
@@ -142,9 +152,10 @@ async function mount(
   question: ReviewQuestion,
   section: ReviewSection = SECTION,
   dispatch: (action: ReviewAction) => void = () => {},
+  boxContext: typeof BOX_CONTEXT = BOX_CONTEXT,
 ) {
   await act(async () => {
-    renderEditor(question, section, dispatch);
+    renderEditor(question, section, dispatch, boxContext);
   });
 }
 
@@ -324,6 +335,55 @@ describe("QuestionEditor", () => {
       sectionId: "s-2",
     });
   });
+
+  it("跨页补框入口派发 ADD_REGION（默认落点 = 当前页）", async () => {
+    const dispatch = vi.fn();
+    // 没有任何 region 的题 → 出现「从第 N 页开始框选」这一支。
+    await mount(makeQuestion({ regions: [] }), SECTION, dispatch, {
+      ...BOX_CONTEXT,
+      currentPage: 2,
+    });
+
+    const chip = container.querySelector<HTMLButtonElement>("[data-add-region]")!;
+    expect(chip.textContent).toContain("从第 2 页开始框选");
+    await act(async () => {
+      chip.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "ADD_REGION",
+      questionId: "q-1",
+      pageNumber: 2,
+    });
+  });
+
+  it("数值输入派发与拖拽同一个 PATCH_BOX，且按 applyMove/applyResize 钳制", async () => {
+    const dispatch = vi.fn();
+    await mount(makeQuestion(), SECTION, dispatch);
+
+    const x = container.querySelector<HTMLInputElement>('input[aria-label="框选 X"]')!;
+    expect(x.value).toBe("8.0");
+    await act(async () => {
+      setInputValue.call(x, "200"); // 远超右边界
+      x.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // 拖动同规则：x ∈ [0, 100 - width] = [0, 16]，尺寸不变。
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "PATCH_BOX",
+      box: { x: 16, y: 8, width: 84, height: 36 },
+    });
+
+    dispatch.mockClear();
+    const width = container.querySelector<HTMLInputElement>('input[aria-label="框选 宽"]')!;
+    await act(async () => {
+      setInputValue.call(width, "200"); // 远超右边界
+      width.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // 缩放同规则：width ∈ [3, 100 - x] = [3, 92]，**原点不动**。
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "PATCH_BOX",
+      box: { x: 8, y: 8, width: 92, height: 36 },
+    });
+  });
 });
 
 describe("QuestionEditor × reducer：派发形状真的被 reducer 接住", () => {
@@ -338,6 +398,20 @@ describe("QuestionEditor × reducer：派发形状真的被 reducer 接住", () 
     });
     expect(next.questions["q-1"]?.number).toBe("9");
     expect(next.dirtyQuestionIds.has("q-1")).toBe(true);
+  });
+
+  it("ADD_REGION 的载荷走到 reducer 后真的多出第二段框", () => {
+    const base = initReviewState(editorPayload());
+    expect(base.questions["q-1"]?.regions).toHaveLength(0);
+
+    const once = reviewReducer(base, { type: "ADD_REGION", questionId: "q-1", pageNumber: 1 });
+    expect(once.questions["q-1"]?.regions).toHaveLength(1);
+
+    const twice = reviewReducer(once, { type: "ADD_REGION", questionId: "q-1", pageNumber: 2 });
+    const regions = twice.questions["q-1"]!.regions;
+    expect(regions.map((region) => region.pageNumber)).toEqual([1, 2]);
+    // 第二段有它自己的默认框（`defaultRegionBBox`），不是把第一段复制了一份。
+    expect(regions[1]!.bbox).not.toEqual(regions[0]!.bbox);
   });
 });
 

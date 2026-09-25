@@ -1140,6 +1140,37 @@ describe("PATCH_QUESTION_FIELD", () => {
     expect(state.saveState.status).toBe("idle");
   });
 
+  it("status 改为 approved 会镜像服务端清掉 needsHumanReview，并标脏", () => {
+    const next = run(HYDRATED, {
+      type: "PATCH_QUESTION_FIELD",
+      questionId: "q-4",
+      field: "status",
+      value: "approved",
+    });
+    expect(q(next, "q-4").status).toBe("approved");
+    // 服务端的 0002 迁移里 status=approved 与 needs_human_review 互斥——本地跟着镜像，
+    // 否则保存回执合并回来会看到一次虚假的"变回去了"。
+    expect(q(next, "q-4").needsHumanReview).toBe(false);
+    expect(next.dirtyQuestionIds.has("q-4")).toBe(true);
+  });
+
+  it("status 改回非 approved 不动 needsHumanReview（清不了，也不该被本地清）", () => {
+    const approved = run(HYDRATED, {
+      type: "PATCH_QUESTION_FIELD",
+      questionId: "q-1",
+      field: "status",
+      value: "approved",
+    });
+    const back = run(approved, {
+      type: "PATCH_QUESTION_FIELD",
+      questionId: "q-1",
+      field: "status",
+      value: "pending",
+    });
+    expect(q(back, "q-1").status).toBe("pending");
+    expect(q(back, "q-1").needsHumanReview).toBe(false);
+  });
+
   it("编辑会清掉「已保存」提示（saveState 回到 idle）", () => {
     const saved = run(HYDRATED, { type: "SET_SAVE_STATE", status: "saved", message: "已保存" });
     const edited = run(saved, {
@@ -1459,6 +1490,20 @@ describe("保存与批量操作", () => {
     expect(next.bulk.action).toBeNull();
     expect(next.bulk.notice).toBe("已入库 2 道模型明确判定无需核查的题目；另有 3 道需要人工核查");
     expect(next.bulk.showUnapprovedSummary).toBe(true);
+  });
+
+  it("BULK_SUCCEEDED(approve_all) 把当前加载的**每一道**未入库题翻成 approved（含需核查的）", () => {
+    const next = run(HYDRATED, { type: "BULK_SUCCEEDED", action: "approve_all", changed: 3 });
+    expect(q(next, "q-1").status).toBe("approved");
+    expect(q(next, "q-2").status).toBe("approved");
+    expect(q(next, "q-3").status).toBe("approved");
+    // 与 approve_without_review 的关键差别：需要人工核查的题**也**入库。
+    expect(q(next, "q-4").status).toBe("approved");
+    expect(q(next, "q-4").needsHumanReview).toBe(false);
+    expect(next.bulk.action).toBeNull();
+    expect(next.bulk.notice).toBe("已将 3 道题标记为已入库");
+    // 没有"还有 N 道没入库"的摘要可显示——这一次是全量。
+    expect(next.bulk.showUnapprovedSummary).toBe(false);
   });
 
   it("BULK_SUCCEEDED(remove_all_from_bank) 把已入库的退回待审，题干与框选保留", () => {

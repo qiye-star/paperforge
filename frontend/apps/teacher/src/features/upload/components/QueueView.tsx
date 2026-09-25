@@ -8,8 +8,17 @@
  * `highlightDocumentId` 是 `?resume=:documentId` 命中时的目标（docs/plan/10 裁定 #10）：
  * 命中的那一行加高亮。未命中时页面根本不传值（见 `resolveResumedDocumentId`），所以这里
  * 不需要"找不到"的分支。
+ *
+ * ## 队列暂停 / 继续
+ *
+ * 控件挂在**队列正在被看的地方**（docs/rebuild/10 §1.4：暂停是为了让教师能腾出资源处理别的
+ * 事，所以它必须和队列状态同屏）。`paused` 是 `GET /queue` 的权威值（`queueOverview.data.paused`，
+ * `/queue/events` 的 snapshot 会把它刷新），本组件自己不持有开关状态——点了按钮就发请求，
+ * 按钮的进行中/失败态由 `pausePending`/`resumePending`/`error` 三个 prop 描述（错误像并发面板
+ * 那样行内呈现，不是 toast）。
  */
 import type { DocumentListItem } from "@jianti/api-client";
+import { Pause, Play } from "lucide-react";
 
 import { UploadTaskRow, type QueueTask } from "./UploadTaskRow";
 
@@ -21,6 +30,19 @@ interface QueueViewProps {
   onRetry?: (fileName: string) => void;
   retryDisabled?: boolean;
   onImportAnswers?: (documentId: string) => void;
+  /** 队列是否已暂停（`GET /queue` 的权威值）。 */
+  paused?: boolean;
+  /** 暂停原因（`pauseReason`，可为空）。 */
+  pauseReason?: string | null;
+  onPause?: () => void;
+  onResume?: () => void;
+  /** 暂停 / 继续请求进行中——禁用对应按钮。 */
+  pausePending?: boolean;
+  resumePending?: boolean;
+  /** 暂停/继续失败的中文说明（`ApiError.message`）；非空时行内呈现。 */
+  error?: string | null;
+  /** 整个队列控件是否禁用（比如没有队列总览可读时）。 */
+  controlsDisabled?: boolean;
 }
 
 /** 服务端文档 → 队列行。纯映射，测试可以直接构造 `serverDocuments` fixture。 */
@@ -45,6 +67,14 @@ export function QueueView({
   onRetry,
   retryDisabled = false,
   onImportAnswers,
+  paused = false,
+  pauseReason = null,
+  onPause,
+  onResume,
+  pausePending = false,
+  resumePending = false,
+  error = null,
+  controlsDisabled = false,
 }: QueueViewProps) {
   const localDocumentIds = new Set(
     tasks.map((task) => task.documentId).filter((id): id is string => Boolean(id)),
@@ -57,6 +87,44 @@ export function QueueView({
 
   return (
     <div className="upload-queue">
+      {onPause || onResume ? (
+        <div className="queue-controls" data-queue-controls>
+          <div className="queue-controls-copy">
+            <strong>{paused ? "队列已暂停" : "队列运行中"}</strong>
+            <small>
+              {paused
+                ? pauseReason
+                  ? `暂停原因：${pauseReason}`
+                  : "暂停期间不再取新任务，进行中的任务会走完。"
+                : "暂停后不再取新任务；识别结果与题目都不会丢。"}
+            </small>
+          </div>
+          <button
+            type="button"
+            className={paused ? "btn" : "btn btn-danger"}
+            data-queue-pause
+            disabled={controlsDisabled || paused || pausePending || resumePending}
+            onClick={onPause}
+          >
+            <Pause size={13} /> {pausePending ? "暂停中…" : "暂停队列"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            data-queue-resume
+            disabled={controlsDisabled || !paused || pausePending || resumePending}
+            onClick={onResume}
+          >
+            <Play size={13} /> {resumePending ? "继续中…" : "继续队列"}
+          </button>
+          {error ? (
+            <p className="error" role="alert">
+              队列操作失败：{error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       {tasks.length > 0 ? (
         <section aria-label="当前批次">
           <div className="section-title">

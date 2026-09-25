@@ -4,8 +4,8 @@ import { SseWithPollingFallback, type SseWithPollingFallbackOptions } from "./ss
 
 /**
  * `SseWithPollingFallback` 的薄 React 封装：挂载时 `start()`，卸载时 `stop()`。
- * 具体资源（比如某个 document 的识题进度）的绑定见各资源自己的 hook——本阶段没有
- * 对应的后端端点，先不写那层封装（见 sse.ts 顶部说明）。
+ * 具体资源的绑定在 `queries/documentEvents.ts`（某个 document 的识题进度）与 `queries/queue.ts`
+ * （租户队列总览）里，都建在这一层之上；本文件只管通用原语。
  *
  * ## 回调是"最新那次渲染"的，不是首次 start() 时捕获的（R24 修复）
  *

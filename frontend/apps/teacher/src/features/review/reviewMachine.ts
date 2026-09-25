@@ -204,7 +204,7 @@ export interface SaveUiState {
   message: string;
 }
 
-export type BulkActionKind = "approve_without_review" | "remove_all_from_bank";
+export type BulkActionKind = "approve_without_review" | "approve_all" | "remove_all_from_bank";
 
 export interface BulkUiState {
   action: BulkActionKind | null;
@@ -232,7 +232,14 @@ export type ReviewEditableField =
   | "options"
   | "answer"
   | "analysis"
-  | "score";
+  | "score"
+  /**
+   * 入库状态（`pending`/`approved`/`needs_attention`）。
+   *
+   * 单题「保存并通过此题」走这条：改 `status` 会把它标脏，`buildQuestionPatch` 因此带上
+   * `status` 发一条 `PATCH /questions/{id}`。**不是**批量入库那条路（那条走批量端点）。
+   */
+  | "status";
 
 /** 单题重识别成功后要合并回题目的字段（旧 `reextractQuestion` 的 `refreshed` 投影）。 */
 export type ReextractPatch = Partial<
@@ -1161,6 +1168,17 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
             ...current,
             analysis: value == null ? "" : String(value),
           }));
+        case "status": {
+          const status = value as ReviewQuestionStatus;
+          return editQuestion(state, question.id, (current) => ({
+            ...current,
+            status,
+            // 服务端在 status 变为 `approved` 时同步清 `needs_human_review`（0002 迁移的互斥约束：
+            // 一题不可能既已入库又"待人工核查"），本地镜像这一步——否则重取回来之前编辑器头上
+            // 还写着「需人工核查」，而题目其实已经入库了。
+            needsHumanReview: status === "approved" ? false : current.needsHumanReview,
+          }));
+        }
         default:
           return state;
       }
@@ -1365,6 +1383,28 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
           },
         });
       }
+      if (action.action === "approve_all") {
+        // 「全部标记为已入库」——**不管模型怎么判**，把当前加载的每一道没入库的题都翻成
+        // `approved`（并镜像服务端的 `needsHumanReview:false`，见 `PATCH_QUESTION_FIELD` 的注）。
+        // 与 `approve_without_review` 的区别正在这里：后者只挑 `pending && !needsHumanReview`。
+        const questions: Record<string, ReviewQuestion> = {};
+        for (const id of state.questionOrder) {
+          const question = state.questions[id];
+          if (!question) continue;
+          questions[id] =
+            question.status === "approved"
+              ? question
+              : { ...question, status: "approved", needsHumanReview: false };
+        }
+        return withState(state, {
+          questions,
+          bulk: {
+            action: null,
+            showUnapprovedSummary: false,
+            notice: `已将 ${action.changed} 道题标记为已入库`,
+          },
+        });
+      }
       const questions: Record<string, ReviewQuestion> = {};
       for (const id of state.questionOrder) {
         const question = state.questions[id];
@@ -1380,7 +1420,6 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         },
       });
     }
-
     case "BULK_FAILED":
       return withState(state, {
         bulk: { ...state.bulk, action: null },

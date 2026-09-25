@@ -28,11 +28,13 @@
  * 真正的批量落库（`POST /questions/batch-update`）是保存编排（T18）的事——这里不发起任何网络请求。
  *
  * props-in / callbacks-out：数据（document/stats）与 `dispatch` 从 props 进；「更多」菜单里的
- * 三个入口（答案导入 / 试卷详情 / 全部移出题库）都是 T18 的编排，本组件只给回调挂点。
+ * 四个入口（全部标记为已入库 / 答案导入 / 试卷详情 / 全部移出题库）都是 T18 的编排，本组件只给
+ * 回调挂点。**「导入答案」不再以"已入库题目数 > 0"为前提**：那是旧实现的客户端门槛，规格没有
+ * 这条要求，而答案导入的候选题本来就由服务端按节给出（没有入库题时对话框自己会呈现空态）。
  */
 
 import type { Dispatch } from "react";
-import { FileUp, Info, MoreHorizontal, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { CheckCheck, FileUp, Info, MoreHorizontal, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 
 import {
   ZOOM_MAX,
@@ -57,6 +59,11 @@ export interface ReviewStatusBarProps {
   /** 更多菜单：把全部题目移出题库（保留识别内容）。 */
   onRemoveAllFromBank: () => void;
   /**
+   * 更多菜单：把**当前加载的、尚未入库的**题目一次性标记为已入库
+   * （一次 `POST /questions/batch-update`，逐题 `status:"approved"`）。
+   */
+  onApproveAll: () => void;
+  /**
    * 更多菜单：删除这份试卷（`POST /documents/{id}/delete` 的两种模式）。
    *
    * **可选**，且不传就完全不渲染这两个入口——审核台容器（T18）在真实路由里传它，单元测试与
@@ -65,8 +72,8 @@ export interface ReviewStatusBarProps {
   onDeleteDocument?: (mode: "with_questions" | "source_only") => void;
   /** 批量操作进行中——禁用相应入口。 */
   busy?: boolean;
-  /** 「导入答案」开关：旧实现要求先有入库题目（无入库题时禁用）。 */
-  canImportAnswers?: boolean;
+  /** 尚未入库的题数——「全部标记为已入库」的文案与禁用态。 */
+  unapprovedCount?: number;
 }
 
 /** 文档类型的展示文案；未知/为空时原样显示 `未知`，不吞掉新值。 */
@@ -91,9 +98,10 @@ export function ReviewStatusBar({
   onImportAnswers,
   onOpenDocumentDetails,
   onRemoveAllFromBank,
+  onApproveAll,
   onDeleteDocument,
   busy = false,
-  canImportAnswers = false,
+  unapprovedCount = 0,
 }: ReviewStatusBarProps) {
   const mode = parseMode(stats);
   const kindLabel = document.contentKind ? (KIND_LABELS[document.contentKind] ?? document.contentKind) : "未知";
@@ -173,8 +181,27 @@ export function ReviewStatusBar({
           <div>
             <button
               type="button"
-              disabled={busy || !canImportAnswers}
-              title={canImportAnswers ? "" : "请先审核入库题目"}
+              data-more-approve-all
+              disabled={busy || unapprovedCount === 0}
+              title={unapprovedCount === 0 ? "全部题目都已在题库中" : "把当前尚未入库的题目一次入库"}
+              onClick={(event) => {
+                event.currentTarget.closest("details")?.removeAttribute("open");
+                onApproveAll();
+              }}
+            >
+              <CheckCheck size={14} />
+              <span>
+                <strong>全部标记为已入库</strong>
+                <small>
+                  {unapprovedCount === 0
+                    ? "没有待入库的题目"
+                    : `把当前 ${unapprovedCount} 道尚未入库的题一次入库`}
+                </small>
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
               onClick={(event) => {
                 event.currentTarget.closest("details")?.removeAttribute("open");
                 onImportAnswers();

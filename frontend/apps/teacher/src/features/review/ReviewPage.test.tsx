@@ -916,6 +916,68 @@ describe("ReviewPage（T18 容器）", () => {
     await waitFor(() => callsOf("PUT", "/questions/q-1/regions").length === 1, "裸 Delete 删除框选");
   });
 
+  it("单题「保存并通过此题」：一条 PATCH 同时带上未保存字段与 status，脏标记随后收起", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+
+    await renderPage({ createEventSource: fakeFactory });
+    // 先留一处**未保存**的题干改动——「改完直接点通过」不能把这条改动漏掉。
+    await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="题干"]'), "题干一（改过）");
+    await flush();
+    expect(requireElement("[data-review-save]").textContent).toContain("（1）");
+
+    await act(async () => {
+      requireElement("[data-review-approve-question]").click();
+    });
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length === 1, "单题通过落库");
+    await flush();
+
+    // 一条单题 PATCH（不是批量端点），体里既有脏字段也有服务端要清 needs_human_review 的 status。
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(1);
+    expect(callsOf("PATCH", "/questions/q-1")[0]?.body).toEqual({
+      stem: "题干一（改过）",
+      status: "approved",
+    });
+    expect(callsOf("POST", "/questions/batch-update")).toHaveLength(0);
+    // 脏标记收起 + 保存态落回 saved。
+    await waitFor(
+      () => !requireElement("[data-review-save]").textContent?.includes("（"),
+      "通过后脏标记收起",
+    );
+    expect(requireElement("[data-save-status]").dataset.saveStatus).toBe("saved");
+    // 已在库中 → 按钮置灰（不给第二次无意义写入）。
+    expect(requireElement<HTMLButtonElement>("[data-review-approve-question]").disabled).toBe(true);
+  });
+
+  it("批量「全部标记为已入库」：一次 batch-update 覆盖所有未入库题并渲染回执", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("POST", "/questions/batch-update", { body: { updatedCount: 2 } });
+    vi.stubGlobal("confirm", () => true);
+
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement("[data-more-approve-all]").click();
+    });
+    await waitFor(() => callsOf("POST", "/questions/batch-update").length === 1, "批量入库");
+    await flush();
+
+    expect(callsOf("POST", "/questions/batch-update")).toHaveLength(1);
+    expect(callsOf("POST", "/questions/batch-update")[0]?.body).toEqual({
+      updates: [
+        { questionId: "q-1", status: "approved" },
+        { questionId: "q-2", status: "approved" },
+      ],
+    });
+    // R22：绝不退化成 N 条单题 PATCH。
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
+    expect(callsOf("PATCH", "/questions/q-2")).toHaveLength(0);
+    await waitFor(() => queryElement("[data-bulk-notice]") !== null, "批量回执渲染");
+    expect(requireElement("[data-bulk-notice]").textContent).toContain("已将 2 道题标记为已入库");
+  });
+
   it("批量移出题库后渲染 reducer 算好的回执（bulk.notice 不再是死状态）", async () => {
     addTagsRoute();
     const withApproved = payload();

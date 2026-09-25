@@ -2,9 +2,18 @@
  * 右侧题目编辑器 —— docs/plan/10 §3.1/§3.6、docs/rebuild/10 §2.4c。
  *
  * 一题的全部可编辑字段（题号/题型/题干/选项/答案/解析/分值/所属分节）、文本字段的 `MathText`
- * 预览、跨页 region 标签，以及标签选择器。字段编辑一律 dispatch `PATCH_QUESTION_FIELD`
- * （选项数组整体替换值），换节 dispatch `MOVE_QUESTION_TO_SECTION`——**本组件不做任何
- * 客户端题号冲突预检**，服务端的 (document, section, number) 唯一约束是权威（409 由上层内联展示）。
+ * 预览、跨页 region 标签、**框选范围的数值微调**与**跨页补框入口**，以及标签选择器。字段编辑
+ * 一律 dispatch `PATCH_QUESTION_FIELD`（选项数组整体替换值），换节 dispatch
+ * `MOVE_QUESTION_TO_SECTION`——**本组件不做任何客户端题号冲突预检**，服务端的
+ * (document, section, number) 唯一约束是权威（409 由上层内联展示）。
+ *
+ * **框选的两条入口都在这里**（docs/plan/10 §3.3）：
+ *
+ * - 跨页 region 标签旁的「从第 N 页开始框选」/「前一页」/「后一页」派发 `ADD_REGION`
+ *   （`pageNumbers` 给出文档首末页，框的默认位置由 reducer 的 `defaultRegionBBox` 算）。
+ * - x/y/宽/高 四个 `step={0.1}` 的数值输入派发**与拖拽完全相同的 `PATCH_BOX`**，钳制也走
+ *   `@jianti/domain` 的 `applyMove`/`applyResize`——这正是 boxMath 文档里说的「从根上消除
+ *   『拖拽结果和手动输入对不上』这一整类 bug」。
  *
  * **标签目录**（docs/rebuild/10 §2.4c）＝ `@jianti/domain` 的 `presetTags(subject, stage)`
  * （按**本节学科**推导，`stage` 由文档年级推）∪ 本租户已有标签（`useTags()`，`GET /tags`）。
@@ -20,8 +29,15 @@
  */
 
 import { useRef, type Dispatch } from "react";
-import { Sparkles, Tag, X } from "lucide-react";
-import { stageFromGrade, presetTags, typeLabels } from "@jianti/domain";
+import { Plus, Sparkles, Tag, X } from "lucide-react";
+import {
+  applyMove,
+  applyResize,
+  stageFromGrade,
+  presetTags,
+  typeLabels,
+  type Box,
+} from "@jianti/domain";
 import { MathText } from "@jianti/ui";
 import { useSetQuestionTags, useTags } from "@jianti/api-client";
 
@@ -42,6 +58,14 @@ export interface QuestionEditorProps {
   /** 文档年级——`stageFromGrade` 推学段。 */
   grade: string | null;
   dispatch: Dispatch<ReviewAction>;
+  /** 文档的全部页码（升序）——「前一页/后一页」补框入口靠首末页判断有没有下一页可加。 */
+  pageNumbers: readonly number[];
+  /** 当前页码——无框选时的补框落点，也是数值输入要改的那一段框所在页。 */
+  currentPage: number;
+  /** 当前编辑对象是 region 还是 asset——决定数值输入改的是哪一份 bbox。 */
+  boxMode: "region" | "asset";
+  /** `boxMode === "asset"` 时被选中的资产 id。 */
+  selectedAssetId: string | null;
   /**
    * 标签落库**落定**后（成功，或失败且本地已回滚）通知容器收起这一题的脏标记。
    *
@@ -52,6 +76,34 @@ export interface QuestionEditorProps {
    */
   onTagsSettled?: (questionId: string) => void;
 }
+
+/**
+ * 数值输入改一个字段 → 与拖拽同规则的框。
+ *
+ * 每个字段只走它对应的那条钳制：改原点用 `applyMove`（不挪尺寸）、改尺寸用 `applyResize`
+ * （不挪原点）——**不做**"一次过把四个值一起 clamp"那种写法，因为拖动与缩放对边界的处理本来就
+ * 不同（缩放绝不移动左上角），混在一起会让同一个输入值在两条路径上落出不同的框。
+ */
+function clampEditedBox(box: Box, field: keyof Box, value: number): Box {
+  switch (field) {
+    case "x":
+      return applyMove(box, value - box.x, 0);
+    case "y":
+      return applyMove(box, 0, value - box.y);
+    case "width":
+      return applyResize(box, value - box.width, 0);
+    case "height":
+      return applyResize(box, 0, value - box.height);
+  }
+}
+
+/** 四个数值输入的展示顺序与标签（照旧实现：宽/高/X/Y）。 */
+const BOX_FIELDS: ReadonlyArray<{ field: keyof Box; label: string }> = [
+  { field: "width", label: "宽" },
+  { field: "height", label: "高" },
+  { field: "x", label: "X" },
+  { field: "y", label: "Y" },
+];
 
 /** 标签落库失败的文案：`ApiError.message` 就是给人看的 `detail`（判断只走 code，此处仅呈现）。 */
 function tagErrorMessage(error: unknown): string {
@@ -64,6 +116,10 @@ export function QuestionEditor({
   sections,
   grade,
   dispatch,
+  pageNumbers,
+  currentPage,
+  boxMode,
+  selectedAssetId,
   onTagsSettled,
 }: QuestionEditorProps) {
   const { data: tenantTags = [] } = useTags();
@@ -128,6 +184,26 @@ export function QuestionEditor({
 
   const options = question.options ?? [];
   const showOptions = question.type === "single" || question.type === "multiple";
+
+  // 跨页补框：文档首末页决定「前一页/后一页」还有没有可加的一页（旧实现的三分支）。
+  const pages = [...pageNumbers].sort((a, b) => a - b);
+  const firstPage = pages[0] ?? 1;
+  const lastPage = pages.at(-1) ?? 1;
+  const regionPages = question.regions.map((region) => region.pageNumber);
+  const minRegionPage = regionPages.length > 0 ? Math.min(...regionPages) : null;
+  const maxRegionPage = regionPages.length > 0 ? Math.max(...regionPages) : null;
+
+  // 数值输入改的是「当前正在编辑的那个框」——与舞台上可拖动的那一个同源（asset 优先，
+  // 否则当前页的 region），这样输入框里的数字与画面上的框永远指的是同一个东西。
+  const selectedAsset =
+    boxMode === "asset" && selectedAssetId
+      ? question.assets.find((asset) => asset.id === selectedAssetId)
+      : undefined;
+  const currentRegion = question.regions.find((item) => item.pageNumber === currentPage);
+  const editableBox: Box | undefined = selectedAsset ? selectedAsset.bbox : currentRegion?.bbox;
+
+  const addRegion = (pageNumber: number) =>
+    dispatch({ type: "ADD_REGION", questionId: question.id, pageNumber });
 
   return (
     <aside className="editor-panel">
@@ -299,9 +375,77 @@ export function QuestionEditor({
               {index === 0 ? <em className="region-primary-badge">主页</em> : null}
             </button>
           ))}
+          {/*
+            跨页补框入口（旧 `ReviewWorkspace` 的三分支）：
+            ① 还没有任何框 → 从当前页开始框；② 已有框且首段之前还有页 → 前一页；
+            ③ 已有框且末段之后还有页 → 后一页。默认框由 reducer 的 `defaultRegionBBox` 算
+            （首页上方 / 更早的页在下方），框的位置因此与旧系统一致。
+          */}
+          {minRegionPage === null ? (
+            <button
+              type="button"
+              className="add-region-chip"
+              data-add-region
+              onClick={() => addRegion(currentPage)}
+            >
+              <Plus size={11} /> 从第 {currentPage} 页开始框选
+            </button>
+          ) : null}
+          {minRegionPage !== null && minRegionPage > firstPage ? (
+            <button
+              type="button"
+              className="add-region-chip"
+              data-add-region-prev
+              onClick={() => addRegion(minRegionPage - 1)}
+            >
+              <Plus size={11} /> 前一页
+            </button>
+          ) : null}
+          {maxRegionPage !== null && maxRegionPage < lastPage ? (
+            <button
+              type="button"
+              className="add-region-chip"
+              data-add-region-next
+              onClick={() => addRegion(maxRegionPage + 1)}
+            >
+              <Plus size={11} /> 后一页
+            </button>
+          ) : null}
           {question.regions.length === 0 ? <p className="hint">本题还没有框选范围</p> : null}
         </div>
       </div>
+
+      {/*
+        框选数值微调 —— 与拖拽**同一个** `PATCH_BOX`，钳制也走同一对 domain 函数
+        （`applyMove`/`applyResize`），所以「拖出来的框」与「手输的框」不可能对不上。
+      */}
+      {editableBox ? (
+        <div className="bbox-editor">
+          <span className="field-label">
+            {selectedAsset ? "选中图片的框" : `第 ${currentPage} 页题目范围`}（百分比）
+          </span>
+          <div className="bbox-grid">
+            {BOX_FIELDS.map(({ field, label }) => (
+              <label key={field}>
+                <span>{label}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={0.1}
+                  aria-label={`框选 ${label}`}
+                  value={editableBox[field].toFixed(1)}
+                  onChange={(event) => {
+                    const next = clampEditedBox(editableBox, field, Number(event.target.value));
+                    dispatch({ type: "PATCH_BOX", box: next });
+                  }}
+                />
+                <i>%</i>
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="tag-editor">
         <span className="field-label">

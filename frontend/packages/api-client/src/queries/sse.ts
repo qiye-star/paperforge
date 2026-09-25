@@ -1,9 +1,9 @@
 /**
  * 通用的"SSE + 失败降级轮询"基础设施（docs/rebuild/09 第四节）。
  *
- * 08 阶段（识题管道）的 SSE 端点（`/api/documents/{id}/events` 等）还没合并进任何可用分支
- * （只在独立 worktree 里），所以这里**只写通用原语**，不写 `useDocumentEvents` 这类绑定具体
- * 资源的封装——那个端点存在之后，10 阶段照这里的模式接一个薄封装即可，本阶段无法端到端验证。
+ * 08 阶段的两个 SSE 端点（`/api/documents/{id}/events`、`/api/queue/events`）已经合并，具体资源的
+ * 绑定在 `queries/documentEvents.ts` 与 `queries/queue.ts`（10 阶段的上传台/审核台在用）；
+ * 本文件仍然只放**通用原语**，那份封装建在它之上。
  *
  * 纯类、零 React、传输层可通过 `createEventSource` 注入——`frontend/` 没有 jsdom，
  * 纯 Node vitest 环境里没有全局 `EventSource`，靠依赖注入让 `sse.test.ts` 不需要新增测试

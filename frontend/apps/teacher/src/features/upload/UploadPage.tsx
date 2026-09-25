@@ -14,6 +14,8 @@
  *    其余行从视图里抹掉（`run()` 本身会重置 hook 的 results 数组）。
  * 3. **`?resume=:documentId`**（裁定 #10）：文档在队列里可见就高亮，否则只是正常打开拖拽区，
  *    由 checksum 去重接管重复上传——不额外报错。
+ * 4. **队列暂停/继续**（docs/rebuild/10 §1.4）：`POST /queue/pause|resume` 的钩子在这里接，
+ *    控件渲染在 `QueueView` 里（队列被看的那一处）；`paused` 只读 `GET /queue` 的权威值。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -24,8 +26,10 @@ import {
   useBindUnknownAnswer,
   useDocumentList,
   useModelProfiles,
+  usePauseQueue,
   useQueueEvents,
   useQueueOverview,
+  useResumeQueue,
   useSetQueueConcurrency,
 } from "@jianti/api-client";
 
@@ -118,6 +122,8 @@ export function UploadPage() {
   const documentList = useDocumentList({ pageSize: 100 });
   const queueOverview = useQueueOverview();
   const setQueueConcurrency = useSetQueueConcurrency();
+  const pauseQueue = usePauseQueue();
+  const resumeQueue = useResumeQueue();
   const modelProfiles = useModelProfiles();
   const answerImport = useAnswerImportOrchestration();
   const questionOptions = useAnswerQuestionOptions(answerTargetId);
@@ -215,8 +221,25 @@ export function UploadPage() {
     [orchestration, setQueueConcurrency],
   );
 
-  const submitAnswerImport = useCallback(
-    (file: File, overwrite: boolean) => {
+  /**
+   * 暂停 / 继续队列。
+   *
+   * `paused` 的权威值来自 `GET /queue`（`queueOverview.data.paused`，`/queue/events` 的
+   * `snapshot` 会持续刷新它）——这里**不另存一份开关状态**：点了按钮就发请求，服务端回执里的
+   * `overview` 由两个 mutation 的 `onSuccess` 写回同一份缓存（见 `queries/queue.ts`），界面跟着
+   * 权威值走。两个动作互斥，发新的之前先把另一个的错误清掉，免得旧错误一直挂在那里。
+   */
+  const handlePauseQueue = useCallback(() => {
+    resumeQueue.reset();
+    pauseQueue.mutate({});
+  }, [pauseQueue, resumeQueue]);
+
+  const handleResumeQueue = useCallback(() => {
+    pauseQueue.reset();
+    resumeQueue.mutate();
+  }, [pauseQueue, resumeQueue]);
+
+  const submitAnswerImport = useCallback(    (file: File, overwrite: boolean) => {
       if (!answerTargetId) return;
       // 新一轮导入会给出全新的未匹配集合——上一轮的绑定记录与绑定错误整体作废。
       setBoundNumbers([]);
@@ -349,6 +372,14 @@ export function UploadPage() {
         onRetry={(fileName) => void retry(fileName)}
         retryDisabled={orchestration.isRunning}
         onImportAnswers={setAnswerTargetId}
+        paused={queueOverview.data?.paused ?? false}
+        pauseReason={queueOverview.data?.pauseReason ?? null}
+        controlsDisabled={queueOverview.isLoading}
+        pausePending={pauseQueue.isPending}
+        resumePending={resumeQueue.isPending}
+        error={pauseQueue.error?.message ?? resumeQueue.error?.message ?? null}
+        onPause={handlePauseQueue}
+        onResume={handleResumeQueue}
       />
 
       <AnswerImportDialog
