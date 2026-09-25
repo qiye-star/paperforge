@@ -133,20 +133,6 @@ async def test_get_document_without_token_is_unauthenticated(client: AsyncClient
     assert response.status_code == 401
 
 
-async def test_document_review_stub_returns_not_implemented(
-    client: AsyncClient,
-    mint_token: MintTokenFn,
-    seeded_teacher: SeededTeacher,
-    seeded_questions: SeededQuestions,
-) -> None:
-    token = mint_token(sub=seeded_teacher.user.casdoor_id)
-    response = await client.get(
-        f"/documents/{seeded_questions.document.id}/review", headers=_auth_headers(token)
-    )
-    assert response.status_code == 501
-    assert response.json()["extra"]["stage"] == "10"
-
-
 async def test_delete_document_stub_returns_not_implemented(
     client: AsyncClient,
     mint_token: MintTokenFn,

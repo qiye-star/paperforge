@@ -4,9 +4,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, NamedTuple
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -18,15 +19,23 @@ from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sse_starlette import EventSourceResponse
 
 from jianti_adapters.db.enums import (
+    AnswerSource,
     AnswerStatus,
     ContentKind,
     DocumentStatus,
+    ExtractionAgreement,
     ExtractionRunStatus,
+    ExtractionVariantSource,
     QuestionStatus,
     QuestionType,
     QuestionVisibility,
 )
-from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionRegion
+from jianti_adapters.db.models.bank import (
+    Question,
+    QuestionAsset,
+    QuestionExtractionVariant,
+    QuestionRegion,
+)
 from jianti_adapters.db.models.ingestion import (
     Document,
     DocumentJob,
@@ -41,7 +50,7 @@ from jianti_adapters.queue.events import ProgressSnapshot
 from jianti_adapters.queue.progress import ProgressBus, load_snapshot
 from jianti_adapters.storage.validation import confirm_uploaded_image, confirm_uploaded_pdf
 from jianti_api.deps import get_session, progress_bus, require, storage, task_queue
-from jianti_api.files_acl import authorize_key
+from jianti_api.files_acl import authorize_key, sign_download_urls
 
 # 分页信封的 ``Page`` 与本文件顶层 import 的 ORM 模型 ``Page``（jianti_adapters.db.models.
 # ingestion）同名——本文件是唯一同时用到两者的路由，给信封这一侧起个别名。别名不影响
@@ -50,9 +59,12 @@ from jianti_api.pagination import Page as PageResult
 from jianti_api.pagination import PageParams, Pagination, SortKey, parse_sort
 from jianti_api.routers.questions import (
     BBox,
+    QuestionAssetOut,
     QuestionOption,
     QuestionOut,
+    TagOut,
     load_document_section,
+    load_question_tags,
     question_number_taken,
 )
 from jianti_api.schemas import CamelModel
@@ -68,15 +80,19 @@ from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.document_dedup import DocumentDedupDecision, decide_document_dedup
 from jianti_domains.ingestion.integrity import (
-    DocumentIntegrity,
+    IntegrityCode,
     SectionIntegrity,
-    is_valid_question_number,
+    build_integrity,
+    integrity_failure,
+    review_ready,
     section_gaps,
+    split_question_numbers,
 )
 from jianti_domains.ingestion.page_overwrite import (
     PageOverwriteDecision,
     decide_page_overwrite,
 )
+from jianti_domains.ingestion.review_view import review_sort_key, review_stats
 from jianti_domains.ports import StoragePort, TaskQueuePort
 from jianti_domains.storage_keys import DocumentKey, Purpose, parse_key
 
@@ -352,38 +368,24 @@ class DocumentSectionOut(CamelModel):
     missing_numbers: list[int]
 
 
-def _split_section_numbers(numbers: Sequence[str]) -> tuple[tuple[int, ...], tuple[str, ...]]:
-    """把某一节的原始题号分成「合法整数」与「非法」两组。
-
-    ``document_section_integrity`` 视图里的 ``numbers``/``invalid_numbers`` 两列就是按
-    ``is_valid_question_number`` 这一条规则切的（视图侧是 ``~ '^[1-9][0-9]*$'`` 正则），
-    这里复用同一个分类函数，保证两侧判据同源。
-    """
-    valid: list[int] = []
-    invalid: list[str] = []
-    for number in numbers:
-        if is_valid_question_number(number):
-            valid.append(int(number))
-        else:
-            invalid.append(number)
-    return tuple(valid), tuple(invalid)
-
-
-async def _build_section_outputs(
+async def _load_section_integrities(
     session: AsyncSession,
     ctx: TenantContext,
-    document: Document,
+    document_id: UUID,
     sections: Sequence[DocumentSection],
-) -> list[DocumentSectionOut]:
-    """把分节行 + 每节的题号事实组装成 ``DocumentSectionOut``（含缺号）。
+) -> list[SectionIntegrity]:
+    """把分节行 + 每节的题号事实组装成 ``SectionIntegrity``（``build_integrity`` 的输入）。
 
     为什么不用 ``SqlExtractionRepository.load_integrity()``：那个方法读的是
     ``document_integrity`` / ``document_section_integrity`` 两个**只存在于 PostgreSQL 的
     视图**（``LATERAL``/``array_agg``/正则 cast，迁移 0002 手写），而且它自己不返回
-    ``subject``/``page_from``/``page_to`` 三个本端点必须给出的字段。这里改为用 ORM 读分节行、
+    ``subject``/``page_from``/``page_to`` 三个本文件必须给出的字段。这里改为用 ORM 读分节行、
     对整份文档的题号做一次 ``(section_id, number)`` 查询（1 条 SQL，不是每节 1 条），再构造
-    领域层同样的 ``SectionIntegrity``/``DocumentIntegrity`` 值对象——**缺号算法仍然只有
-    ``section_gaps()`` 一处**，这里没有第二份实现，只是喂给它的数据来自 ORM 而不是视图。
+    领域层同样的 ``SectionIntegrity`` 值对象。
+
+    切分规则只有 ``split_question_numbers()`` 一处（视图侧是 ``~ '^[1-9][0-9]*$'`` 正则，
+    两边同源）。``/sections`` 与 ``/review`` 共用本函数取数；``/review`` 还要把它的返回值
+    连同页码事实一起交给 ``build_integrity()``，所以 ``DocumentIntegrity`` 的拼装不在这里。
     """
     section_ids = [section.id for section in sections]
     numbers_by_section: dict[UUID, list[str]] = {}
@@ -392,7 +394,7 @@ async def _build_section_outputs(
             await session.execute(
                 select(Question.section_id, Question.number).where(
                     Question.tenant_id == ctx.tenant_id,
-                    Question.document_id == document.id,
+                    Question.document_id == document_id,
                     Question.section_id.in_(section_ids),
                 )
             )
@@ -402,7 +404,7 @@ async def _build_section_outputs(
 
     integrities: list[SectionIntegrity] = []
     for section in sections:
-        valid, invalid = _split_section_numbers(numbers_by_section.get(section.id, []))
+        valid, invalid = split_question_numbers(numbers_by_section.get(section.id, []))
         integrities.append(
             SectionIntegrity(
                 section_id=section.id,
@@ -413,12 +415,27 @@ async def _build_section_outputs(
                 invalid_numbers=invalid,
             )
         )
+    return integrities
+
+
+async def _build_section_outputs(
+    session: AsyncSession,
+    ctx: TenantContext,
+    document: Document,
+    sections: Sequence[DocumentSection],
+) -> list[DocumentSectionOut]:
+    """把分节行 + 每节的题号事实组装成 ``DocumentSectionOut``（含缺号）。
+
+    缺号算法仍然只有 ``section_gaps()`` 一处，这里只是通过 ``build_integrity()``（与
+    ``/review`` 端点**同一处组装**）喂给它数据，不再就地拼一个 ``DocumentIntegrity``。
+    """
+    integrities = await _load_section_integrities(session, ctx, document.id, sections)
     gaps = section_gaps(
-        DocumentIntegrity(
+        build_integrity(
             document_id=document.id,
             tenant_id=ctx.tenant_id,
             page_count=document.page_count,
-            sections=tuple(integrities),
+            sections=integrities,
         )
     )
     return [
@@ -1086,32 +1103,458 @@ async def confirm_page_upload(
     )
 
 
+# ── 审核复合视图 GET /documents/{id}/review（docs/rebuild/10 §2.4b、实施计划 §1.5） ──
+#
+# 纯组装，不产生新的业务判定：reviewReady / integrityFailure / sectionWarnings 全部来自
+# jianti_domains.ingestion.integrity（与 /sections 端点**同一处** build_integrity），题序与
+# 状态条统计来自 jianti_domains.ingestion.review_view 的纯函数。本文件只负责取数与投影。
+
+
 class ReviewPageOut(CamelModel):
     id: UUID
     page_number: int
-    image_url: str
     width: int
     height: int
     status: str
+    #: 现场签发的下载 URL。页面图与资产图在**一次** ``sign_download_urls`` 里签发（见端点
+    #: docstring）——不是每个 key 一次 await。``Page.storage_key`` 是 NOT NULL，所以恒有值。
+    image_url: str
+
+
+class QuestionDiffField(CamelModel):
+    """双路差异的一行。
+
+    ``question_extraction_variants.field_diff`` 里存的**就是 camelCase** 的
+    ``{"field","textValue","visionValue","similarity"}``（写入端见
+    ``jianti_domains.ingestion.service``），所以这里的字段名用 snake_case + ``CamelModel``
+    的别名，库里取出来的 dict 可以直接 ``model_validate``。
+    ``textValue``/``visionValue`` 的类型随字段而变（字符串、数字、选项数组），因此是 ``Any``；
+    ``similarity`` 只在可比字段上有值（选项列表这种做不了相似度的为 ``null``）。
+    """
+
+    field: str
+    text_value: Any | None = None
+    vision_value: Any | None = None
+    similarity: float | None = None
+
+
+class QuestionRegionOut(CamelModel):
+    """跨页题目的一个分段框选（``question_regions`` 行）。"""
+
+    id: UUID
+    page_id: UUID | None
+    page_number: int
+    bbox: BBox
+    position: int
+
+
+class QuestionReviewOut(QuestionOut):
+    """审核台里的一题：``QuestionOut`` + 双路一致性事实 + 图资产 + 分段框选。
+
+    ``agreement``/``fieldDiff``/``answerSource`` 三者同源，都取自该题那一条「管道记录的
+    variant 行」；没有 variant 行（人工补题、未种 variant 的旧数据）时分别是 ``null``/空列表
+    ——这**不是**``vision_single``（那是管道明确报告"整份文档降级单路"的结论）。
+    """
+
+    agreement: ExtractionAgreement | None = None
+    field_diff: list[QuestionDiffField] = Field(default_factory=list)
+    answer_source: AnswerSource | None = None
+    assets: list[QuestionAssetOut] = Field(default_factory=list)
+    regions: list[QuestionRegionOut] = Field(default_factory=list)
+
+
+class DocumentSectionReviewOut(CamelModel):
+    """审核台左侧列表的一组：分节元数据 + 该节内已排好序的题目。"""
+
+    id: UUID
+    ordinal: int
+    label: str
+    subject: str | None
+    is_question_section: bool
+    page_from: int | None
+    page_to: int | None
+    missing_numbers: list[int]
+    questions: list[QuestionReviewOut]
+
+
+class IntegrityFailureOut(CamelModel):
+    """``reviewReady=false`` 时排第一位的阻断原因（优先级链见 ``integrity_failure()``）。"""
+
+    code: IntegrityCode
+    numbers: list[int | str]
+
+
+class SectionGapOut(CamelModel):
+    """节内缺号提示（决策 18：只提示，不阻断 ``reviewReady``）。"""
+
+    section_id: UUID | None
+    missing_numbers: list[int]
+
+
+class DocumentReviewStats(CamelModel):
+    """审核台顶部状态条的数字（docs/rebuild/10 §2.4b 的 ``68 题 · 自动入库 44 · 待审 24``）。
+
+    字段与 ``jianti_domains.ingestion.review_view.ReviewStats`` 一一对应，由 ``asdict()`` 直转。
+    """
+
+    question_count: int
+    auto_ingest_count: int
+    pending_count: int
+    conflict_count: int
+    vision_only_count: int
+    text_only_count: int
+    vision_single_count: int
 
 
 class DocumentReviewOut(CamelModel):
     document: DocumentOut
     pages: list[ReviewPageOut]
-    questions: list[QuestionOut]
+    sections: list[DocumentSectionReviewOut]
+    review_ready: bool
+    integrity_failure: IntegrityFailureOut | None
+    section_warnings: list[SectionGapOut]
+    stats: DocumentReviewStats
+
+
+class _VariantFacts(NamedTuple):
+    """一道题那条「管道记录的 variant 行」上与本端点相关的三个字段。"""
+
+    agreement: ExtractionAgreement | None
+    field_diff: list[dict[str, Any]]
+    answer_source: AnswerSource | None
+
+
+async def _load_agreement_facts(
+    session: AsyncSession, ctx: TenantContext, question_ids: Sequence[UUID]
+) -> dict[UUID, _VariantFacts]:
+    """按题取「管道记录的那条 variant 行」的一致性事实。
+
+    **为什么任取一条都对**：``jianti_adapters.ingestion.repository`` 写两条 variant 行
+    （``source=vision`` / ``source=text``）时，``agreement``/``field_diff``/``answer_source``
+    传的是**同一份**值——比较结论不专属于某一条路径。这里取 ``vision`` 优先、``text`` 兜底：
+    vision 行是管道的主路径行，凡由管道产出的题（含 ``vision_single``）一定有它；text 行只在
+    路径 A 真有 payload 时才存在（如 ``text_only``）。
+
+    没有 variant 行的题**不出现**在返回的字典里——调用方按「缺失 = 没有双路信息」处理
+    （``agreement=None``），这正是 ``review_view`` 里那个 ``None`` 档。
+    """
+    if not question_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                QuestionExtractionVariant.question_id,
+                QuestionExtractionVariant.source,
+                QuestionExtractionVariant.agreement,
+                QuestionExtractionVariant.field_diff,
+                QuestionExtractionVariant.answer_source,
+            ).where(
+                QuestionExtractionVariant.tenant_id == ctx.tenant_id,
+                QuestionExtractionVariant.question_id.in_(list(question_ids)),
+            )
+        )
+    ).all()
+    by_question: dict[UUID, dict[ExtractionVariantSource, _VariantFacts]] = {}
+    for question_id, source, agreement, field_diff, answer_source in rows:
+        by_question.setdefault(question_id, {})[source] = _VariantFacts(
+            agreement=agreement,
+            field_diff=list(field_diff or []),
+            answer_source=answer_source,
+        )
+    return {
+        question_id: sources.get(ExtractionVariantSource.VISION)
+        or sources[ExtractionVariantSource.TEXT]
+        for question_id, sources in by_question.items()
+    }
+
+
+def _agreement_of(
+    facts_by_question: Mapping[UUID, _VariantFacts], question_id: UUID
+) -> ExtractionAgreement | None:
+    """该题的一致性等级；没有 variant 行 → ``None``（排在降级之后、自动入库之前）。"""
+    facts = facts_by_question.get(question_id)
+    return None if facts is None else facts.agreement
+
+
+async def _load_questions_assets(
+    session: AsyncSession, ctx: TenantContext, question_ids: Sequence[UUID]
+) -> list[QuestionAsset]:
+    """这批题的全部图片资产，按 R3 的稳定序（``position, created_at, id``）。"""
+    if not question_ids:
+        return []
+    return list(
+        (
+            await session.execute(
+                select(QuestionAsset)
+                .where(
+                    QuestionAsset.tenant_id == ctx.tenant_id,
+                    QuestionAsset.question_id.in_(list(question_ids)),
+                )
+                .order_by(QuestionAsset.position, QuestionAsset.created_at, QuestionAsset.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _load_questions_regions(
+    session: AsyncSession, ctx: TenantContext, question_ids: Sequence[UUID]
+) -> list[QuestionRegion]:
+    """这批题的跨页分段框选，按 ``position, page_number, id`` 稳定序。"""
+    if not question_ids:
+        return []
+    return list(
+        (
+            await session.execute(
+                select(QuestionRegion)
+                .where(
+                    QuestionRegion.tenant_id == ctx.tenant_id,
+                    QuestionRegion.question_id.in_(list(question_ids)),
+                )
+                .order_by(QuestionRegion.position, QuestionRegion.page_number, QuestionRegion.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _load_complete_page_numbers(
+    session: AsyncSession, ctx: TenantContext, document_id: UUID
+) -> list[int]:
+    """``extraction_runs`` 中 ``status='complete'`` 的页码集合（去重）。
+
+    与 ``SqlExtractionRepository.load_integrity()`` 读视图时那一列的语义逐字一致——它是
+    ``incomplete_page_numbers`` 的对照面：有页面行、但没有一条跑完的识别 run，该页就是
+    「未完成」。api 层测试跑 SQLite、PostgreSQL 视图不可用，所以这里用 ORM 复刻同一查询。
+    """
+    rows = (
+        await session.execute(
+            select(ExtractionRun.page_number)
+            .where(
+                ExtractionRun.tenant_id == ctx.tenant_id,
+                ExtractionRun.document_id == document_id,
+                ExtractionRun.status == ExtractionRunStatus.COMPLETE,
+                ExtractionRun.page_number.is_not(None),
+            )
+            .distinct()
+        )
+    ).scalars()
+    return [page_number for page_number in rows if page_number is not None]
+
+
+def _require_signed(urls: Sequence[str | None]) -> list[str]:
+    """类型收窄：页面图的 ``storage_key`` 是 NOT NULL 列，签名结果不可能是 ``None``。
+
+    万一真出现 ``None``（不该发生），下面 ``zip(..., strict=True)`` 会因长度不符抛
+    ``ValueError``——比静默给前端一条空 URL 更早暴露。
+    """
+    return [url for url in urls if url is not None]
+
+
+def _question_review_out(
+    question: Question,
+    *,
+    tags: list[TagOut],
+    facts: _VariantFacts | None,
+    assets: list[QuestionAssetOut],
+    regions: list[QuestionRegionOut],
+) -> QuestionReviewOut:
+    """``QuestionReviewOut.model_validate`` + 注入标签/双路事实/资产/框选。
+
+    ``model_copy(update=...)`` 不重跑校验，注入的每一项都已是该字段的声明类型（``TagOut`` /
+    ``QuestionDiffField`` / ``QuestionAssetOut`` / ``QuestionRegionOut`` 实例）。
+    """
+    return QuestionReviewOut.model_validate(question).model_copy(
+        update={
+            "tags": tags,
+            "agreement": None if facts is None else facts.agreement,
+            "field_diff": []
+            if facts is None
+            else [QuestionDiffField.model_validate(row) for row in facts.field_diff],
+            "answer_source": None if facts is None else facts.answer_source,
+            "assets": assets,
+            "regions": regions,
+        }
+    )
 
 
 @router.get(
     "/{document_id}/review",
     response_model=DocumentReviewOut,
     operation_id="getDocumentReview",
-    summary="原卷审核复合视图（契约占位，实现见 10；题图返回预签名 URL，不内联 base64）",
+    summary="原卷审核复合视图（分节题目 + 双路一致性 + 就绪状态条，题图返回预签名 URL）",
 )
 async def get_document_review(
     document_id: UUID,
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
 ) -> DocumentReviewOut:
-    raise NotImplementedYetError(stage="10")
+    """一次取齐审核台需要的全部东西——旧系统这一屏由 Server Component 直连数据库、跨 6 张表
+
+    拼出来（docs/rebuild/06 第五节点名的复合端点），没有任何 HTTP 端点。
+
+    **未就绪不是错误**：``reviewReady=false`` 时照样 200 + 完整 payload，原因放在
+    ``integrityFailure``（排第一位的阻断项）与 ``sectionWarnings``（节内缺号）里。审核台的
+    用途正是"在未就绪时告诉教师哪里不对"，抛错会把这份信息一起吞掉。
+
+    所有 ``imageUrl``（页面图 + 资产图两批）在**一次** ``sign_download_urls`` 里签发：它先逐
+    key 授权——跨租户/不存在的 key 在这里就 404，签不出 URL——再 ``asyncio.gather`` 把纯签名
+    一次算完；每个 key 单独 await 一遍只会让几十张图的白板画廊串行等几十次调度点。
+
+    租户作用域与 ``/sections`` 同一先例：``_get_document_or_404`` 把跨租户挡成 404，之后每条
+    查询仍带 ``tenant_id`` 谓词（深度防御，不依赖调用方记得过滤）。
+    """
+    document = await _get_document_or_404(session, ctx, document_id)
+
+    pages = list(
+        (
+            await session.execute(
+                select(Page)
+                .where(Page.tenant_id == ctx.tenant_id, Page.document_id == document_id)
+                .order_by(Page.page_number, Page.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    sections = list(
+        (
+            await session.execute(
+                select(DocumentSection)
+                .where(
+                    DocumentSection.tenant_id == ctx.tenant_id,
+                    DocumentSection.document_id == document_id,
+                )
+                .order_by(DocumentSection.ordinal, DocumentSection.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    questions = list(
+        (
+            await session.execute(
+                select(Question).where(
+                    Question.tenant_id == ctx.tenant_id, Question.document_id == document_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    question_ids = [question.id for question in questions]
+
+    facts_by_question = await _load_agreement_facts(session, ctx, question_ids)
+    tags_by_question = await load_question_tags(session, question_ids, tenant_id=ctx.tenant_id)
+    assets = await _load_questions_assets(session, ctx, question_ids)
+    regions = await _load_questions_regions(session, ctx, question_ids)
+
+    # 就绪判定：与 /sections 端点共用 _load_section_integrities + build_integrity，这里补上
+    # 页码事实（页面行 vs. 跑完的识别 run）。reviewReady / integrityFailure / 缺号全部由
+    # 领域层纯函数给出，路由不做第二份判断。
+    section_integrities = await _load_section_integrities(session, ctx, document_id, sections)
+    integrity = build_integrity(
+        document_id=document_id,
+        tenant_id=ctx.tenant_id,
+        page_count=document.page_count,
+        sections=section_integrities,
+        stored_page_numbers=[page.page_number for page in pages],
+        complete_page_numbers=await _load_complete_page_numbers(session, ctx, document_id),
+    )
+    failure = integrity_failure(integrity)
+    gap_numbers = section_gaps(integrity)
+
+    # 一次签发页面图 + 资产图两批（顺序：页面在前），再按位置切回两批。
+    asset_keys = [asset.crop_key or asset.source_key for asset in assets]
+    signed = await sign_download_urls(
+        session, ctx, store, [*[page.storage_key for page in pages], *asset_keys]
+    )
+    page_urls = _require_signed(signed[: len(pages)])
+    asset_urls = signed[len(pages) :]
+    asset_url_by_id = {asset.id: url for asset, url in zip(assets, asset_urls, strict=True)}
+
+    assets_by_question: dict[UUID, list[QuestionAssetOut]] = {}
+    for asset in assets:
+        assets_by_question.setdefault(asset.question_id, []).append(
+            QuestionAssetOut.model_validate(asset).model_copy(
+                update={"image_url": asset_url_by_id[asset.id]}
+            )
+        )
+    regions_by_question: dict[UUID, list[QuestionRegionOut]] = {}
+    for region in regions:
+        regions_by_question.setdefault(region.question_id, []).append(
+            QuestionRegionOut.model_validate(region)
+        )
+    questions_by_section: dict[UUID, list[Question]] = {}
+    for question in questions:
+        questions_by_section.setdefault(question.section_id, []).append(question)
+
+    section_outputs: list[DocumentSectionReviewOut] = []
+    for section in sections:
+        # 题序：冲突/单侧独有/降级/无 variant 在前，自动入库（both_agree）恒为最后一名——
+        # 见 review_view.REVIEW_AGREEMENT_RANK。非题目节照旧出现在列表里（只是没有题）。
+        rows = sorted(
+            questions_by_section.get(section.id, []),
+            key=lambda question: review_sort_key(
+                _agreement_of(facts_by_question, question.id), question.number, question.id
+            ),
+        )
+        section_outputs.append(
+            DocumentSectionReviewOut(
+                id=section.id,
+                ordinal=section.ordinal,
+                label=section.label,
+                subject=section.subject,
+                is_question_section=section.is_question_section,
+                page_from=section.page_from,
+                page_to=section.page_to,
+                missing_numbers=gap_numbers.get(section.id, []),
+                questions=[
+                    _question_review_out(
+                        question,
+                        tags=tags_by_question.get(question.id, []),
+                        facts=facts_by_question.get(question.id),
+                        assets=assets_by_question.get(question.id, []),
+                        regions=regions_by_question.get(question.id, []),
+                    )
+                    for question in rows
+                ],
+            )
+        )
+
+    return DocumentReviewOut(
+        document=DocumentOut.model_validate(document),
+        pages=[
+            ReviewPageOut(
+                id=page.id,
+                page_number=page.page_number,
+                width=page.width,
+                height=page.height,
+                status=page.status,
+                image_url=url,
+            )
+            for page, url in zip(pages, page_urls, strict=True)
+        ],
+        sections=section_outputs,
+        review_ready=review_ready(integrity),
+        integrity_failure=None
+        if failure is None
+        else IntegrityFailureOut(code=failure.code, numbers=list(failure.numbers)),
+        section_warnings=[
+            SectionGapOut(section_id=section_id, missing_numbers=numbers)
+            for section_id, numbers in gap_numbers.items()
+        ],
+        stats=DocumentReviewStats(
+            **asdict(
+                review_stats(
+                    [_agreement_of(facts_by_question, question.id) for question in questions]
+                )
+            )
+        ),
+    )
 
 
 class DeleteDocumentRequest(CamelModel):

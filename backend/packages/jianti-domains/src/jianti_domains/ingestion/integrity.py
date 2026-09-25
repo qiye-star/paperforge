@@ -13,6 +13,7 @@ document_integrity / document_section_integrity 两个视图读出）已经取�
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
@@ -69,6 +70,26 @@ def missing_positive_numbers(
             present.add(int(parsed))
     maximum = expected_maximum if expected_maximum is not None else (max(present) if present else 0)
     return [n for n in range(1, maximum + 1) if n not in present]
+
+
+def split_question_numbers(
+    numbers: Sequence[str],
+) -> tuple[tuple[int, ...], tuple[str, ...]]:
+    """把某一节的原始题号分成「合法整数」与「非法」两组，供 ``build_integrity`` 拼装。
+
+    ``document_section_integrity`` 视图里的 ``numbers``/``invalid_numbers`` 两列就是按
+    ``is_valid_question_number`` 这一条规则切的（视图侧是 ``~ '^[1-9][0-9]*$'`` 正则）——
+    这个函数是 ORM 组装路径上的同一条判据，两边同源，不会漂移。视图在 PostgreSQL 专属，
+    api 层的测试跑在 SQLite 上（视图不可用），所以 ORM 组装是必需的。
+    """
+    valid: list[int] = []
+    invalid: list[str] = []
+    for number in numbers:
+        if is_valid_question_number(number):
+            valid.append(int(number))
+        else:
+            invalid.append(number)
+    return tuple(valid), tuple(invalid)
 
 
 class IntegrityCode(StrEnum):
@@ -179,6 +200,40 @@ class DocumentIntegrity:
     def questions_ok(self) -> bool:
         """节内缺号不参与判定（决策 18）——只看「有题」和「题号都合法」。"""
         return self.question_count > 0 and self.invalid_number_count == 0
+
+
+def build_integrity(
+    *,
+    document_id: UUID,
+    tenant_id: UUID,
+    page_count: int,
+    sections: Sequence[SectionIntegrity] = (),
+    stored_page_numbers: Sequence[int] = (),
+    complete_page_numbers: Sequence[int] = (),
+) -> DocumentIntegrity:
+    """从上游取好的**纯值**组装 ``DocumentIntegrity``——``GET /documents/{id}/sections``
+
+    与 ``GET /documents/{id}/review`` 共用这一处组装，后续的 approve 端点也要同一份输入。
+
+    为什么需要这个函数：真正的 ``document_integrity``/``document_section_integrity`` 两个
+    视图是 PostgreSQL 专属（``LATERAL``/``array_agg``/正则 cast），api 层的测试跑在 SQLite
+    上根本用不到它们；ORM 组装因此是必需的，而它必须只有一份实现——``section_gaps()`` /
+    ``review_ready()`` / ``integrity_failure()`` 的语义都建立在 ``DocumentIntegrity`` 的形状
+    上，两处各拼一半必然漂移。
+
+    参数故意全是普通值（UUID / int / 已经切好的 ``SectionIntegrity`` 序列），不碰 ORM，
+    因此 ``tests/unit/`` 能直接构造调用它。``stored_page_numbers``/``complete_page_numbers``
+    的语义与 ``load_integrity()``（adapters 走视图的那条路）完全一致：前者是 ``pages`` 行里
+    的页码，后者是 ``extraction_runs`` 中 ``status='complete'`` 的页码集合。
+    """
+    return DocumentIntegrity(
+        document_id=document_id,
+        tenant_id=tenant_id,
+        page_count=page_count,
+        stored_page_numbers=tuple(stored_page_numbers),
+        complete_page_numbers=tuple(complete_page_numbers),
+        sections=tuple(sections),
+    )
 
 
 def review_ready(integrity: DocumentIntegrity) -> bool:

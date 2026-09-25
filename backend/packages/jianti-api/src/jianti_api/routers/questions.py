@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Any, Final
@@ -40,7 +39,7 @@ from jianti_adapters.db.models.ingestion import Page as PageRow
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.ingestion.cropper import PillowCropper
 from jianti_api.deps import get_session, require, storage
-from jianti_api.files_acl import authorize_key
+from jianti_api.files_acl import sign_download_urls
 from jianti_api.pagination import Page, PageParams, Pagination, SortKey, parse_sort
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import (
@@ -55,7 +54,7 @@ from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.ports import ImageCropPort, PercentBox
 from jianti_domains.ports import StoragePort
-from jianti_domains.storage_keys import LIMITS, Bucket, Purpose, bucket_for, crop_key, parse_key
+from jianti_domains.storage_keys import LIMITS, Purpose, bucket_for, crop_key, parse_key
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
@@ -111,10 +110,14 @@ class QuestionOut(CamelModel):
     tags: list[TagOut] = Field(default_factory=list)
 
 
-async def _load_tags_for_questions(
+async def load_question_tags(
     session: AsyncSession, question_ids: Sequence[UUID], *, tenant_id: UUID
 ) -> dict[UUID, list[TagOut]]:
     """一次查询取回一批题目的标签，按 ``question_id`` 分组。
+
+    公开名（不带下划线）：``GET /documents/{id}/review`` 要按题取标签复用到同一份查询
+    ——T3 给 ``QuestionOut`` 补了 ``tags`` 字段并说明「读取路径由这里显式补上」，审核
+    复合视图里的每道题也带 ``tags``，第二处读路径不该另写一条 join。
 
     **显式 join 而不是 ``selectinload``**：``Question`` 上没有 ``tags`` relationship
     （加它要改 ``jianti_adapters`` 的模型，不在本任务范围内），``selectinload`` 无从下手。
@@ -201,7 +204,7 @@ async def list_questions(
     stmt = stmt.offset((params.page - 1) * params.page_size).limit(params.page_size)
     rows = (await session.execute(stmt)).scalars().all()
 
-    tags_by_question = await _load_tags_for_questions(
+    tags_by_question = await load_question_tags(
         session, [row.id for row in rows], tenant_id=ctx.tenant_id
     )
     return Page[QuestionOut](
@@ -234,7 +237,7 @@ async def get_question(
     if question is None:
         raise NotFoundError()
     tags = (
-        await _load_tags_for_questions(session, [question.id], tenant_id=ctx.tenant_id)
+        await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)
     ).get(question.id, [])
     return _question_out(question, tags)
 
@@ -274,7 +277,7 @@ async def question_number_taken(
 
     ``tenant_id`` 谓词是**深度防御**：调用方（``patch_question``、
     ``create_document_question``）都已经先按租户取过文档或题目，``document_id`` 事实上
-    已经隐含了租户。加这个谓词的理由与 ``_load_tags_for_questions`` 同——让这条查询在
+    已经隐含了租户。加这个谓词的理由与 ``load_question_tags`` 同——让这条查询在
     自己的条件上就是租户作用域的，不依赖调用方先做过归属校验。真实索引
     ``uq_questions_document_id_section_id_number`` 不含 ``tenant_id``（``questions`` 的
     ``tenant_id`` 由上层归属保证），所以这里的谓词只是收窄结果集，不改变命中行为。
@@ -498,7 +501,7 @@ async def patch_question(
     await nested.commit()
 
     tags = (
-        await _load_tags_for_questions(session, [question_id_value], tenant_id=ctx.tenant_id)
+        await load_question_tags(session, [question_id_value], tenant_id=ctx.tenant_id)
     ).get(question_id_value, [])
     return _question_out(question, tags)
 
@@ -593,32 +596,12 @@ async def _sign_assets_image_urls(
     （``source='rendered_crop'``），``sourceKey``（PDF XObject 原件，决策 19）只在没有
     裁剪图时作为回退。
 
-    分两段，顺序不能颠倒：
-
-    1. **先逐 key 过一遍 ``files_acl.authorize_key``**（``GET /files/url`` 用的同一个
-       授权助手），它替我们做``parse_key`` 的穿越校验、查一次归属文档确认"这个对象属于
-       当前租户"，并返回该对象该进哪个桶。同一道题的资产共用一份文档，所以正常只有一次
-       查询（按 key 去重，`dict.fromkeys` 保序去重）。
-    2. **再 ``asyncio.gather`` 把纯粹的签名算完**。``presigned_get`` 是一次本地 SigV4
-       计算（没有网络往返、不碰 session），资产画廊一次要展示几十张图，串行等待几十次
-       调度点没有必要。
-
-    这两段必须分开：把 ``authorize_key`` 挪进 gather 里的协程，就等于在**同一个
-    ``AsyncSession`` 上并发执行语句**——SQLAlchemy 会直接抛
-    ``InvalidRequestError``（"concurrent operations are not permitted"），而不是给出某
-    种可用的结果。授权查完再并发签名，两个目标就都成立。
+    授权与签名的两段式实现在 ``jianti_api.files_acl.sign_download_urls``——本函数只负责把
+    资产的 key 挑出来。T4 起这条逻辑被 ``GET /documents/{id}/review`` 复用（那边一次要签
+    页面图 + 资产图两批），提到公共模块是为了不让第三个调用点漏掉"先授权"这一步。
     """
-    keys: list[str | None] = [asset.crop_key or asset.source_key for asset in assets]
-    buckets: dict[str, Bucket] = {}
-    for key in dict.fromkeys(key for key in keys if key is not None):
-        buckets[key] = await authorize_key(session, ctx, parse_key(key), write=False)
-
-    present = [key for key in keys if key is not None]
-    signed = await asyncio.gather(
-        *(store.presigned_get(key, bucket=buckets[key]) for key in present)
-    )
-    urls_by_key = dict(zip(present, signed, strict=True))
-    return [None if key is None else urls_by_key[key] for key in keys]
+    keys = [asset.crop_key or asset.source_key for asset in assets]
+    return await sign_download_urls(session, ctx, store, keys)
 
 
 def _asset_out(asset: QuestionAsset, image_url: str | None) -> QuestionAssetOut:

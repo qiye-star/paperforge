@@ -38,7 +38,14 @@ from jianti_adapters.db.enums import (
     UserPool,
     UserStatus,
 )
-from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionRegion, QuestionTag, Tag
+from jianti_adapters.db.models.bank import (
+    Question,
+    QuestionAsset,
+    QuestionExtractionVariant,
+    QuestionRegion,
+    QuestionTag,
+    Tag,
+)
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import (
@@ -244,7 +251,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     extraction_runs_table = cast(Table, ExtractionRun.__table__)
     # 10 阶段 Task 3：``QuestionOut.tags`` 冻结字段落地后，``listQuestions``/``getQuestion``
     # 每个响应都要多查一次 ``question_tags ⋈ tags``（Task 3 的标签加载，见
-    # routers/questions.py::_load_tags_for_questions）。这两张表此前从未被 api 这批测试
+    # routers/questions.py::load_question_tags）。这两张表此前从未被 api 这批测试
     # 用到过——不建的话，连既有的 test_questions.py / test_pagination_contract.py 都会
     # 变成 ``no such table: question_tags`` 的 500，而不是断言失败。
     # ``tags`` 的 ``UniqueConstraint(tenant_id, name)`` 是无条件的普通唯一约束，
@@ -256,6 +263,10 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # 两个索引都是无条件的普通索引，不需要进 _SQLITE_INCOMPATIBLE_INDEXES）。
     # 它 FK 的两张 documents 行由 seeded_questions 提供。
     answer_imports_table = cast(Table, AnswerImport.__table__)
+    # 10 阶段 Task 6：``GET /documents/{id}/review`` 要按题读 ``question_extraction_variants``
+    # （双路一致性 agreement / field_diff / answer_source）。它的
+    # ``UniqueConstraint(question_id, source)`` 是无条件的普通唯一约束，不需要摘除。
+    question_extraction_variants_table = cast(Table, QuestionExtractionVariant.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -297,6 +308,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     tags_table,
                     question_tags_table,
                     answer_imports_table,
+                    question_extraction_variants_table,
                 ],
             )
         yield engine

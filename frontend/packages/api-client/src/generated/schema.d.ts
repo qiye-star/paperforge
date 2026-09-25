@@ -433,7 +433,23 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 原卷审核复合视图（契约占位，实现见 10；题图返回预签名 URL，不内联 base64） */
+        /**
+         * 原卷审核复合视图（分节题目 + 双路一致性 + 就绪状态条，题图返回预签名 URL）
+         * @description 一次取齐审核台需要的全部东西——旧系统这一屏由 Server Component 直连数据库、跨 6 张表
+         *
+         *     拼出来（docs/rebuild/06 第五节点名的复合端点），没有任何 HTTP 端点。
+         *
+         *     **未就绪不是错误**：``reviewReady=false`` 时照样 200 + 完整 payload，原因放在
+         *     ``integrityFailure``（排第一位的阻断项）与 ``sectionWarnings``（节内缺号）里。审核台的
+         *     用途正是"在未就绪时告诉教师哪里不对"，抛错会把这份信息一起吞掉。
+         *
+         *     所有 ``imageUrl``（页面图 + 资产图两批）在**一次** ``sign_download_urls`` 里签发：它先逐
+         *     key 授权——跨租户/不存在的 key 在这里就 404，签不出 URL——再 ``asyncio.gather`` 把纯签名
+         *     一次算完；每个 key 单独 await 一遍只会让几十张图的白板画廊串行等几十次调度点。
+         *
+         *     租户作用域与 ``/sections`` 同一先例：``_get_document_or_404`` 把跨租户挡成 404，之后每条
+         *     查询仍带 ``tenant_id`` 谓词（深度防御，不依赖调用方记得过滤）。
+         */
         get: operations["getDocumentReview"];
         put?: never;
         post?: never;
@@ -1325,6 +1341,13 @@ export interface components {
          */
         AnswerImportStatus: "processing" | "complete" | "failed";
         /**
+         * AnswerSource
+         * @description docs/rebuild/08b：路径 A 从解析文字里反推出的答案标记为 inferred，
+         *     权重低于路径 B 从图形标注直接读出的答案。
+         * @enum {string}
+         */
+        AnswerSource: "original" | "inferred";
+        /**
          * AnswerStatus
          * @description 决策 21：questions_only 文档入库的题目标记 missing，答案补录后翻正。
          * @enum {string}
@@ -1692,10 +1715,38 @@ export interface components {
         /** DocumentReviewOut */
         DocumentReviewOut: {
             document: components["schemas"]["DocumentOut"];
+            integrityFailure: components["schemas"]["IntegrityFailureOut"] | null;
             /** Pages */
             pages: components["schemas"]["ReviewPageOut"][];
-            /** Questions */
-            questions: components["schemas"]["QuestionOut"][];
+            /** Reviewready */
+            reviewReady: boolean;
+            /** Sectionwarnings */
+            sectionWarnings: components["schemas"]["SectionGapOut"][];
+            /** Sections */
+            sections: components["schemas"]["DocumentSectionReviewOut"][];
+            stats: components["schemas"]["DocumentReviewStats"];
+        };
+        /**
+         * DocumentReviewStats
+         * @description 审核台顶部状态条的数字（docs/rebuild/10 §2.4b 的 ``68 题 · 自动入库 44 · 待审 24``）。
+         *
+         *     字段与 ``jianti_domains.ingestion.review_view.ReviewStats`` 一一对应，由 ``asdict()`` 直转。
+         */
+        DocumentReviewStats: {
+            /** Autoingestcount */
+            autoIngestCount: number;
+            /** Conflictcount */
+            conflictCount: number;
+            /** Pendingcount */
+            pendingCount: number;
+            /** Questioncount */
+            questionCount: number;
+            /** Textonlycount */
+            textOnlyCount: number;
+            /** Visiononlycount */
+            visionOnlyCount: number;
+            /** Visionsinglecount */
+            visionSingleCount: number;
         };
         /**
          * DocumentSectionOut
@@ -1742,6 +1793,33 @@ export interface components {
             subject?: string | null;
         };
         /**
+         * DocumentSectionReviewOut
+         * @description 审核台左侧列表的一组：分节元数据 + 该节内已排好序的题目。
+         */
+        DocumentSectionReviewOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Isquestionsection */
+            isQuestionSection: boolean;
+            /** Label */
+            label: string;
+            /** Missingnumbers */
+            missingNumbers: number[];
+            /** Ordinal */
+            ordinal: number;
+            /** Pagefrom */
+            pageFrom: number | null;
+            /** Pageto */
+            pageTo: number | null;
+            /** Questions */
+            questions: components["schemas"]["QuestionReviewOut"][];
+            /** Subject */
+            subject: string | null;
+        };
+        /**
          * DocumentStatus
          * @description lib/types.ts:66 逐字移植。
          * @enum {string}
@@ -1772,6 +1850,12 @@ export interface components {
             tenants: components["schemas"]["MembershipOut"][];
             user: components["schemas"]["UserOut"];
         };
+        /**
+         * ExtractionAgreement
+         * @description docs/rebuild/08b：双路交叉校验的一致性结论，both_agree 才自动入库。
+         * @enum {string}
+         */
+        ExtractionAgreement: "both_agree" | "conflict" | "vision_only" | "text_only" | "vision_single";
         /** FacetCountOut */
         FacetCountOut: {
             /** Count */
@@ -1790,6 +1874,24 @@ export interface components {
             env: string;
             /** Status */
             status: string;
+        };
+        /**
+         * IntegrityCode
+         * @description 审核阻断原因的错误码。取代旧实现 integrityError() 里的中文文案——
+         *
+         *     backend/CLAUDE.md 硬规则：「禁止用错误消息文案做正则匹配来决定状态码」。
+         *     顺序即优先级：与 lib/document-integrity.ts:69-75 的 if/else 链逐条对应。
+         * @enum {string}
+         */
+        IntegrityCode: "missing_pages" | "unexpected_pages" | "incomplete_pages" | "invalid_question_numbers" | "no_questions";
+        /**
+         * IntegrityFailureOut
+         * @description ``reviewReady=false`` 时排第一位的阻断原因（优先级链见 ``integrity_failure()``）。
+         */
+        IntegrityFailureOut: {
+            code: components["schemas"]["IntegrityCode"];
+            /** Numbers */
+            numbers: (number | string)[];
         };
         /** LogoutRequest */
         LogoutRequest: {
@@ -2272,6 +2374,27 @@ export interface components {
             position?: number | null;
             role?: components["schemas"]["AssetRole"] | null;
         };
+        /**
+         * QuestionDiffField
+         * @description 双路差异的一行。
+         *
+         *     ``question_extraction_variants.field_diff`` 里存的**就是 camelCase** 的
+         *     ``{"field","textValue","visionValue","similarity"}``（写入端见
+         *     ``jianti_domains.ingestion.service``），所以这里的字段名用 snake_case + ``CamelModel``
+         *     的别名，库里取出来的 dict 可以直接 ``model_validate``。
+         *     ``textValue``/``visionValue`` 的类型随字段而变（字符串、数字、选项数组），因此是 ``Any``；
+         *     ``similarity`` 只在可比字段上有值（选项列表这种做不了相似度的为 ``null``）。
+         */
+        QuestionDiffField: {
+            /** Field */
+            field: string;
+            /** Similarity */
+            similarity?: number | null;
+            /** Textvalue */
+            textValue?: unknown | null;
+            /** Visionvalue */
+            visionValue?: unknown | null;
+        };
         /** QuestionFolderOut */
         QuestionFolderOut: {
             /**
@@ -2366,6 +2489,84 @@ export interface components {
             /** Tagids */
             tagIds?: string[] | null;
             type?: components["schemas"]["QuestionType"] | null;
+        };
+        /**
+         * QuestionRegionOut
+         * @description 跨页题目的一个分段框选（``question_regions`` 行）。
+         */
+        QuestionRegionOut: {
+            bbox: components["schemas"]["BBox"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Pageid */
+            pageId: string | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Position */
+            position: number;
+        };
+        /**
+         * QuestionReviewOut
+         * @description 审核台里的一题：``QuestionOut`` + 双路一致性事实 + 图资产 + 分段框选。
+         *
+         *     ``agreement``/``fieldDiff``/``answerSource`` 三者同源，都取自该题那一条「管道记录的
+         *     variant 行」；没有 variant 行（人工补题、未种 variant 的旧数据）时分别是 ``null``/空列表
+         *     ——这**不是**``vision_single``（那是管道明确报告"整份文档降级单路"的结论）。
+         */
+        QuestionReviewOut: {
+            agreement?: components["schemas"]["ExtractionAgreement"] | null;
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            answerSource?: components["schemas"]["AnswerSource"] | null;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets?: components["schemas"]["QuestionAssetOut"][];
+            bbox: components["schemas"]["BBox"];
+            /** Confidence */
+            confidence: number;
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Fielddiff */
+            fieldDiff?: components["schemas"]["QuestionDiffField"][];
+            /** Folderid */
+            folderId: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Needshumanreview */
+            needsHumanReview: boolean | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][] | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Regions */
+            regions?: components["schemas"]["QuestionRegionOut"][];
+            /** Score */
+            score: number;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            status: components["schemas"]["QuestionStatus"];
+            /** Stem */
+            stem: string;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            type: components["schemas"]["QuestionType"];
+            visibility: components["schemas"]["QuestionVisibility"];
         };
         /** QuestionSourceOut */
         QuestionSourceOut: {
@@ -2571,6 +2772,16 @@ export interface components {
             status: string;
             /** Width */
             width: number;
+        };
+        /**
+         * SectionGapOut
+         * @description 节内缺号提示（决策 18：只提示，不阻断 ``reviewReady``）。
+         */
+        SectionGapOut: {
+            /** Missingnumbers */
+            missingNumbers: number[];
+            /** Sectionid */
+            sectionId: string | null;
         };
         /** SetConcurrencyRequest */
         SetConcurrencyRequest: {

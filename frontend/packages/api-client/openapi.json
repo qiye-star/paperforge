@@ -185,6 +185,15 @@
         "title": "AnswerImportStatus",
         "type": "string"
       },
+      "AnswerSource": {
+        "description": "docs/rebuild/08b：路径 A 从解析文字里反推出的答案标记为 inferred，\n权重低于路径 B 从图形标注直接读出的答案。",
+        "enum": [
+          "original",
+          "inferred"
+        ],
+        "title": "AnswerSource",
+        "type": "string"
+      },
       "AnswerStatus": {
         "description": "决策 21：questions_only 文档入库的题目标记 missing，答案补录后翻正。",
         "enum": [
@@ -1199,6 +1208,16 @@
           "document": {
             "$ref": "#/components/schemas/DocumentOut"
           },
+          "integrityFailure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntegrityFailureOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pages": {
             "items": {
               "$ref": "#/components/schemas/ReviewPageOut"
@@ -1206,20 +1225,82 @@
             "title": "Pages",
             "type": "array"
           },
-          "questions": {
+          "reviewReady": {
+            "title": "Reviewready",
+            "type": "boolean"
+          },
+          "sectionWarnings": {
             "items": {
-              "$ref": "#/components/schemas/QuestionOut"
+              "$ref": "#/components/schemas/SectionGapOut"
             },
-            "title": "Questions",
+            "title": "Sectionwarnings",
             "type": "array"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentSectionReviewOut"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/DocumentReviewStats"
           }
         },
         "required": [
           "document",
           "pages",
-          "questions"
+          "sections",
+          "reviewReady",
+          "integrityFailure",
+          "sectionWarnings",
+          "stats"
         ],
         "title": "DocumentReviewOut",
+        "type": "object"
+      },
+      "DocumentReviewStats": {
+        "description": "审核台顶部状态条的数字（docs/rebuild/10 §2.4b 的 ``68 题 · 自动入库 44 · 待审 24``）。\n\n字段与 ``jianti_domains.ingestion.review_view.ReviewStats`` 一一对应，由 ``asdict()`` 直转。",
+        "properties": {
+          "autoIngestCount": {
+            "title": "Autoingestcount",
+            "type": "integer"
+          },
+          "conflictCount": {
+            "title": "Conflictcount",
+            "type": "integer"
+          },
+          "pendingCount": {
+            "title": "Pendingcount",
+            "type": "integer"
+          },
+          "questionCount": {
+            "title": "Questioncount",
+            "type": "integer"
+          },
+          "textOnlyCount": {
+            "title": "Textonlycount",
+            "type": "integer"
+          },
+          "visionOnlyCount": {
+            "title": "Visiononlycount",
+            "type": "integer"
+          },
+          "visionSingleCount": {
+            "title": "Visionsinglecount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "questionCount",
+          "autoIngestCount",
+          "pendingCount",
+          "conflictCount",
+          "visionOnlyCount",
+          "textOnlyCount",
+          "visionSingleCount"
+        ],
+        "title": "DocumentReviewStats",
         "type": "object"
       },
       "DocumentSectionOut": {
@@ -1337,6 +1418,88 @@
         "title": "DocumentSectionPatchRequest",
         "type": "object"
       },
+      "DocumentSectionReviewOut": {
+        "description": "审核台左侧列表的一组：分节元数据 + 该节内已排好序的题目。",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "isQuestionSection": {
+            "title": "Isquestionsection",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "missingNumbers": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missingnumbers",
+            "type": "array"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "pageFrom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pagefrom"
+          },
+          "pageTo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageto"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionReviewOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "label",
+          "subject",
+          "isQuestionSection",
+          "pageFrom",
+          "pageTo",
+          "missingNumbers",
+          "questions"
+        ],
+        "title": "DocumentSectionReviewOut",
+        "type": "object"
+      },
       "DocumentStatus": {
         "description": "lib/types.ts:66 逐字移植。",
         "enum": [
@@ -1419,6 +1582,18 @@
         "title": "ExchangeResponse",
         "type": "object"
       },
+      "ExtractionAgreement": {
+        "description": "docs/rebuild/08b：双路交叉校验的一致性结论，both_agree 才自动入库。",
+        "enum": [
+          "both_agree",
+          "conflict",
+          "vision_only",
+          "text_only",
+          "vision_single"
+        ],
+        "title": "ExtractionAgreement",
+        "type": "string"
+      },
       "FacetCountOut": {
         "properties": {
           "count": {
@@ -1466,6 +1641,46 @@
           "env"
         ],
         "title": "HealthOut",
+        "type": "object"
+      },
+      "IntegrityCode": {
+        "description": "审核阻断原因的错误码。取代旧实现 integrityError() 里的中文文案——\n\nbackend/CLAUDE.md 硬规则：「禁止用错误消息文案做正则匹配来决定状态码」。\n顺序即优先级：与 lib/document-integrity.ts:69-75 的 if/else 链逐条对应。",
+        "enum": [
+          "missing_pages",
+          "unexpected_pages",
+          "incomplete_pages",
+          "invalid_question_numbers",
+          "no_questions"
+        ],
+        "title": "IntegrityCode",
+        "type": "string"
+      },
+      "IntegrityFailureOut": {
+        "description": "``reviewReady=false`` 时排第一位的阻断原因（优先级链见 ``integrity_failure()``）。",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/IntegrityCode"
+          },
+          "numbers": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "numbers"
+        ],
+        "title": "IntegrityFailureOut",
         "type": "object"
       },
       "LogoutRequest": {
@@ -2823,6 +3038,49 @@
         "title": "QuestionAssetPatchRequest",
         "type": "object"
       },
+      "QuestionDiffField": {
+        "description": "双路差异的一行。\n\n``question_extraction_variants.field_diff`` 里存的**就是 camelCase** 的\n``{\"field\",\"textValue\",\"visionValue\",\"similarity\"}``（写入端见\n``jianti_domains.ingestion.service``），所以这里的字段名用 snake_case + ``CamelModel``\n的别名，库里取出来的 dict 可以直接 ``model_validate``。\n``textValue``/``visionValue`` 的类型随字段而变（字符串、数字、选项数组），因此是 ``Any``；\n``similarity`` 只在可比字段上有值（选项列表这种做不了相似度的为 ``null``）。",
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
+          "textValue": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Textvalue"
+          },
+          "visionValue": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visionvalue"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "title": "QuestionDiffField",
+        "type": "object"
+      },
       "QuestionFolderOut": {
         "properties": {
           "id": {
@@ -3128,6 +3386,218 @@
           }
         },
         "title": "QuestionPatchRequest",
+        "type": "object"
+      },
+      "QuestionRegionOut": {
+        "description": "跨页题目的一个分段框选（``question_regions`` 行）。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "pageId",
+          "pageNumber",
+          "bbox",
+          "position"
+        ],
+        "title": "QuestionRegionOut",
+        "type": "object"
+      },
+      "QuestionReviewOut": {
+        "description": "审核台里的一题：``QuestionOut`` + 双路一致性事实 + 图资产 + 分段框选。\n\n``agreement``/``fieldDiff``/``answerSource`` 三者同源，都取自该题那一条「管道记录的\nvariant 行」；没有 variant 行（人工补题、未种 variant 的旧数据）时分别是 ``null``/空列表\n——这**不是**``vision_single``（那是管道明确报告\"整份文档降级单路\"的结论）。",
+        "properties": {
+          "agreement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtractionAgreement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "analysis": {
+            "title": "Analysis",
+            "type": "string"
+          },
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "answerSource": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answerStatus": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "fieldDiff": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionDiffField"
+            },
+            "title": "Fielddiff",
+            "type": "array"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "needsHumanReview": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needshumanreview"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionRegionOut"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/QuestionStatus"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/QuestionVisibility"
+          }
+        },
+        "required": [
+          "id",
+          "documentId",
+          "sectionId",
+          "number",
+          "type",
+          "stem",
+          "options",
+          "answer",
+          "analysis",
+          "answerStatus",
+          "pageNumber",
+          "bbox",
+          "status",
+          "needsHumanReview",
+          "confidence",
+          "score",
+          "visibility",
+          "folderId"
+        ],
+        "title": "QuestionReviewOut",
         "type": "object"
       },
       "QuestionSourceOut": {
@@ -3649,12 +4119,42 @@
         "required": [
           "id",
           "pageNumber",
-          "imageUrl",
           "width",
           "height",
-          "status"
+          "status",
+          "imageUrl"
         ],
         "title": "ReviewPageOut",
+        "type": "object"
+      },
+      "SectionGapOut": {
+        "description": "节内缺号提示（决策 18：只提示，不阻断 ``reviewReady``）。",
+        "properties": {
+          "missingNumbers": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missingnumbers",
+            "type": "array"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sectionid"
+          }
+        },
+        "required": [
+          "sectionId",
+          "missingNumbers"
+        ],
+        "title": "SectionGapOut",
         "type": "object"
       },
       "SetConcurrencyRequest": {
@@ -5943,6 +6443,7 @@
     },
     "/documents/{document_id}/review": {
       "get": {
+        "description": "一次取齐审核台需要的全部东西——旧系统这一屏由 Server Component 直连数据库、跨 6 张表\n\n拼出来（docs/rebuild/06 第五节点名的复合端点），没有任何 HTTP 端点。\n\n**未就绪不是错误**：``reviewReady=false`` 时照样 200 + 完整 payload，原因放在\n``integrityFailure``（排第一位的阻断项）与 ``sectionWarnings``（节内缺号）里。审核台的\n用途正是\"在未就绪时告诉教师哪里不对\"，抛错会把这份信息一起吞掉。\n\n所有 ``imageUrl``（页面图 + 资产图两批）在**一次** ``sign_download_urls`` 里签发：它先逐\nkey 授权——跨租户/不存在的 key 在这里就 404，签不出 URL——再 ``asyncio.gather`` 把纯签名\n一次算完；每个 key 单独 await 一遍只会让几十张图的白板画廊串行等几十次调度点。\n\n租户作用域与 ``/sections`` 同一先例：``_get_document_or_404`` 把跨租户挡成 404，之后每条\n查询仍带 ``tenant_id`` 谓词（深度防御，不依赖调用方记得过滤）。",
         "operationId": "getDocumentReview",
         "parameters": [
           {
@@ -6011,7 +6512,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "原卷审核复合视图（契约占位，实现见 10；题图返回预签名 URL，不内联 base64）",
+        "summary": "原卷审核复合视图（分节题目 + 双路一致性 + 就绪状态条，题图返回预签名 URL）",
         "tags": [
           "documents"
         ]
