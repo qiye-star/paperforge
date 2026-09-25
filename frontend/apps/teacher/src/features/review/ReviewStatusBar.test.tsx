@@ -1,0 +1,185 @@
+// @vitest-environment happy-dom
+/**
+ * `ReviewStatusBar` 的模式/文案契约（docs/plan/10 §3.8、docs/rebuild/10 §2.4b、验收 15/16）。
+ *
+ * 钉三件事：
+ *
+ * 1. **规格文案原样渲染**：`文档类型：含答案` / `解析模式：双路（文字层 + 视觉）`，统计行严格
+ *    按 mock 的格式 `68 题 · 自动入库 44 · 待审 24（冲突 6 · 仅视觉 15 · 仅文字 3）`。
+ * 2. **两个追加说明**：`questions_only` → 「本文档无答案，答案与解析字段已豁免校验」；
+ *    整卷 `vision_single` → 「未检测到可用文字层，已降级为纯视觉识别，全部题目需人工确认」且
+ *    解析模式读作「纯视觉」。
+ * 3. **缩放 ±8（55~120）派发 `SET_ZOOM`；批量采纳先确认再派发一条 `ADOPT_ALL`，且不发请求**。
+ *
+ * 解析模式靠 `stats.visionSingleCount === stats.questionCount` 判定（与同一行的「仅视觉」数字
+ * 同源），所以用例直接构造 stats——不需要题目夹具。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, type Dispatch } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+import { ReviewStatusBar } from "./ReviewStatusBar";
+import type { ReviewAction, ReviewDocument, ReviewStats } from "./reviewMachine";
+
+function doc(contentKind: ReviewDocument["contentKind"]): ReviewDocument {
+  return {
+    contentKind,
+    error: null,
+    grade: "高三",
+    id: "doc-1",
+    mimeType: "application/pdf",
+    name: "2020年数学.pdf",
+    pageCount: 8,
+    sourceExamType: "一模",
+    sourceRegion: "北京",
+    sourceSchool: "某某中学",
+    sourceTextbook: "人教版",
+    sourceYear: 2020,
+    status: "reviewing",
+    subject: "数学",
+  };
+}
+
+/** 规格 §2.4b mock 的那组数字（68 题 · 自动入库 44 · 待审 24（冲突 6 · 仅视觉 15 · 仅文字 3））。 */
+function stats(overrides: Partial<ReviewStats> = {}): ReviewStats {
+  return {
+    autoIngestCount: 44,
+    conflictCount: 6,
+    pendingCount: 24,
+    questionCount: 68,
+    textOnlyCount: 3,
+    visionOnlyCount: 15,
+    visionSingleCount: 0,
+    ...overrides,
+  };
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => {
+    root.unmount();
+  });
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+async function render(
+  documentFixture: ReviewDocument,
+  statsFixture: ReviewStats,
+  extra: Partial<{
+    zoom: number;
+    dispatch: (action: unknown) => void;
+    busy: boolean;
+    canImportAnswers: boolean;
+  }> = {},
+) {
+  const dispatch = extra.dispatch ?? vi.fn();
+  await act(async () => {
+    root.render(
+      createElement(ReviewStatusBar, {
+        document: documentFixture,
+        stats: statsFixture,
+        zoom: extra.zoom ?? 82,
+        dispatch: dispatch as Dispatch<ReviewAction>,
+        onImportAnswers: vi.fn(),
+        onOpenDocumentDetails: vi.fn(),
+        onRemoveAllFromBank: vi.fn(),
+        busy: extra.busy,
+        canImportAnswers: extra.canImportAnswers,
+      }),
+    );
+  });
+  return dispatch;
+}
+
+describe("ReviewStatusBar", () => {
+  it("含答案 + 双路：文案与统计行严格按规格渲染", async () => {
+    await render(doc("with_answers"), stats());
+
+    expect(container.querySelector(".status-doc-kind")!.textContent).toBe("文档类型：含答案");
+    expect(container.querySelector(".status-parse-mode")!.textContent).toBe(
+      "解析模式：双路（文字层 + 视觉）",
+    );
+    expect(container.querySelector(".review-status-stats")!.textContent).toBe(
+      "68 题 · 自动入库 44 · 待审 24（冲突 6 · 仅视觉 15 · 仅文字 3）",
+    );
+    // 含答案的文档两个追加说明都不出现。
+    expect(container.querySelector(".status-answer-exempt")).toBeNull();
+    expect(container.querySelector(".status-vision-degraded")).toBeNull();
+  });
+
+  it("questions_only：追加「答案与解析字段已豁免校验」", async () => {
+    await render(doc("questions_only"), stats({ questionCount: 3, autoIngestCount: 0, pendingCount: 3 }));
+
+    expect(container.querySelector(".status-doc-kind")!.textContent).toBe("文档类型：无答案");
+    const note = container.querySelector(".status-answer-exempt")!;
+    expect(note.textContent).toBe("本文档无答案，答案与解析字段已豁免校验");
+  });
+
+  it("整卷 vision_single：解析模式读作纯视觉，并说明已降级需人工确认", async () => {
+    await render(
+      doc("with_answers"),
+      stats({ questionCount: 3, visionSingleCount: 3, visionOnlyCount: 0, textOnlyCount: 0 }),
+    );
+
+    expect(container.querySelector(".status-parse-mode")!.textContent).toBe("解析模式：纯视觉");
+    const note = container.querySelector(".status-vision-degraded")!;
+    expect(note.textContent).toBe("未检测到可用文字层，已降级为纯视觉识别，全部题目需人工确认");
+  });
+
+  it("缩放按钮按 ±8 派发 SET_ZOOM，并在边界禁用", async () => {
+    const dispatch = await render(doc("with_answers"), stats(), { zoom: 82 });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="缩小原卷"]')!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "SET_ZOOM", zoom: 74 });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="放大原卷"]')!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "SET_ZOOM", zoom: 90 });
+
+    // 55 / 120 是硬边界：到了就禁用。
+    await render(doc("with_answers"), stats(), { zoom: 55, dispatch });
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="缩小原卷"]')!.disabled).toBe(true);
+    await render(doc("with_answers"), stats(), { zoom: 120, dispatch });
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="放大原卷"]')!.disabled).toBe(true);
+  });
+
+  it("批量采纳：先确认，确认后派发一条 ADOPT_ALL，且不发任何网络请求", async () => {
+    const dispatch = vi.fn();
+    const confirmMock = vi.fn((_message?: string) => false);
+    vi.stubGlobal("confirm", confirmMock);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await render(doc("with_answers"), stats(), { dispatch });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-batch-adopt="text"]')!.click();
+    });
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(String(confirmMock.mock.calls[0]![0])).toContain("文字层");
+    expect(dispatch).not.toHaveBeenCalled();
+
+    confirmMock.mockReturnValue(true);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-batch-adopt="vision"]')!.click();
+    });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith({ type: "ADOPT_ALL", source: "vision" });
+    // 批量落库是 T18 的保存编排，这里不逐题发请求。
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
