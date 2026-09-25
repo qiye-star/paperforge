@@ -10,6 +10,13 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > 具体范围收窄与已知缺口见 `docs/rebuild/09-前端骨架与设计系统.md`（teacherMode 写路径、
 > 学段/学科服务端化都留给 10 阶段——后端契约要么还没实现要么压根没有对应字段）。
 > 三个 `vite.config.ts` 的 `base` 已按 03 阶段的 Nginx 路由表配好，见下表。
+>
+> **后续状态（2026-09-26，docs/rebuild/10 已执行）**：教师端的**上传工作台**（`/`）与**审核工作台**
+> （`/documents/:documentId/review`）已落地（`apps/teacher/src/features/{upload,review}`），原首页仪表盘
+> 移到 `/dashboard`（不进导航）；`@jianti/api-client` 的查询层已按资源补齐；`@jianti/domain` 增加了
+> 路径 A 的 `pdf/*` 解析与 `review/boxMath`。上面那句"teacherMode 写路径、学段/学科服务端化留给 10 阶段"
+> 仍然部分成立：`GET /tenant/settings` 已在 10 阶段实现（写路径与模式切换按钮仍未做），学段/学科仍是
+> 客户端本地存储（`useEducationScope`）。题库/组卷/班级/作业等页面仍是 `PlaceholderPage`，见 11~14 阶段。
 
 ## 结构与端口
 

@@ -5,6 +5,13 @@
 > 当前状态：骨架 + 登录壳（`src/auth/`，docs/rebuild/05）+ AppShell 接线
 > （`src/ShellLayout.tsx`，docs/rebuild/09）。功能区（`src/features/`）尚未创建，
 > 各导航项目前是 `@jianti/ui` 的 `PlaceholderPage`，实施见 `docs/rebuild/10`、`11`、`12`。
+>
+> **后续状态（2026-09-26，docs/rebuild/10 已执行）**：`src/features/` 已建，含 **upload**（上传工作台，
+> 挂在 `/`：拖拽/配对提示/队列视图/并发面板/答案卷导入）与 **review**（审核工作台，挂在
+> `/documents/:documentId/review`：双 Context 状态机、连续滚动页面舞台与框选、题目列表/编辑器、
+> 双路差异面板、图片资产画廊、就绪提示条与入库门槛）。原首页仪表盘移到 `src/Home.tsx` 并挂在
+> `/dashboard`（不在导航里，等 11/12 阶段接真实统计）。**仍是占位**：题库、组卷、班级、作业、
+> 设置各页（`PlaceholderPage`）。路由注册与页面结构见 `App.tsx` 与 `src/features/*/index.ts`。
 
 ## 登录壳
 

@@ -11,6 +11,14 @@
 > （通用 SSE+轮询降级基础设施，08 阶段端点未合并，暂无具体资源绑定）、
 > `useShellSession.ts`（AppShell 账号菜单的数据接线，三个 app 共用一份）——具体资源的
 > `useQuery`/`useMutation` 留给 10~12 阶段按需添加，对照 `queries/MIGRATION_CHECKLIST.md`。
+>
+> **后续状态（2026-09-26，docs/rebuild/10 已执行）**：上一段的"`queries/` 目前只有…"已过期。
+> 现在还有：`documents.ts`（建卷/列表/列表项/入队）、`documentEvents.ts`（`/documents/{id}/events`
+> 的绑定，走下面的 fetch 版 EventSource）、`fetchEventSource.ts`（**R24**：后端只认 `Authorization`
+> 头而原生 `EventSource` 发不了头，故用 `apiFetch` 实现的 SSE 读取器）、`queue.ts`（队列总览/暂停/恢复/
+> 并发 + 队列 SSE）、`files.ts`（预签名票据 + 表单直传）、`models.ts`、`answerImports.ts`、`tags.ts`
+> （按名 get-or-create 的标签写路径）。`qk` 工厂同步扩了 `documentProgress`/`modelProfiles`/
+> `answerImport`/`tags`。`tenantSettings.ts` 的 501 兜底已按 10 阶段收敛（仅在 501 时回落）。
 
 ## 结构
 
