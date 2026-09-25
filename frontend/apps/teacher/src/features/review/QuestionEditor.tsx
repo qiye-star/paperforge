@@ -9,15 +9,16 @@
  * **标签目录**（docs/rebuild/10 §2.4c）＝ `@jianti/domain` 的 `presetTags(subject, stage)`
  * （按**本节学科**推导，`stage` 由文档年级推）∪ 本租户已有标签（`useTags()`，`GET /tags`）。
  * 改节学科后，`section.subject` 变 → 预设侧**重新推导**（验收 27/37）；租户侧不随学科变，
- * 不需要重新请求。挂/摘标签按**名字**整体替换：先 dispatch `ADD_TAG`/`REMOVE_TAG` 改本地状态，
- * 再调 `useSetQuestionTags`（`PUT /questions/{id}/tags`）落库。
+ * 不需要重新请求。**标签只能从这份目录里选**（验收 28）——没有自由输入框，可点的候选即
+ * 「预设 ∪ 租户已有」。挂/摘标签按**名字**整体替换：先 dispatch `ADD_TAG`/`REMOVE_TAG`
+ * 改本地状态，再调 `useSetQuestionTags`（`PUT /questions/{id}/tags`）落库。
  *
  * props-in / callbacks-out：题目/分节/年级与 `dispatch` 从 props 进；标签的取数与落库走
  * api-client 的查询钩子（TanStack Query，不是 Context——双 Context 拆分是 T18 的事）。
  */
 
-import { useState, type Dispatch } from "react";
-import { Plus, Sparkles, Tag, X } from "lucide-react";
+import { type Dispatch } from "react";
+import { Sparkles, Tag, X } from "lucide-react";
 import { stageFromGrade, presetTags, typeLabels } from "@jianti/domain";
 import { MathText } from "@jianti/ui";
 import { useSetQuestionTags, useTags } from "@jianti/api-client";
@@ -44,7 +45,6 @@ export interface QuestionEditorProps {
 export function QuestionEditor({ question, section, sections, grade, dispatch }: QuestionEditorProps) {
   const { data: tenantTags = [] } = useTags();
   const setQuestionTags = useSetQuestionTags(question.id);
-  const [newTag, setNewTag] = useState("");
 
   const patch = (field: ReviewEditableField, value: unknown) =>
     dispatch({ type: "PATCH_QUESTION_FIELD", questionId: question.id, field, value });
@@ -63,11 +63,12 @@ export function QuestionEditor({ question, section, sections, grade, dispatch }:
   // 租户标签可能被挤掉，"预设 ∪ 已有"的并集就看不全了。
   const suggestions = catalog.filter((entry) => !attached.has(entry.name));
 
+  // 标签只能从目录里选（验收 28「标签只能从该学段学科的目录中选」）——没有自由输入，
+  // 所以 attachTag 的入参只可能是 suggestions 里的一个名字。
   const attachTag = (name: string) => {
-    const trimmed = name.trim();
-    if (!trimmed || attached.has(trimmed)) return;
-    dispatch({ type: "ADD_TAG", questionId: question.id, tag: trimmed });
-    setQuestionTags.mutate([...question.tags, trimmed]);
+    if (!name || attached.has(name)) return;
+    dispatch({ type: "ADD_TAG", questionId: question.id, tag: name });
+    setQuestionTags.mutate([...question.tags, name]);
   };
   const detachTag = (name: string) => {
     dispatch({ type: "REMOVE_TAG", questionId: question.id, tag: name });
@@ -271,31 +272,6 @@ export function QuestionEditor({ question, section, sections, grade, dispatch }:
               {!entry.isPreset ? <i>自定义</i> : null}
             </button>
           ))}
-        </div>
-        <div className="tag-input">
-          <input
-            type="text"
-            aria-label="新标签"
-            placeholder="输入新标签名，回车加入"
-            value={newTag}
-            onChange={(event) => setNewTag(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              attachTag(newTag);
-              setNewTag("");
-            }}
-          />
-          <button
-            type="button"
-            aria-label="加入标签"
-            onClick={() => {
-              attachTag(newTag);
-              setNewTag("");
-            }}
-          >
-            <Plus size={14} />
-          </button>
         </div>
       </div>
     </aside>

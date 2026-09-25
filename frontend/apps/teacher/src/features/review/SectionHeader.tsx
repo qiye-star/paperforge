@@ -12,12 +12,11 @@
  * 2. **缺号 pill 是纯信息，绝不阻断入库**。它是服务端 `section_gaps()`/`missingNumbers` 的
  *    原样呈现（不在客户端重算，避免算法漂移），渲染成一个 `<span role="status">` 而不是按钮：
  *    教师可以忽略它直接入库（规格原话「教师可以忽略它直接入库」）。缺号不影响本节任何控件的
- *    可用性——包括右槽的 `actionSlot`（分节级操作入口，缺号 pill 与它无关）。
+ *    可用性——header 里的 disabled 集合只由 `questionCount` 决定。
  * 3. **改学科留 null 语义**：`onChangeSubject` 收到空字符串时传 `null`（"未指定学科"），
  *    reducer 的 `SET_SECTION_SUBJECT` 接受 `string | null`。
  */
 
-import type { ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { subjects } from "@jianti/domain";
 
@@ -30,8 +29,6 @@ export interface SectionHeaderProps {
   onRename: (label: string) => void;
   onChangeSubject: (subject: string | null) => void;
   onToggleQuestionSection: (isQuestionSection: boolean) => void;
-  /** 分节级操作入口插槽（如入库/通过）。缺号 pill 绝不会影响它的可用性。 */
-  actionSlot?: ReactNode;
 }
 
 export function SectionHeader({
@@ -40,7 +37,6 @@ export function SectionHeader({
   onRename,
   onChangeSubject,
   onToggleQuestionSection,
-  actionSlot,
 }: SectionHeaderProps) {
   const hasQuestions = questionCount > 0;
   const hasGaps = section.missingNumbers.length > 0;
@@ -56,7 +52,6 @@ export function SectionHeader({
           onChange={(event) => onRename(event.target.value)}
         />
         <span className="pill gray section-question-count">{questionCount} 题</span>
-        {actionSlot ? <span className="section-header-action">{actionSlot}</span> : null}
       </div>
 
       <div className="section-header-meta">

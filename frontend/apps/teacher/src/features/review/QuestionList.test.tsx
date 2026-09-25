@@ -175,6 +175,36 @@ describe("QuestionList", () => {
     expect(secondOrder).toEqual(["3", "4"]);
   });
 
+  it("both_agree 组默认折叠，非 both_agree 题目保持展开", async () => {
+    const dispatch = vi.fn();
+    await render(dispatch);
+
+    // s-1：q-2(conflict) 直接展开；q-1(both_agree) 收进默认收起的 disclosure。
+    const firstGroup = container.querySelector<HTMLElement>('[data-section-id="s-1"]')!;
+    const details = firstGroup.querySelector<HTMLDetailsElement>("details.question-list-agreed")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false); // 默认折叠
+    expect(details.querySelector("summary")!.textContent).toContain("已一致（1）");
+
+    const items = Array.from(firstGroup.querySelectorAll<HTMLElement>(".question-list-item"));
+    const number = (item: HTMLElement) => item.querySelector(".question-number")!.textContent;
+    // disclosure 之外（保持展开）只有 conflict 的 q-2；q-1 收在 disclosure 里。
+    expect(items.filter((item) => !item.closest("details")).map(number)).toEqual(["2"]);
+    expect(items.filter((item) => item.closest("details")).map(number)).toEqual(["1"]);
+
+    // 展开后 agree 组里的题目可以正常选中。
+    details.open = true;
+    expect(details.open).toBe(true);
+    await act(async () => {
+      details.querySelector<HTMLButtonElement>(".question-list-item")!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "SELECT_QUESTION", questionId: "q-1" });
+
+    // s-2 没有 both_agree 题目 → 不渲染 disclosure。
+    const secondGroup = container.querySelector<HTMLElement>('[data-section-id="s-2"]')!;
+    expect(secondGroup.querySelector("details.question-list-agreed")).toBeNull();
+  });
+
   it("点击题目派发 SELECT_QUESTION", async () => {
     const dispatch = vi.fn();
     await render(dispatch);

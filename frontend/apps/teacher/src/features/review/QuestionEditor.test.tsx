@@ -8,7 +8,8 @@
  *    reducer 测试里钉死，组件这一侧的职责只是把值透传出去）。
  * 2. **标签目录 = 预设 ∪ 本租户已有标签**：预设侧由**本节学科** + 文档学段推导
  *    （`presetTags`），租户侧来自 `useTags()`；改节学科后预设侧必须**重新推导**
- *    （验收 27/37），租户侧不受影响。
+ *    （验收 27/37），租户侧不受影响。**没有自由输入**——标签只能从这份目录里选
+ *    （验收 28：标签只能从该学段学科的目录中选）。
  * 3. **挂标签按名字整体替换**，同时 ① dispatch `ADD_TAG` ② 调 `PUT /questions/{id}/tags`
  *    并断言请求形状。
  *
@@ -21,6 +22,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { qk } from "@jianti/api-client";
+import { presetTags, stageFromGrade } from "@jianti/domain";
 
 import { QuestionEditor } from "./QuestionEditor";
 import {
@@ -287,26 +289,22 @@ describe("QuestionEditor", () => {
     expect(JSON.parse(String(putCalls()[0]![1].body))).toEqual({ names: ["立体几何"] });
   });
 
-  it("自由输入新标签：回车加入，走同一条按名字落库路径", async () => {
-    const dispatch = vi.fn();
-    await mount(makeQuestion(), SECTION, dispatch);
+  it("标签只能从目录中选：没有自由输入入口，可挂的名字都在目录内", async () => {
+    await mount(makeQuestion());
 
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="新标签"]')!;
-    await act(async () => {
-      setInputValue.call(input, "  校本易错  ");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    });
+    // 验收 28「标签只能从该学段学科的目录中选」：自由输入整块被移除。
+    expect(container.querySelector(".tag-input")).toBeNull();
+    expect(container.querySelector('input[aria-label="新标签"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="加入标签"]')).toBeNull();
 
-    // 前后空白被裁掉。
-    expect(dispatch).toHaveBeenCalledWith({
-      type: "ADD_TAG",
-      questionId: "q-1",
-      tag: "校本易错",
-    });
-    expect(JSON.parse(String(putCalls()[0]![1].body))).toEqual({ names: ["校本易错"] });
+    // 唯一能挂标签的入口是建议按钮，且每个名字都在「预设 ∪ 本租户已有」目录里。
+    const offered = new Set([
+      ...presetTags("数学", stageFromGrade("高三")),
+      TENANT_TAG.name,
+    ]);
+    const names = suggestionNames();
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(offered.has(name)).toBe(true);
   });
 
   it("换分节派发 MOVE_QUESTION_TO_SECTION", async () => {

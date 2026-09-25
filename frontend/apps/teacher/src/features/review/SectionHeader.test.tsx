@@ -6,7 +6,8 @@
  *
  * 1. **非题目节开关在该节仍有题目时禁用**（`questionCount > 0`），空节时可用。
  * 2. **缺号 pill 是纯信息，绝不阻断入库**——它是非交互的 `<span role="status">`，渲染服务端
- *    给的 `missingNumbers` 原文，且不改变本节任何控件（包括右槽的入库入口）的 disabled 状态。
+ *    给的 `missingNumbers` 原文，且不改变 header 里任何控件的 disabled 状态（有缺号 / 无缺号
+ *    时 disabled 集合完全一致，= 缺号不改变任何可用性）。
  *
  * 组件是 props-in/callbacks-out，不需要 QueryClient/DOM 之外的东西；回调用 `vi.fn()` 观测。
  */
@@ -91,49 +92,37 @@ describe("SectionHeader", () => {
     expect(handlers.onToggleQuestionSection).toHaveBeenCalledWith(false);
   });
 
-  it("缺号 pill 渲染服务端数字，且不阻断入库入口", async () => {
+  it("缺号 pill 渲染服务端数字，且不改变节内任何控件的可用性", async () => {
     const handlers = noop();
-    const approve = createElement("button", { "data-testid": "approve" }, "入库");
 
-    // 有缺号、但没有题目（因此也没有任何控件该被禁用）。
+    // questionCount > 0 → 开关本就禁用，这是 header 里唯一的 disabled 控件。
     await render({
       section: section({ missingNumbers: [19, 25] }),
-      questionCount: 0,
-      actionSlot: approve,
+      questionCount: 2,
       ...handlers,
     });
 
     const pill = container.querySelector(".section-gap-pill")!;
     expect(pill.textContent).toContain("缺第 19、25 题");
-    // 非交互：是 span，不是按钮，也没有 disabled/aria-disabled。
+    // 非交互：是 span，不是按钮，也没有 disabled/aria-disabled——教师可以忽略它直接入库。
     expect(pill.tagName).toBe("SPAN");
     expect(pill.getAttribute("role")).toBe("status");
     expect(pill.hasAttribute("disabled")).toBe(false);
     expect(pill.getAttribute("aria-disabled")).toBeNull();
 
-    // 入库入口仍然可点——缺号绝不 gate 它。
-    const approveButton = container.querySelector<HTMLButtonElement>('[data-testid="approve"]')!;
-    expect(approveButton.disabled).toBe(false);
+    // 缺号 pill 绝不新增/移除任何 disabled 控件：整块 header 的 disabled 集合
+    // 就是「questionCount 决定的那个开关」，与有无缺号完全无关。
+    const withGap = Array.from(container.querySelectorAll("[disabled]"));
+    expect(withGap).toEqual([container.querySelector(".section-question-toggle input")]);
 
-    // 有缺号 vs 无缺号：整块 header 里 disabled 的控件集合完全一致（= 缺号不改变任何可用性）。
-    const disabledWithGap = Array.from(container.querySelectorAll("[disabled]")).length;
     await render({
       section: section({ missingNumbers: [] }),
-      questionCount: 0,
-      actionSlot: approve,
+      questionCount: 2,
       ...handlers,
     });
-    const disabledWithoutGap = Array.from(container.querySelectorAll("[disabled]")).length;
-    expect(disabledWithGap).toBe(disabledWithoutGap);
-    expect(disabledWithGap).toBe(0);
-  });
-
-  it("有缺号但不给 actionSlot 也不影响开关：禁用只由题目数决定", async () => {
-    const handlers = noop();
-    await render({ section: section({ missingNumbers: [7] }), questionCount: 0, ...handlers });
-    expect(container.querySelector<HTMLInputElement>(".section-question-toggle input")!.disabled).toBe(
-      false,
-    );
+    const withoutGap = Array.from(container.querySelectorAll("[disabled]"));
+    expect(withoutGap).toEqual([container.querySelector(".section-question-toggle input")]);
+    expect(withoutGap.length).toBe(withGap.length);
   });
 
   it("改名与改学科走回调（学科留空 = null）", async () => {

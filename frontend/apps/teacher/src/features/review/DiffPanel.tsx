@@ -7,7 +7,9 @@
  * 1. **未处理的差异一行一个**：并排展示两路的值 + 相似度，教师逐字段择一
  *    （`用文字层`/`用视觉`/`手工修正`）→ dispatch `RESOLVE_CONFLICT_FIELD`。全部处理完，
  *    reducer 会把该题的 `consistency` 重算为 `both_agree`（本组件只 dispatch，不自算）。
- * 2. **已处理的差异折叠进 `✓ 一致` disclosure**（`<details>`）。
+ * 2. **已处理的差异折叠进 `已判定` disclosure**（`<details>`）。注意服务端**只在两路不一致时**
+ *    才发 `FieldDiff`（`crossvalidate.py`），所以这里装的是**教师已裁决**的条目，不是「服务端
+ *    已一致的字段」——标签因此写「已判定」而非「一致」。
  * 3. **批量采纳**：`采纳全部文字层`/`采纳全部视觉` 需要二次确认，确认后 dispatch 一次
  *    `ADOPT_ALL`。**这里绝不发起任何网络请求**——`ADOPT_ALL` 之后一次可能牵动几百道题，
  *    逐题串行 PATCH 会打爆请求数；批量落库（`POST /questions/batch-update`）是保存编排
@@ -49,21 +51,28 @@ function fieldLabel(field: string): string {
   return FIELD_LABELS[field] ?? field;
 }
 
-/** 把两路值渲染成可读文本：`null` → "—"，空串 → "（空）"，选项数组 → "A. 内容"。 */
+/**
+ * 把两路值渲染成可读文本：`null` → "—"，空串 → "（空）"，选项数组 → "A. 内容"。
+ *
+ * 选项数组的元素形状以**服务端实际序列化结果**为准：`crossvalidate.py` 的
+ * `_compare_fields` 把 `options` 差异写成 `tuple((o.key, o.content) for o …)`，经 JSON 就是
+ * `[["A","1"], ["B","2"]]` —— **`[key, content]` 二元组**，不是 `{key, content}` 对象。
+ * 早先这里只认对象，真实二元组一路落到「递归再 join」，渲染成 `A  1  B  2`，
+ * 文档里的「A. 内容」是死代码（本任务的修复项）。
+ */
+function formatArrayItem(item: unknown): string {
+  if (Array.isArray(item) && item.length === 2) {
+    const [key, content] = item as [unknown, unknown];
+    return `${String(key)}. ${content == null ? "" : String(content)}`;
+  }
+  return formatValue(item);
+}
+
 function formatValue(value: unknown): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "string") return value.trim() === "" ? "（空）" : value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) {
-    const parts = value.map((item) => {
-      if (item && typeof item === "object" && "key" in item && "content" in item) {
-        const option = item as { key: unknown; content: unknown };
-        return `${String(option.key)}. ${String(option.content ?? "")}`;
-      }
-      return formatValue(item);
-    });
-    return parts.join("  ");
-  }
+  if (Array.isArray(value)) return value.map(formatArrayItem).join("  ");
   return JSON.stringify(value);
 }
 
@@ -186,7 +195,7 @@ export function DiffPanel({ question, dispatch }: DiffPanelProps) {
       {resolved.length > 0 ? (
         <details className="diff-agreed">
           <summary>
-            <Check size={12} /> 一致（{resolved.length}）
+            <Check size={12} /> 已判定（{resolved.length}）
           </summary>
           <div className="diff-agreed-list">
             {resolved.map((entry) => (

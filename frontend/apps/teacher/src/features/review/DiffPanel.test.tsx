@@ -5,7 +5,7 @@
  * 钉四件事：
  *
  * 1. 未处理的差异一行一个，**两路的值都在**、相似度按 `toFixed(2)` 显示。
- * 2. 已处理的差异**折叠进 `✓ 一致` 的 `<details>`**（默认收起），不再出现在 `.diff-rows`。
+ * 2. 已处理的差异**折叠进 `已判定` 的 `<details>`**（默认收起），不再出现在 `.diff-rows`。
  * 3. `用文字层`/`用视觉` 各派发一条 `RESOLVE_CONFLICT_FIELD`，`field` 就是那一行的字段。
  * 4. 批量采纳**先 `confirm`**，确认后才派发 `ADOPT_ALL`，且**全程零网络请求**
  *    （逐题 PATCH 会打爆请求数，落库是 Task 18 的批量保存）。
@@ -127,6 +127,23 @@ const STEM_DIFF: WireDiff = {
   similarity: 0.42,
 };
 const ANSWER_DIFF: WireDiff = { field: "answer", textValue: "A", visionValue: "B", similarity: 0.9 };
+/**
+ * 真实的 `options` 差异形状——服务端 `crossvalidate.py` 把它序列化成
+ * `tuple((o.key, o.content) …)`，即 **`[key, content]` 二元组的数组**（`[["A","1"], …]`），
+ * 不是 `{key, content}` 对象。这条 fixture 故意用线上形状，钉死格式化走二元组分支。
+ */
+const OPTIONS_DIFF: WireDiff = {
+  field: "options",
+  textValue: [
+    ["A", "1"],
+    ["B", "2"],
+  ],
+  visionValue: [
+    ["A", "1"],
+    ["B", "3"],
+  ],
+  similarity: 0.5,
+};
 
 let container: HTMLDivElement;
 let root: Root;
@@ -179,7 +196,17 @@ describe("DiffPanel", () => {
     expect(container.querySelectorAll(".diff-row")).toHaveLength(2);
   });
 
-  it("已处理的差异收进 ✓ 一致 的 disclosure，未处理区不再出现", async () => {
+  it("选项差异按服务端的 [key, content] 二元组格式化成「A. 内容」", async () => {
+    const question = hydrated([OPTIONS_DIFF]);
+    await render(question, vi.fn());
+
+    const row = container.querySelector<HTMLElement>('.diff-row[data-field="options"]')!;
+    // 死代码回归：曾按 {key, content} 对象判断，线上是二元组 → 一路递归 join 成 "A  1  B  2"。
+    expect(row.querySelector(".diff-value-text span")!.textContent).toBe("A. 1  B. 2");
+    expect(row.querySelector(".diff-value-vision span")!.textContent).toBe("A. 1  B. 3");
+  });
+
+  it("已处理的差异收进 已判定 的 disclosure，未处理区不再出现", async () => {
     const question = withResolved(hydrated([STEM_DIFF, ANSWER_DIFF]), "answer", "text");
     await render(question, vi.fn());
 
@@ -190,7 +217,8 @@ describe("DiffPanel", () => {
     const details = container.querySelector<HTMLDetailsElement>("details.diff-agreed")!;
     expect(details).not.toBeNull();
     expect(details.open).toBe(false); // 默认收起
-    expect(details.querySelector("summary")!.textContent).toContain("一致（1）");
+    // 后端只在「不一致」时发 FieldDiff，所以这里装的是教师已裁决的条目——不是服务端已一致的字段。
+    expect(details.querySelector("summary")!.textContent).toContain("已判定（1）");
 
     const agreedRow = details.querySelector<HTMLElement>('.diff-agreed-row[data-field="answer"]')!;
     expect(agreedRow.querySelector("strong")!.textContent).toBe("答案");

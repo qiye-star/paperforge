@@ -1464,6 +1464,12 @@ body::after {
 .question-list-item strong { font-size: 10px; }
 .question-list-item small { margin-top: 3px; color: #8a9590; font-size: 8px; }
 .question-list-empty { margin: 2px 0 4px; padding-left: 4px; }
+/* ---- 已一致（both_agree）题目的折叠组——默认收起，沿用 .diff-agreed 的 marker 隐藏写法 ---- */
+.question-list-agreed { margin: 2px 0 4px; }
+.question-list-agreed > summary { display: flex; align-items: center; gap: 5px; list-style: none; padding: 6px 7px; border-radius: 8px; color: var(--green-dark); font-size: 9px; font-weight: 800; cursor: pointer; }
+.question-list-agreed > summary:hover { background: #fff; }
+.question-list-agreed > summary::-webkit-details-marker { display: none; }
+.question-list-agreed-list { padding-left: 2px; }
 
 /* ---- 双路差异面板（.diff-panel） ---- */
 .diff-panel { margin-top: 14px; padding: 11px; border: 1px solid #e6d9c8; border-radius: 10px; background: #fffdf8; }
