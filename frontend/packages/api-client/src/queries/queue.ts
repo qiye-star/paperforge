@@ -124,10 +124,8 @@ export function buildQueueEventsOptions(
 export interface UseQueueEventsOptions {
   /**
    * 每个事件的额外回调——要拿 `snapshot` 里的 `concurrency` 驱动并发控制器就在这里接。
-   *
-   * ⚠️ 与 `useDocumentEvents.onEvent` 同一个身份陷阱：底层 effect 只以
-   * `url`/`pollIntervalMs`/`maxFailuresBeforeFallback` 为依赖，请传稳定引用
-   * （`useCallback`）或只依赖 ref。
+   * 传内联箭头是安全的：底层 `useSseWithPollingFallback` 会把最新一次渲染的回调 latch
+   * 进 ref（见 `useSseWithPollingFallback.ts`）。
    */
   onEvent?: (eventName: QueueEventName, data: string) => void;
   createEventSource?: EventSourceFactory;

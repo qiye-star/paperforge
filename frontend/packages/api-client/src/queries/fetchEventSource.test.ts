@@ -10,7 +10,7 @@ vi.mock("../auth/session", () => ({
 
 import { getAccessToken, getActiveTenantId } from "../auth/session";
 import { createFetchEventSource, type FetchEventSourceFetch } from "./fetchEventSource";
-import type { EventSourceLike } from "./sse";
+import { SseWithPollingFallback, type EventSourceLike } from "./sse";
 
 const encoder = new TextEncoder();
 
@@ -132,6 +132,24 @@ describe("createFetchEventSource 的 SSE 解帧", () => {
     source.close();
   });
 
+  it("CRLF 横跨 chunk 边界（chunk 停在 \\r）时不会把一帧劈成两帧", async () => {
+    // 第一块正好停在 `data: a` 之后的 `\r` 上，它的 `\n` 在下一块。
+    // 若把孤立的 `\r` 当成行尾消费掉，下一块开头那个 `\n` 就成了"空行"，
+    // 会提前 flush ——一帧被拆成两个事件。
+    const fetchImpl: FetchEventSourceFetch = async () =>
+      responseOf(["event: q\r\ndata: a\r", "\ndata: b\r\n\r\n"]);
+
+    const source = createFetchEventSource("/queue/events", { fetchImpl });
+    const received = listen(source, ["q"]);
+
+    await vi.waitFor(() => expect(received.length).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toEqual({ name: "q", data: "a\nb" });
+    source.close();
+  });
+
   it("close() 中止在途读取、停止派发", async () => {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({
@@ -212,5 +230,44 @@ describe("createFetchEventSource 的失败上报", () => {
 
     await vi.waitFor(() => expect(errors.length).toBe(1));
     source.close();
+  });
+});
+
+describe("SseWithPollingFallback × createFetchEventSource（组合：流反复失败 → 降级轮询）", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it("用真实的 fetch 版传输层驱动：连续失败达到阈值后进入 polling，轮询函数真的被调用", async () => {
+    // 每次连接都返回一个"立刻正常结束"的空流——等价于连接被对端掐断，每次都算一次失败。
+    // 修复前 createFetchEventSource 只派发一次 error 就永久停摆，失败计数停在 1，永远到不了阈值。
+    let attempts = 0;
+    const fetchImpl: FetchEventSourceFetch = async () => {
+      attempts += 1;
+      return responseOf([]);
+    };
+    const pollFn = vi.fn();
+
+    const controller = new SseWithPollingFallback({
+      url: "/documents/doc-1/events",
+      eventNames: ["snapshot", "done"],
+      onEvent: vi.fn(),
+      pollFn,
+      pollIntervalMs: 10,
+      maxFailuresBeforeFallback: 3,
+      // 默认退避是秒级，会把测试拖慢；注入 `[0]` 让重连立刻发生。
+      createEventSource: (url) =>
+        createFetchEventSource(url, { fetchImpl, reconnectDelaysMs: [0] }),
+    });
+
+    controller.start();
+    // 传输层必须每次都重新尝试连接（而不是派发一次 error 就停）。
+    await vi.waitFor(() => expect(controller.getMode()).toBe("polling"));
+    expect(attempts).toBeGreaterThanOrEqual(3);
+
+    // 降级之后的实际轮询调用（"stream drops → fall back to polling" 的验收行为）。
+    await vi.waitFor(() => expect(pollFn).toHaveBeenCalled());
+    controller.stop();
   });
 });

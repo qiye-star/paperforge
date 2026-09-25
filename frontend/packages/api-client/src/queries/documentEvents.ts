@@ -7,7 +7,9 @@
  * `DocumentProgress`，所以前端可以无缝切换）。
  *
  * `done` 触发 `qk.documents()` 失效——识题完成后列表/进度自动刷新，取代旧系统的
- * `window.location.reload()`（见 `MIGRATION_CHECKLIST.md`）。
+ * `window.location.reload()`（见 `MIGRATION_CHECKLIST.md`）。`snapshot` 事件（与轮询兜底
+ * `GET /documents/{id}/progress` 同形状）写进 `qk.documentProgress(id)`，SSE 与轮询两条
+ * 路径对缓存的作用一致。
  *
  * 传输层默认是 fetch 版 `createFetchEventSource`（经 `apiFetch` 带 Bearer 头），**不是**
  * 原生 `EventSource`——后者不能自定义请求头、在后端只认 Bearer 的鉴权下永远 401（R24，
@@ -76,10 +78,8 @@ export function buildDocumentEventsOptions(
 export interface UseDocumentEventsOptions {
   /**
    * 每个事件的额外回调；`done` 除了触发它，还会让 `qk.documents()` 失效（见上）。
-   *
-   * ⚠️ 请传入稳定的引用（`useCallback`）或只依赖 ref：底层 `useSseWithPollingFallback`
-   * 的 effect 只以 `url`/`pollIntervalMs`/`maxFailuresBeforeFallback` 为依赖，同一份
-   * `documentId` 下换掉 `onEvent` 不会重开连接——内联箭头函数会让处理器停留在旧闭包上。
+   * 传内联箭头是安全的：底层 `useSseWithPollingFallback` 会把最新一次渲染的回调
+   * latch 进 ref，换回调不会重开连接，但事件到来时用的是最新闭包。
    */
   onEvent?: (eventName: DocumentEventName, data: string) => void;
   createEventSource?: EventSourceFactory;
@@ -101,7 +101,21 @@ export function useDocumentEvents(
   const handleEvent = useCallback(
     (eventName: DocumentEventName, data: string) => {
       onEvent?.(eventName, data);
-      if (eventName === "done" && documentId) {
+      if (!documentId) return;
+      // SSE 与轮询兜底写同一个 key：降级后轮询（下面的 `poll`）会写 `qk.documentProgress`，
+      // SSE 模式下的 `snapshot` 也写这里，两条路径对缓存的作用一致（否则 SSE 一切正常时
+      // 进度查询反而拿不到实时快照，切到轮询又突然有了）。
+      if (eventName === "snapshot") {
+        try {
+          const progress = JSON.parse(data) as DocumentProgress;
+          if (progress && typeof progress === "object") {
+            queryClient.setQueryData(qk.documentProgress(documentId), progress);
+          }
+        } catch {
+          // 畸形快照忽略即可——下一次快照/轮询会覆盖，不该让整条实时流因此中断。
+        }
+      }
+      if (eventName === "done") {
         void queryClient.invalidateQueries({ queryKey: qk.documents() });
         void queryClient.invalidateQueries({ queryKey: qk.documentProgress(documentId) });
       }
