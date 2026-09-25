@@ -21,3 +21,4 @@ export * from "./queue";
 export * from "./files";
 export * from "./models";
 export * from "./answerImports";
+export * from "./tags";

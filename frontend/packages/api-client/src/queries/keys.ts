@@ -25,4 +25,6 @@ export const qk = {
   modelProfiles: () => ["models", "profiles"] as const,
   answerImport: (documentId: string, importId: string) =>
     ["documents", documentId, "answer-imports", importId] as const,
+  // docs/plan/10 §3.6：审核台标签目录的「本租户已有标签」那一侧（GET /tags）。
+  tags: () => ["tags"] as const,
 } as const;
