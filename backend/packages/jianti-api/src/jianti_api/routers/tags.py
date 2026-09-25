@@ -62,6 +62,12 @@ _MAX_TAG_NAME_LENGTH: Final[int] = 50
 #: 对超量 region 的取舍）。
 _MAX_TAG_NAMES: Final[int] = 20
 
+#: ``_replace_question_tags`` 最多重做几轮。预检失手（并发）导致 ``IntegrityError`` 时，那轮
+#: 的 SAVEPOINT 回滚会把这一轮的 INSERT 与 DELETE **一起**撤掉；回查若发现目标状态没达成，就
+#: 带着真实状态重做一轮。真实的并发窗口只有一个请求那么宽，重做一轮即可达成；给 3 轮留余量、
+#: 避免持续被抢占时死循环（到顶仍在冲突就原样抛出，不冒认成功）。
+_MAX_REPLACE_ATTEMPTS: Final[int] = 3
+
 
 class _QuestionRepository(TenantRepository[Question]):
     """题目的租户作用域读取——与 ``questions.py`` 里同名子类的形状一致。
@@ -210,39 +216,53 @@ async def _replace_question_tags(
     那个标签仍要在 ``GET /tags`` 里可见、仍能被别的题挂上。删 ``tags`` 行会静默破坏其它仍
     引用它的题目（``question_tags.tag_id`` 是 ON DELETE CASCADE，配对会跟着一起消失）。
 
-    替换在一个 SAVEPOINT 里做完：先补上缺的配对，再摘掉不在最终集合里的配对。``tag_ids``
-    由 ``_get_or_create_tags`` 按名去重，所以正常情况下这里的 INSERT 不会撞
+    替换在一轮里做完：先补上缺的配对，再摘掉不在最终集合里的配对；整轮包在一个 SAVEPOINT 里。
+    ``tag_ids`` 由 ``_get_or_create_tags`` 按名去重，所以正常情况下这里的 INSERT 不会撞
     ``question_tags`` 的复合主键 ``(question_id, tag_id)``；只有并发下另一个请求刚插了同一对
-    时才可能撞——那时回查确认"目标状态是否已达成"，达成则幂等成功（见 except 分支）。
+    时才可能撞。撞了之后**不能只看"要的都在"就收工**：SAVEPOINT 回滚把这一轮的 DELETE 也一起
+    撤了，所以要的都在、不要的却还在，是没达成目标状态——必须当前集合**逐项等于** ``wanted``
+    才算数（``wanted == settled``），否则重做一轮（见 ``_MAX_REPLACE_ATTEMPTS``）。只看
+    ``wanted <= settled`` 会让"请求删标签"在并发下 200 返回、标签却仍挂着。
     """
     wanted = set(tag_ids)
-    existing_links = await _load_question_tag_links(session, tenant_id=tenant_id, question_id=question_id)
-    existing_by_tag_id = {link.tag_id: link for link in existing_links}
+    for attempt in range(_MAX_REPLACE_ATTEMPTS):
+        existing_links = await _load_question_tag_links(
+            session, tenant_id=tenant_id, question_id=question_id
+        )
+        existing_by_tag_id = {link.tag_id: link for link in existing_links}
 
-    nested = await session.begin_nested()
-    try:
-        for tag_id in tag_ids:
-            if tag_id not in existing_by_tag_id:
-                session.add(QuestionTag(tenant_id=tenant_id, question_id=question_id, tag_id=tag_id))
-        for tag_id, link in existing_by_tag_id.items():
-            if tag_id not in wanted:
-                await session.delete(link)
-        await session.flush()
-    except IntegrityError:
-        await nested.rollback()
-        # 并发窗口：另一个请求刚为同一道题插了同一对 (question_id, tag_id)（复合主键）。
-        # 回查确认我们要的集合此刻是否已经落定——是则本请求的目标状态已达成，幂等成功；
-        # 否则原样抛出，不冒认（同 ``patch_question`` 的写法）。回滚已经把 SAVEPOINT 关掉，
-        # 所以这个分支 **return** 而不走到函数末尾的 commit（否则 ResourceClosedError，
-        # 同 documents.py 与 _replace_vision_variant 的说明）。
-        settled = {
-            link.tag_id
-            for link in await _load_question_tag_links(session, tenant_id=tenant_id, question_id=question_id)
-        }
-        if wanted <= settled:
-            return
-        raise
-    await nested.commit()
+        nested = await session.begin_nested()
+        try:
+            for tag_id in tag_ids:
+                if tag_id not in existing_by_tag_id:
+                    session.add(QuestionTag(tenant_id=tenant_id, question_id=question_id, tag_id=tag_id))
+            for tag_id, link in existing_by_tag_id.items():
+                if tag_id not in wanted:
+                    await session.delete(link)
+            await session.flush()
+        except IntegrityError:
+            await nested.rollback()
+            # 并发窗口：另一个请求刚为同一道题插了同一对 (question_id, tag_id)（复合主键）。
+            # 回滚把 SAVEPOINT 关掉的同时，也把这一轮的 DELETE 一起撤了——所以**完整**达成目标
+            # 状态（``wanted == settled``，``settled`` 是回滚后重查到的当前状态）才算幂等成功；
+            # 只检查 ``wanted <= settled`` 会漏掉"该删没删"的半成品，见函数 docstring。回滚已经把
+            # SAVEPOINT 关掉，所以达成时 **return** 而不走到函数末尾的 commit（否则
+            # ResourceClosedError，同 documents.py 与 _replace_vision_variant 的说明）。
+            settled = {
+                link.tag_id
+                for link in await _load_question_tag_links(
+                    session, tenant_id=tenant_id, question_id=question_id
+                )
+            }
+            if wanted == settled:
+                return
+            if attempt == _MAX_REPLACE_ATTEMPTS - 1:
+                # 重做到上限仍没达成（持续被并发抢占）——原样抛出，不冒认成功。
+                raise
+            # 带着真实状态重做一轮：下一轮读到的就是并发方已提交的配对，只会补真正缺的、删多余的。
+            continue
+        await nested.commit()
+        return
 
 
 @router.get(

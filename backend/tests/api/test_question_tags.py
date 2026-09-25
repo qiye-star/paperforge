@@ -27,9 +27,10 @@ api 这批测试跑在内存 SQLite 上、``StaticPool`` 让所有会话共享**
 （这正是 T1B 把真正的多连接竞态测试放进 ``tests/integration/test_document_dedup_race.py``
 的理由）。本任务的约束是普通唯一约束（不是 SQLite 建不出来的局部唯一索引），SQLite **确实
 会**在冲突时抛 ``IntegrityError``——所以这里不伪造并发，而是把**预检**换成"第一次撒谎"的
-包装，强制代码带着一个已存在的行走到 INSERT，从而真的撞上那条约束、真的走恢复分支。两条
-测试都断言：响应 200、恢复用的是既有行、库里没有多出来的行。这是 T1B 认可的那种"能真的
-失败的覆盖"，不是断言不到行为的假绿。
+包装，强制代码带着一个已存在的行走到 INSERT，从而真的撞上那条约束、真的走恢复分支。三条
+测试都断言：响应 200、库里没有多出来的行；第三条（"半匹配"形状）额外钉住恢复分支必须验证
+**完整**目标状态——只有 ``wanted == settled`` 才算达成，否则"请求删标签"会在并发下 200 返回、
+标签却仍挂着。这是 T1B 认可的那种"能真的失败的覆盖"，不是断言不到行为的假绿。
 """
 
 from __future__ import annotations
@@ -98,10 +99,23 @@ async def _tag_count(session_factory: SessionFactory, *, tenant_id: UUID) -> int
         ).scalar_one()
 
 
-async def _tag_ids_of(session_factory: SessionFactory, question_id: UUID) -> set[UUID]:
+async def _tag_ids_of(
+    session_factory: SessionFactory, *, tenant_id: UUID, question_id: UUID
+) -> set[UUID]:
+    """该租户在某题上的 ``question_tags`` 的 ``tag_id`` 集合。
+
+    ``tenant_id`` 谓词与 ``_tag_rows``/``_tag_count`` 一样是租户作用域——``question_tags``
+    自己带 ``tenant_id``，直查时不带它就不是这条表的真实形状（与端点里
+    ``_load_question_tag_links`` 的租户谓词对齐）。
+    """
     async with session_factory() as session:
         rows = (
-            await session.execute(select(QuestionTag.tag_id).where(QuestionTag.question_id == question_id))
+            await session.execute(
+                select(QuestionTag.tag_id).where(
+                    QuestionTag.tenant_id == tenant_id,
+                    QuestionTag.question_id == question_id,
+                )
+            )
         ).scalars()
         return set(rows)
 
@@ -171,7 +185,9 @@ async def test_put_creates_new_tags_and_links_them(
     )
     assert len(created) == 2
     assert all(row.tenant_id == seeded_teacher.home_tenant.id for row in created)
-    assert await _tag_ids_of(session_factory, question.id) == {row.id for row in created}
+    assert await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    ) == {row.id for row in created}
 
 
 async def test_put_same_names_again_is_idempotent(
@@ -188,14 +204,21 @@ async def test_put_same_names_again_is_idempotent(
     first = await _put_tags(client, mint_token(), question.id, names)
     assert first.status_code == 200, first.text
     count_after_first = await _tag_count(session_factory, tenant_id=seeded_teacher.home_tenant.id)
-    links_after_first = await _tag_ids_of(session_factory, question.id)
+    links_after_first = await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    )
 
     second = await _put_tags(client, mint_token(), question.id, names)
 
     assert second.status_code == 200, second.text
     assert second.json() == first.json()
     assert await _tag_count(session_factory, tenant_id=seeded_teacher.home_tenant.id) == count_after_first
-    assert await _tag_ids_of(session_factory, question.id) == links_after_first
+    assert (
+        await _tag_ids_of(
+            session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+        )
+        == links_after_first
+    )
 
 
 async def test_put_reuses_an_existing_tag_row(
@@ -217,7 +240,9 @@ async def test_put_reuses_an_existing_tag_row(
     assert await _tag_count(session_factory, tenant_id=seeded_teacher.home_tenant.id) == before
     existing = await _tag_rows(session_factory, tenant_id=seeded_teacher.home_tenant.id, names=["标签A"])
     assert len(existing) == 1
-    assert await _tag_ids_of(session_factory, question.id) == {existing[0].id}
+    assert await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    ) == {existing[0].id}
 
 
 async def test_put_duplicate_names_link_once(
@@ -236,7 +261,10 @@ async def test_put_duplicate_names_link_once(
     assert response.status_code == 200, response.text
     assert [tag["name"] for tag in response.json()] == ["重复名"]
     assert await _tag_count(session_factory, tenant_id=seeded_teacher.home_tenant.id) == before + 1
-    assert len(await _tag_ids_of(session_factory, question.id)) == 1
+    linked = await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    )
+    assert len(linked) == 1
 
 
 async def test_put_works_on_an_approved_question(
@@ -288,12 +316,16 @@ async def test_put_replaces_the_whole_set_but_keeps_unreferenced_tag_rows(
     remaining = await _tag_rows(
         session_factory, tenant_id=seeded_teacher.home_tenant.id, names=["标签2", "标签3"]
     )
-    assert await _tag_ids_of(session_factory, question.id) == {row.id for row in remaining}
+    assert await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    ) == {row.id for row in remaining}
 
     # 1 不再被引用，但它仍是本租户词表里的一行。
     still_there = await _tag_rows(session_factory, tenant_id=seeded_teacher.home_tenant.id, names=["标签1"])
     assert [row.id for row in still_there] == [row_a.id]
-    assert row_a.id not in await _tag_ids_of(session_factory, question.id)
+    assert row_a.id not in await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    )
 
 
 async def test_put_empty_names_clears_tags_but_keeps_tag_rows(
@@ -313,7 +345,12 @@ async def test_put_empty_names_clears_tags_but_keeps_tag_rows(
 
     assert response.status_code == 200, response.text
     assert response.json() == []
-    assert await _tag_ids_of(session_factory, question.id) == set()
+    assert (
+        await _tag_ids_of(
+            session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+        )
+        == set()
+    )
     assert await _tag_count(session_factory, tenant_id=seeded_teacher.home_tenant.id) == count_before
 
 
@@ -329,12 +366,16 @@ async def test_put_is_not_affecting_other_questions_tags(
     neighbour = seeded_questions.questions[1]
     second = await _put_tags(client, mint_token(), neighbour.id, ["邻居标签"])
     assert second.status_code == 200, second.text
-    neighbour_links = await _tag_ids_of(session_factory, neighbour.id)
+    neighbour_links = await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=neighbour.id
+    )
 
     response = await _put_tags(client, mint_token(), target.id, ["目标标签"])
     assert response.status_code == 200, response.text
 
-    assert await _tag_ids_of(session_factory, neighbour.id) == neighbour_links
+    assert await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=neighbour.id
+    ) == neighbour_links
 
 
 # ── 校验：全部类型化 422 ────────────────────────────────────
@@ -406,13 +447,24 @@ async def test_put_20_names_after_dedup_is_accepted(
     seeded_teacher: SeededTeacher,
     seeded_questions: SeededQuestions,
 ) -> None:
-    """上限计的是**去重后**的个数：20 个不同的名字 + 重复项仍然合法。"""
+    """上限计的是**去重后**的个数：20 个不同的名字 + 重复项仍然合法，且落定的就是这 20 个。"""
+    question = seeded_questions.questions[0]
     names = [f"批量标签{index}" for index in range(20)] + ["批量标签0"]
 
-    response = await _put_tags(client, mint_token(), seeded_questions.questions[0].id, names)
+    response = await _put_tags(client, mint_token(), question.id, names)
 
     assert response.status_code == 200, response.text
     assert len(response.json()) == 20
+    created = await _tag_rows(session_factory, tenant_id=seeded_teacher.home_tenant.id, names=names[:20])
+    settled = {row.id for row in created}
+    assert len(settled) == 20
+    assert {tag["id"] for tag in response.json()} == {str(tag_id) for tag_id in settled}
+    assert (
+        await _tag_ids_of(
+            session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+        )
+        == settled
+    )
 
 
 async def test_put_rejects_unknown_field(
@@ -425,6 +477,7 @@ async def test_put_rejects_unknown_field(
         json={"names": ["甲"], "tagIds": [str(uuid4())]},
     )
     assert response.status_code == 422
+    assert response.json()["code"] == "validation_failed"
 
 
 async def test_put_missing_names_field_is_422(
@@ -436,6 +489,7 @@ async def test_put_missing_names_field_is_422(
         json={},
     )
     assert response.status_code == 422
+    assert response.json()["code"] == "validation_failed"
 
 
 async def test_put_non_string_name_is_422(
@@ -447,6 +501,7 @@ async def test_put_non_string_name_is_422(
         json={"names": ["甲", 7]},
     )
     assert response.status_code == 422
+    assert response.json()["code"] == "validation_failed"
 
 
 # ── 跨租户 / 不存在 ─────────────────────────────────────────
@@ -467,7 +522,14 @@ async def test_put_cross_tenant_question_is_404_and_creates_no_tags(
     assert response.status_code == 404, response.text
     assert response.json()["code"] == "not_found"
     assert await _tag_count(session_factory, tenant_id=seeded_teacher.home_tenant.id) == before
-    assert await _tag_ids_of(session_factory, seeded_questions.other_question.id) == set()
+    assert (
+        await _tag_ids_of(
+            session_factory,
+            tenant_id=seeded_teacher.home_tenant.id,
+            question_id=seeded_questions.other_question.id,
+        )
+        == set()
+    )
 
 
 async def test_put_missing_question_is_404(
@@ -557,7 +619,9 @@ async def test_put_recovers_when_link_insert_hits_the_primary_key(
     question = seeded_questions.questions[0]
     seeded = await _put_tags(client, mint_token(), question.id, ["标签A"])
     assert seeded.status_code == 200, seeded.text
-    existing_links = await _tag_ids_of(session_factory, question.id)
+    existing_links = await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    )
 
     real = tags_router._load_question_tag_links
     calls = {"count": 0}
@@ -576,7 +640,70 @@ async def test_put_recovers_when_link_insert_hits_the_primary_key(
     # 恰好两次：第 1 次是撒谎的预检（返回空），第 2 次是 ``IntegrityError`` 之后的回查——
     # 没有恢复分支就只有 1 次且会冒成 500。
     assert calls["count"] == 2
-    assert await _tag_ids_of(session_factory, question.id) == existing_links
+    assert (
+        await _tag_ids_of(
+            session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+        )
+        == existing_links
+    )
+
+
+async def test_put_recovery_drops_an_unwanted_link_when_state_only_partially_matches(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """恢复分支必须验证**完整**目标状态（``wanted == settled``），不能只看"要的都在"。
+
+    形状：题上先有 ``保留标签`` 与 ``丢弃标签``；把链接预检换成"第一次返回空"，于是代码以为
+    题上没有任何链接、对已存在的 ``保留标签`` 配对再插一次 → 撞复合主键 → SAVEPOINT 回滚。
+    回滚会把这一轮的 DELETE 一起撤掉，回查到的是 ``{保留标签} ∪ {丢弃标签}``——**wanted 在里
+    面，但不想要的也还在**。守卫若写 ``wanted <= settled`` 就直接 return、200 返回，而
+    ``丢弃标签`` 仍挂在题上（这就是被修的 bug）；``wanted == settled`` 不成立，于是带着真实状态
+    重做一轮，把 ``丢弃标签`` 摘掉。
+
+    断言 200 且题上**恰好**只剩 ``保留标签``——这就是"能真的失败"的覆盖：把守卫改回
+    ``wanted <= settled``，这条会红（回执仍 200，但题上还挂着 ``丢弃标签``）。
+    """
+    question = seeded_questions.questions[0]
+    seeded = await _put_tags(client, mint_token(), question.id, ["保留标签", "丢弃标签"])
+    assert seeded.status_code == 200, seeded.text
+    keep_id = (
+        await _tag_rows(session_factory, tenant_id=seeded_teacher.home_tenant.id, names=["保留标签"])
+    )[0].id
+    drop_id = (
+        await _tag_rows(session_factory, tenant_id=seeded_teacher.home_tenant.id, names=["丢弃标签"])
+    )[0].id
+
+    real = tags_router._load_question_tag_links
+    calls = {"count": 0}
+
+    async def _flaky(session: Any, *, tenant_id: UUID, question_id: UUID) -> list[QuestionTag]:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return []
+        return await real(session, tenant_id=tenant_id, question_id=question_id)
+
+    monkeypatch.setattr(tags_router, "_load_question_tag_links", _flaky)
+
+    response = await _put_tags(client, mint_token(), question.id, ["保留标签"])
+
+    assert response.status_code == 200, response.text
+    assert [tag["name"] for tag in response.json()] == ["保留标签"]
+    # 第 1 次撒谎预检 → 第 2 次回查（部分匹配）→ 第 3 次重做前重读，恰好三次。
+    assert calls["count"] == 3
+    assert (
+        await _tag_ids_of(
+            session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+        )
+        == {keep_id}
+    )
+    assert drop_id not in await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=question.id
+    )
 
 
 # ── 与 PATCH tagIds 的一致性 ────────────────────────────────
@@ -615,8 +742,10 @@ async def test_put_names_and_patch_tag_ids_land_in_the_same_links(
     )
     assert patch_response.status_code == 200, patch_response.text
 
-    assert await _tag_ids_of(session_factory, by_name_question.id) == await _tag_ids_of(
-        session_factory, by_id_question.id
+    assert await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=by_name_question.id
+    ) == await _tag_ids_of(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id, question_id=by_id_question.id
     )
     assert [tag["name"] for tag in put_response.json()] == [
         tag["name"] for tag in patch_response.json()["tags"]
