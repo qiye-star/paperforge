@@ -56,6 +56,13 @@ export interface ReviewStatusBarProps {
   onOpenDocumentDetails: () => void;
   /** 更多菜单：把全部题目移出题库（保留识别内容）。 */
   onRemoveAllFromBank: () => void;
+  /**
+   * 更多菜单：删除这份试卷（`POST /documents/{id}/delete` 的两种模式）。
+   *
+   * **可选**，且不传就完全不渲染这两个入口——审核台容器（T18）在真实路由里传它，单元测试与
+   * 旧调用点不传也不会看到一个点了会崩的按钮。
+   */
+  onDeleteDocument?: (mode: "with_questions" | "source_only") => void;
   /** 批量操作进行中——禁用相应入口。 */
   busy?: boolean;
   /** 「导入答案」开关：旧实现要求先有入库题目（无入库题时禁用）。 */
@@ -84,6 +91,7 @@ export function ReviewStatusBar({
   onImportAnswers,
   onOpenDocumentDetails,
   onRemoveAllFromBank,
+  onDeleteDocument,
   busy = false,
   canImportAnswers = false,
 }: ReviewStatusBarProps) {
@@ -207,6 +215,47 @@ export function ReviewStatusBar({
                 <small>保留识别内容，可稍后重新入库</small>
               </span>
             </button>
+            {/*
+              删除文档的两个模式（旧实现「更多」菜单里的最后两项）。不传回调就整块不渲染——
+              这是只加不改的扩展，旧调用点与单测不受影响。省略号用两段文案区分后果，因为
+              `with_questions` 会连题库里的题一起删，认错一次就找不回来了。
+            */}
+            {onDeleteDocument ? (
+              <>
+                <button
+                  className="danger"
+                  type="button"
+                  data-more-delete-source
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    onDeleteDocument("source_only");
+                  }}
+                >
+                  <Trash2 size={14} />
+                  <span>
+                    <strong>删除原卷，保留题目</strong>
+                    <small>只删原始文件与页面图</small>
+                  </span>
+                </button>
+                <button
+                  className="danger"
+                  type="button"
+                  data-more-delete-all
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    onDeleteDocument("with_questions");
+                  }}
+                >
+                  <Trash2 size={14} />
+                  <span>
+                    <strong>连题目一起删除</strong>
+                    <small>不可恢复</small>
+                  </span>
+                </button>
+              </>
+            ) : null}
           </div>
         </details>
       </div>

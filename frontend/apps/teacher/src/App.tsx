@@ -4,6 +4,7 @@ import "@jianti/ui/styles/globals.css";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
+import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
 import { UploadPage } from "./features/upload/UploadPage";
 import { Home } from "./Home";
 import { ShellLayout } from "./ShellLayout";
@@ -34,6 +35,18 @@ const router = createBrowserRouter([
       { path: "settings/models", element: <PlaceholderPage title="模型配置" /> },
       { path: "settings/usage", element: <PlaceholderPage title="模型用量" /> },
     ],
+  },
+  {
+    // 审核工作台是**整屏**路由：它自己就是 `.review-layout`（100vh 的三栏工作台），套进
+    // AppShell 会变成"壳里再放一个满屏窗口"。所以按上面那条注释的模式注册成布局路由的**兄弟**
+    // ——在 shell 之外，但仍在 `<RequireAuth>` 之内（未登录必须照样弹登录页，不能因为绕过
+    // shell 就绕过鉴权）。
+    path: REVIEW_ROUTE_PATH,
+    element: (
+      <RequireAuth app="teacher" fallback={<LoginTransition />}>
+        <ReviewPage />
+      </RequireAuth>
+    ),
   },
 ]);
 

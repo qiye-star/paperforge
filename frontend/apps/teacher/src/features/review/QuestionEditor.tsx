@@ -42,6 +42,11 @@ export interface QuestionEditorProps {
   dispatch: Dispatch<ReviewAction>;
 }
 
+/** 标签落库失败的文案：`ApiError.message` 就是给人看的 `detail`（判断只走 code，此处仅呈现）。 */
+function tagErrorMessage(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : "标签保存失败，请稍后重试";
+}
+
 export function QuestionEditor({ question, section, sections, grade, dispatch }: QuestionEditorProps) {
   const { data: tenantTags = [] } = useTags();
   const setQuestionTags = useSetQuestionTags(question.id);
@@ -273,6 +278,16 @@ export function QuestionEditor({ question, section, sections, grade, dispatch }:
             </button>
           ))}
         </div>
+        {/*
+          标签落库失败必须**说出来**：`useSetQuestionTags` 的 onSuccess 只失效标签目录，
+          失败此前是静默的——教师点一下、标签在界面上出现了，刷新才发现没存上。这里只呈现，
+          不回滚本地乐观改动：`ADD_TAG`/`REMOVE_TAG` 不标脏，下一次重取会用服务端版本覆盖回来。
+        */}
+        {setQuestionTags.isError ? (
+          <p className="editor-inline-error" role="alert" data-tag-error>
+            {tagErrorMessage(setQuestionTags.error)}
+          </p>
+        ) : null}
       </div>
     </aside>
   );

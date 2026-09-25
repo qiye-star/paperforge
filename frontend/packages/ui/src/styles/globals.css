@@ -1575,3 +1575,38 @@ body::after {
 
 
 
+
+/* ---- T18 审核台容器：状态行 / SSE 提示 / 右侧编辑列 / 只读详情 / 加载态 ---- */
+.review-status-row { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: white; border-bottom: 1px solid var(--line); }
+.review-status-row .review-status-bar { flex: 1 1 auto; min-width: 0; }
+.review-status-row .header-actions { min-width: 0; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.review-sse-notice { flex: 0 0 auto; max-width: 240px; margin: 0; color: #5d6f66; font-size: 9px; line-height: 1.4; }
+/* 就绪提示条是 flex 列的直接子元素：旧的 `margin: 10px 0` 在无内边距的列里会贴边。 */
+.review-layout > .review-readiness-banner { margin: 8px 14px; }
+
+.review-save-controls { min-width: 0; }
+.review-save-state { max-width: 190px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 9px; }
+.review-save-state.danger { color: #a95332; }
+
+/* 第三栏：操作条 + 编辑器 + 图片 + 裁剪预览 + 差异面板叠成一列，整列自己滚。 */
+.editor-column { min-width: 0; display: flex; flex-direction: column; overflow-y: auto; background: white; border-left: 1px solid #d8ded9; }
+/* 编辑面板已经在这一列里了，别再套一层左边框和滚动条（否则出现两条滚动条）。 */
+.editor-column > .editor-panel { border-left: 0; overflow: visible; flex: 0 0 auto; }
+.editor-column-actions { flex: 0 0 auto; display: grid; gap: 8px; padding: 12px 18px 0; }
+.editor-action-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.editor-inline-error { margin: 0; padding: 7px 9px; border: 1px solid #e8c3ad; border-radius: 8px; background: #fff8f4; color: #a95332; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.crop-preview-panel { flex: 0 0 auto; padding: 0 18px 14px; }
+.crop-preview-panel .render-preview-label { display: block; margin-bottom: 4px; }
+
+/* 「试卷详情」目前是只读的（契约里没有 PATCH /documents/{id}）。 */
+.review-doc-details { display: grid; gap: 6px; margin: 12px 0 0; }
+.review-doc-details > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.review-doc-details dt { color: var(--muted); font-size: 10px; }
+.review-doc-details dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
+
+.review-loading { align-items: center; justify-content: center; padding: 40px; }
+.review-loading > p { margin: 0; color: var(--muted); font-size: 12px; }
+.review-loading .review-notice-panel { width: min(420px, 100%); display: grid; gap: 10px; padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: white; text-align: center; }
+.review-loading .review-notice-panel h2 { margin: 0; font-size: 16px; }
+.review-loading .review-notice-panel p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.review-loading .review-notice-panel .btn { justify-self: center; text-decoration: none; }
