@@ -31,6 +31,10 @@
   ``createAnswerImportBatch``/``getAnswerImport``/``bindAnswerImport``，见
   ``answer_imports.py``；与 ``documents.py`` 同一个 prefix，独立模块避免那个文件继续膨胀）
 
+- ``/tags`` 与 ``/questions/{id}/tags``（10 Task 14B：题目标签——``listTags`` 读本租户
+  词表；``setQuestionTags`` 按名 get-or-create 后整集替换该题标签，补上规格验收 28
+  「标签只能从该学段学科的目录中选」此前缺失的写入入口，见 ``tags.py``）
+
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
 ``question-folders``（11）/ ``paper-folders``、``paper-templates``（12）/ ``classes``、
 ``assignments``、``submissions``、``practice``（13）。
@@ -50,6 +54,7 @@ from jianti_api.routers import (
     platform,
     questions,
     queue,
+    tags,
     tenant,
     usage,
 )
@@ -59,6 +64,11 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     auth.router,
     platform.router,
     questions.router,
+    # 10 阶段 Task 14B：题目标签的两个端点——``GET /tags``（租户词表）与
+    # ``PUT /questions/{id}/tags``（按名 get-or-create 后整集替换）。``/tags`` 不是
+    # ``/questions`` 前缀下的资源，且 questions.py 已 1900+ 行，因此独立成模块（先例：
+    # answer_imports 之于 documents）。路径与 questions.router 无冲突。
+    tags.router,
     documents.router,
     # 10 阶段 Task 5B：答案卷补充导入的三个端点（挂在 /documents/{id}/answer-imports/* 下，
     # 与 documents.router 共用 prefix，段数不同、无路径冲突）。documents 之后注册即可。
@@ -85,6 +95,7 @@ __all__ = [
     "platform",
     "questions",
     "queue",
+    "tags",
     "tenant",
     "usage",
 ]

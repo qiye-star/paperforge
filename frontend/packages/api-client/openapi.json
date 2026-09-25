@@ -3964,6 +3964,24 @@
         "title": "QuestionStatus",
         "type": "string"
       },
+      "QuestionTagsUpdateRequest": {
+        "additionalProperties": false,
+        "description": "``PUT /questions/{id}/tags`` 的请求体。``names`` 必填，**空数组合法**（= 清空本题的标签）。\n\n名字的语义校验（strip/非空/长度/数量）在 ``_normalize_tag_names`` 里做，返回类型化的\n422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按\n\"strip → 去重 → 计数\"的固定顺序执行，拆到模型层与端点两处会漂移。",
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "title": "QuestionTagsUpdateRequest",
+        "type": "object"
+      },
       "QuestionType": {
         "description": "lib/types.ts:13 逐字移植。",
         "enum": [
@@ -9518,6 +9536,97 @@
         ]
       }
     },
+    "/questions/{question_id}/tags": {
+      "put": {
+        "description": "把题目上的标签**整集替换**成 ``names`` 对应的标签（按名 get-or-create）。\n\n这是规格验收 28「标签只能从该学段学科的目录中选」的落地点：客户端从\n``presetTags(subject, stage)`` 拿到目录里的名字，直接按名提交；本端点负责把这些名字变成\n本租户的 ``tags`` 行并挂到题上，**不需要客户端先创建标签、也拿不到标签 id**。\n\n语义与顺序：\n\n1. **题目必须属于本租户 → 404**（跨租户与不存在同响应），在任何写入之前。\n2. **名字规范化 → 422**：``strip`` 后非空、去重（保首现顺序）、单项 ≤50、去重后 ≤20。\n   不合法时一个 ``tags`` 行都不创建。\n3. **get-or-create**：``(tenant_id, name)`` 已存在就复用，否则插入。并发同时插入同一个\n   新名由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方回查复用赢家的行，两个\n   请求都成功（见 ``_insert_tag``）。\n4. **整集替换**该题的 ``question_tags``：补缺、摘多；空数组 = 清空。**绝不删 ``tags``\n   表里不再被任何题引用的行**——标签是租户级词表（见 ``_replace_question_tags``）。\n5. **回执用 ``load_question_tags`` 重读一次**，返回落定后的 ``list[TagOut]``（按 name 排序，\n   与读路径同形同序），前端可直接替换本地状态。\n\n**幂等**：同一个 ``names`` 重复提交不新增 ``tags`` 行、不改变 ``question_tags`` 结果。\n\n**没有 approved 保护**：本题是 `approved` 也不拒绝——标签是审核工作台的正常编辑面\n（教师一边审一边归类），与 `answer` 那种\"已定稿就不能改\"的字段不是一回事。**不要**把\n答案的保护逻辑照搬到这里；如果将来产品要求冻结已审题目的标签，那是一条独立的决策，\n不该由本端点的实现顺带做出。\n\n顺序：题目 404 → 名字规范化（纯计算）→ get-or-create → 替换 → 重读回执。失败全部是既有\n的类型化错误（404/422），除成功路径外不写任何行。",
+        "operationId": "setQuestionTags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionTagsUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagOut"
+                  },
+                  "title": "Response Setquestiontags",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "按名整集替换题目标签（get-or-create）",
+        "tags": [
+          "tags"
+        ]
+      }
+    },
     "/queue": {
       "get": {
         "operationId": "getExtractionQueue",
@@ -9885,6 +9994,77 @@
         "summary": "恢复识题队列",
         "tags": [
           "queue"
+        ]
+      }
+    },
+    "/tags": {
+      "get": {
+        "description": "本租户的标签（可能为空）——``tags`` 表只在本租户真的用过某个名字时才有一行。\n\n不分页：标签是租户级短词表，量级是个位数到几十，分页只会让前端多拼一次。排序\n``name, id`` 与 ``load_question_tags`` 逐字一致——两处读同一张表却给出不同的顺序，正是\n\"下拉框里的顺序和题目上的标签顺序对不上\"这类问题的来源。",
+        "operationId": "listTags",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagOut"
+                  },
+                  "title": "Response Listtags",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "列出本租户的标签词表（按名称排序）",
+        "tags": [
+          "tags"
         ]
       }
     },

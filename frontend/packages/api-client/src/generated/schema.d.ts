@@ -1199,6 +1199,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/questions/{question_id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 按名整集替换题目标签（get-or-create）
+         * @description 把题目上的标签**整集替换**成 ``names`` 对应的标签（按名 get-or-create）。
+         *
+         *     这是规格验收 28「标签只能从该学段学科的目录中选」的落地点：客户端从
+         *     ``presetTags(subject, stage)`` 拿到目录里的名字，直接按名提交；本端点负责把这些名字变成
+         *     本租户的 ``tags`` 行并挂到题上，**不需要客户端先创建标签、也拿不到标签 id**。
+         *
+         *     语义与顺序：
+         *
+         *     1. **题目必须属于本租户 → 404**（跨租户与不存在同响应），在任何写入之前。
+         *     2. **名字规范化 → 422**：``strip`` 后非空、去重（保首现顺序）、单项 ≤50、去重后 ≤20。
+         *        不合法时一个 ``tags`` 行都不创建。
+         *     3. **get-or-create**：``(tenant_id, name)`` 已存在就复用，否则插入。并发同时插入同一个
+         *        新名由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方回查复用赢家的行，两个
+         *        请求都成功（见 ``_insert_tag``）。
+         *     4. **整集替换**该题的 ``question_tags``：补缺、摘多；空数组 = 清空。**绝不删 ``tags``
+         *        表里不再被任何题引用的行**——标签是租户级词表（见 ``_replace_question_tags``）。
+         *     5. **回执用 ``load_question_tags`` 重读一次**，返回落定后的 ``list[TagOut]``（按 name 排序，
+         *        与读路径同形同序），前端可直接替换本地状态。
+         *
+         *     **幂等**：同一个 ``names`` 重复提交不新增 ``tags`` 行、不改变 ``question_tags`` 结果。
+         *
+         *     **没有 approved 保护**：本题是 `approved` 也不拒绝——标签是审核工作台的正常编辑面
+         *     （教师一边审一边归类），与 `answer` 那种"已定稿就不能改"的字段不是一回事。**不要**把
+         *     答案的保护逻辑照搬到这里；如果将来产品要求冻结已审题目的标签，那是一条独立的决策，
+         *     不该由本端点的实现顺带做出。
+         *
+         *     顺序：题目 404 → 名字规范化（纯计算）→ get-or-create → 替换 → 重读回执。失败全部是既有
+         *     的类型化错误（404/422），除成功路径外不写任何行。
+         */
+        put: operations["setQuestionTags"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/queue": {
         parameters: {
             query?: never;
@@ -1290,6 +1337,30 @@ export interface paths {
         put?: never;
         /** 恢复识题队列 */
         post: operations["resumeExtractionQueue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出本租户的标签词表（按名称排序）
+         * @description 本租户的标签（可能为空）——``tags`` 表只在本租户真的用过某个名字时才有一行。
+         *
+         *     不分页：标签是租户级短词表，量级是个位数到几十，分页只会让前端多拼一次。排序
+         *     ``name, id`` 与 ``load_question_tags`` 逐字一致——两处读同一张表却给出不同的顺序，正是
+         *     "下拉框里的顺序和题目上的标签顺序对不上"这类问题的来源。
+         */
+        get: operations["listTags"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2866,6 +2937,18 @@ export interface components {
          * @enum {string}
          */
         QuestionStatus: "pending" | "approved" | "needs_attention";
+        /**
+         * QuestionTagsUpdateRequest
+         * @description ``PUT /questions/{id}/tags`` 的请求体。``names`` 必填，**空数组合法**（= 清空本题的标签）。
+         *
+         *     名字的语义校验（strip/非空/长度/数量）在 ``_normalize_tag_names`` 里做，返回类型化的
+         *     422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按
+         *     "strip → 去重 → 计数"的固定顺序执行，拆到模型层与端点两处会漂移。
+         */
+        QuestionTagsUpdateRequest: {
+            /** Names */
+            names: string[];
+        };
         /**
          * QuestionType
          * @description lib/types.ts:13 逐字移植。
@@ -5309,6 +5392,44 @@ export interface operations {
             };
         };
     };
+    setQuestionTags: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionTagsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getExtractionQueue: {
         parameters: {
             query?: never;
@@ -5466,6 +5587,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueueActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listTags: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagOut"][];
                 };
             };
             /** @description Validation Error */
