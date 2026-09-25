@@ -62,6 +62,10 @@ from jianti_api.routers.questions import (
     QuestionAssetOut,
     QuestionOption,
     QuestionOut,
+    # ``QuestionRegionOut`` 的权威定义在 ``routers/questions.py``：region 的写端点
+    # （``PUT /questions/{id}/regions``）与审核复合视图必须是同一个 schema，两个同名模型
+    # 会被 FastAPI 一起改写成长名。方向不变——documents 本来就 import questions 的模型。
+    QuestionRegionOut,
     TagOut,
     load_document_section,
     load_question_tags,
@@ -1139,16 +1143,6 @@ class QuestionDiffField(CamelModel):
     text_value: Any | None = None
     vision_value: Any | None = None
     similarity: float | None = None
-
-
-class QuestionRegionOut(CamelModel):
-    """跨页题目的一个分段框选（``question_regions`` 行）。"""
-
-    id: UUID
-    page_id: UUID | None
-    page_number: int
-    bbox: BBox
-    position: int
 
 
 class QuestionReviewOut(QuestionOut):

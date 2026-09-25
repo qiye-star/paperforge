@@ -1159,6 +1159,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/questions/{question_id}/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 整体替换题目的分段框选（数组顺序即 position，并同步题目主页面与主框）
+         * @description 整体替换该题的分段框选——docs/rebuild/10 §2.4 的框选调整落库点。
+         *
+         *     语义与顺序：
+         *
+         *     1. **题目 404**（跨租户同响应）。
+         *     2. **请求内重复页码 422（预检查）**：``question_regions`` 有
+         *        ``UniqueConstraint(question_id, page_number)``。不先在这里给出干净错误，下面的
+         *        delete + insert 会撞约束冒成一个 500；预检查也保证这个 422 之前一行都没动。
+         *     3. **bbox 合法性 422**（纯计算，先于任何 IO）：复用 ``normalize._validated_box``——
+         *        它与识题管道 / 窄范围重识别用的是**同一份**判据（本文件 T8 的 re-extract 已经 import
+         *        了它，这里复用同一个函数、不是新写第二份判断）。**刻意不用**
+         *        ``safe_extraction_box``：后者对缺字段有默认值，会把空框/退化框静默钳成 10%×10% 的
+         *        角落裁剪，正是要避免的那种"错误识别被当成成功"。
+         *     4. **页必须存在且属于本文档 404**：按 ``pageNumber`` 在本题所在文档里解析；给了
+         *        ``pageId`` 时还要求它等于解析出来的那一页（否则客户端把别页/别文档的 id 传了进来）。
+         *     5. **整体替换**：一个 SAVEPOINT 里先删后插，``position`` 按数组下标；随后把
+         *        ``questions.page_number`` / ``questions.bbox`` 同步成第一个 region（规格验收 22
+         *        「题目的主页面为第一个 region」）——这正是让 T8 的 re-extract 重新可用的那一步。
+         *        **空数组时只清 region、绝不动题目的主页面/主框**：清空框选不等于抹掉题目的主框。
+         *
+         *     失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。
+         */
+        put: operations["updateQuestionRegions"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/queue": {
         parameters: {
             query?: never;
@@ -2687,6 +2727,21 @@ export interface components {
             questionId: string;
         };
         /**
+         * QuestionRegionIn
+         * @description ``PUT /questions/{id}/regions`` 里的一个分段框选。
+         *
+         *     ``pageId`` 可选：前端从审核载荷里拿得到页面 id 时就带上（服务端据此额外校验它确实指向
+         *     本题所在文档的那一页），只拿得到页码时省略，服务端按 ``pageNumber`` 解析。``bbox`` 与
+         *     ``QuestionAssetCreateRequest.bbox`` 同一坐标系（0-100 百分比、原点左上）。
+         */
+        QuestionRegionIn: {
+            bbox: components["schemas"]["BBox"];
+            /** Pageid */
+            pageId?: string | null;
+            /** Pagenumber */
+            pageNumber: number;
+        };
+        /**
          * QuestionRegionOut
          * @description 跨页题目的一个分段框选（``question_regions`` 行）。
          */
@@ -2703,6 +2758,27 @@ export interface components {
             pageNumber: number;
             /** Position */
             position: number;
+        };
+        /**
+         * QuestionRegionsOut
+         * @description 写回执——回传落库后的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。
+         */
+        QuestionRegionsOut: {
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Regions */
+            regions?: components["schemas"]["QuestionRegionOut"][];
+        };
+        /**
+         * QuestionRegionsUpdateRequest
+         * @description 整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空全部框选）。
+         */
+        QuestionRegionsUpdateRequest: {
+            /** Regions */
+            regions: components["schemas"]["QuestionRegionIn"][];
         };
         /**
          * QuestionReviewOut
@@ -5182,6 +5258,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionReExtractOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateQuestionRegions: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionRegionsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionRegionsOut"];
                 };
             };
             /** @description Validation Error */

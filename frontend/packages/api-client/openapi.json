@@ -3591,6 +3591,37 @@
         "title": "QuestionReExtractOut",
         "type": "object"
       },
+      "QuestionRegionIn": {
+        "additionalProperties": false,
+        "description": "``PUT /questions/{id}/regions`` 里的一个分段框选。\n\n``pageId`` 可选：前端从审核载荷里拿得到页面 id 时就带上（服务端据此额外校验它确实指向\n本题所在文档的那一页），只拿得到页码时省略，服务端按 ``pageNumber`` 解析。``bbox`` 与\n``QuestionAssetCreateRequest.bbox`` 同一坐标系（0-100 百分比、原点左上）。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pageNumber",
+          "bbox"
+        ],
+        "title": "QuestionRegionIn",
+        "type": "object"
+      },
       "QuestionRegionOut": {
         "description": "跨页题目的一个分段框选（``question_regions`` 行）。",
         "properties": {
@@ -3631,6 +3662,47 @@
           "position"
         ],
         "title": "QuestionRegionOut",
+        "type": "object"
+      },
+      "QuestionRegionsOut": {
+        "description": "写回执——回传落库后的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。",
+        "properties": {
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionRegionOut"
+            },
+            "title": "Regions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "questionId"
+        ],
+        "title": "QuestionRegionsOut",
+        "type": "object"
+      },
+      "QuestionRegionsUpdateRequest": {
+        "additionalProperties": false,
+        "description": "整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空全部框选）。",
+        "properties": {
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionRegionIn"
+            },
+            "maxItems": 8,
+            "title": "Regions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "regions"
+        ],
+        "title": "QuestionRegionsUpdateRequest",
         "type": "object"
       },
       "QuestionReviewOut": {
@@ -9354,6 +9426,93 @@
           }
         },
         "summary": "按该题当前的框选区域重新识别一次，结果作为草稿写进视觉 variant 行",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
+    "/questions/{question_id}/regions": {
+      "put": {
+        "description": "整体替换该题的分段框选——docs/rebuild/10 §2.4 的框选调整落库点。\n\n语义与顺序：\n\n1. **题目 404**（跨租户同响应）。\n2. **请求内重复页码 422（预检查）**：``question_regions`` 有\n   ``UniqueConstraint(question_id, page_number)``。不先在这里给出干净错误，下面的\n   delete + insert 会撞约束冒成一个 500；预检查也保证这个 422 之前一行都没动。\n3. **bbox 合法性 422**（纯计算，先于任何 IO）：复用 ``normalize._validated_box``——\n   它与识题管道 / 窄范围重识别用的是**同一份**判据（本文件 T8 的 re-extract 已经 import\n   了它，这里复用同一个函数、不是新写第二份判断）。**刻意不用**\n   ``safe_extraction_box``：后者对缺字段有默认值，会把空框/退化框静默钳成 10%×10% 的\n   角落裁剪，正是要避免的那种\"错误识别被当成成功\"。\n4. **页必须存在且属于本文档 404**：按 ``pageNumber`` 在本题所在文档里解析；给了\n   ``pageId`` 时还要求它等于解析出来的那一页（否则客户端把别页/别文档的 id 传了进来）。\n5. **整体替换**：一个 SAVEPOINT 里先删后插，``position`` 按数组下标；随后把\n   ``questions.page_number`` / ``questions.bbox`` 同步成第一个 region（规格验收 22\n   「题目的主页面为第一个 region」）——这正是让 T8 的 re-extract 重新可用的那一步。\n   **空数组时只清 region、绝不动题目的主页面/主框**：清空框选不等于抹掉题目的主框。\n\n失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。",
+        "operationId": "updateQuestionRegions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionRegionsUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionRegionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "整体替换题目的分段框选（数组顺序即 position，并同步题目主页面与主框）",
         "tags": [
           "questions"
         ]

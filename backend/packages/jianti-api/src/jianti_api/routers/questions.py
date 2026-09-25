@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
@@ -110,6 +110,23 @@ class BBox(CamelModel):
     y: float
     width: float
     height: float
+
+
+# ``QuestionRegionOut`` 定义在本文件而不是 ``documents.py``：审核复合视图
+# （``GET /documents/{id}/review`` 的 ``QuestionReviewOut.regions``）与 ``PUT
+# /questions/{id}/regions`` 的回执必须是**同一个 schema**——"形状一致"正是"前端拿到写回执
+# 就能直接替换本地状态"的前提。两个各自定义的同名模型会被 FastAPI 在 OpenAPI 里一起改写
+# 成长名（``jianti_api__routers__…``），把既有的 ``QuestionRegionOut`` 契约一并改掉。
+# ``documents.py`` 本来就 import 本文件的模型（``BBox``/``QuestionOption``/``QuestionOut``/…），
+# 依赖方向不变、没有新增循环。
+class QuestionRegionOut(CamelModel):
+    """跨页题目的一个分段框选（``question_regions`` 行）。"""
+
+    id: UUID
+    page_id: UUID | None
+    page_number: int
+    bbox: BBox
+    position: int
 
 
 class TagOut(CamelModel):
@@ -1256,6 +1273,232 @@ async def delete_question_asset(
     """
     asset = await _load_question_asset(session, ctx, question_id=question_id, asset_id=asset_id)
     await session.delete(asset)
+
+
+# ── 分段框选的写端点（docs/rebuild/10 §2.4、实施计划 §1.2）─────────────────
+#
+# 全库此前没有任何写路径能产出真实的 ``questions.bbox``：识题管道写入的每道题都是
+# ``bbox={}``（``ingestion/service.py`` 六处字面量），``QuestionPatchRequest`` 没有 bbox
+# 字段，也没有 region 的写端点。于是两个缺口同源：(a) 审核工作台里教师拖拽/改数值的框选
+# 结果无处保存；(b) T8 的 re-extract 在无 region 行时回退读 ``questions.page_number +
+# bbox``，而 ``bbox={}`` 会让回退分支直接 422——每一道管道产出的题都重识别不了。本端点整体
+# 替换该题的 region 集合（有序），并把题目的主页面/主框同步成第一个 region，两个缺口一起关。
+
+#: 一次请求最多接受多少个 region——跨页题给足余量；超过是 422、**不截断**（与
+#: ``listQuestions`` 对越界 ``pageSize`` 的取舍一致）。
+_MAX_QUESTION_REGIONS: Final[int] = 8
+
+
+class QuestionRegionIn(CamelModel):
+    """``PUT /questions/{id}/regions`` 里的一个分段框选。
+
+    ``pageId`` 可选：前端从审核载荷里拿得到页面 id 时就带上（服务端据此额外校验它确实指向
+    本题所在文档的那一页），只拿得到页码时省略，服务端按 ``pageNumber`` 解析。``bbox`` 与
+    ``QuestionAssetCreateRequest.bbox`` 同一坐标系（0-100 百分比、原点左上）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    page_id: UUID | None = None
+    page_number: int
+    bbox: BBox
+
+
+class QuestionRegionsUpdateRequest(CamelModel):
+    """整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空全部框选）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    regions: list[QuestionRegionIn] = Field(max_length=_MAX_QUESTION_REGIONS)
+
+
+class QuestionRegionsOut(CamelModel):
+    """写回执——回传落库后的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。"""
+
+    question_id: UUID
+    regions: list[QuestionRegionOut] = Field(default_factory=list)
+
+
+def _duplicate_page_numbers(regions: Sequence[QuestionRegionIn]) -> list[int]:
+    """按出现顺序列出重复出现的 ``pageNumber``（每个只列一次）——纯计算，不碰数据库。"""
+    seen: set[int] = set()
+    duplicates: list[int] = []
+    for region in regions:
+        if region.page_number in seen and region.page_number not in duplicates:
+            duplicates.append(region.page_number)
+        seen.add(region.page_number)
+    return duplicates
+
+
+async def _load_document_pages_by_number(
+    session: AsyncSession, ctx: TenantContext, *, document_id: UUID, page_numbers: Sequence[int]
+) -> dict[int, PageRow]:
+    """按 ``(document_id, page_number, tenant_id)`` 一次取回这批页行（不是 N+1）。
+
+    三条件谓词与 T8 ``_crop_region_image`` 的按号取页、T4 资产端点的按 id 取页**同一个
+    形状**（少任何一个都能读到别的文档/别的租户的页）——只是这里按页号批量取，因为一次请求
+    要校验多个 region。页码不在该文档时对应键缺失，调用方翻成 404。
+    """
+    if not page_numbers:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                select(PageRow).where(
+                    PageRow.document_id == document_id,
+                    PageRow.tenant_id == ctx.tenant_id,
+                    PageRow.page_number.in_(list(page_numbers)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {row.page_number: row for row in rows}
+
+
+@router.put(
+    "/{question_id}/regions",
+    response_model=QuestionRegionsOut,
+    operation_id="updateQuestionRegions",
+    summary="整体替换题目的分段框选（数组顺序即 position，并同步题目主页面与主框）",
+)
+async def update_question_regions(
+    question_id: UUID,
+    payload: QuestionRegionsUpdateRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> QuestionRegionsOut:
+    """整体替换该题的分段框选——docs/rebuild/10 §2.4 的框选调整落库点。
+
+    语义与顺序：
+
+    1. **题目 404**（跨租户同响应）。
+    2. **请求内重复页码 422（预检查）**：``question_regions`` 有
+       ``UniqueConstraint(question_id, page_number)``。不先在这里给出干净错误，下面的
+       delete + insert 会撞约束冒成一个 500；预检查也保证这个 422 之前一行都没动。
+    3. **bbox 合法性 422**（纯计算，先于任何 IO）：复用 ``normalize._validated_box``——
+       它与识题管道 / 窄范围重识别用的是**同一份**判据（本文件 T8 的 re-extract 已经 import
+       了它，这里复用同一个函数、不是新写第二份判断）。**刻意不用**
+       ``safe_extraction_box``：后者对缺字段有默认值，会把空框/退化框静默钳成 10%×10% 的
+       角落裁剪，正是要避免的那种"错误识别被当成成功"。
+    4. **页必须存在且属于本文档 404**：按 ``pageNumber`` 在本题所在文档里解析；给了
+       ``pageId`` 时还要求它等于解析出来的那一页（否则客户端把别页/别文档的 id 传了进来）。
+    5. **整体替换**：一个 SAVEPOINT 里先删后插，``position`` 按数组下标；随后把
+       ``questions.page_number`` / ``questions.bbox`` 同步成第一个 region（规格验收 22
+       「题目的主页面为第一个 region」）——这正是让 T8 的 re-extract 重新可用的那一步。
+       **空数组时只清 region、绝不动题目的主页面/主框**：清空框选不等于抹掉题目的主框。
+
+    失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。
+    """
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    # ``nested.rollback()`` 会 expire 掉 ``question`` 的已加载属性；先把下面还要用的列值取成
+    # 局部变量，避免回滚后在 async session 的同步属性访问里触发 MissingGreenlet（同 patch_question）。
+    document_id = question.document_id
+    question_id_value = question.id
+
+    regions = payload.regions
+
+    # 1) 请求内重复页码——预检查，绝不落库。
+    duplicates = _duplicate_page_numbers(regions)
+    if duplicates:
+        raise ValidationError("同一次请求里同一页码只能出现一次", page_numbers=duplicates)
+
+    # 2) bbox 合法性（纯计算，先于任何 IO）。请求模型已经保证四个字段都在，这里再挡退化框
+    #    （width/height <= 0、非有限数）——这类框 ``_validated_box`` 会判不合法。
+    boxes: list[dict[str, Any]] = []
+    for region in regions:
+        box = region.bbox.model_dump(by_alias=True)
+        if _validated_box(box) is None:
+            raise ValidationError(
+                f"第 {region.page_number} 页的框选区域不合法（x/y/width/height 必须是有限数字，"
+                "且 width/height 大于 0）",
+                page_number=region.page_number,
+            )
+        boxes.append(box)
+
+    # 3) 页必须存在于本文档（pageNumber 解析）；给了 pageId 时必须指向同一页。
+    pages_by_number = await _load_document_pages_by_number(
+        session, ctx, document_id=document_id, page_numbers=[r.page_number for r in regions]
+    )
+    resolved: list[tuple[PageRow, dict[str, Any]]] = []
+    for region, box in zip(regions, boxes, strict=True):
+        page = pages_by_number.get(region.page_number)
+        if page is None:
+            raise NotFoundError(f"第 {region.page_number} 页不存在")
+        if region.page_id is not None and region.page_id != page.id:
+            raise NotFoundError(f"第 {region.page_number} 页与给定的 pageId 不匹配")
+        resolved.append((page, box))
+
+    # 4) 整体替换。显式核心 ``delete()`` 而不是逐行 ``session.delete()``：ORM 删除要到 flush
+    #    才发 DELETE，而 SQLAlchemy 在同一个 flush 里**先发 INSERT 后发 DELETE**，同页号的重建
+    #    会自己撞上 ``UniqueConstraint(question_id, page_number)``。这里先执行一条 DELETE 把旧行
+    #    清干净，再插新行。``question_regions.page_id`` 是 ``SET NULL``，删除重建不牵累别处。
+    nested = await session.begin_nested()
+    try:
+        await session.execute(
+            delete(QuestionRegion).where(
+                QuestionRegion.tenant_id == ctx.tenant_id,
+                QuestionRegion.question_id == question_id_value,
+            )
+        )
+        for position, (page, box) in enumerate(resolved):
+            session.add(
+                QuestionRegion(
+                    tenant_id=ctx.tenant_id,
+                    question_id=question_id_value,
+                    page_id=page.id,
+                    page_number=page.page_number,
+                    bbox=box,
+                    position=position,
+                )
+            )
+        # 主页面/主框同步成第一个 region。**空数组时 resolved 为空**，这一步整块跳过——清空
+        # region 不等于抹掉题目的主框，题目仍保留它原本的 page_number/bbox。
+        if resolved:
+            first_page, first_box = resolved[0]
+            question.page_number = first_page.page_number
+            question.bbox = first_box
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        # 预检查已挡掉请求内的重复；走到这里只可能是并发：另一个请求刚为本插入了同页号的
+        # region，而我们的预检查没看见。回查确认撞的确实是它再翻成 422，否则原样抛出、不冒认
+        # （同 ``patch_question``/``create_question_asset`` 的写法）。
+        existing_numbers = set(
+            (
+                await session.execute(
+                    select(QuestionRegion.page_number).where(
+                        QuestionRegion.tenant_id == ctx.tenant_id,
+                        QuestionRegion.question_id == question_id_value,
+                    )
+                )
+            ).scalars()
+        )
+        clashes = sorted(existing_numbers & {region.page_number for region in regions})
+        if clashes:
+            raise ValidationError("同一题内页码不能重复", page_numbers=clashes) from None
+        raise
+    await nested.commit()
+
+    rows = (
+        (
+            await session.execute(
+                select(QuestionRegion)
+                .where(
+                    QuestionRegion.tenant_id == ctx.tenant_id,
+                    QuestionRegion.question_id == question_id_value,
+                )
+                .order_by(QuestionRegion.position, QuestionRegion.page_number, QuestionRegion.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return QuestionRegionsOut(
+        question_id=question_id_value,
+        regions=[QuestionRegionOut.model_validate(row) for row in rows],
+    )
 
 
 # ── 单题窄范围重识别（docs/rebuild/10 §2.4d、实施计划 §1.2 末条）──────────────
