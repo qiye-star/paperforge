@@ -87,21 +87,27 @@ const latest: { value: UploadOrchestration | null } = { value: null };
 function Harness({
   deps,
   profileId,
+  concurrency,
 }: {
   deps: Partial<FilePipelineDeps>;
   profileId?: string | null;
+  concurrency?: number;
 }) {
-  latest.value = useUploadOrchestration({ deps, profileId });
+  latest.value = useUploadOrchestration({ deps, profileId, concurrency });
   return null;
 }
 
-async function mount(deps: Partial<FilePipelineDeps>, profileId?: string | null): Promise<void> {
+async function mount(
+  deps: Partial<FilePipelineDeps>,
+  profileId?: string | null,
+  concurrency?: number,
+): Promise<void> {
   await act(async () => {
     root.render(
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(Harness, { deps, profileId }),
+        createElement(Harness, { deps, profileId, concurrency }),
       ),
     );
   });
@@ -169,6 +175,46 @@ describe("setConcurrency 转发给正在跑的批次", () => {
       "failed",
       "failed",
     ]);
+  });
+});
+
+describe("面板显示的并发值同步进 hook（findings fix round 2，finding #3）", () => {
+  it("外部并发值变化后，新批次按新值跑——而不是只改了面板", async () => {
+    let active = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const deps: Partial<FilePipelineDeps> = {
+      hash: async () => {
+        active += 1;
+        await gate;
+        active -= 1;
+        return "a".repeat(64);
+      },
+      openPdf: async () => {
+        throw Object.assign(new Error("不是有效的 PDF"), { code: "invalid_pdf" });
+      },
+    };
+
+    // 页面最初显示服务端缺省 2。
+    await mount(deps, undefined, 2);
+
+    // 轮询 / 首次 SSE 快照把显示值改成 5——必须同步进 hook，否则下一批还是按挂载时的 2 跑。
+    await mount(deps, undefined, 5);
+
+    let runPromise!: Promise<unknown>;
+    await act(async () => {
+      runPromise = latest.value!.run(files(6));
+    });
+    expect(active).toBe(5);
+
+    await act(async () => {
+      release();
+      await runPromise;
+    });
+    expect(latest.value!.results).toHaveLength(6);
   });
 });
 

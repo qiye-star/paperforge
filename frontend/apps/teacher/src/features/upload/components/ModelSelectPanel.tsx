@@ -4,7 +4,14 @@
  * **没有已启用配置时显示"等待模型配置"，不是错误。** 这是规格里明确要保留的体验：没配模型
  * 也能上传，原卷与页面图照常落盘，任务停在 `waiting_model`，配好后重试即可（不重传）。所以
  * 这个分支既不用 `.error` 样式，也不写"失败"，只给一个中性的等待态 + 去配置的入口。
+ *
+ * **显示的默认值必须等于实际会用的值**（findings fix round 2，finding #2）：没有显式选择时面板
+ * 显示 `enabled[0]`，此前那个回退值**没有上报给页面**，队列请求因此不带 `profileId`，服务端改用
+ * 自己那条不一定等于 `enabled[0]` 的链——界面显示 A、实际用 B。现在回退值经 `onSelect` 上报，
+ * 页面的 `selectedProfileId` 与面板显示的选项恒等，再由它喂给上传编排。
  */
+import { useEffect } from "react";
+
 import type { ModelProfile } from "@jianti/api-client";
 import { Link } from "react-router";
 
@@ -24,6 +31,15 @@ export function ModelSelectPanel({
   onSelect,
 }: ModelSelectPanelProps) {
   const enabled = profiles.filter((profile) => profile.enabled);
+  // 面板要显示的回退值（没有显式选择时就是它）。
+  const fallbackId = enabled[0]?.id ?? null;
+
+  // 把回退值上报给页面：页面用它既喂面板（显示）也喂上传编排（实际入队），两处同一个值。
+  // 这条 effect 必须在下面几个早退之前调用（hooks 规则）；`isLoading`/`hasError`/无启用配置时
+  // `fallbackId` 为 null，effect 什么也不做。
+  useEffect(() => {
+    if (selectedProfileId === null && fallbackId !== null) onSelect(fallbackId);
+  }, [selectedProfileId, fallbackId, onSelect]);
 
   if (isLoading) {
     return (
@@ -73,7 +89,7 @@ export function ModelSelectPanel({
     );
   }
 
-  const selected = selectedProfileId ?? enabled[0]?.id ?? "";
+  const selected = selectedProfileId ?? fallbackId ?? "";
 
   return (
     <section className="upload-model-setting" aria-label="识题模型">

@@ -100,10 +100,19 @@ export function UploadPage() {
   const [concurrencyValue, setConcurrencyValue] = useState(DEFAULT_UPLOAD_CONCURRENCY);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [answerTargetId, setAnswerTargetId] = useState<string | null>(null);
+  // 已经成功绑定（`POST …/bind` 返回 ok）的题号——从未匹配列表里去掉，让「未匹配 N」跟着动。
+  const [boundNumbers, setBoundNumbers] = useState<string[]>([]);
 
   // 选中的模型配置随 `ModelSelectPanel` 走，透传给 hook（每一次 `run()` 读最新值）——不选时
-  // 服务端挑默认（findings fix round 1，报告 Concern 1）。
-  const orchestration = useUploadOrchestration({ metadata, profileId: selectedProfileId });
+  // 服务端挑默认（findings fix round 1，报告 Concern 1）。**面板会把它的默认回退上报进来**
+  // （findings fix round 2，finding #2），所以这里的值始终等于面板显示的那一个。
+  // 并发值由页面托管（服务端快照 / 面板「应用」都汇到这里），再透传给 hook——面板显示的就是
+  // 下一批实际用的（finding #3）。
+  const orchestration = useUploadOrchestration({
+    metadata,
+    profileId: selectedProfileId,
+    concurrency: concurrencyValue,
+  });
   const pairDetection = usePairDetection(files.map((file) => file.name));
 
   const documentList = useDocumentList({ pageSize: 100 });
@@ -209,18 +218,38 @@ export function UploadPage() {
   const submitAnswerImport = useCallback(
     (file: File, overwrite: boolean) => {
       if (!answerTargetId) return;
+      // 新一轮导入会给出全新的未匹配集合——上一轮的绑定记录与绑定错误整体作废。
+      setBoundNumbers([]);
+      bindUnknownAnswer.reset();
       void answerImport.run(file, answerTargetId, { overwrite });
     },
-    [answerImport, answerTargetId],
+    [answerImport, answerTargetId, bindUnknownAnswer],
   );
 
   const bindUnknown = useCallback(
     (number: string, questionId: string) => {
       if (!answerTargetId || !answerImport.result?.importId) return;
-      bindUnknownAnswer.mutate({ number, questionId, overwrite: false });
+      bindUnknownAnswer.mutate(
+        { number, questionId, overwrite: false },
+        {
+          // 绑定成功才把题号从未匹配列表里摘掉（失败时列表与错误提示都留着，见下）。
+          onSuccess: () =>
+            setBoundNumbers((previous) =>
+              previous.includes(number) ? previous : [...previous, number],
+            ),
+        },
+      );
     },
     [answerImport.result?.importId, answerTargetId, bindUnknownAnswer],
   );
+
+  /** 关闭弹窗即把这一轮导入的整套状态清掉——重开（可能是另一份文档）从空开始。 */
+  const closeAnswerImport = useCallback(() => {
+    setAnswerTargetId(null);
+    setBoundNumbers([]);
+    bindUnknownAnswer.reset();
+    answerImport.reset();
+  }, [answerImport, bindUnknownAnswer]);
 
   const queueTasks = useMemo(() => [...tasks.values()], [tasks]);
   // 提成 useMemo：`documentList.data?.items ?? []` 每次渲染都是一个新数组字面量，
@@ -328,10 +357,13 @@ export function UploadPage() {
         targetDocumentName={answerTargetName}
         questionOptions={questionOptions.data ?? []}
         optionsLoading={questionOptions.isLoading}
+        optionsError={questionOptions.isError}
         isRunning={answerImport.isRunning}
         progress={answerImport.progress}
         result={answerImport.result}
-        onClose={() => setAnswerTargetId(null)}
+        boundNumbers={boundNumbers}
+        bindError={bindUnknownAnswer.error?.message ?? null}
+        onClose={closeAnswerImport}
         onSubmit={submitAnswerImport}
         onBind={bindUnknown}
         bindPending={bindUnknownAnswer.isPending}

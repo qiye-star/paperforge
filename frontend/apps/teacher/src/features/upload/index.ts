@@ -153,6 +153,8 @@ export {
 } from "./lib/fileSelection";
 export {
   flattenReviewQuestions,
+  filterQuestionOptions,
+  MAX_QUESTION_OPTIONS,
   useAnswerQuestionOptions,
   type AnswerQuestionOption,
 } from "./lib/answerImportQuestions";

@@ -7,6 +7,9 @@
  * 4. 答案 PDF 已落盘（走与页图相同的票据路径，见 `runAnswerImportPipeline.ts`），这里只是入口。
  * 5. `unknownNumbers` **逐条列出**，每条配一个可搜索的题目下拉框 + 「绑定」，调用 `/bind`。
  *
+ * findings fix round 2 补的一条**不变量**：`open` 转 `false` 时清空文件槽与 `overwrite`（本元素
+ * 从不卸载，见下方 `useEffect`）——否则为另一份文档重开时会带着上一份文档的答案 PDF 与覆盖勾选。
+ *
  * 复用旧的 `.delete-dialog-backdrop`/`.delete-dialog` 弹窗约定（`@jianti/ui` 里没有通用
  * `<Dialog>`，见 docs/plan/10 §3.1 对 `AnswerImportDialog` 的说明）。
  *
@@ -14,11 +17,11 @@
  * `useAnswerQuestionOptions`、`useBindUnknownAnswer`），因此本组件可以脱离 Query/Router 断言
  * 默认值与列表渲染。
  */
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 
 import type { AnswerImportPipelineResult } from "../lib/runAnswerImportPipeline";
 import type { FileProgress } from "../lib/runFilePipeline";
-import type { AnswerQuestionOption } from "../lib/answerImportQuestions";
+import { filterQuestionOptions, type AnswerQuestionOption } from "../lib/answerImportQuestions";
 
 interface AnswerImportDialogProps {
   open: boolean;
@@ -27,16 +30,23 @@ interface AnswerImportDialogProps {
   /** 可绑定的题目（来自该文档的审核组合 GET，含未审核题目）。 */
   questionOptions: readonly AnswerQuestionOption[];
   optionsLoading?: boolean;
+  /**
+   * 题目列表读取失败——此时下拉框只有占位项、无法绑定，提示文案必须**说实话**（findings fix
+   * round 2，finding #5：此前 `retry: false` 且没人看 `isError`，界面还承诺"选一个目标题目"）。
+   */
+  optionsError?: boolean;
   isRunning: boolean;
   progress: FileProgress | null;
   result: AnswerImportPipelineResult | null;
+  /** 已经成功绑定、应当从未匹配列表里消失的题号（findings fix round 2，finding #4）。 */
+  boundNumbers?: readonly string[];
+  /** 绑定失败的中文说明（`ApiError.message`）；非空时在未匹配区内呈现。 */
+  bindError?: string | null;
   onClose: () => void;
   onSubmit: (file: File, overwrite: boolean) => void;
   onBind?: (number: string, questionId: string) => void;
   bindPending?: boolean;
 }
-
-const MAX_PICKER_OPTIONS = 50;
 
 function optionLabel(option: AnswerQuestionOption): string {
   const stem = option.stem.length > 24 ? `${option.stem.slice(0, 24)}…` : option.stem;
@@ -58,15 +68,7 @@ function UnknownNumberBinder({
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState("");
 
-  const filtered = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
-    const matched = keyword
-      ? options.filter((option) =>
-          `${option.number} ${option.sectionLabel} ${option.stem}`.toLowerCase().includes(keyword),
-        )
-      : options;
-    return matched.slice(0, MAX_PICKER_OPTIONS);
-  }, [options, query]);
+  const filtered = filterQuestionOptions(options, query);
 
   return (
     <li className="answer-import-unknown-row">
@@ -110,9 +112,12 @@ export function AnswerImportDialog({
   targetDocumentName,
   questionOptions,
   optionsLoading = false,
+  optionsError = false,
   isRunning,
   progress,
   result,
+  boundNumbers = [],
+  bindError = null,
   onClose,
   onSubmit,
   onBind,
@@ -122,10 +127,23 @@ export function AnswerImportDialog({
   // 修复项 #3：默认只填空。勾选才是覆盖——默认 false，不跟随任何服务端值。
   const [overwrite, setOverwrite] = useState(false);
 
+  // **关闭即清空**（findings fix round 2，Critical）：本组件挂在 `UploadPage` 里、元素从不卸载，
+  // hooks 又都在 `if (!open)` 早退之上，所以不主动重置的话，为**另一份文档**重新打开时，上一份
+  // 文档的答案 PDF 还留在文件槽里、`overwrite` 还勾着，一键就导入错文档的答案——直接违背规格
+  // §2.6 修复项 #3「默认只填空，覆盖需教师显式选择」。每次 `open` 转 false 就重置，于是每次
+  // 重开都是空槽 + 关闭的勾选。
+  useEffect(() => {
+    if (open) return;
+    setFile(null);
+    setOverwrite(false);
+  }, [open]);
+
   if (!open) return null;
 
   const stats = result?.stats ?? null;
-  const unknownNumbers = stats?.unknownNumbers ?? [];
+  // 已成功绑定的题号从未匹配列表里去掉——否则绑完还挂在那里，「未匹配 N」也不动（finding #4）。
+  const bound = new Set(boundNumbers);
+  const unknownNumbers = (stats?.unknownNumbers ?? []).filter((number) => !bound.has(number));
   const lowConfidenceNumbers = stats?.lowConfidenceNumbers ?? [];
   const missingNumbers = stats?.missingNumbers ?? [];
 
@@ -224,8 +242,15 @@ export function AnswerImportDialog({
             <p className="answer-import-unknown-hint">
               {optionsLoading
                 ? "正在读取本文档的题目…"
-                : "这些题号在答案卷里出现了，但没能对上题目。为每一条选择一个目标题目后点「绑定」。"}
+                : optionsError
+                  ? "读取本文档的题目失败，暂时不能绑定。请关闭弹窗后重试，或稍后再打开。"
+                  : "这些题号在答案卷里出现了，但没能对上题目。为每一条选择一个目标题目后点「绑定」。"}
             </p>
+            {bindError ? (
+              <p className="answer-import-error" role="alert">
+                绑定失败：{bindError}
+              </p>
+            ) : null}
             <ul className="answer-import-unknown-list">
               {unknownNumbers.map((number) => (
                 <UnknownNumberBinder

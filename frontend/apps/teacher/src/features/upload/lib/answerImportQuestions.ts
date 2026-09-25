@@ -27,6 +27,27 @@ export interface AnswerQuestionOption {
   stem: string;
 }
 
+/** 下拉框最多渲染的选项数——题目多时截断，避免一次渲染上千个 `<option>`。 */
+export const MAX_QUESTION_OPTIONS = 50;
+
+/**
+ * 过滤 + 截断下拉框选项——搜索匹配题号 / 分节名 / 题干（大小写不敏感、去首尾空白），最多返回
+ * `MAX_QUESTION_OPTIONS` 条。这是"可搜索下拉框"里唯一一段会算错的逻辑，提成纯函数单测覆盖
+ * （findings fix round 2，finding #6：此前它散在组件里，测试够不着）。
+ */
+export function filterQuestionOptions(
+  options: readonly AnswerQuestionOption[],
+  query: string,
+): AnswerQuestionOption[] {
+  const keyword = query.trim().toLowerCase();
+  const matched = keyword
+    ? options.filter((option) =>
+        `${option.number} ${option.sectionLabel} ${option.stem}`.toLowerCase().includes(keyword),
+      )
+    : options;
+  return matched.slice(0, MAX_QUESTION_OPTIONS);
+}
+
 /** 把审核组合 GET 的分节树拍平成一维选项列表（顺序即分节顺序 + 节内题目顺序）。 */
 export function flattenReviewQuestions(review: DocumentReviewOut): AnswerQuestionOption[] {
   const options: AnswerQuestionOption[] = [];

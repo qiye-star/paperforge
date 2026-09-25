@@ -7,6 +7,9 @@
  * 2. `unknownNumbers` **逐条列出**——每条一个可搜索下拉框 + 「绑定」按钮。
  * 3. 顶部明说"没有审核门槛"，对未审核文档也能补答案。
  *
+ * findings fix round 2 追加的四条不变量：关闭即清空（文件槽与 `overwrite`）、绑定成功把题号从
+ * 未匹配列表里摘掉、绑定失败把错误显示出来、题目列表读取失败时提示说实话。
+ *
  * 组件是纯展示 + 回调（状态与取数在 `UploadPage`），所以不需要 Query/Router，只要 `act`。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -199,5 +202,91 @@ describe("没有审核门槛（修复项 #1）", () => {
   it("open=false 时不渲染", async () => {
     await renderDialog({ open: false });
     expect(container.querySelector(".answer-import-dialog")).toBeNull();
+  });
+});
+
+describe("关闭即清空（findings fix round 2，Critical）", () => {
+  it("为另一份文档重新打开时，文件槽为空、overwrite 关闭、提交禁用", async () => {
+    // 第一份文档：选好答案卷并勾上覆盖。
+    await renderDialog({ targetDocumentId: "doc-1", targetDocumentName: "期中试卷.pdf" });
+    await pickFile("期中-答案.pdf");
+    const checkbox = container.querySelector<HTMLInputElement>(".answer-import-overwrite input");
+    await act(async () => {
+      checkbox?.click();
+    });
+    expect(checkbox?.checked).toBe(true);
+    expect(submitButton().disabled).toBe(false);
+
+    // 关闭——元素不卸载（和真实页面一样，root 一直是同一个）。
+    await renderDialog({ open: false });
+    expect(container.querySelector(".answer-import-dialog")).toBeNull();
+
+    // 为另一份文档重新打开：不能还留着上一份文档的答案 PDF 与覆盖勾选。
+    await renderDialog({ targetDocumentId: "doc-2", targetDocumentName: "期末试卷.pdf" });
+
+    expect(container.textContent).toContain("目标试卷：期末试卷.pdf");
+    expect(container.textContent).toContain("选择答案卷 PDF（最多 80 页、60 MB）");
+    expect(container.textContent).not.toContain("期中-答案.pdf");
+
+    const reopened = container.querySelector<HTMLInputElement>(".answer-import-overwrite input");
+    expect(reopened?.checked).toBe(false);
+    expect(submitButton().disabled).toBe(true);
+  });
+});
+
+describe("绑定结果（findings fix round 2，finding #4）", () => {
+  it("点「绑定」把（题号, 目标题目 id）交给页面", async () => {
+    const { onBind } = await renderDialog({ result: importResult({ matchCount: 4, unknown: ["7"] }) });
+
+    const picker = container.querySelector<HTMLSelectElement>(".answer-import-picker");
+    await act(async () => {
+      if (picker) {
+        picker.value = "q-7";
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    const bind = container.querySelector<HTMLButtonElement>(".answer-import-bind");
+    expect(bind?.disabled).toBe(false);
+    await act(async () => {
+      bind?.click();
+    });
+
+    expect(onBind).toHaveBeenCalledWith("7", "q-7");
+  });
+
+  it("已成功绑定的题号从列表消失，「未匹配 N」同步减少", async () => {
+    await renderDialog({
+      result: importResult({ matchCount: 4, unknown: ["7", "12"] }),
+      boundNumbers: ["7"],
+    });
+
+    const rows = [...container.querySelectorAll(".answer-import-unknown-row")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.querySelector(".answer-import-unknown-number")?.textContent).toBe("第 12 题");
+    expect(container.textContent).toContain("未匹配 1");
+  });
+
+  it("绑定失败时把错误显示出来（不再静默）", async () => {
+    await renderDialog({
+      result: importResult({ matchCount: 4, unknown: ["7"] }),
+      bindError: "题号 7 已经绑定过",
+    });
+
+    const alert = container.querySelector(".answer-import-unknown .answer-import-error[role='alert']");
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain("题号 7 已经绑定过");
+  });
+});
+
+describe("题目列表读取失败（findings fix round 2，finding #5）", () => {
+  it("未匹配区提示读取失败，不再承诺可以选择", async () => {
+    await renderDialog({
+      result: importResult({ matchCount: 0, unknown: ["7"] }),
+      optionsError: true,
+    });
+
+    const hint = container.querySelector(".answer-import-unknown-hint");
+    expect(hint?.textContent).toContain("读取本文档的题目失败");
+    expect(container.textContent).not.toContain("为每一条选择一个目标题目后点「绑定」。");
   });
 });

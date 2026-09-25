@@ -55,7 +55,8 @@ async function renderPanel(props: {
   isLoading?: boolean;
   hasError?: boolean;
   selectedProfileId?: string | null;
-}): Promise<void> {
+}): Promise<{ onSelect: ReturnType<typeof vi.fn> }> {
+  const onSelect = vi.fn();
   await act(async () => {
     root.render(
       createElement(
@@ -66,11 +67,12 @@ async function renderPanel(props: {
           isLoading: props.isLoading ?? false,
           hasError: props.hasError ?? false,
           selectedProfileId: props.selectedProfileId ?? null,
-          onSelect: () => {},
+          onSelect,
         }),
       ),
     );
   });
+  return { onSelect };
 }
 
 describe("没有任何已启用配置", () => {
@@ -129,5 +131,32 @@ describe("有已启用配置", () => {
     const options = [...container.querySelectorAll("option")];
     expect(options.map((option) => option.textContent)).toEqual(["主力模型"]);
     expect(container.textContent).not.toContain("等待模型配置");
+  });
+});
+
+describe("默认值上报（findings fix round 2，finding #2）", () => {
+  it("没有显式选择时，把面板显示的默认配置上报给父级", async () => {
+    const { onSelect } = await renderPanel({
+      profiles: [profile("p1", "主力模型"), profile("p2", "备用模型")],
+    });
+
+    // 面板显示的就是上报的值——父级拿它同时喂展示与实际入队，两者不会再分叉。
+    expect((container.querySelector("select") as HTMLSelectElement).value).toBe("p1");
+    expect(onSelect).toHaveBeenCalledWith("p1");
+  });
+
+  it("已有显式选择时不改选", async () => {
+    const { onSelect } = await renderPanel({
+      profiles: [profile("p1", "主力模型"), profile("p2", "备用模型")],
+      selectedProfileId: "p2",
+    });
+
+    expect((container.querySelector("select") as HTMLSelectElement).value).toBe("p2");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("没有启用配置时不上报任何值", async () => {
+    const { onSelect } = await renderPanel({ profiles: [profile("p1", "备用模型", { enabled: false })] });
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });

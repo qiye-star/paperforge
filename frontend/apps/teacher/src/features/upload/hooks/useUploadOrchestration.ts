@@ -108,7 +108,11 @@ export function runUploadBatch(options: UploadBatchOptions): UploadBatch {
 // ── React 壳 ────────────────────────────────────────────────
 
 export interface UploadOrchestrationOptions {
-  /** 初始并发数；之后由 `setConcurrency` 接管（默认 2）。 */
+  /**
+   * 初始/权威并发数（默认 2）。**变化时会同步进本 hook**（见下方 effect）：面板显示的并发数就是
+   * 下一批实际会用的并发数。findings fix round 2，finding #3——此前只有 `setConcurrency` 能改，
+   * 轮询/首次 SSE 快照之前面板显示的值（如 5）与实际跑的默认值（2）可以不一致。
+   */
   concurrency?: number;
   /** 教育元数据，逐文件提交给 `POST /documents`。 */
   metadata?: DocumentMetadataInput;
@@ -229,6 +233,15 @@ export function useUploadOrchestration(
     // 转发给正在跑的 controller——批次中途改并发立刻重开槽位（docs/rebuild/10 §1.4）。
     batchRef.current?.setConcurrency(value);
   }, []);
+
+  // 外部（面板显示的）并发值变化时同步进本 hook——否则展示的是服务端权威值、跑的却还是挂载时
+  // 的默认值，直到有人显式 `setConcurrency`（findings fix round 2，finding #3）。`undefined` 表示
+  // 调用方不托管这个值（沿用 hook 自己的状态），直接跳过。
+  const suppliedConcurrency = options.concurrency;
+  useEffect(() => {
+    if (suppliedConcurrency === undefined) return;
+    setConcurrency(suppliedConcurrency);
+  }, [suppliedConcurrency, setConcurrency]);
 
   const reset = useCallback(() => {
     setResults([]);
