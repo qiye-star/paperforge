@@ -42,6 +42,7 @@ from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionRegi
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import (
+    AnswerImport,
     Document,
     DocumentJob,
     DocumentSection,
@@ -251,6 +252,10 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # _SQLITE_INCOMPATIBLE_INDEXES。
     tags_table = cast(Table, Tag.__table__)
     question_tags_table = cast(Table, QuestionTag.__table__)
+    # 10 阶段 Task 5B：答案卷补充导入的三个端点要读写 ``answer_imports``（导入行本身，
+    # 两个索引都是无条件的普通索引，不需要进 _SQLITE_INCOMPATIBLE_INDEXES）。
+    # 它 FK 的两张 documents 行由 seeded_questions 提供。
+    answer_imports_table = cast(Table, AnswerImport.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -291,6 +296,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     extraction_runs_table,
                     tags_table,
                     question_tags_table,
+                    answer_imports_table,
                 ],
             )
         yield engine

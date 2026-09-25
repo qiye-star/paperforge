@@ -161,6 +161,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/answer-imports/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交一批答案卷页图：回抽答案、按页累计并与目标卷题目匹配
+         * @description 答案卷补充导入的主入口。
+         *
+         *     ``final=false``：只累计（读图 → 调模型 → 按页写进 ``result_json``），
+         *     **一个题目行都不写**，``status`` 保持 ``processing``，回一份"如果把现在这份累积全写进去
+         *     会是什么样"的快照（前端据此显示未匹配题号、让教师人工绑定）。
+         *     ``final=true``：并入本批之后对全部累积匹配、按 ``decide_answer_write`` 写库、
+         *     ``status=complete``。
+         *
+         *     失败（模型调用抛错、响应解不动）时把该行标 ``failed`` + ``error`` 文案，**显式 commit**
+         *     之后再抛原样的类型化错误——请求级 session 在异常路径上会回滚，不显式提交的话这次失败
+         *     会连同导入行一起消失，客户端拿不到任何可重试的目标。错误里带 ``import_id``（旧实现
+         *     的 502 body 也是这么做的），客户端据此带同一个 ``importId`` 重试；重试会先把状态复位成
+         *     ``processing``，而按页累积保证重发同一批是幂等的。
+         */
+        post: operations["createAnswerImportBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/answer-imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 重新拉取一次答案导入的匹配快照（轮询/刷新用）
+         * @description 只读地重放一次四类分区。前端刷新页面、或 ``bind`` 之后想再确认一次时用它。
+         *
+         *     走的是与另外两个端点**同一个**组装函数，所以同一份累积 + 同一份题目清单在任何时刻
+         *     得到的形状都逐字相同——没有第二条"读快照"的路径可能跟写路径漂开。
+         */
+        get: operations["getAnswerImport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/answer-imports/{import_id}/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把一个题号的答案人工绑定到指定题目
+         * @description 教师手动指派：模型抽到了 ``number`` 的答案，但匹配层没能唯一确定它属于哪道题
+         *     （跨节同号、节内重号、全卷多候选……），于是它出现在 ``unknown_numbers`` 里。
+         *     教师从审核台上选中一道题，这里就把那条答案写到那道题上。
+         *
+         *     三处校验，缺一条都会静默写错地方：
+         *
+         *     1. 目标题必须属于**路径上这份目标卷**且同租户 → 否则 404。
+         *     2. ``number`` 必须真的在这次导入的累积结果里（含归一化回退：前端可能把 ``"01"``
+         *        归一化成 ``"1"`` 再发回来）→ 找不到就 404，绝不"绑一个空答案上去"。
+         *     3. 写之前同一套 ``decide_answer_write``：``overwrite`` 默认只填空，approved 题的现有
+         *        答案永不被改写。
+         *
+         *     绑定本身记在 ``result_json.binds`` 里（原样题号 → question id），因此 ``unknown_numbers``
+         *     里那一项随之消失、``matches`` 里多出一条指向该题的命中——这正是验收要的"绑定后该项消失
+         *     且答案落到指定题"。``status`` 不动：绑定是一次导入内部的子操作，不代表导入重新开始或结束。
+         */
+        post: operations["bindAnswerImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/{document_id}/confirm-upload": {
         parameters: {
             query?: never;
@@ -1135,6 +1224,106 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AnswerImportBatchRequest
+         * @description ``POST .../batches`` 的请求体。
+         *
+         *     ``import_id`` 缺省时新建一行导入并返回它的 id；带上时必须是**本目标卷**的既有导入
+         *     （否则 404）。``extra="forbid"`` 是这里一条实打实的防线：旧实现往这个 body 里塞
+         *     base64 dataURL 的 ``images`` 数组，多传一个键就 422，不给那条反模式留回头的路。
+         */
+        AnswerImportBatchRequest: {
+            /** Final */
+            final: boolean;
+            /** Importid */
+            importId?: string | null;
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+            /** Pagenumbers */
+            pageNumbers: number[];
+            /**
+             * Sourcedocumentid
+             * Format: uuid
+             */
+            sourceDocumentId: string;
+            /** Sourcename */
+            sourceName: string;
+        };
+        /**
+         * AnswerImportBindRequest
+         * @description ``POST .../bind`` 的请求体：把某个（匹配不上的）题号人工指到一道题。
+         */
+        AnswerImportBindRequest: {
+            /** Number */
+            number: string;
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+        };
+        /**
+         * AnswerImportMatchOut
+         * @description 一条命中。``answer_text``/``analysis_text`` 是契约裁定 #4 追加的两项（实施计划 §1.2
+         *     原本只写了 ``sectionId/number/questionId/confidence``）——前端要能预览"这条答案将要
+         *     写进去什么"，而预览必须在 ``final`` 之前就能看到，所以文本跟着命中一起回传。
+         */
+        AnswerImportMatchOut: {
+            /** Analysistext */
+            analysisText: string;
+            /** Answertext */
+            answerText: string;
+            /** Confidence */
+            confidence: number;
+            /** Number */
+            number: string;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+        };
+        /**
+         * AnswerImportOut
+         * @description 三个端点共用的响应体。``status`` 是 import 行的状态（``processing`` 只表示"这批收下了、
+         *     还可能继续补"，不代表失败）；四类分区与 ``answer_matching.AnswerMatchResult`` 同名同义。
+         */
+        AnswerImportOut: {
+            /**
+             * Importid
+             * Format: uuid
+             */
+            importId: string;
+            /** Lowconfidencenumbers */
+            lowConfidenceNumbers: string[];
+            /** Matches */
+            matches: components["schemas"]["AnswerImportMatchOut"][];
+            /** Missingnumbers */
+            missingNumbers: string[];
+            status: components["schemas"]["AnswerImportStatus"];
+            /** Unknownnumbers */
+            unknownNumbers: string[];
+        };
+        /**
+         * AnswerImportStatus
+         * @description db/schema.ts 默认值 'processing'；db/bootstrap.ts 崩溃修复 #13 处理卡在
+         *     processing 的行——三态与 extraction_runs 系同构。
+         * @enum {string}
+         */
+        AnswerImportStatus: "processing" | "complete" | "failed";
         /**
          * AnswerStatus
          * @description 决策 21：questions_only 文档入库的题目标记 missing，答案补录后翻正。
@@ -2929,6 +3118,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createAnswerImportBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerImportBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAnswerImport: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bindAnswerImport: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerImportBindRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerImportOut"];
                 };
             };
             /** @description Validation Error */

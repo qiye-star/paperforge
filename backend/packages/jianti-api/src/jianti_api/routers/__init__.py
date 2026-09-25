@@ -27,6 +27,10 @@
   ``streamQueueEvents``/``pauseExtractionQueue``/``resumeExtractionQueue``/
   ``setExtractionConcurrency``，见 ``queue.py``）
 
+- ``/documents/{id}/answer-imports/*``（10 Task 5B：答案卷补充导入的三个端点——
+  ``createAnswerImportBatch``/``getAnswerImport``/``bindAnswerImport``，见
+  ``answer_imports.py``；与 ``documents.py`` 同一个 prefix，独立模块避免那个文件继续膨胀）
+
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
 ``question-folders``（11）/ ``paper-folders``、``paper-templates``（12）/ ``classes``、
 ``assignments``、``submissions``、``practice``（13）。
@@ -35,6 +39,7 @@
 from fastapi import APIRouter
 
 from jianti_api.routers import (
+    answer_imports,
     auth,
     bank,
     documents,
@@ -55,6 +60,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     platform.router,
     questions.router,
     documents.router,
+    # 10 阶段 Task 5B：答案卷补充导入的三个端点（挂在 /documents/{id}/answer-imports/* 下，
+    # 与 documents.router 共用 prefix，段数不同、无路径冲突）。documents 之后注册即可。
+    answer_imports.router,
     bank.router,
     papers.router,
     tenant.router,
@@ -66,6 +74,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
 
 __all__ = [
     "ALL_ROUTERS",
+    "answer_imports",
     "auth",
     "bank",
     "documents",
