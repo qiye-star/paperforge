@@ -2,9 +2,9 @@
 
 与它隔壁的 ``answer_matching.py`` 的分工：那个模块是**冻结的匹配规则**（题号归一化、按节解析、
 四类分区、写不写），这个模块负责它**上游**的输入（把模型返回的一段文本解成
-``ExtractedAnswer``）和它**下游**的两次加工（按页累积、人工绑定之后重算四类分区）。
-三个端点、SQLAlchemy、storage、模型网关全都不在这里——它们住
-``jianti_api.routers.answer_imports``。
+``ExtractedAnswer``）和它**下游**的三次加工（按页累积、``merge_matches_by_question`` 把同一道
+题的多条命中并成一条、人工绑定之后重算四类分区）。三个端点、SQLAlchemy、storage、模型网关
+全都不在这里——它们住 ``jianti_api.routers.answer_imports``。
 
 ## 提示词的出处
 
@@ -31,6 +31,22 @@
 ``low_confidence_numbers``/``missing_numbers`` 在这里各有一份**逐条复刻**的实现，并由
 ``tests/unit/test_answer_import.py`` 断言"没有绑定时的输出与 ``match_answers()`` 逐字相同"
 来防止两份规则漂移。
+
+## 为什么还要按题合并（``merge_matches_by_question``）
+
+``match_answers()`` 的输出粒度是**抽取项**，不是**题目**：同一道题被两条抽取项命中时，它会
+原样吐出两条 ``AnswerMatch``。生产上这是常态——模型**一页一次调用**（见 ``merge_batch()``），
+一道题的答案印在前一页、解析印在后一页，于是两页各回一条同 ``question_id`` 的命中。
+``assemble_answer_import_matches()`` 不能替我们合并：它是绑定的载体，且它的输出要与
+``match_answers()`` 逐字等价。
+
+两条同题命中直接交给写库路径会出两个问题：默认 ``overwrite=false`` 时第一条写完答案之后，
+写库门槛（``decide_answer_write`` 见现有答案非空）就把第二条连解析一起挡掉；``overwrite=true``
+时结果又取决于页序。所以端点在**写库前**与**回前端前**各调一次
+``merge_matches_by_question()``，保证"一道题一条命中、字段按各记录里最可信的那条取"。
+
+提示词里那句「若页面重复出现同题，合并更完整的答案和解析」是对**模型**的要求；这一层是
+服务端对模型没做到时的兜底，两者不冲突。
 """
 
 from __future__ import annotations
@@ -485,6 +501,54 @@ def assemble_answer_import_matches(
     )
 
 
+# ── 跨页同题合并 ────────────────────────────────────────────────
+
+
+def merge_matches_by_question(matches: Sequence[AnswerMatch]) -> tuple[AnswerMatch, ...]:
+    """把同一道题的多条命中并成一条——跨页重复题号的补丁（一页一次模型调用的代价）。
+
+    ``match_answers()`` 按**抽取项**输出命中，同一 ``question_id`` 可能出现多条：一道题的
+    答案与解析分印在相邻两页上时，两页各回一条。这个函数把它们并成一条，规则如下（全部
+    确定性、与输入页序无关）：
+
+    - **分组**：按 ``question_id``；输出保持每组**首次出现**的先后顺序（``dict`` 保序）。
+    - **base 记录**：组内 ``confidence`` 最高的一条；同分取输入顺序里靠前的那条。``section_id``
+      /``number``/``question_id`` 三项取自它——题号回显与节归属应当来自最可信的那次识别。
+    - **``answer_text``**：按 ``confidence`` 降序（同分保持输入顺序）取**第一条非空白**的值；
+      全组都空白则 ``""``。
+    - **``analysis_text``**：同一条规则**独立**施加——所以 A 页的答案与 B 页的解析能拼起来，
+      这正是"合并更完整的答案和解析"在服务端的落点。
+    - **``confidence``**：组内**最大值**（合并后这条命中至少和它最可信的那条一样可信）。
+
+    单条命中原样返回（恒等），空输入返回空元组——端点在写库与组装响应两处都无脑调它，
+    不需要先判断"有没有重复"。
+    """
+    groups: dict[UUID, list[AnswerMatch]] = {}
+    for match in matches:
+        groups.setdefault(match.question_id, []).append(match)
+
+    merged: list[AnswerMatch] = []
+    for group in groups.values():
+        # 稳定排序：置信度降序，同分保持输入顺序（``sorted`` 是稳定排序）。
+        ranked = sorted(group, key=lambda match: -match.confidence)
+        base = ranked[0]
+        merged.append(
+            AnswerMatch(
+                section_id=base.section_id,
+                number=base.number,
+                question_id=base.question_id,
+                confidence=max(match.confidence for match in group),
+                answer_text=next(
+                    (match.answer_text for match in ranked if match.answer_text.strip()), ""
+                ),
+                analysis_text=next(
+                    (match.analysis_text for match in ranked if match.analysis_text.strip()), ""
+                ),
+            )
+        )
+    return tuple(merged)
+
+
 def _low_confidence_numbers(matches: Iterable[AnswerMatch]) -> tuple[str, ...]:
     """``answer_matching`` 规则 4 的低置信分区，逐条复刻（阈值与去重口径都以那个模块为准）。"""
     low: list[str] = []
@@ -539,6 +603,7 @@ __all__ = [
     "find_extracted",
     "from_json",
     "merge_batch",
+    "merge_matches_by_question",
     "parse_answer_import_response",
     "strip_empty_answers",
     "to_json",

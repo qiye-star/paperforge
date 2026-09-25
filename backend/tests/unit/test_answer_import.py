@@ -11,6 +11,7 @@
 - 按页累积、重发幂等（替换而非追加）：``test_merge_batch_replaces_*`` /
   ``test_merge_batch_keeps_other_pages`` / ``test_json_round_trip_is_stable``
 - 人工绑定（硬伤 #5）：``test_bind_*`` / ``test_assemble_*``
+- 跨页同题的多条命中按题合并：``test_merge_matches_by_question_*``
 - 没有绑定时与裸 ``match_answers`` 逐字相同（防止两份四类分区规则漂移）：
   ``test_assemble_without_binds_is_identical_to_match_answers``
 
@@ -38,12 +39,14 @@ from jianti_domains.ingestion.answer_import import (
     find_extracted,
     from_json,
     merge_batch,
+    merge_matches_by_question,
     parse_answer_import_response,
     strip_empty_answers,
     to_json,
     with_bind,
 )
 from jianti_domains.ingestion.answer_matching import (
+    AnswerMatch,
     ExtractedAnswer,
     TargetQuestion,
     match_answers,
@@ -556,3 +559,136 @@ def test_bind_keeps_other_pages_and_binds_intact() -> None:
     bound = with_bind(accumulation=accumulation, number="1", question_id=question.question_id)
     assert bound.pages == accumulation.pages
     assert to_json(bound)["binds"] == {"1": str(question.question_id)}
+
+
+# --------------------------------------------------------------------------------------
+# 跨页同题的多条命中按题合并 — merge_matches_by_question
+# --------------------------------------------------------------------------------------
+
+
+def _match(
+    question_id: UUID,
+    *,
+    number: str = "1",
+    answer: str = "",
+    analysis: str = "",
+    confidence: float = 0.9,
+    section_id: UUID | None = None,
+) -> AnswerMatch:
+    return AnswerMatch(
+        section_id=section_id if section_id is not None else uuid4(),
+        number=number,
+        question_id=question_id,
+        confidence=confidence,
+        answer_text=answer,
+        analysis_text=analysis,
+    )
+
+
+def test_merge_matches_by_question_of_nothing_is_nothing() -> None:
+    assert merge_matches_by_question([]) == ()
+
+
+def test_merge_matches_by_question_leaves_a_single_match_untouched() -> None:
+    """单条命中恒等——端点在写库与组装响应两处无脑调它，不需要先判断有没有重复。"""
+    only = _match(uuid4(), number="7", answer="A", analysis="解析", confidence=0.6)
+    assert merge_matches_by_question([only]) == (only,)
+
+
+def test_merge_matches_by_question_keeps_the_first_appearance_order_of_each_group() -> None:
+    """分组按 ``question_id``；输出保持每组首次出现的先后顺序。"""
+    first, second = uuid4(), uuid4()
+    merged = merge_matches_by_question(
+        [
+            _match(second, answer="B"),
+            _match(first, answer="A"),
+            _match(second, analysis="乙的解析"),
+        ]
+    )
+    assert [match.question_id for match in merged] == [second, first]
+
+
+def test_merge_matches_by_question_takes_the_base_from_the_highest_confidence() -> None:
+    """``section_id``/``number``/``question_id`` 取自组内置信度最高的一条。"""
+    qid = uuid4()
+    low_section, high_section = uuid4(), uuid4()
+    merged = merge_matches_by_question(
+        [
+            _match(qid, number="9", answer="低", confidence=0.3, section_id=low_section),
+            _match(qid, number="1", answer="高", confidence=0.9, section_id=high_section),
+        ]
+    )
+    assert len(merged) == 1
+    assert (merged[0].section_id, merged[0].number, merged[0].question_id) == (
+        high_section,
+        "1",
+        qid,
+    )
+    assert merged[0].confidence == 0.9
+
+
+def test_merge_matches_by_question_breaks_confidence_ties_by_input_order() -> None:
+    """置信度同分 → base 取输入顺序里靠前的那条，``answer_text`` 也先看它。"""
+    qid = uuid4()
+    first_section, second_section = uuid4(), uuid4()
+    merged = merge_matches_by_question(
+        [
+            _match(qid, number="2", answer="先", confidence=0.9, section_id=first_section),
+            _match(qid, number="3", answer="后", confidence=0.9, section_id=second_section),
+        ]
+    )
+    assert (merged[0].number, merged[0].section_id) == ("2", first_section)
+    assert merged[0].answer_text == "先"
+
+
+def test_merge_matches_by_question_combines_answer_and_analysis_across_records() -> None:
+    """核心场景：A 页给答案、B 页给解析 → 合并后一条命中同时带两者。"""
+    qid = uuid4()
+    merged = merge_matches_by_question(
+        [
+            _match(qid, answer="A", confidence=0.9),
+            _match(qid, analysis="详细解析", confidence=0.5),
+        ]
+    )
+    assert len(merged) == 1
+    assert merged[0].answer_text == "A"
+    assert merged[0].analysis_text == "详细解析"
+    # 置信度取组内最大值。
+    assert merged[0].confidence == 0.9
+
+
+def test_merge_matches_by_question_is_independent_of_record_order() -> None:
+    """两条记录换个先后，合并结果逐字段相同——页序不影响写出什么。"""
+    qid = uuid4()
+    section = uuid4()
+    answer_record = _match(qid, answer="A", confidence=0.9, section_id=section)
+    analysis_record = _match(qid, analysis="解析", confidence=0.5, section_id=section)
+    assert merge_matches_by_question([answer_record, analysis_record]) == merge_matches_by_question(
+        [analysis_record, answer_record]
+    )
+
+
+def test_merge_matches_by_question_prefers_the_more_confident_non_blank_text() -> None:
+    """同一字段两条都非空 → 取置信度更高的那条（不是输入顺序）。"""
+    qid = uuid4()
+    merged = merge_matches_by_question(
+        [
+            _match(qid, answer="低置信答案", confidence=0.2),
+            _match(qid, answer="高置信答案", confidence=0.95),
+        ]
+    )
+    assert merged[0].answer_text == "高置信答案"
+
+
+def test_merge_matches_by_question_skips_blank_texts_and_defaults_to_empty() -> None:
+    """纯空白视同空——全组都空时字段是 ``""`` 而不是空白原样。"""
+    qid = uuid4()
+    merged = merge_matches_by_question(
+        [
+            _match(qid, answer="   ", analysis="", confidence=0.9),
+            _match(qid, answer="", analysis="\t", confidence=0.4),
+        ]
+    )
+    assert merged[0].answer_text == ""
+    assert merged[0].analysis_text == ""
+

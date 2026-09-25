@@ -21,6 +21,12 @@
 - 同一页重发幂等（替换而非累加） →
   ``test_resending_the_same_page_replaces_its_records``
 - 图片字节不许进 JSON body → ``test_image_bytes_in_the_body_are_rejected``
+- 跨页同题的两条抽取项按题合并（一条命中、答案 + 解析都在，与页序无关）→
+  ``test_cross_page_duplicate_merges_answer_and_analysis_into_one_match`` /
+  ``test_cross_page_merge_is_the_same_with_the_pages_reversed``
+- R18：写库后重算 ``answer_status``（MISSING → PRESENT、只写解析 → MISSING）→
+  ``test_final_write_recomputes_a_missing_answer_status_to_present`` /
+  ``test_answer_status_falls_back_to_missing_when_only_analysis_is_written``
 
 断言一律落到数据库状态（题目行的 ``answer``/``answer_status``、import 行的 ``status``/
 ``error``/``result_json``），不只看状态码——brief 明确要求这一点。模型用既有的
@@ -39,7 +45,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from jianti_adapters.db.enums import AnswerStatus, QuestionStatus
+from jianti_adapters.db.enums import AnswerStatus, QuestionStatus, QuestionType
 from jianti_adapters.db.models.bank import Question
 from jianti_adapters.db.models.billing import ModelProfile
 from jianti_adapters.db.models.ingestion import (
@@ -260,6 +266,39 @@ async def _seed_sibling_document(session_factory: SessionFactory, *, tenant_id: 
         session.add(document)
         await session.commit()
         return document
+
+
+async def _seed_sibling_question(session_factory: SessionFactory, *, tenant_id: UUID) -> Question:
+    """同一租户、**另一份文档**里的一道题——``bind`` 的 ``document_id`` 那一半守卫的靶子。
+
+    与 ``seeded_questions.other_question``（另一租户）不同，这道题的租户校验会放行，只有
+    "题必须属于路径上这份目标卷"这一比能挡住它。
+    """
+    async with session_factory() as session:
+        document = Document(
+            tenant_id=tenant_id, name="同租户另一份试卷", mime_type="application/pdf", page_count=1
+        )
+        session.add(document)
+        await session.flush()
+        section = DocumentSection(
+            tenant_id=tenant_id, document_id=document.id, ordinal=1, label="第一节"
+        )
+        session.add(section)
+        await session.flush()
+        question = Question(
+            tenant_id=tenant_id,
+            document_id=document.id,
+            section_id=section.id,
+            number="1",
+            type=QuestionType.SINGLE,
+            stem="同租户另一份试卷的题",
+            page_number=1,
+            bbox={"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+            status=QuestionStatus.APPROVED,
+        )
+        session.add(question)
+        await session.commit()
+        return question
 
 
 # ── 建行 + 非 final 不写库 ──────────────────────────────────────
@@ -509,6 +548,98 @@ async def test_final_batch_fills_empty_answers_and_returns_four_partitions(
     assert import_row.error is None
 
 
+async def test_final_write_recomputes_a_missing_answer_status_to_present(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: SessionFactory,
+    memory_storage: InMemoryStorage,
+    scripted_model: dict[str, ScriptedModel],
+) -> None:
+    """R18：题 1 种成 ``answer_status=MISSING`` + 空答案，写进答案后状态必须重算成 ``PRESENT``。
+
+    ``Question.answer_status`` 的模型默认值就是 ``PRESENT``，所以既有的 final 测试（种下
+    PRESENT、写的又是有答案的命中）**证明不了**这条重算存在——把 ``_apply_matches`` 里那两行
+    删掉它照样绿。这里从 ``MISSING`` 起步，重算缺失时结果会停在 ``MISSING``，测试才咬得住。
+    """
+    await _seed_profile(session_factory, tenant_id=PLATFORM_TENANT_ID)
+    sheet = await _seed_answer_sheet(
+        session_factory, memory_storage, tenant_id=seeded_teacher.home_tenant.id
+    )
+    async with session_factory() as session:
+        question = await session.get(Question, seeded_questions.questions[0].id)
+        assert question is not None
+        question.answer_status = AnswerStatus.MISSING
+        await session.commit()
+
+    scripted_model["current"] = _scripted(_model_text(_entry("1", answer="答案一")))
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+
+    response = await _batch(
+        client,
+        token,
+        target_document_id=seeded_questions.document.id,
+        source_document_id=sheet.id,
+        page_numbers=[1],
+        final=True,
+    )
+    assert response.status_code == 200, response.text
+
+    rows = {row.number: row for row in await _questions(session_factory, seeded_questions.document.id)}
+    assert rows["1"].answer == "答案一"
+    assert rows["1"].answer_status == AnswerStatus.PRESENT
+    # 没被写到的题保持种下的值（本次只重算实际写入的命中）。
+    assert rows["2"].answer_status == AnswerStatus.PRESENT
+
+
+async def test_answer_status_falls_back_to_missing_when_only_analysis_is_written(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: SessionFactory,
+    memory_storage: InMemoryStorage,
+    scripted_model: dict[str, ScriptedModel],
+) -> None:
+    """R18：只带解析（``answer=""``）的命中写过之后，答案仍为空 → 状态必须落回 ``MISSING``。
+
+    题 1 种成 ``PRESENT`` + 空答案（模型默认值），重算读的是**写入后**的最终 ``answer``：
+    解析写上去了、答案依旧是空，所以状态必须从 ``PRESENT`` 翻成 ``MISSING``。这条守的是
+    "重算读最终文本"而不是"重算拍脑袋跟着旧状态"。
+    """
+    await _seed_profile(session_factory, tenant_id=PLATFORM_TENANT_ID)
+    sheet = await _seed_answer_sheet(
+        session_factory, memory_storage, tenant_id=seeded_teacher.home_tenant.id
+    )
+    async with session_factory() as session:
+        question = await session.get(Question, seeded_questions.questions[0].id)
+        assert question is not None
+        question.answer_status = AnswerStatus.PRESENT
+        await session.commit()
+
+    scripted_model["current"] = _scripted(_model_text(_entry("1", answer="", analysis="详细解析")))
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+
+    response = await _batch(
+        client,
+        token,
+        target_document_id=seeded_questions.document.id,
+        source_document_id=sheet.id,
+        page_numbers=[1],
+        final=True,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [match["answerText"] for match in body["matches"]] == [""]
+    assert [match["analysisText"] for match in body["matches"]] == ["详细解析"]
+
+    rows = {row.number: row for row in await _questions(session_factory, seeded_questions.document.id)}
+    assert rows["1"].answer == ""
+    assert rows["1"].analysis == "详细解析"
+    assert rows["1"].answer_status == AnswerStatus.MISSING
+
+
 async def test_final_overwrite_overwrites_non_approved(
     client: AsyncClient,
     mint_token: MintTokenFn,
@@ -640,6 +771,83 @@ async def test_leading_zero_number_matches_the_plain_number(
     assert [match["number"] for match in body["matches"]] == ["1"]
     assert body["unknownNumbers"] == []
     assert (await _answer_map(session_factory, seeded_questions.document.id))["1"] == "答案一"
+
+
+# ── 跨页同题合并（review fix round 1）───────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("answer_page", "analysis_page"),
+    [(3, 4), (4, 3)],
+    ids=["answer-on-page-3", "answer-on-page-4"],
+)
+async def test_cross_page_duplicate_merges_answer_and_analysis_into_one_match(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: SessionFactory,
+    memory_storage: InMemoryStorage,
+    scripted_model: dict[str, ScriptedModel],
+    answer_page: int,
+    analysis_page: int,
+) -> None:
+    """同一道题跨两页各回一条抽取项（一页只有答案、另一页只有解析）→ 回前端的 ``matches``
+    只有**一条**，且 ``final`` 默认写库后题目同时带上答案与解析。
+
+    这是"一页一次模型调用"在生产里最常见的代价：答案与解析分印在相邻两页。修复前
+    ``matches`` 会有两条同 ``questionId`` 的命中，且默认 ``overwrite=false`` 下第二条（解析）
+    会被"现有答案已非空"的写库门槛挡掉、静默丢失（响应却仍列出它）。
+
+    参数化的两个页序 = 控制器的 (a) 答案在前 / (b) 答案在后，断言完全相同——结果与页序无关。
+    """
+    await _seed_profile(session_factory, tenant_id=PLATFORM_TENANT_ID)
+    sheet = await _seed_answer_sheet(
+        session_factory,
+        memory_storage,
+        tenant_id=seeded_teacher.home_tenant.id,
+        page_numbers=(3, 4),
+    )
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    question_id = str(seeded_questions.questions[0].id)
+
+    # 先非 final 收下"只有解析"的那一页（换一次牌面），再 final 收下"只有答案"的那一页。
+    # 累积按页替换，第一步收下的页不会被第二步覆盖（第二步只提交另一页）。
+    scripted_model["current"] = _scripted(_model_text(_entry("1", answer="", analysis="详细解析")))
+    first = await _batch(
+        client,
+        token,
+        target_document_id=seeded_questions.document.id,
+        source_document_id=sheet.id,
+        page_numbers=[analysis_page],
+        final=False,
+    )
+    assert first.status_code == 200, first.text
+
+    scripted_model["current"] = _scripted(_model_text(_entry("1", answer="A", analysis="")))
+    response = await _batch(
+        client,
+        token,
+        target_document_id=seeded_questions.document.id,
+        source_document_id=sheet.id,
+        page_numbers=[answer_page],
+        final=True,
+        import_id=UUID(first.json()["importId"]),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    # 回前端的命中：这道题只有一条，且答案与解析都在（不是答案一条、解析一条）。
+    matches = [match for match in body["matches"] if match["questionId"] == question_id]
+    assert len(matches) == 1
+    assert matches[0]["answerText"] == "A"
+    assert matches[0]["analysisText"] == "详细解析"
+
+    # 数据库终态：答案与解析都写进去了，且不随页序变化。
+    rows = {row.number: row for row in await _questions(session_factory, seeded_questions.document.id)}
+    assert rows["1"].answer == "A"
+    assert rows["1"].analysis == "详细解析"
+    assert rows["1"].answer_status == AnswerStatus.PRESENT
 
 
 # ── 跨节同题号 + 人工绑定（硬伤 #5）────────────────────────────
@@ -805,6 +1013,99 @@ async def test_bind_rejects_a_question_of_another_document(
         json={"number": "1", "questionId": str(seeded_questions.other_question.id)},
     )
     assert response.status_code == 404, response.text
+
+
+async def test_bind_rejects_a_same_tenant_question_of_another_document(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: SessionFactory,
+    memory_storage: InMemoryStorage,
+    scripted_model: dict[str, ScriptedModel],
+) -> None:
+    """绑到**同租户另一份文档**的题目 → 404。上面那条跨租户用例走的是"租户校验先拦下"，
+    这里租户相同、只有 ``Question.document_id == document_id`` 那一比能挡住它——``bind``
+    守卫的 ``document_id`` 那一半必须被真正执行到。"""
+    await _seed_profile(session_factory, tenant_id=PLATFORM_TENANT_ID)
+    sheet = await _seed_answer_sheet(
+        session_factory, memory_storage, tenant_id=seeded_teacher.home_tenant.id
+    )
+    stranger = await _seed_sibling_question(
+        session_factory, tenant_id=seeded_teacher.home_tenant.id
+    )
+    scripted_model["current"] = _scripted(_model_text(_entry("1", answer="答案一")))
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    created = await _batch(
+        client,
+        token,
+        target_document_id=seeded_questions.document.id,
+        source_document_id=sheet.id,
+        page_numbers=[1],
+        final=False,
+    )
+    import_id = created.json()["importId"]
+
+    response = await client.post(
+        f"/documents/{seeded_questions.document.id}/answer-imports/{import_id}/bind",
+        headers=_auth(token),
+        json={"number": "1", "questionId": str(stranger.id)},
+    )
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "not_found"
+    # 目标卷里一个题目的答案都没动。
+    assert set((await _answer_map(session_factory, seeded_questions.document.id)).values()) == {""}
+
+
+async def test_bind_does_not_overwrite_an_approved_answer_even_with_overwrite(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
+    session_factory: SessionFactory,
+    memory_storage: InMemoryStorage,
+    scripted_model: dict[str, ScriptedModel],
+) -> None:
+    """``bind`` 也必须过 ``decide_answer_write``：已 approved 题的现有答案哪怕显式传了
+    ``overwrite=true`` 也不许改。上面只测过 ``final`` 路径的保护，绑定路径同样是一条写库路径。"""
+    await _seed_profile(session_factory, tenant_id=PLATFORM_TENANT_ID)
+    sheet = await _seed_answer_sheet(
+        session_factory, memory_storage, tenant_id=seeded_teacher.home_tenant.id
+    )
+    async with session_factory() as session:
+        question = await session.get(Question, seeded_questions.questions[0].id)
+        assert question is not None
+        question.answer = "人工校对的答案"
+        await session.commit()
+    assert seeded_questions.questions[0].status == QuestionStatus.APPROVED
+
+    # 模型抽到的是题号 9（累积里有它，bind 才有东西可绑），绑到已有答案的题 1 上。
+    scripted_model["current"] = _scripted(_model_text(_entry("9", answer="绑定的答案")))
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    created = await _batch(
+        client,
+        token,
+        target_document_id=seeded_questions.document.id,
+        source_document_id=sheet.id,
+        page_numbers=[1],
+        final=False,
+    )
+    import_id = created.json()["importId"]
+
+    bound = await client.post(
+        f"/documents/{seeded_questions.document.id}/answer-imports/{import_id}/bind",
+        headers=_auth(token),
+        json={
+            "number": "9",
+            "questionId": str(seeded_questions.questions[0].id),
+            "overwrite": True,
+        },
+    )
+    assert bound.status_code == 200, bound.text
+
+    rows = {row.number: row for row in await _questions(session_factory, seeded_questions.document.id)}
+    assert rows["1"].answer == "人工校对的答案"  # 纹丝不动
+    assert rows["1"].answer_status == AnswerStatus.PRESENT
 
 
 # ── 跨租户 / 跨文档 404 ────────────────────────────────────────

@@ -29,10 +29,11 @@
 
 ``answer_import.py`` 的模块 docstring 已经论证过：``result_json`` 按**页号**累积、同一页重发
 **替换**该页记录，这套幂等性只有"一页一次调用"才成立——整批一次调用时模型不会告诉我们某条
-答案来自哪一页。代价是**跨页同题号不再合并**（旧实现整批调用、提示词里让模型"合并更完整的
-答案"），跨页重复题号会落进 ``unknown_numbers`` 交给教师人工绑定（硬伤 #5 本就要建的通道），
-报告里记为已知取舍。批大小由前端按"每次 4 页"决定（实施计划 §2.6），服务端另有
-``MAX_BATCH_PAGES`` 成本护栏。
+答案来自哪一页。代价是**同一道题可能被跨页的两条抽取项各命中一次**（答案印在前一页、解析
+印在后一页）：纯匹配层按抽取项输出，会把它们吐成两条同 ``question_id`` 的 ``AnswerMatch``。
+端点在**写库前**与**组装响应前**各调一次 ``merge_matches_by_question()`` 把它们并成一条，
+所以"一道题只写一次、答案与解析都带上"与页序无关。批大小由前端按"每次 4 页"决定
+（实施计划 §2.6），服务端另有 ``MAX_BATCH_PAGES`` 成本护栏。
 
 超时**不另造一层**：``ModelPort.complete()`` 用的是 ``profile.timeout_seconds`` 那次 httpx
 请求的整体超时；网关自己的空闲超时（``STREAM_IDLE_TIMEOUT_SECONDS``）只作用于
@@ -83,6 +84,7 @@ from jianti_domains.ingestion.answer_import import (
     find_extracted,
     from_json,
     merge_batch,
+    merge_matches_by_question,
     parse_answer_import_response,
     strip_empty_answers,
     to_json,
@@ -310,10 +312,17 @@ async def _build_answer_import_payload(
         section_keys=index.section_keys,
         accumulation=from_json(row.result_json),
     )
+    # 同一道题的多条命中先并成一条（``merge_matches_by_question``）——回前端的形状是"每道题
+    # 一条命中、字段齐备"，不暴露"答案在一页、解析在另一页"这种抽取项粒度的中间态。
+    # ``low_confidence_numbers``/``missing_numbers`` 不从合并后的命中重算：前者是冻结模块
+    # 的口径（某题一条记录低置信即算低，保守侧），后者按 ``question_id`` 判"有没有非空答案
+    # 文本"、合并前后不变。
     return AnswerImportOut(
         import_id=row.id,
         status=row.status,
-        matches=[_to_match_out(match) for match in assembled.matches],
+        matches=[
+            _to_match_out(match) for match in merge_matches_by_question(assembled.matches)
+        ],
         low_confidence_numbers=list(assembled.low_confidence_numbers),
         unknown_numbers=list(assembled.unknown_numbers),
         missing_numbers=list(assembled.missing_numbers),
@@ -597,7 +606,15 @@ async def create_answer_import_batch(
         section_keys=targets.section_keys,
         accumulation=accumulation,
     )
-    await _apply_matches(session, targets, assembled.matches, overwrite=payload.overwrite)
+    # 写库前先按题合并：同一道题若被跨页的两条抽取项各命中一次，这里必须只写一次、且带上
+    # 两条记录里各字段最可信的值——否则第二条会被"现有答案已非空"的写库门槛挡掉，
+    # 结果取决于页序（`answer_import.merge_matches_by_question` 的文档有完整论证）。
+    await _apply_matches(
+        session,
+        targets,
+        merge_matches_by_question(assembled.matches),
+        overwrite=payload.overwrite,
+    )
     row.status = AnswerImportStatus.COMPLETE
     # 组装函数重新查题目行，所以返回的 ``missing_numbers`` 是"这次写完还缺哪些"，不是写之前的。
     return await _build_answer_import_payload(session, ctx, row)
@@ -694,10 +711,14 @@ async def bind_answer_import(
         accumulation=accumulation,
     )
     # 只写这一条绑定对应的命中——其余命中的写库时机是 ``final``，不在绑定动作的职责里。
+    # 过滤后只剩一道题，合并是恒等的；照样调一次，好让"写库前必先按题合并"在这条路径上也
+    # 是一条无条件的既有事实，而不是一个需要读者自行论证"这里不需要"的省略。
     await _apply_matches(
         session,
         index,
-        tuple(match for match in assembled.matches if match.question_id == payload.question_id),
+        merge_matches_by_question(
+            tuple(match for match in assembled.matches if match.question_id == payload.question_id)
+        ),
         overwrite=payload.overwrite,
     )
     return await _build_answer_import_payload(session, ctx, row)
