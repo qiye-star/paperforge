@@ -21,6 +21,35 @@
         "title": "AppKey",
         "type": "string"
       },
+      "AssetKind": {
+        "description": "lib/types.ts:25 逐字移植。",
+        "enum": [
+          "figure",
+          "table",
+          "graph"
+        ],
+        "title": "AssetKind",
+        "type": "string"
+      },
+      "AssetRole": {
+        "description": "决策 20：从 question|answer 扩展为 question|option|answer，支撑图片选项。",
+        "enum": [
+          "question",
+          "option",
+          "answer"
+        ],
+        "title": "AssetRole",
+        "type": "string"
+      },
+      "AssetSource": {
+        "description": "docs/rebuild/08b：决策 19。优先从 PDF 的 XObject 直接提取，矢量图走渲染裁剪回退。",
+        "enum": [
+          "pdf_xobject",
+          "rendered_crop"
+        ],
+        "title": "AssetSource",
+        "type": "string"
+      },
       "AuthConfigApp": {
         "properties": {
           "app": {
@@ -2342,6 +2371,273 @@
         ],
         "title": "Purpose",
         "type": "string"
+      },
+      "QuestionAssetCreateRequest": {
+        "additionalProperties": false,
+        "description": "``POST /questions/{id}/assets`` 的请求体——实施计划 §1.2。\n\n``bbox`` 是 0-100 百分比、原点左上（与 ``jianti_domains.ingestion.ports.PercentBox``\n同一坐标系），与页面像素尺寸无关——这样一份资产的几何信息在页面重新渲染后仍然有效。\n\n``bbox`` 上**不额外加值域约束**：``BBox`` 是与 ``QuestionOut`` 共用的模型，而 08 的\n识题管道会给某些题目写入 ``bbox={}``，给 ``BBox`` 加约束会让那些行在\n``QuestionOut.model_validate`` 时直接 500（见 ``BBox`` 的使用点）。退化框\n（宽/高 <= 0）由 ``percent_box_to_pixels`` 钳到至少 1 像素，不会崩，与识题管道裁剪\n题图时的行为一致。\n\n``optionKey`` 的 ``min_length=1``：空字符串不是选项字母，却会占掉那个部分唯一索引的\n槽位——挡在模型层比事后清理干净。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "pageId": {
+            "format": "uuid",
+            "title": "Pageid",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          }
+        },
+        "required": [
+          "pageId",
+          "bbox",
+          "role"
+        ],
+        "title": "QuestionAssetCreateRequest",
+        "type": "object"
+      },
+      "QuestionAssetOut": {
+        "description": "一张题目图片资产的投影。字段与 ``QuestionAsset`` 列一一对应，外加 ``imageUrl``。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "cropKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cropkey"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "imageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurl"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AssetKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "nativeHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nativeheight"
+          },
+          "nativeWidth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nativewidth"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcekey"
+          }
+        },
+        "required": [
+          "id",
+          "pageId",
+          "kind",
+          "role",
+          "optionKey",
+          "label",
+          "source",
+          "sourceKey",
+          "cropKey",
+          "nativeWidth",
+          "nativeHeight",
+          "bbox",
+          "position",
+          "createdAt"
+        ],
+        "title": "QuestionAssetOut",
+        "type": "object"
+      },
+      "QuestionAssetPatchRequest": {
+        "additionalProperties": false,
+        "description": "``PATCH /questions/{id}/assets/{asset_id}`` 的请求体——局部更新。\n\n与 ``QuestionPatchRequest`` 同一套语义：``model_fields_set`` 是唯一判定\"这个字段到底\n有没有出现在请求体里\"的依据（``model_dump(exclude_unset=True)`` 同理）。这里唯一可空的\n可编辑列是 ``option_key``——显式传 ``null`` 即解绑选项；其余列都是 NOT NULL，显式传\n``null`` 由下面的校验器直接 422 拒绝。",
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "QuestionAssetPatchRequest",
+        "type": "object"
       },
       "QuestionFolderOut": {
         "properties": {
@@ -7326,6 +7622,347 @@
           }
         },
         "summary": "编辑题目字段（局部更新；status=approved 清除 needs_human_review）",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
+    "/questions/{question_id}/assets": {
+      "get": {
+        "description": "按 R3 的稳定序 ``ORDER BY position, created_at, id`` 返回。\n\n``position`` 本身不唯一，只按它排序时同 position 的资产顺序由数据库决定；加上\n``created_at``/``id`` 两个键才是确定性的——组卷渲染（``docs/rebuild/12``）与变式内容\n哈希（``docs/rebuild/11``）都依赖这个顺序。这里返回的是**未分页的完整列表**：一道题的\n资产个数是个位数，分页只会让前端多一次拼装。",
+        "operationId": "listQuestionAssets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QuestionAssetOut"
+                  },
+                  "title": "Response Listquestionassets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "列出题目的图片资产（每张都带一条现场签发的 imageUrl）",
+        "tags": [
+          "questions"
+        ]
+      },
+      "post": {
+        "description": "裁剪走 ``ImageCropPort``（真实实现 ``PillowCropper``，内部 ``asyncio.to_thread``），\n\n**不在这里手写 Pillow 调用**——同步解一张 20MB 的页图会独占事件循环，把同一个循环上\n的其它请求一起堵住（``ImageCropPort`` 的 Protocol docstring 原话）。\n\n这就是\"打散/重建几何归组\"在后端的对应物（实施计划 §1.2）：没有持久化的\"分组\"实体，\n前端把不认同的资产删掉、再逐个重新创建（§3.7）。\n\n顺序：题目 404 → 页必须属于本题所在文档（404）→ 参数校验（422）→ ``optionKey`` 占用\n预检（409）→ 读页 → 裁剪 → 落存储 → 插行（SAVEPOINT + ``IntegrityError`` 回查翻 409）。\n预检排在裁剪之前：一个注定 409 的请求不该先花一次解码 + 一次上传。\n\n存储对象先写、数据库行后写。行写失败（含并发撞唯一索引）留下的孤儿对象**不做同步\n删除**：交给 06 §4.6 的 mark-sweep 回收（``jianti-admin gc-objects``，24 小时宽限期），\n与识题管道裁剪题图时的处置一致——同步删会让一次 HTTP 请求多一次可能失败的存储往返，\n还得先决定\"行没写进去、对象删失败了\"该怎么办。",
+        "operationId": "createQuestionAsset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAssetCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAssetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "从指定页的百分比 bbox 裁剪出一张图片资产",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
+    "/questions/{question_id}/assets/{asset_id}": {
+      "delete": {
+        "description": "204，**只删 ``question_assets`` 行**——``crop_key``/``source_key`` 指向的存储对象\n\n故意不在这里同步删除。06 §4.6 的对象回收是 mark-sweep：``question_assets`` 的两列都在\nGC 的引用台账（``admin/gc_objects.py`` 的 ``REFERENCED_KEY_SOURCES``）里，行一删，对象\n就在下一次 ``jianti-admin gc-objects`` 时按 24 小时宽限期被回收。同步删有两条具体的\n坏处：一次 HTTP 请求被追加一次可能超时/失败的存储往返（还要决定\"行删了、对象删失败\"\n怎么办），以及一旦删错了行，对象已经不可能恢复——而拖延回收只是多占一天存储。",
+        "operationId": "deleteQuestionAsset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除一张图片资产（只删数据库行，存储对象交给 GC）",
+        "tags": [
+          "questions"
+        ]
+      },
+      "patch": {
+        "description": "局部更新一张资产——docs/rebuild/10 §2.4d + 实施计划 §1.2。\n\n三条要点：\n\n1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。\n2. **``role == option`` 必须有 ``optionKey``**：判定用的是\"改完之后\"的值（请求没带\n   ``role`` 就用库里现有的，没带 ``optionKey`` 同理），所以单独把 ``role`` 改成\n   ``option`` 而库里本来就有 ``optionKey`` 是允许的。**只有这一个方向**，反向规则\n   故意不做——理由见 ``_require_option_key_for_option_role``。\n3. **``optionKey`` 变更先查后改 + 约束兜底**：预检给出干净的 409；并发窗口由部分唯一\n   索引兜住，``IntegrityError`` 回查后翻译成同一个 409（同 ``patch_question``）。",
+        "operationId": "updateQuestionAsset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAssetPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAssetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "编辑资产的角色/选项绑定/标签/几何/顺序（局部更新）",
         "tags": [
           "questions"
         ]

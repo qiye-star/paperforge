@@ -857,6 +857,90 @@ export interface paths {
         patch: operations["patchQuestion"];
         trace?: never;
     };
+    "/questions/{question_id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出题目的图片资产（每张都带一条现场签发的 imageUrl）
+         * @description 按 R3 的稳定序 ``ORDER BY position, created_at, id`` 返回。
+         *
+         *     ``position`` 本身不唯一，只按它排序时同 position 的资产顺序由数据库决定；加上
+         *     ``created_at``/``id`` 两个键才是确定性的——组卷渲染（``docs/rebuild/12``）与变式内容
+         *     哈希（``docs/rebuild/11``）都依赖这个顺序。这里返回的是**未分页的完整列表**：一道题的
+         *     资产个数是个位数，分页只会让前端多一次拼装。
+         */
+        get: operations["listQuestionAssets"];
+        put?: never;
+        /**
+         * 从指定页的百分比 bbox 裁剪出一张图片资产
+         * @description 裁剪走 ``ImageCropPort``（真实实现 ``PillowCropper``，内部 ``asyncio.to_thread``），
+         *
+         *     **不在这里手写 Pillow 调用**——同步解一张 20MB 的页图会独占事件循环，把同一个循环上
+         *     的其它请求一起堵住（``ImageCropPort`` 的 Protocol docstring 原话）。
+         *
+         *     这就是"打散/重建几何归组"在后端的对应物（实施计划 §1.2）：没有持久化的"分组"实体，
+         *     前端把不认同的资产删掉、再逐个重新创建（§3.7）。
+         *
+         *     顺序：题目 404 → 页必须属于本题所在文档（404）→ 参数校验（422）→ ``optionKey`` 占用
+         *     预检（409）→ 读页 → 裁剪 → 落存储 → 插行（SAVEPOINT + ``IntegrityError`` 回查翻 409）。
+         *     预检排在裁剪之前：一个注定 409 的请求不该先花一次解码 + 一次上传。
+         *
+         *     存储对象先写、数据库行后写。行写失败（含并发撞唯一索引）留下的孤儿对象**不做同步
+         *     删除**：交给 06 §4.6 的 mark-sweep 回收（``jianti-admin gc-objects``，24 小时宽限期），
+         *     与识题管道裁剪题图时的处置一致——同步删会让一次 HTTP 请求多一次可能失败的存储往返，
+         *     还得先决定"行没写进去、对象删失败了"该怎么办。
+         */
+        post: operations["createQuestionAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/{question_id}/assets/{asset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除一张图片资产（只删数据库行，存储对象交给 GC）
+         * @description 204，**只删 ``question_assets`` 行**——``crop_key``/``source_key`` 指向的存储对象
+         *
+         *     故意不在这里同步删除。06 §4.6 的对象回收是 mark-sweep：``question_assets`` 的两列都在
+         *     GC 的引用台账（``admin/gc_objects.py`` 的 ``REFERENCED_KEY_SOURCES``）里，行一删，对象
+         *     就在下一次 ``jianti-admin gc-objects`` 时按 24 小时宽限期被回收。同步删有两条具体的
+         *     坏处：一次 HTTP 请求被追加一次可能超时/失败的存储往返（还要决定"行删了、对象删失败"
+         *     怎么办），以及一旦删错了行，对象已经不可能恢复——而拖延回收只是多占一天存储。
+         */
+        delete: operations["deleteQuestionAsset"];
+        options?: never;
+        head?: never;
+        /**
+         * 编辑资产的角色/选项绑定/标签/几何/顺序（局部更新）
+         * @description 局部更新一张资产——docs/rebuild/10 §2.4d + 实施计划 §1.2。
+         *
+         *     三条要点：
+         *
+         *     1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。
+         *     2. **``role == option`` 必须有 ``optionKey``**：判定用的是"改完之后"的值（请求没带
+         *        ``role`` 就用库里现有的，没带 ``optionKey`` 同理），所以单独把 ``role`` 改成
+         *        ``option`` 而库里本来就有 ``optionKey`` 是允许的。**只有这一个方向**，反向规则
+         *        故意不做——理由见 ``_require_option_key_for_option_role``。
+         *     3. **``optionKey`` 变更先查后改 + 约束兜底**：预检给出干净的 409；并发窗口由部分唯一
+         *        索引兜住，``IntegrityError`` 回查后翻译成同一个 409（同 ``patch_question``）。
+         */
+        patch: operations["updateQuestionAsset"];
+        trace?: never;
+    };
     "/queue": {
         parameters: {
             query?: never;
@@ -1061,6 +1145,24 @@ export interface components {
          * @enum {string}
          */
         AppKey: "teacher" | "student" | "admin" | "admin-ops";
+        /**
+         * AssetKind
+         * @description lib/types.ts:25 逐字移植。
+         * @enum {string}
+         */
+        AssetKind: "figure" | "table" | "graph";
+        /**
+         * AssetRole
+         * @description 决策 20：从 question|answer 扩展为 question|option|answer，支撑图片选项。
+         * @enum {string}
+         */
+        AssetRole: "question" | "option" | "answer";
+        /**
+         * AssetSource
+         * @description docs/rebuild/08b：决策 19。优先从 PDF 的 XObject 直接提取，矢量图走渲染裁剪回退。
+         * @enum {string}
+         */
+        AssetSource: "pdf_xobject" | "rendered_crop";
         /** AuthConfigApp */
         AuthConfigApp: {
             app: components["schemas"]["AppKey"];
@@ -1891,6 +1993,94 @@ export interface components {
          * @enum {string}
          */
         Purpose: "original" | "page" | "xobject" | "crop" | "generated" | "submission";
+        /**
+         * QuestionAssetCreateRequest
+         * @description ``POST /questions/{id}/assets`` 的请求体——实施计划 §1.2。
+         *
+         *     ``bbox`` 是 0-100 百分比、原点左上（与 ``jianti_domains.ingestion.ports.PercentBox``
+         *     同一坐标系），与页面像素尺寸无关——这样一份资产的几何信息在页面重新渲染后仍然有效。
+         *
+         *     ``bbox`` 上**不额外加值域约束**：``BBox`` 是与 ``QuestionOut`` 共用的模型，而 08 的
+         *     识题管道会给某些题目写入 ``bbox={}``，给 ``BBox`` 加约束会让那些行在
+         *     ``QuestionOut.model_validate`` 时直接 500（见 ``BBox`` 的使用点）。退化框
+         *     （宽/高 <= 0）由 ``percent_box_to_pixels`` 钳到至少 1 像素，不会崩，与识题管道裁剪
+         *     题图时的行为一致。
+         *
+         *     ``optionKey`` 的 ``min_length=1``：空字符串不是选项字母，却会占掉那个部分唯一索引的
+         *     槽位——挡在模型层比事后清理干净。
+         */
+        QuestionAssetCreateRequest: {
+            bbox: components["schemas"]["BBox"];
+            kind?: components["schemas"]["AssetKind"] | null;
+            /** Label */
+            label?: string | null;
+            /** Optionkey */
+            optionKey?: string | null;
+            /**
+             * Pageid
+             * Format: uuid
+             */
+            pageId: string;
+            role: components["schemas"]["AssetRole"];
+        };
+        /**
+         * QuestionAssetOut
+         * @description 一张题目图片资产的投影。字段与 ``QuestionAsset`` 列一一对应，外加 ``imageUrl``。
+         */
+        QuestionAssetOut: {
+            bbox: components["schemas"]["BBox"];
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Cropkey */
+            cropKey: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Imageurl */
+            imageUrl?: string | null;
+            kind: components["schemas"]["AssetKind"];
+            /** Label */
+            label: string;
+            /** Nativeheight */
+            nativeHeight: number | null;
+            /** Nativewidth */
+            nativeWidth: number | null;
+            /** Optionkey */
+            optionKey: string | null;
+            /** Pageid */
+            pageId: string | null;
+            /** Position */
+            position: number;
+            role: components["schemas"]["AssetRole"];
+            source: components["schemas"]["AssetSource"] | null;
+            /** Sourcekey */
+            sourceKey: string | null;
+        };
+        /**
+         * QuestionAssetPatchRequest
+         * @description ``PATCH /questions/{id}/assets/{asset_id}`` 的请求体——局部更新。
+         *
+         *     与 ``QuestionPatchRequest`` 同一套语义：``model_fields_set`` 是唯一判定"这个字段到底
+         *     有没有出现在请求体里"的依据（``model_dump(exclude_unset=True)`` 同理）。这里唯一可空的
+         *     可编辑列是 ``option_key``——显式传 ``null`` 即解绑选项；其余列都是 NOT NULL，显式传
+         *     ``null`` 由下面的校验器直接 422 拒绝。
+         */
+        QuestionAssetPatchRequest: {
+            bbox?: components["schemas"]["BBox"] | null;
+            kind?: components["schemas"]["AssetKind"] | null;
+            /** Label */
+            label?: string | null;
+            /** Optionkey */
+            optionKey?: string | null;
+            /** Position */
+            position?: number | null;
+            role?: components["schemas"]["AssetRole"] | null;
+        };
         /** QuestionFolderOut */
         QuestionFolderOut: {
             /**
@@ -4034,6 +4224,150 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listQuestionAssets: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAssetOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createQuestionAsset: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAssetCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteQuestionAsset: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateQuestionAsset: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAssetPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAssetOut"];
                 };
             };
             /** @description Validation Error */

@@ -1,15 +1,22 @@
-"""``/questions``：题库检索、题目详情、变式（本阶段只落地检索与详情，其余见 docs/rebuild/06 §五）。
+"""``/questions``：题库检索、题目详情、题目图片资产（本阶段落地这三块；变式与
+批量删除见 docs/rebuild/06 §五、11）。
 
 **字面量路径必须声明在 ``/{question_id}`` 之前**——FastAPI 0.141 按声明顺序匹配，
 ``GET /questions/approved`` 排在参数路由后面会被 ``/questions/{question_id}`` 先吃掉，
 返回一个误导性的 422（uuid_parsing）而不是命中真正的处理器。
+
+**题目图片资产**（``/{question_id}/assets``，docs/rebuild/10 §2.4d）是"打散/重建几何
+归组"的服务端对应物：没有持久化的分组实体，教师删掉不认同的资产、再逐个重新创建
+（实施计划 §3.7）。创建走 ``ImageCropPort``，响应里的 ``imageUrl`` 每次现场签。
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated, Any, Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import ConfigDict, Field, model_validator
@@ -18,20 +25,37 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
-from jianti_adapters.db.enums import AnswerStatus, QuestionStatus, QuestionType, QuestionVisibility
-from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
+from jianti_adapters.db.enums import (
+    AnswerStatus,
+    AssetKind,
+    AssetRole,
+    AssetSource,
+    QuestionStatus,
+    QuestionType,
+    QuestionVisibility,
+)
+from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionTag, Tag
 from jianti_adapters.db.models.ingestion import DocumentSection
+from jianti_adapters.db.models.ingestion import Page as PageRow
 from jianti_adapters.db.repository import TenantRepository
-from jianti_api.deps import get_session, require
+from jianti_adapters.ingestion.cropper import PillowCropper
+from jianti_api.deps import get_session, require, storage
+from jianti_api.files_acl import authorize_key
 from jianti_api.pagination import Page, PageParams, Pagination, SortKey, parse_sort
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import (
+    ConflictError,
     DuplicateQuestionNumberError,
     NotFoundError,
     NotImplementedYetError,
+    StorageObjectMissingError,
+    ValidationError,
 )
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
+from jianti_domains.ingestion.ports import ImageCropPort, PercentBox
+from jianti_domains.ports import StoragePort
+from jianti_domains.storage_keys import LIMITS, Bucket, Purpose, bucket_for, crop_key, parse_key
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
@@ -461,3 +485,545 @@ async def batch_delete_questions(
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_DELETE))],
 ) -> BatchDeleteResult:
     raise NotImplementedYetError(stage="11")
+
+
+# ── 题目图片资产（docs/rebuild/10 §2.4d、实施计划 §1.2「题目图片资产」）─────
+#
+# `question_assets` 模型（含 role∈{question,option,answer}/option_key/source/
+# native_width/native_height，决策 20）在 04 阶段已落地，本阶段不需要迁移，只补 CRUD。
+
+
+async def cropper() -> ImageCropPort:
+    """``ImageCropPort`` 的唯一真实实现是 ``jianti_adapters.ingestion.cropper.PillowCropper``。
+
+    与 ``deps.storage()``/``deps.model()`` 同一个形状：api 层负责把 adapters 的实现插进
+    domains 定义的接口，测试用 ``app.dependency_overrides[cropper]`` 换成
+    ``StubCropper`` 或一个记录入参的假实现。
+
+    放在本文件而不是 ``deps.py``，是因为这次改动的范围只落在本文件（见交付说明）；
+    它与 ``storage()`` 一样无状态（每次构造一个无字段的实例），将来若有第二个 router
+    要裁剪，挪进 ``deps.py`` 不改变这里的调用点形状。
+    """
+    return PillowCropper()
+
+
+def _default_asset_label(role: AssetRole) -> str:
+    """沿用旧系统「题图」/「答案图」两档默认文案——与 ``ingestion/service.py`` 的
+
+    ``_default_asset_label`` 同一条规则。刻意复制这两行三元表达式而不是跨包 import 一个
+    下划线私有函数：``jianti_domains.ingestion.service`` 的私有名不是稳定接口，为省两行
+    去依赖它反而更脆。
+    """
+    return "答案图" if role is AssetRole.ANSWER else "题图"
+
+
+class QuestionAssetOut(CamelModel):
+    """一张题目图片资产的投影。字段与 ``QuestionAsset`` 列一一对应，外加 ``imageUrl``。"""
+
+    id: UUID
+    page_id: UUID | None
+    kind: AssetKind
+    role: AssetRole
+    option_key: str | None
+    label: str
+    source: AssetSource | None
+    source_key: str | None
+    crop_key: str | None
+    native_width: int | None
+    native_height: int | None
+    bbox: BBox
+    position: int
+    created_at: datetime
+    #: 现场签发的下载 URL——``cropKey`` 优先、回退 ``sourceKey``，两者皆空时 ``null``。
+    #: **presigned URL 会过期**（``PRESIGN_GET_TTL_SECONDS`` 300 秒），所以每次读都重新
+    #: 签一条，不落库、不缓存——存进库里只会得到一个过期就失效的死链。
+    #: 有默认值：``model_validate(asset)`` 时 ORM 行上没有这个属性，由 ``_asset_out()``
+    #: 在 ``model_copy(update=...)`` 里注入（与 ``QuestionOut.tags`` 同一手法）。
+    image_url: str | None = None
+
+
+async def _sign_assets_image_urls(
+    session: AsyncSession,
+    ctx: TenantContext,
+    store: StoragePort,
+    assets: Sequence[QuestionAsset],
+) -> list[str | None]:
+    """给整批资产生成**新的**预签名下载 URL（两个 key 都空的那几张给 ``None``）。
+
+    ``cropKey`` 优先于 ``sourceKey``：教师看到并编辑的是裁剪出来的题图
+    （``source='rendered_crop'``），``sourceKey``（PDF XObject 原件，决策 19）只在没有
+    裁剪图时作为回退。
+
+    分两段，顺序不能颠倒：
+
+    1. **先逐 key 过一遍 ``files_acl.authorize_key``**（``GET /files/url`` 用的同一个
+       授权助手），它替我们做``parse_key`` 的穿越校验、查一次归属文档确认"这个对象属于
+       当前租户"，并返回该对象该进哪个桶。同一道题的资产共用一份文档，所以正常只有一次
+       查询（按 key 去重，`dict.fromkeys` 保序去重）。
+    2. **再 ``asyncio.gather`` 把纯粹的签名算完**。``presigned_get`` 是一次本地 SigV4
+       计算（没有网络往返、不碰 session），资产画廊一次要展示几十张图，串行等待几十次
+       调度点没有必要。
+
+    这两段必须分开：把 ``authorize_key`` 挪进 gather 里的协程，就等于在**同一个
+    ``AsyncSession`` 上并发执行语句**——SQLAlchemy 会直接抛
+    ``InvalidRequestError``（"concurrent operations are not permitted"），而不是给出某
+    种可用的结果。授权查完再并发签名，两个目标就都成立。
+    """
+    keys: list[str | None] = [asset.crop_key or asset.source_key for asset in assets]
+    buckets: dict[str, Bucket] = {}
+    for key in dict.fromkeys(key for key in keys if key is not None):
+        buckets[key] = await authorize_key(session, ctx, parse_key(key), write=False)
+
+    present = [key for key in keys if key is not None]
+    signed = await asyncio.gather(
+        *(store.presigned_get(key, bucket=buckets[key]) for key in present)
+    )
+    urls_by_key = dict(zip(present, signed, strict=True))
+    return [None if key is None else urls_by_key[key] for key in keys]
+
+
+def _asset_out(asset: QuestionAsset, image_url: str | None) -> QuestionAssetOut:
+    """``model_validate`` + 注入 ``imageUrl``——``model_copy(update=...)`` 不重跑校验。"""
+    return QuestionAssetOut.model_validate(asset).model_copy(update={"image_url": image_url})
+
+
+async def _assets_out(
+    session: AsyncSession,
+    ctx: TenantContext,
+    store: StoragePort,
+    assets: Sequence[QuestionAsset],
+) -> list[QuestionAssetOut]:
+    urls = await _sign_assets_image_urls(session, ctx, store, assets)
+    return [_asset_out(asset, url) for asset, url in zip(assets, urls, strict=True)]
+
+
+async def _load_question_asset(
+    session: AsyncSession, ctx: TenantContext, *, question_id: UUID, asset_id: UUID
+) -> QuestionAsset:
+    """取一张既属于 ``question_id``、又属于当前租户的资产；取不到一律 404。
+
+    ``question_id`` 也进 WHERE，不是多余的：``asset_id`` 由客户端给出，不校验它确实属于
+    路径上的这道题，就能用别的题的 id 去改/删别的题的资产（同租户内是越权编辑，跨租户
+    由 ``tenant_id`` 谓词挡成同一个 404）。
+    """
+    asset = (
+        await session.execute(
+            select(QuestionAsset).where(
+                QuestionAsset.id == asset_id,
+                QuestionAsset.question_id == question_id,
+                QuestionAsset.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if asset is None:
+        raise NotFoundError()
+    return asset
+
+
+async def _option_key_taken(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    question_id: UUID,
+    option_key: str,
+    exclude_id: UUID | None = None,
+) -> bool:
+    """同一题内这个 ``option_key`` 是否已被占用（``LIMIT 1`` 存在性查询）。
+
+    条件与部分唯一索引 ``uq_question_assets_question_id_option_key``
+    （``postgresql_where=text("option_key IS NOT NULL")``）**逐字对齐**：只看
+    ``question_id + option_key``，**不看 role**——索引不区分角色，这里若多一个
+    ``role == 'option'`` 的条件，预检就会放行一个数据库仍会拒绝的写入，预检等于白做。
+    反过来说，一张"打散"后角色是 ``question`` 但 ``option_key`` 没清空的资产会继续占着
+    那个槽位——这是数据库的行为，预检必须如实反映它（见
+    ``_require_option_key_for_option_role`` 关于不做反向规则的说明）。
+    """
+    stmt = select(QuestionAsset.id).where(
+        QuestionAsset.tenant_id == tenant_id,
+        QuestionAsset.question_id == question_id,
+        QuestionAsset.option_key == option_key,
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(QuestionAsset.id != exclude_id)
+    return (await session.execute(stmt.limit(1))).first() is not None
+
+
+def _require_option_key_for_option_role(role: AssetRole, option_key: str | None) -> None:
+    """``role == option`` 必须有 ``optionKey``，否则 422。
+
+    **只有这一个方向。** 刻意不设反向规则（``role != option`` 时允许留着 ``option_key``）：
+    「打散」在前端是"角色改回 ``question``"与"``optionKey`` 置空"两次修改，若强行要求
+    ``role != option ⇒ option_key is null``，那么"先改角色、后清 optionKey"的顺序会在中途
+    被 422 拒绝，只剩"两个字段必须在同一次 PATCH 里一起送"这一条路——把一个本来可以分两步
+    的编辑变成必须原子。反过来，``role == option`` 却缺 ``optionKey`` 是真正无意义的状态：
+    ``docs/rebuild/12`` 的学生卷按 ``optionKey`` 把图排到对应选项位置，缺键的选项图无处可放
+    （决策 20 的原始理由见 ``QuestionAsset`` 的模型 docstring），必须挡。
+    """
+    if role is AssetRole.OPTION and option_key is None:
+        raise ValidationError("角色为 option 的资产必须绑定 optionKey")
+
+
+async def _next_asset_position(
+    session: AsyncSession, *, tenant_id: UUID, question_id: UUID
+) -> int:
+    """追加到末尾：``max(position) + 1``；这道题还没有任何资产时返回 0。
+
+    ``position`` 本身**不唯一**（R3 的稳定序是 ``position, created_at, id`` 三键，
+    docs/rebuild/11），所以两个并发请求拿到同一个值也不会撞约束，只是它们的先后由
+    ``id`` 兜底决定。空题返回 0 而不是 1，是与 ``QuestionAsset.position`` 的列默认值
+    （0）和识题管道 ``enumerate(question.images)`` 的 0 基编号对齐——否则管道建出的
+    资产是 0..n-1、教师在末尾补一张就跳到 n+1，中间留一个空洞。
+    """
+    highest = (
+        await session.execute(
+            select(func.coalesce(func.max(QuestionAsset.position), -1)).where(
+                QuestionAsset.tenant_id == tenant_id,
+                QuestionAsset.question_id == question_id,
+            )
+        )
+    ).scalar_one()
+    return int(highest) + 1
+
+
+class QuestionAssetCreateRequest(CamelModel):
+    """``POST /questions/{id}/assets`` 的请求体——实施计划 §1.2。
+
+    ``bbox`` 是 0-100 百分比、原点左上（与 ``jianti_domains.ingestion.ports.PercentBox``
+    同一坐标系），与页面像素尺寸无关——这样一份资产的几何信息在页面重新渲染后仍然有效。
+
+    ``bbox`` 上**不额外加值域约束**：``BBox`` 是与 ``QuestionOut`` 共用的模型，而 08 的
+    识题管道会给某些题目写入 ``bbox={}``，给 ``BBox`` 加约束会让那些行在
+    ``QuestionOut.model_validate`` 时直接 500（见 ``BBox`` 的使用点）。退化框
+    （宽/高 <= 0）由 ``percent_box_to_pixels`` 钳到至少 1 像素，不会崩，与识题管道裁剪
+    题图时的行为一致。
+
+    ``optionKey`` 的 ``min_length=1``：空字符串不是选项字母，却会占掉那个部分唯一索引的
+    槽位——挡在模型层比事后清理干净。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    page_id: UUID
+    bbox: BBox
+    role: AssetRole
+    option_key: str | None = Field(default=None, min_length=1)
+    label: str | None = None
+    kind: AssetKind | None = None
+
+
+#: PATCH 资产里不允许显式传 ``null`` 的字段——它们对应的列都是 NOT NULL（``option_key``
+#: 是唯一可空的那一列）。理由同 ``_NON_NULLABLE_PATCH_FIELDS``：缺失 = 不动，显式 ``null``
+#: 写 NOT NULL 列会在 flush 时炸成一个 500。
+_ASSET_NON_NULLABLE_PATCH_FIELDS: Final = ("role", "label", "bbox", "position", "kind")
+
+
+class QuestionAssetPatchRequest(CamelModel):
+    """``PATCH /questions/{id}/assets/{asset_id}`` 的请求体——局部更新。
+
+    与 ``QuestionPatchRequest`` 同一套语义：``model_fields_set`` 是唯一判定"这个字段到底
+    有没有出现在请求体里"的依据（``model_dump(exclude_unset=True)`` 同理）。这里唯一可空的
+    可编辑列是 ``option_key``——显式传 ``null`` 即解绑选项；其余列都是 NOT NULL，显式传
+    ``null`` 由下面的校验器直接 422 拒绝。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    role: AssetRole | None = None
+    option_key: str | None = Field(default=None, min_length=1)
+    label: str | None = None
+    bbox: BBox | None = None
+    position: int | None = None
+    kind: AssetKind | None = None
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self) -> QuestionAssetPatchRequest:
+        nulls = sorted(
+            name
+            for name in _ASSET_NON_NULLABLE_PATCH_FIELDS
+            if name in self.model_fields_set and getattr(self, name) is None
+        )
+        if nulls:
+            raise ValueError(f"这些字段不允许为 null：{', '.join(nulls)}")
+        return self
+
+
+@router.get(
+    "/{question_id}/assets",
+    response_model=list[QuestionAssetOut],
+    operation_id="listQuestionAssets",
+    summary="列出题目的图片资产（每张都带一条现场签发的 imageUrl）",
+)
+async def list_question_assets(
+    question_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_SEARCH_OWN))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> list[QuestionAssetOut]:
+    """按 R3 的稳定序 ``ORDER BY position, created_at, id`` 返回。
+
+    ``position`` 本身不唯一，只按它排序时同 position 的资产顺序由数据库决定；加上
+    ``created_at``/``id`` 两个键才是确定性的——组卷渲染（``docs/rebuild/12``）与变式内容
+    哈希（``docs/rebuild/11``）都依赖这个顺序。这里返回的是**未分页的完整列表**：一道题的
+    资产个数是个位数，分页只会让前端多一次拼装。
+    """
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    assets = list(
+        (
+            await session.execute(
+                select(QuestionAsset)
+                .where(
+                    QuestionAsset.tenant_id == ctx.tenant_id,
+                    QuestionAsset.question_id == question_id,
+                )
+                .order_by(
+                    QuestionAsset.position, QuestionAsset.created_at, QuestionAsset.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await _assets_out(session, ctx, store, assets)
+
+
+@router.post(
+    "/{question_id}/assets",
+    response_model=QuestionAssetOut,
+    status_code=201,
+    operation_id="createQuestionAsset",
+    summary="从指定页的百分比 bbox 裁剪出一张图片资产",
+)
+async def create_question_asset(
+    question_id: UUID,
+    payload: QuestionAssetCreateRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+    crop_tool: Annotated[ImageCropPort, Depends(cropper)],
+) -> QuestionAssetOut:
+    """裁剪走 ``ImageCropPort``（真实实现 ``PillowCropper``，内部 ``asyncio.to_thread``），
+
+    **不在这里手写 Pillow 调用**——同步解一张 20MB 的页图会独占事件循环，把同一个循环上
+    的其它请求一起堵住（``ImageCropPort`` 的 Protocol docstring 原话）。
+
+    这就是"打散/重建几何归组"在后端的对应物（实施计划 §1.2）：没有持久化的"分组"实体，
+    前端把不认同的资产删掉、再逐个重新创建（§3.7）。
+
+    顺序：题目 404 → 页必须属于本题所在文档（404）→ 参数校验（422）→ ``optionKey`` 占用
+    预检（409）→ 读页 → 裁剪 → 落存储 → 插行（SAVEPOINT + ``IntegrityError`` 回查翻 409）。
+    预检排在裁剪之前：一个注定 409 的请求不该先花一次解码 + 一次上传。
+
+    存储对象先写、数据库行后写。行写失败（含并发撞唯一索引）留下的孤儿对象**不做同步
+    删除**：交给 06 §4.6 的 mark-sweep 回收（``jianti-admin gc-objects``，24 小时宽限期），
+    与识题管道裁剪题图时的处置一致——同步删会让一次 HTTP 请求多一次可能失败的存储往返，
+    还得先决定"行没写进去、对象删失败了"该怎么办。
+    """
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    document_id = question.document_id
+
+    # pageId 由客户端给出，必须属于本题所在文档且属于当前租户：否则能把题图挂到别的
+    # 文档的页上（即便同租户也没有意义——crop 的几何信息与那份页图对不上）。
+    page = (
+        await session.execute(
+            select(PageRow).where(
+                PageRow.id == payload.page_id,
+                PageRow.document_id == document_id,
+                PageRow.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if page is None:
+        raise NotFoundError()
+
+    _require_option_key_for_option_role(payload.role, payload.option_key)
+    if payload.option_key is not None and await _option_key_taken(
+        session,
+        tenant_id=ctx.tenant_id,
+        question_id=question_id,
+        option_key=payload.option_key,
+    ):
+        raise ConflictError(f"选项 {payload.option_key} 已被本题的另一张图片占用")
+
+    page_bucket = bucket_for(parse_key(page.storage_key), tenant_id=ctx.tenant_id)
+    # ``stat()`` 只看元数据不搬字节：``get_bytes(max_bytes=...)`` 是**截断**不是拒绝
+    # （真实 MinIO 实现里 ``effective_length = length if length is not None else max_bytes``），
+    # 25MB 的页图传 20MB 上限只会静默拿到前 20MB 字节。所以"对象在不在"必须先问 stat。
+    if await store.stat(page.storage_key, bucket=page_bucket) is None:
+        raise StorageObjectMissingError(f"第 {page.page_number} 页的存储对象缺失，无法裁剪")
+    page_bytes = await store.get_bytes(
+        page.storage_key, bucket=page_bucket, max_bytes=LIMITS[Purpose.PAGE].max_bytes
+    )
+
+    crop_result = await crop_tool.crop(
+        page_bytes,
+        PercentBox(
+            x=payload.bbox.x,
+            y=payload.bbox.y,
+            width=payload.bbox.width,
+            height=payload.bbox.height,
+        ),
+    )
+
+    asset_id = uuid4()
+    key = crop_key(document_id, question_id, asset_id)
+    await store.put_bytes(
+        key,
+        crop_result.data,
+        bucket=bucket_for(parse_key(key), tenant_id=ctx.tenant_id),
+        content_type=crop_result.content_type,
+    )
+
+    asset = QuestionAsset(
+        id=asset_id,
+        tenant_id=ctx.tenant_id,
+        question_id=question_id,
+        page_id=page.id,
+        kind=payload.kind or AssetKind.FIGURE,
+        role=payload.role,
+        option_key=payload.option_key,
+        # ``label`` 列 NOT NULL，但请求里可以省略——沿用"题图"/"答案图"两档默认文案。
+        label=payload.label or _default_asset_label(payload.role),
+        source_key=None,
+        crop_key=key,
+        source=AssetSource.RENDERED_CROP,
+        native_width=crop_result.width,
+        native_height=crop_result.height,
+        bbox=payload.bbox.model_dump(by_alias=True),
+        position=await _next_asset_position(
+            session, tenant_id=ctx.tenant_id, question_id=question_id
+        ),
+    )
+
+    # SAVEPOINT 在 add 之前开好：``begin_nested()`` 会先把当前 pending 状态 flush 一次，
+    # 若等到 add 之后再开，那次隐式 flush 就落在 try 之外，IntegrityError 会冒成 500
+    # （同 patch_question 的说明）。
+    nested = await session.begin_nested()
+    session.add(asset)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        # 预检说"没人占"、写下去仍撞部分唯一索引（并发窗口）：回查确认撞的确实是
+        # option_key 而不是别的约束，翻译成同一个 409；回查为空则原样抛出，不冒认。
+        if payload.option_key is not None and await _option_key_taken(
+            session,
+            tenant_id=ctx.tenant_id,
+            question_id=question_id,
+            option_key=payload.option_key,
+        ):
+            raise ConflictError(f"选项 {payload.option_key} 已被本题的另一张图片占用") from None
+        raise
+    await nested.commit()
+
+    return (await _assets_out(session, ctx, store, [asset]))[0]
+
+
+@router.patch(
+    "/{question_id}/assets/{asset_id}",
+    response_model=QuestionAssetOut,
+    operation_id="updateQuestionAsset",
+    summary="编辑资产的角色/选项绑定/标签/几何/顺序（局部更新）",
+)
+async def update_question_asset(
+    question_id: UUID,
+    asset_id: UUID,
+    payload: QuestionAssetPatchRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> QuestionAssetOut:
+    """局部更新一张资产——docs/rebuild/10 §2.4d + 实施计划 §1.2。
+
+    三条要点：
+
+    1. **真正局部**：只写 ``model_dump(exclude_unset=True)`` 里出现的字段，省略的一律不动。
+    2. **``role == option`` 必须有 ``optionKey``**：判定用的是"改完之后"的值（请求没带
+       ``role`` 就用库里现有的，没带 ``optionKey`` 同理），所以单独把 ``role`` 改成
+       ``option`` 而库里本来就有 ``optionKey`` 是允许的。**只有这一个方向**，反向规则
+       故意不做——理由见 ``_require_option_key_for_option_role``。
+    3. **``optionKey`` 变更先查后改 + 约束兜底**：预检给出干净的 409；并发窗口由部分唯一
+       索引兜住，``IntegrityError`` 回查后翻译成同一个 409（同 ``patch_question``）。
+    """
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    asset = await _load_question_asset(session, ctx, question_id=question_id, asset_id=asset_id)
+
+    updates = payload.model_dump(exclude_unset=True)
+
+    # 结果值在进入写入之前就先算好成普通局部变量——``nested.rollback()`` 会 expire 掉
+    # ``asset`` 的所有已加载属性，之后在 except 分支里再读 ``asset.option_key`` 会触发一次
+    # 隐式刷新（async session 里同步属性访问 = MissingGreenlet，一个 500）。
+    result_role: AssetRole = updates.get("role", asset.role)
+    result_option_key: str | None = updates.get("option_key", asset.option_key)
+    _require_option_key_for_option_role(result_role, result_option_key)
+
+    option_key_changed = "option_key" in updates
+    if (
+        option_key_changed
+        and result_option_key is not None
+        and await _option_key_taken(
+            session,
+            tenant_id=ctx.tenant_id,
+            question_id=question_id,
+            option_key=result_option_key,
+            exclude_id=asset_id,
+        )
+    ):
+        raise ConflictError(f"选项 {result_option_key} 已被本题的另一张图片占用")
+
+    nested = await session.begin_nested()
+    try:
+        # 字段名与列名一一对应（见 QuestionAssetPatchRequest），没有需要特殊处理的成员——
+        # 嵌套的 ``bbox`` 已经被 ``model_dump`` 展平成 ``{x,y,width,height}`` 字典，与
+        # ORDERED_JSON 的既有存法一致，不需要再 dump 一次。
+        for field, value in updates.items():
+            setattr(asset, field, value)
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        # 回查为空说明撞的不是 option_key 唯一约束——原样抛出，不冒认。
+        if (
+            option_key_changed
+            and result_option_key is not None
+            and await _option_key_taken(
+                session,
+                tenant_id=ctx.tenant_id,
+                question_id=question_id,
+                option_key=result_option_key,
+                exclude_id=asset_id,
+            )
+        ):
+            raise ConflictError(
+                f"选项 {result_option_key} 已被本题的另一张图片占用"
+            ) from None
+        raise
+    await nested.commit()
+
+    return (await _assets_out(session, ctx, store, [asset]))[0]
+
+
+@router.delete(
+    "/{question_id}/assets/{asset_id}",
+    status_code=204,
+    operation_id="deleteQuestionAsset",
+    summary="删除一张图片资产（只删数据库行，存储对象交给 GC）",
+)
+async def delete_question_asset(
+    question_id: UUID,
+    asset_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """204，**只删 ``question_assets`` 行**——``crop_key``/``source_key`` 指向的存储对象
+
+    故意不在这里同步删除。06 §4.6 的对象回收是 mark-sweep：``question_assets`` 的两列都在
+    GC 的引用台账（``admin/gc_objects.py`` 的 ``REFERENCED_KEY_SOURCES``）里，行一删，对象
+    就在下一次 ``jianti-admin gc-objects`` 时按 24 小时宽限期被回收。同步删有两条具体的
+    坏处：一次 HTTP 请求被追加一次可能超时/失败的存储往返（还要决定"行删了、对象删失败"
+    怎么办），以及一旦删错了行，对象已经不可能恢复——而拖延回收只是多占一天存储。
+    """
+    asset = await _load_question_asset(session, ctx, question_id=question_id, asset_id=asset_id)
+    await session.delete(asset)
