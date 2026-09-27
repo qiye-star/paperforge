@@ -131,6 +131,29 @@ def test_all_9_contract_stub_operations_are_in_openapi(schema: dict[str, Any], o
     assert operation_id in ids
 
 
+@pytest.mark.parametrize(
+    "operation_id",
+    ["createPaper", "savePaper", "updatePaperMeta", "deletePaper", "copyPaper"],
+)
+def test_stage_12_paper_operations_are_in_openapi(schema: dict[str, Any], operation_id: str) -> None:
+    """docs/plan/12 §4.1：试卷读写的五个新端点（Task 2）。"""
+    ids = {op["operationId"] for _, _, op in _iter_operations(schema) if "operationId" in op}
+    assert operation_id in ids
+
+
+def test_paper_routes_declare_literal_paths_before_parameter_paths() -> None:
+    """``/papers`` 系列的字面量路径（``/papers``、以后的 ``/papers/smart-fill``）必须早于
+
+    ``/papers/{paper_id}``。
+    """
+    from jianti_api.routers.papers import router
+
+    paths = [getattr(route, "path", "") for route in router.routes]
+    first_param = next(i for i, path in enumerate(paths) if path.startswith("/papers/{"))
+    literal = [i for i, path in enumerate(paths) if path.startswith("/papers") and "{" not in path]
+    assert literal and max(literal) < first_param, paths
+
+
 def test_platform_router_is_gated_at_router_level_not_per_endpoint(schema: dict[str, Any]) -> None:
     """``/platform/*`` 的 security 挂在 router 级 dependencies，不是逐端点——这里只能间接验证
 

@@ -1,101 +1,249 @@
-"""``/paper-library``、``/papers``：试卷、组卷、打印数据。旧系统三处无 HTTP 端点的 Server
+"""``/paper-library``、``/papers``：试卷库、试卷读写与复制（docs/plan/12 Task 2），打印数据（Task 6）。
 
-Component 函数（``getPaperLibrary``/``getPaperData``/``getPaperPrintData``）在这里补齐契约
-（docs/rebuild/06 §五），实现留给 12 阶段（教师端 · 组卷与打印）。
+路由声明顺序（字面量路径在参数路径之前）：``GET /paper-library`` →（Task 5 的 ``POST /papers/smart-fill``）→
+``POST /papers`` → ``GET/PUT/PATCH/DELETE /papers/{paper_id}`` → ``POST /papers/{paper_id}/copy`` →
+``GET /papers/{paper_id}/print-data``。
+
+写端点（``createPaper``/``savePaper``）的流程：Pydantic 字段校验 → ``load_paper(for_update=True)``（仅保存）→
+``check_question_availability``（R8：新增条目必须是题库卡片，``keep`` = 本卷已保存的题）顺带取回每道题的材料 →
+领域 ``check_items``（再查一遍数量 / 去重 / 板块 / 分值，加上材料连续且同板块，R7）→ 写试卷行
+（``settings_to_stored``）→ ``write_items`` 整表替换 → ``build_paper_out``。
+
+规则在 ``jianti_domains.papers``，数据库读写在 ``jianti_adapters.papers.repository``，模型与组装在
+``jianti_api.paper_schemas``。可见范围 = 租户（R9），权限一律 ``PAPER_CREATE``，打印数据 ``PAPER_PRINT``。
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_api.deps import require
-from jianti_api.routers.questions import QuestionOut
+from jianti_adapters.db.models.papers import Paper
+from jianti_adapters.papers.repository import (
+    check_question_availability,
+    copy_paper,
+    delete_paper,
+    get_folder,
+    load_library,
+    load_paper,
+    summarize,
+    write_items,
+)
+from jianti_api.deps import get_session, require, storage
+from jianti_api.paper_schemas import (
+    PaperCreateIn,
+    PaperLibraryOut,
+    PaperMetaIn,
+    PaperOut,
+    PaperSettingsIO,
+    PaperSummaryOut,
+    PaperWriteIn,
+    build_paper_out,
+    folder_out,
+    settings_from_io,
+    summary_out,
+)
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import NotImplementedYetError
+from jianti_core.time import now
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
+from jianti_domains.papers.items import ItemSpec, check_items
+from jianti_domains.papers.settings import settings_to_stored
+from jianti_domains.ports import StoragePort
 
 router = APIRouter(tags=["papers"])
-
-
-class PaperFolderOut(CamelModel):
-    id: UUID
-    parent_id: UUID | None
-    name: str
-
-
-class PaperSummaryOut(CamelModel):
-    id: UUID
-    folder_id: UUID | None
-    title: str
-    subtitle: str
-    question_count: int
-    subject: str
-    stage: str
-
-
-class PaperLibraryOut(CamelModel):
-    folders: list[PaperFolderOut]
-    papers: list[PaperSummaryOut]
 
 
 @router.get(
     "/paper-library",
     response_model=PaperLibraryOut,
     operation_id="getPaperLibrary",
-    summary="组卷库：文件夹树 + 试卷列表（契约占位，实现见 12）",
+    summary="试卷库：文件夹树（直属试卷数）+ 全部试卷摘要（按更新时间降序）",
 )
 async def get_paper_library(
     ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
 ) -> PaperLibraryOut:
-    raise NotImplementedYetError(stage="12")
+    folders, papers = await load_library(session, tenant_id=ctx.tenant_id)
+    return PaperLibraryOut(
+        folders=[folder_out(folder, count) for folder, count in folders],
+        papers=[summary_out(summary) for summary in papers],
+    )
 
 
-class PaperOut(CamelModel):
-    id: UUID
-    title: str
-    subtitle: str
-    settings: dict[str, Any]
-    questions: list[QuestionOut]
+async def _validated_write(
+    session: AsyncSession,
+    ctx: TenantContext,
+    payload: PaperWriteIn,
+    *,
+    keep: frozenset[UUID],
+) -> tuple[list[ItemSpec], dict[str, object]]:
+    """可用性（R8）+ 领域条目规则；返回 ``(item_specs, stored_settings)``。"""
+    specs = payload.item_specs()
+    material_of = await check_question_availability(
+        session, tenant_id=ctx.tenant_id, question_ids=[spec.question_id for spec in specs], keep=keep
+    )
+    settings = settings_from_io(payload.settings)
+    check_items(specs, section_ids=[section.id for section in settings.sections], material_of=material_of)
+    return specs, settings_to_stored(settings)
+
+
+@router.post(
+    "/papers",
+    response_model=PaperOut,
+    status_code=201,
+    operation_id="createPaper",
+    summary="新建试卷（保存到卷库）",
+)
+async def create_paper(
+    payload: PaperCreateIn,
+    ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> PaperOut:
+    """条目必须都是题库卡片（否则 422 ``paper_question_unavailable``，``extra.questionIds``）；
+    同一材料的小题须相邻且同板块（否则 422 ``validation_failed``，
+    ``extra.reason = material_not_contiguous``）；``folderId`` 必须是
+    本租户的试卷文件夹（否则 404）。
+    """
+    if payload.folder_id is not None:
+        await get_folder(session, tenant_id=ctx.tenant_id, folder_id=payload.folder_id)
+    specs, stored = await _validated_write(session, ctx, payload, keep=frozenset())
+    paper = Paper(
+        tenant_id=ctx.tenant_id,
+        title=payload.title,
+        subtitle=payload.subtitle,
+        settings=stored,
+        folder_id=payload.folder_id,
+        created_by=ctx.user_id,
+    )
+    session.add(paper)
+    await session.flush()
+    await write_items(session, tenant_id=ctx.tenant_id, paper_id=paper.id, items=specs)
+    record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper.id)
+    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, record=record)
 
 
 @router.get(
     "/papers/{paper_id}",
     response_model=PaperOut,
     operation_id="getPaper",
-    summary="试卷详情，含组卷设置（契约占位，实现见 12）",
+    summary="打开试卷：设置 + 条目（题卡、分值、板块、是否仍在题库）",
 )
 async def get_paper(
     paper_id: UUID,
     ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
 ) -> PaperOut:
-    raise NotImplementedYetError(stage="12")
+    """设置不合 v1（旧数据）时回落课堂测试的默认设置，不在板块里的条目归入第一个板块（R2）。"""
+    record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper_id)
+    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, record=record)
 
 
-class PrintAssetOut(CamelModel):
-    id: UUID
-    #: 预签名 GET URL——不内联 base64（docs/rebuild/06 §4.7；取代旧系统
-    #: ``getPaperPrintData`` 把裁剪图塞进 data: URL 的做法）。签发失败时为 None。
-    url: str | None
-    label: str
+@router.put(
+    "/papers/{paper_id}",
+    response_model=PaperOut,
+    operation_id="savePaper",
+    summary="保存试卷（整体替换标题、设置与全部条目）",
+)
+async def save_paper(
+    paper_id: UUID,
+    payload: PaperWriteIn,
+    ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> PaperOut:
+    """本卷已保存的条目即使后来离开题库（改回待复核、换了主版本）也可原样保留；新加的条目必须是卡片（R8）。
+    同一份卷两处同时保存 = 后写覆盖（不做乐观锁，R20）。
+    """
+    record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper_id, for_update=True)
+    keep = frozenset(item.question_id for item in record.items)
+    specs, stored = await _validated_write(session, ctx, payload, keep=keep)
+    paper = record.paper
+    paper.title = payload.title
+    paper.subtitle = payload.subtitle
+    paper.settings = stored
+    # 只改了条目时试卷行本身可能没有变化，``onupdate`` 不会触发——显式写更新时间。
+    paper.updated_at = now()
+    await session.flush()
+    await write_items(session, tenant_id=ctx.tenant_id, paper_id=paper.id, items=specs)
+    record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper.id)
+    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, record=record)
 
 
-class PrintQuestionOut(CamelModel):
-    id: UUID
-    number: str
-    stem: str
-    assets: list[PrintAssetOut]
+@router.patch(
+    "/papers/{paper_id}",
+    response_model=PaperSummaryOut,
+    operation_id="updatePaperMeta",
+    summary="改名 / 移动试卷（folderId 显式 null = 移到根目录）",
+)
+async def update_paper_meta(
+    paper_id: UUID,
+    payload: PaperMetaIn,
+    ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PaperSummaryOut:
+    """``title``/``folderId`` 缺省 = 不动；``folderId`` 显式 ``null`` = 移到根——两种请求体里
+    ``folder_id`` 都是 ``None``，靠 ``model_fields_set`` 区分（照 ``question_folders.py`` 的 PATCH）。
+    目标文件夹必须是本租户的（否则 404）。
+    """
+    record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper_id)
+    paper = record.paper
+    if "title" in payload.model_fields_set and payload.title is not None:
+        paper.title = payload.title
+    if "folder_id" in payload.model_fields_set:
+        if payload.folder_id is not None:
+            await get_folder(session, tenant_id=ctx.tenant_id, folder_id=payload.folder_id)
+        paper.folder_id = payload.folder_id
+    await session.flush()
+    return summary_out(await summarize(session, tenant_id=ctx.tenant_id, paper=paper))
+
+
+@router.delete(
+    "/papers/{paper_id}",
+    status_code=204,
+    operation_id="deletePaper",
+    summary="删除试卷（已布置为作业的不能删）",
+)
+async def delete_paper_endpoint(
+    paper_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """被作业引用 → 409 ``paper_assigned``（R10）。条目随试卷级联删除，题目不受影响。"""
+    await delete_paper(session, tenant_id=ctx.tenant_id, paper_id=paper_id)
+
+
+@router.post(
+    "/papers/{paper_id}/copy",
+    response_model=PaperSummaryOut,
+    status_code=201,
+    operation_id="copyPaper",
+    summary="复制一份试卷（标题加「（副本）」，同文件夹）",
+)
+async def copy_paper_endpoint(
+    paper_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PaperSummaryOut:
+    """设置与条目原样复制，条目不做题库可用性校验——复制的是快照（R23）。标题超过 120 字时先截原标题。"""
+    paper = await copy_paper(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, paper_id=paper_id)
+    return summary_out(await summarize(session, tenant_id=ctx.tenant_id, paper=paper))
 
 
 class PaperPrintDataOut(CamelModel):
+    """打印数据（契约占位）。Task 6 把真正的模型（``PrintItemOut``/``PrintMaterialOut``…）放进
+    ``jianti_api.paper_schemas`` 并替换这里。"""
+
     id: UUID
     title: str
     subtitle: str
-    settings: dict[str, Any]
-    questions: list[PrintQuestionOut]
+    settings: PaperSettingsIO
 
 
 @router.get(

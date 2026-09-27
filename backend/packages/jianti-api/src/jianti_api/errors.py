@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 
 from fastapi import FastAPI, Request
@@ -178,8 +179,20 @@ async def _handle_validation_error(request: Request, exc: Exception) -> JSONResp
         status=422,
         title=title,
         detail=title,
-        extra={"errors": jsonable_encoder(exc.errors())},
+        extra={"errors": _finite(jsonable_encoder(exc.errors()))},
     )
+
+
+def _finite(value: object) -> object:
+    """把 ``NaN``/``±Infinity`` 换成字符串——Python 的 ``json`` 接受这些字面量作请求体，Pydantic 拒绝后原样
+    放进错误的 ``input``，而 ``JSONResponse`` 严格按 JSON 标准序列化，不换掉的话 422 会变成 500。"""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, list):
+        return [_finite(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    return value
 
 
 async def _handle_http_exception(request: Request, exc: Exception) -> Response:

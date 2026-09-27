@@ -1,0 +1,352 @@
+"""试卷的入参 / 出参模型与组装函数（docs/plan/12 §4.2，Task 2）。
+
+入参在这里做**字段级**校验（长度、正则、分值 ``0..100`` 且步长 0.5、板块 id / 题型 / 题目不重复、
+条目板块存在），给出带字段定位的 422 ``validation_failed``；同样的条目规则在领域层
+``jianti_domains.papers.items.check_items`` 再查一次（再加材料连续）——那一层兜住绕过 HTTP
+直接调服务函数的路径。
+
+分值出入参都是 JSON number：入参 ``float`` 经 ``Decimal(str(x))`` 入库（``Numeric(6,2)``），
+出参 ``float(Decimal)``。Python 的 ``json`` 接受 ``NaN``/``Infinity`` 字面量，``Decimal("NaN")``
+进领域层的 ``check_score`` 会抛 ``InvalidOperation``（500）——所以分值字段 ``allow_inf_nan=False``，
+在这里就拒成 422。
+
+``build_paper_out`` 用 ``build_bank_questions`` 组题卡，**不走** ``cards_for_ids``：卷里可以有已离开题库的题
+（R8：已保存的条目原样保留），也可以有合并组的非主版本（选入之后主版本换了），它们都要原样显示；``inBank``
+另用一条查询判定。
+
+``PaperFolderOut`` 只有一份定义（Task 3 的 ``paper_folder_schemas``，这里重导出）：两处各定义一个同名模型，
+OpenAPI 会把其中一个改写成前缀长名，生成的前端类型就分裂成两个。
+
+不 import 任何路由模块（同 ``bank_schemas`` 的说明）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import AfterValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from jianti_adapters.db.models.bank import Question
+from jianti_adapters.db.models.papers import PaperFolder
+from jianti_adapters.papers.repository import (
+    LibrarySummary,
+    PaperRecord,
+    in_bank_question_ids,
+    paper_settings,
+)
+from jianti_api.bank_schemas import BankQuestionOut, build_bank_questions
+from jianti_api.paper_folder_schemas import PaperFolderOut
+from jianti_api.schemas import CamelModel
+from jianti_domains.enums import QuestionType
+from jianti_domains.papers.items import MAX_ITEMS, ItemSpec
+from jianti_domains.papers.presets import PaperPreset
+from jianti_domains.papers.settings import PaperSettings, SectionSettings, resolve_section, settings_to_stored
+from jianti_domains.ports import StoragePort
+from jianti_domains.taxonomy import EducationStage
+
+
+def _half_step(value: float) -> float:
+    """``0 ≤ x ≤ 100`` 且 ``x * 2`` 为整数（步长 0.5）。"""
+    if not (0 <= value <= 100 and float(value * 2).is_integer()):
+        raise ValueError("分值须在 0~100 之间，且为 0.5 的整数倍")
+    return value
+
+
+#: 分值：JSON number，``0..100``、步长 0.5，拒绝 ``NaN``/``±Infinity``。
+Score = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False), AfterValidator(_half_step)]
+SectionId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
+PaperTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+PaperSubtitle = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]
+
+
+def _to_decimal(value: float) -> Decimal:
+    return Decimal(str(value))
+
+
+# ── 设置 ──────────────────────────────────────────────────────────────────────
+
+
+class PaperSectionIO(CamelModel):
+    """一个板块。``title`` 不含序号（序号由卷面按非空板块的顺序生成，R5）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: SectionId
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    accepted_types: list[QuestionType] = Field(min_length=1, max_length=4)
+    default_score: Score
+    #: 题目进入板块时的初始分序列（R4：``scoreSequence[板块内序号] ?? defaultScore``）。
+    score_sequence: list[Score] = Field(default_factory=list, max_length=200)
+
+
+class PaperSettingsIO(CamelModel):
+    """试卷设置 v1（R2，存 ``papers.settings``）。题目顺序、分值、所属板块只在条目里。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1]
+    preset_key: PaperPreset
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+    stage: EducationStage
+    columns: Literal[1, 2]
+    show_candidate_info: bool
+    notice: Annotated[str, StringConstraints(max_length=1000)]
+    sections: list[PaperSectionIO] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def _distinct(self) -> Self:
+        ids = [section.id for section in self.sections]
+        if len(set(ids)) != len(ids):
+            raise ValueError("板块 id 不能重复")
+        for section in self.sections:
+            if not section.accepted_types or len(set(section.accepted_types)) != len(section.accepted_types):
+                raise ValueError("板块接受的题型不能为空、不能重复")
+        return self
+
+
+def settings_from_io(settings: PaperSettingsIO) -> PaperSettings:
+    return PaperSettings(
+        preset_key=settings.preset_key,
+        subject=settings.subject,
+        stage=settings.stage,
+        columns=settings.columns,
+        show_candidate_info=settings.show_candidate_info,
+        notice=settings.notice,
+        sections=tuple(
+            SectionSettings(
+                id=section.id,
+                title=section.title,
+                accepted_types=tuple(section.accepted_types),
+                default_score=_to_decimal(section.default_score),
+                score_sequence=tuple(_to_decimal(score) for score in section.score_sequence),
+            )
+            for section in settings.sections
+        ),
+    )
+
+
+def settings_to_io(settings: PaperSettings) -> PaperSettingsIO:
+    return PaperSettingsIO.model_validate(settings_to_stored(settings))
+
+
+# ── 入参 ──────────────────────────────────────────────────────────────────────
+
+
+class PaperItemIn(CamelModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_id: UUID
+    section_id: SectionId
+    score: Score
+
+
+class PaperWriteIn(CamelModel):
+    """保存（``PUT``，整体替换）与新建的共同部分。``items`` 的顺序就是卷面顺序。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: PaperTitle
+    subtitle: PaperSubtitle
+    settings: PaperSettingsIO
+    items: list[PaperItemIn] = Field(min_length=1, max_length=MAX_ITEMS)
+
+    @model_validator(mode="after")
+    def _items_match_settings(self) -> Self:
+        section_ids = {section.id for section in self.settings.sections}
+        seen: set[UUID] = set()
+        for item in self.items:
+            if item.section_id not in section_ids:
+                raise ValueError(f"条目的板块 {item.section_id!r} 不在试卷设置的板块里")
+            if item.question_id in seen:
+                raise ValueError("同一道题不能在试卷里出现两次")
+            seen.add(item.question_id)
+        return self
+
+    def item_specs(self) -> list[ItemSpec]:
+        return [
+            ItemSpec(question_id=item.question_id, section_id=item.section_id, score=_to_decimal(item.score))
+            for item in self.items
+        ]
+
+
+class PaperCreateIn(PaperWriteIn):
+    #: 放进哪个试卷文件夹；缺省或 ``null`` = 根目录。必须是本租户的文件夹（否则 404）。
+    folder_id: UUID | None = None
+
+
+class PaperMetaIn(CamelModel):
+    """改名 / 移动。两项都可选；``folderId`` 显式 ``null`` = 移到根，缺省 = 不动
+
+    （端点读 ``model_fields_set``）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: PaperTitle | None = None
+    folder_id: UUID | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_null(cls, value: str | None) -> str | None:
+        # 默认值不经过校验器，走到这里的 ``None`` 只可能是请求体里显式的 ``"title": null``。
+        if value is None:
+            raise ValueError("标题不能为 null")
+        return value
+
+
+# ── 出参 ──────────────────────────────────────────────────────────────────────
+
+
+class PaperItemOut(CamelModel):
+    question_id: UUID
+    section_id: str
+    score: float
+    #: 这道题此刻是否仍是题库卡片；``false`` 时界面标「已不在题库」（R8）。
+    in_bank: bool
+    question: BankQuestionOut
+
+
+class PaperOut(CamelModel):
+    id: UUID
+    folder_id: UUID | None
+    title: str
+    subtitle: str
+    settings: PaperSettingsIO
+    #: 卷面顺序（``position`` 升序）。
+    items: list[PaperItemOut]
+    total_score: float
+    created_at: datetime
+    updated_at: datetime
+
+
+class PaperSummaryOut(CamelModel):
+    """试卷库的一行。``subject``/``stage``/``presetKey``/``columns`` 取自设置（不合 v1 时为回落值）。"""
+
+    id: UUID
+    folder_id: UUID | None
+    title: str
+    subtitle: str
+    subject: str
+    stage: EducationStage
+    preset_key: PaperPreset
+    columns: Literal[1, 2]
+    question_count: int
+    total_score: float
+    #: 被多少份作业引用；``> 0`` 时不能删除（``paper_assigned``）。
+    assignment_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class PaperLibraryOut(CamelModel):
+    folders: list[PaperFolderOut]
+    #: ``updatedAt`` 降序。
+    papers: list[PaperSummaryOut]
+
+
+# ── 组装 ──────────────────────────────────────────────────────────────────────
+
+
+def folder_out(folder: PaperFolder, paper_count: int) -> PaperFolderOut:
+    return PaperFolderOut(id=folder.id, parent_id=folder.parent_id, name=folder.name, paper_count=paper_count)
+
+
+def summary_out(summary: LibrarySummary) -> PaperSummaryOut:
+    paper = summary.paper
+    settings = paper_settings(paper)
+    return PaperSummaryOut(
+        id=paper.id,
+        folder_id=paper.folder_id,
+        title=paper.title,
+        subtitle=paper.subtitle or "",
+        subject=settings.subject,
+        stage=settings.stage,
+        preset_key=settings.preset_key,
+        columns=settings.columns,
+        question_count=summary.question_count,
+        total_score=float(summary.total_score),
+        assignment_count=summary.assignment_count,
+        created_at=paper.created_at,
+        updated_at=paper.updated_at,
+    )
+
+
+async def _item_questions(
+    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+) -> dict[UUID, Question]:
+    if not question_ids:
+        return {}
+    rows = await session.execute(
+        select(Question).where(Question.tenant_id == tenant_id, Question.id.in_(list(question_ids)))
+    )
+    return {question.id: question for question in rows.scalars()}
+
+
+async def build_paper_out(
+    session: AsyncSession, storage: StoragePort, *, tenant_id: UUID, record: PaperRecord
+) -> PaperOut:
+    """``load_paper`` 的结果 → ``PaperOut``。查询条数固定：题目 1、``build_bank_questions`` 的固定几条、
+    ``inBank`` 1。
+
+    设置按 R2 宽容读取；条目的 ``section_id`` 不在板块里时归入第一个板块（``resolve_section``）。
+    """
+    paper = record.paper
+    settings = paper_settings(paper)
+    question_ids = [item.question_id for item in record.items]
+    by_id = await _item_questions(session, tenant_id=tenant_id, question_ids=question_ids)
+    # 外键 RESTRICT 保证条目引用的题都在；防御性地跳过找不到的（总分与条目保持一致）。
+    items = [item for item in record.items if item.question_id in by_id]
+    cards = await build_bank_questions(
+        session, storage, tenant_id=tenant_id, questions=[by_id[item.question_id] for item in items]
+    )
+    in_bank = await in_bank_question_ids(
+        session, tenant_id=tenant_id, question_ids=[item.question_id for item in items]
+    )
+    scores = [Decimal(str(item.score)) for item in items]
+    return PaperOut(
+        id=paper.id,
+        folder_id=paper.folder_id,
+        title=paper.title,
+        subtitle=paper.subtitle or "",
+        settings=settings_to_io(settings),
+        items=[
+            PaperItemOut(
+                question_id=item.question_id,
+                section_id=resolve_section(item.section_id, settings),
+                score=float(score),
+                in_bank=item.question_id in in_bank,
+                question=card,
+            )
+            for item, score, card in zip(items, scores, cards, strict=True)
+        ],
+        total_score=float(sum(scores, Decimal(0))),
+        created_at=paper.created_at,
+        updated_at=paper.updated_at,
+    )
+
+
+__all__ = [
+    "PaperCreateIn",
+    "PaperFolderOut",
+    "PaperItemIn",
+    "PaperItemOut",
+    "PaperLibraryOut",
+    "PaperMetaIn",
+    "PaperOut",
+    "PaperSectionIO",
+    "PaperSettingsIO",
+    "PaperSummaryOut",
+    "PaperWriteIn",
+    "Score",
+    "build_paper_out",
+    "folder_out",
+    "settings_from_io",
+    "settings_to_io",
+    "summary_out",
+]
