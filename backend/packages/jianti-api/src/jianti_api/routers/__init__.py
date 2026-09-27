@@ -37,9 +37,12 @@
 
 - ``/paper-folders``（12 Task 3：卷库文件夹的创建/改名移动/删除，与题库文件夹同一套
   8 层 / 同级不重名规则，``scope_label="卷库"``，见 ``paper_folders.py``）
+- ``/paper-templates``（12 Task 4：我的模板——``listPaperTemplates``/``createPaperTemplate``/
+  ``replacePaperTemplate``/``deletePaperTemplate`` 全部真实，见 ``paper_templates.py``；
+  四个内置预设不入库，只存教师自建 ``kind = custom`` 行，R22）
 
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
-``paper-templates``（12）/ ``classes``、``assignments``、``submissions``、``practice``（13）。
+``classes``、``assignments``、``submissions``、``practice``（13）。
 """
 
 from fastapi import APIRouter
@@ -53,6 +56,7 @@ from jianti_api.routers import (
     health,
     models,
     paper_folders,
+    paper_templates,
     papers,
     platform,
     question_folders,
@@ -89,6 +93,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 12 阶段 Task 3：卷库文件夹的创建/改名移动/删除（``/paper-folders``，独立前缀，
     # 与 papers.router 的 ``/paper-library``、``/papers`` 无冲突）。
     paper_folders.router,
+    # 12 阶段 Task 4：我的模板（``/paper-templates``，独立前缀，与 papers.router 的
+    # ``/papers``/``/paper-library`` 无冲突）。
+    paper_templates.router,
     tenant.router,
     files.router,
     models.router,
@@ -106,6 +113,7 @@ __all__ = [
     "health",
     "models",
     "paper_folders",
+    "paper_templates",
     "papers",
     "platform",
     "question_folders",
