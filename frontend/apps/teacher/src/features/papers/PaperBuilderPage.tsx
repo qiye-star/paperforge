@@ -5,6 +5,8 @@
  * - 取数：`/papers/new?ids=` → `fetchApprovedQuestions(ids)`（内部按 100 个一批，R18）→ `resolveInitialPaperQuestions` 保序 →
  *   `addQuestions`；新卷设置取当前教学范围（`newPaperDraft`）。`/papers/:paperId` → `usePaper` → `hydrate`，随即
  *   `markSaved(指纹)`——打开的就是服务端已保存的版本，状态从一开始就是「已保存」（打印可点、离开不拦）。
+ *   `usePaper` 带 `refetchOnMount: "always"`，只拿挂载之后取回的数据建草稿（M-3：不拿缓存里过时的旧卷）。
+ * - 500 题上限（M-4）：加题 / 智能补齐 / `?ids=` 由 reducer 按顺序截到 `PAPER_ITEM_LIMIT`，`draft.limitNotice` 一变就提示。
  * - 顶栏：「卷库」/ 标题 / 状态（+ 保存失败的文案）/ 两个打印按钮（仅「已保存且无改动」可点，新标签页打开打印页）/「保存到卷库」
  *   （保存中或没有题时禁用，防止重复创建）。保存成功跳 `/papers?paper={id}[&folder={id}]`，这次跳转不拦。
  * - 离开拦截：草稿与已保存基线不同就拦（不只看 `status === "dirty"`——保存失败时 `status` 是 `error`，改动同样没落库）；
@@ -25,7 +27,7 @@ import { canMoveItem, newPaperDraft, saveStatusLabel } from "./builderModel";
 import { ItemToolbar } from "./ItemToolbar";
 import { describePaperError } from "./paperErrors";
 import { PaperPreview } from "./PaperPreview";
-import { paperFingerprint, paperReducer, type PaperDraft } from "./paperReducer";
+import { PAPER_ITEM_LIMIT, paperFingerprint, paperReducer, type PaperDraft } from "./paperReducer";
 import { QuestionPicker } from "./QuestionPicker";
 import { TemplateDialog } from "./TemplateDialog";
 import { usePaperSave } from "./usePaperSave";
@@ -76,6 +78,14 @@ function BuilderWorkspace({ createDraft, openedSaved, initialIds, initialUnavail
     if (openedSaved) markSaved(paperFingerprint(initial));
   }, [openedSaved, markSaved, initial]);
 
+  // ---- 500 题上限（M-4）：reducer 按顺序取能放下的，超出的在这里提示 -----------------------------
+  const limitNotice = draft.limitNotice ?? null;
+  useEffect(() => {
+    if (limitNotice) {
+      setNotice({ kind: "error", text: `每份试卷最多 ${PAPER_ITEM_LIMIT} 题，已忽略超出的 ${limitNotice.dropped} 题` });
+    }
+  }, [limitNotice]);
+
   // ---- ?ids= 交接：取回卡片后按地址栏顺序加入 -------------------------------------------------
   const [idsToLoad] = useState(initialIds);
   useEffect(() => {
@@ -123,7 +133,10 @@ function BuilderWorkspace({ createDraft, openedSaved, initialIds, initialUnavail
 
   useEffect(() => {
     function onBeforeUnload(event: BeforeUnloadEvent) {
-      if (unsavedRef.current) event.preventDefault();
+      if (!unsavedRef.current) return;
+      event.preventDefault();
+      // 老浏览器（Chrome < 119 等）只认 returnValue 才弹确认。
+      event.returnValue = "";
     }
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
@@ -289,10 +302,14 @@ function NewPaperBuilder() {
 }
 
 function SavedPaperBuilder({ paperId }: { paperId: string }) {
-  const paper = usePaper(paperId);
-  // 只用第一次拿到的数据建草稿：保存后 `["papers"]` 被失效重取，不能把教师正在改的草稿冲掉。
+  // M-3：缓存里可能是旧数据（例如卷库里刚改名、失效后的重取还没回来就点了「继续编辑」）——拿它建草稿，
+  // 教师一保存就把改名冲回去。所以挂载时一定重取（`refetchOnMount: "always"`），并且只用**挂载之后**
+  // 取回来的那份建草稿（`isFetchedAfterMount && !isFetching`）。
+  const paper = usePaper(paperId, { refetchOnMount: "always" });
+  // 只用第一次拿到的新数据建草稿：保存后 `["papers"]` 被失效重取，不能把教师正在改的草稿冲掉。
   const [opened, setOpened] = useState<Paper | null>(null);
-  if (paper.data && opened === null) setOpened(paper.data);
+  const fresh = paper.isFetchedAfterMount && !paper.isFetching && !paper.isError;
+  if (paper.data && fresh && opened === null) setOpened(paper.data);
 
   if (opened) {
     return (

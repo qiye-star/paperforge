@@ -16,15 +16,17 @@
  *
  * `paperFingerprint`/`toWriteBody` 只看 `title`/`subtitle`/`settings`/`items`——`questions`
  * 是渲染用缓存、`selectedQuestionId` 是浮动工具条的界面状态，两者都不影响「有没有改动」
- * （R24：选中状态不进脏指纹）。
+ * （R24：选中状态不进脏指纹）；`limitNotice`（500 题上限的提示，M-4）同样不进。
  */
 import {
+  initialScore,
   insertItems,
   moveToSection,
   moveUnit,
   presetByKey,
   redistribute,
   removeItem as removeDraftItem,
+  sectionForType,
   typeLabels,
   type DraftItem,
   type ItemMeta,
@@ -47,7 +49,38 @@ export type PaperDraft = {
   questions: Record<string, BankQuestion>;
   /** 浮动工具条选中的题（不进指纹，R24）。 */
   selectedQuestionId: string | null;
+  /**
+   * 最近一次加题因为 500 题上限（`PAPER_ITEM_LIMIT`）被忽略了几道（M-4）；不进指纹、不进写入体，
+   * 只给页面弹提示用。每次超出都换一个新对象（`seq` 递增），页面按引用变化弹提示；没超出时保持原引用。
+   */
+  limitNotice?: { dropped: number; seq: number } | null;
 };
+
+/** 每份试卷最多 500 题（契约 `PaperWriteIn.items[1..500]`，后端 `MAX_ITEMS`）。 */
+export const PAPER_ITEM_LIMIT = 500;
+
+/** 剔掉已在卷上的题与同批里重复的题（保持顺序）。 */
+function notYetInPaper<T>(state: PaperDraft, candidates: readonly T[], idOf: (candidate: T) => string): T[] {
+  const seen = new Set(state.items.map((item) => item.questionId));
+  const fresh: T[] = [];
+  for (const candidate of candidates) {
+    const id = idOf(candidate);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    fresh.push(candidate);
+  }
+  return fresh;
+}
+
+/** 按顺序取能放下的；有被忽略的就换一个新的 `limitNotice`。 */
+function capToLimit<T>(state: PaperDraft, fresh: T[]): { kept: T[]; limitNotice: PaperDraft["limitNotice"] } {
+  const room = Math.max(0, PAPER_ITEM_LIMIT - state.items.length);
+  if (fresh.length <= room) return { kept: fresh, limitNotice: state.limitNotice ?? null };
+  return {
+    kept: fresh.slice(0, room),
+    limitNotice: { dropped: fresh.length - room, seq: (state.limitNotice?.seq ?? 0) + 1 },
+  };
+}
 
 export type PaperAction =
   | { type: "hydrate"; paper: Paper }
@@ -228,20 +261,38 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
       return { ...state, settings: { ...state.settings, notice: action.value } };
 
     case "addQuestions": {
+      // 已在卷上 / 同批重复的题本来就会被 insertItems 忽略——先剔掉，免得它们占掉 500 题上限的名额。
+      const fresh = notYetInPaper(state, action.questions, (question) => question.id);
+      const { kept, limitNotice } = capToLimit(state, fresh);
+      if (kept.length === 0) return limitNotice === (state.limitNotice ?? null) ? state : { ...state, limitNotice };
       const questions = { ...state.questions };
-      for (const question of action.questions) questions[question.id] = question;
-      const added = action.questions.map((question) => ({ questionId: question.id, meta: itemMetaFromQuestion(question) }));
+      for (const question of kept) questions[question.id] = question;
+      const added = kept.map((question) => ({ questionId: question.id, meta: itemMetaFromQuestion(question) }));
       const items = insertItems(state.items, state.settings.sections, added, metaLookup(questions));
-      return { ...state, items, questions };
+      return { ...state, items, questions, limitNotice };
     }
 
     case "applySmartFill": {
+      const fresh = notYetInPaper(state, action.additions, (addition) => addition.question.id);
+      const { kept, limitNotice } = capToLimit(state, fresh);
       const questions = { ...state.questions };
-      for (const addition of action.additions) questions[addition.question.id] = addition.question;
+      for (const addition of kept) questions[addition.question.id] = addition.question;
+      const sections = state.settings.sections;
+      const knownSectionIds = new Set(sections.map((section) => section.id));
+      const countBySection = new Map<string, number>();
+      for (const item of state.items) countBySection.set(item.sectionId, (countBySection.get(item.sectionId) ?? 0) + 1);
       let items = state.items;
-      for (const addition of action.additions) {
-        if (items.some((item) => item.questionId === addition.question.id)) continue;
-        items = [...items, { questionId: addition.question.id, sectionId: addition.sectionId, score: addition.score }];
+      for (const addition of kept) {
+        let { sectionId, score } = addition;
+        // M-2：请求在路上时教师删掉了这个板块——按题型重新归到 sectionForType 的板块、分值取那个板块的初始分
+        // （跟 addQuestions 一样的规则），否则它排到最后、保存时 sectionId ∉ settings.sections 被 422 拒绝。
+        if (!knownSectionIds.has(sectionId)) {
+          sectionId = sectionForType(sections, addition.question.type);
+          const target = sections.find((section) => section.id === sectionId)!;
+          score = initialScore(target, countBySection.get(sectionId) ?? 0);
+        }
+        countBySection.set(sectionId, (countBySection.get(sectionId) ?? 0) + 1);
+        items = [...items, { questionId: addition.question.id, sectionId, score }];
       }
       // R16 的补齐是「按板块轮转」返回的（choice/answer/choice/answer/…），字面顺序追加会打断
       // 「数组按 settings.sections 顺序分组」这条不变式（fix round 1 CRITICAL：之后 moveItem 在
@@ -252,7 +303,7 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
       items = items
         .slice()
         .sort((a, b) => (rankOf.get(a.sectionId) ?? Number.POSITIVE_INFINITY) - (rankOf.get(b.sectionId) ?? Number.POSITIVE_INFINITY));
-      return { ...state, items, questions };
+      return { ...state, items, questions, limitNotice };
     }
 
     case "removeItem":

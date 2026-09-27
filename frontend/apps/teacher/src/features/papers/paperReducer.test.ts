@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { PaperSectionSettings, PaperSettings } from "@jianti/domain";
 import type { BankQuestion, Paper, PaperTemplate } from "@jianti/api-client";
 
-import { deriveSaveStatus, paperFingerprint, paperReducer, toWriteBody, type PaperDraft } from "./paperReducer";
+import { deriveSaveStatus, PAPER_ITEM_LIMIT, paperFingerprint, paperReducer, toWriteBody, type PaperDraft } from "./paperReducer";
 
 // ---- 夹具 ----------------------------------------------------------------
 
@@ -412,6 +412,83 @@ describe("applySmartFill", () => {
 
     const movedDown = paperReducer(state, { type: "moveItem", id: "c2", delta: 1 });
     expect(movedDown.items.map((it) => it.questionId)).toEqual(["c1", "c3", "c2", "c4", "a1", "a2", "a3"]);
+  });
+});
+
+describe("applySmartFill——请求期间板块被删（M-2）", () => {
+  it("sectionId 已不存在的补题按题型重新归到 sectionForType 的板块，分值取该板块的初始分，数组仍按板块分组", () => {
+    const sections = [
+      section({ id: "choice", acceptedTypes: ["single"], defaultScore: 3, scoreSequence: [3, 4, 6] }),
+      section({ id: "answer", acceptedTypes: ["answer"], defaultScore: 12 }),
+    ];
+    const c1 = makeQuestion({ id: "c1", type: "single" });
+    const a1 = makeQuestion({ id: "a1", type: "answer" });
+    const c2 = makeQuestion({ id: "c2", type: "single" });
+    const a2 = makeQuestion({ id: "a2", type: "answer" });
+    let state = emptyDraft({ settings: { ...CLASSROOM_QUIZ_SETTINGS, sections } });
+    state = paperReducer(state, { type: "addQuestions", questions: [c1, a1] });
+
+    // 请求发出时还有 "gone" 板块，返回前被教师删掉了。
+    state = paperReducer(state, {
+      type: "applySmartFill",
+      additions: [
+        { sectionId: "gone", score: 99, question: c2 },
+        { sectionId: "gone", score: 99, question: a2 },
+      ],
+    });
+
+    expect(state.items).toEqual([
+      { questionId: "c1", sectionId: "choice", score: 3 },
+      { questionId: "c2", sectionId: "choice", score: 4 },
+      { questionId: "a1", sectionId: "answer", score: 12 },
+      { questionId: "a2", sectionId: "answer", score: 12 },
+    ]);
+    const known = new Set(sections.map((s) => s.id));
+    expect(toWriteBody(state).items.every((item) => known.has(item.sectionId))).toBe(true);
+  });
+});
+
+describe("每卷最多 500 题（M-4）", () => {
+  function questions(prefix: string, count: number): BankQuestion[] {
+    return Array.from({ length: count }, (_, i) => makeQuestion({ id: `${prefix}${i}`, type: "single" }));
+  }
+
+  it("addQuestions 超出上限：按顺序取能放下的，记下忽略了几道", () => {
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: questions("a", 498) });
+    const batch = questions("b", 5);
+    state = paperReducer(state, { type: "addQuestions", questions: batch });
+    expect(PAPER_ITEM_LIMIT).toBe(500);
+    expect(state.items).toHaveLength(500);
+    expect(state.items.slice(-2).map((item) => item.questionId)).toEqual(["b0", "b1"]);
+    expect(state.limitNotice?.dropped).toBe(3);
+  });
+
+  it("已在卷上的题不算超出；没超出时不产生提示；limitNotice 不进指纹", () => {
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: questions("a", 500) });
+    expect(state.limitNotice ?? null).toBeNull();
+    const again = paperReducer(state, { type: "addQuestions", questions: questions("a", 3) });
+    expect(again.limitNotice ?? null).toBeNull();
+    const over = paperReducer(state, { type: "addQuestions", questions: [makeQuestion({ id: "z", type: "single" })] });
+    expect(over.items).toHaveLength(500);
+    expect(over.limitNotice?.dropped).toBe(1);
+    expect(paperFingerprint(over)).toBe(paperFingerprint(state));
+    // 同样的超出再来一次也要能再提示一次（seq 递增，页面按引用变化弹提示）。
+    const overAgain = paperReducer(over, { type: "addQuestions", questions: [makeQuestion({ id: "z", type: "single" })] });
+    expect(overAgain.limitNotice).not.toBe(over.limitNotice);
+  });
+
+  it("applySmartFill 超出上限：按顺序取能放下的，记下忽略了几道", () => {
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: questions("a", 499) });
+    state = paperReducer(state, {
+      type: "applySmartFill",
+      additions: questions("s", 3).map((question) => ({ sectionId: "objective", score: 5, question })),
+    });
+    expect(state.items).toHaveLength(500);
+    expect(state.items.at(-1)!.questionId).toBe("s0");
+    expect(state.limitNotice?.dropped).toBe(2);
   });
 });
 

@@ -93,11 +93,16 @@ export function usePaperLibrary() {
   return useQuery({ queryKey: qk.paperLibrary(), queryFn: fetchPaperLibrary });
 }
 
-export function usePaper(paperId: string | null) {
+/**
+ * `options.refetchOnMount`：组卷工作台传 `"always"`——它要拿挂载之后重取的那份建草稿，不能用缓存里可能已经过时的
+ * 旧数据（docs/rebuild/12 终审 M-3）。缺省沿用全局默认（数据过期才重取）。
+ */
+export function usePaper(paperId: string | null, options: { refetchOnMount?: boolean | "always" } = {}) {
   return useQuery({
     queryKey: qk.paper(paperId ?? ""),
     queryFn: () => fetchPaper(paperId as string),
     enabled: Boolean(paperId),
+    ...(options.refetchOnMount === undefined ? {} : { refetchOnMount: options.refetchOnMount }),
   });
 }
 

@@ -295,6 +295,17 @@ describe("PaperBuilderPage：新卷", () => {
     expect(query(".pb-smart-fill-result")?.textContent).toBe("已补 1 题，还差 84 分：当前范围内没有更多合适的题");
   });
 
+  it("?ids= 超过 500 题：按地址栏顺序只取前 500 道，并提示忽略了几道（M-4）", async () => {
+    const ids = Array.from({ length: 503 }, (_, i) => `q-${i}`);
+    on("GET", "/api/questions/approved", (call) =>
+      jsonResponse(call.url.searchParams.getAll("ids").map((id) => makeBankQuestion({ id, stem: `题 ${id}` }))),
+    );
+    await renderAt(`/papers/new?ids=${ids.join(",")}`);
+    for (let i = 0; i < 20 && !query(".pb-notice")?.textContent?.includes("最多"); i += 1) await flush();
+    expect(listOrder()).toEqual(ids.slice(0, 500));
+    expect(query(".pb-notice")?.textContent).toContain("每份试卷最多 500 题，已忽略超出的 3 题");
+  });
+
   it("预览里点题出浮动工具条，「上移」把它换到前面", async () => {
     await renderAt("/papers/new?ids=q-2,q-1");
     const blocks = mounted.container.querySelectorAll<HTMLElement>(".paper-sheet .paper-question");
@@ -342,6 +353,45 @@ describe("PaperBuilderPage：已保存的卷", () => {
     expect(puts).toHaveLength(1);
     expect((puts[0]!.body as { title: string }).title).toBe("期中练习（改）");
     expect(currentPath).toBe("/papers?paper=p-1&folder=f-1");
+  });
+
+  it("缓存里是改名前的旧数据（已失效、重取还没回来）：等新数据到了才建草稿，标题是新的（M-3）", async () => {
+    client.setQueryData(["papers", "p-1"], savedPaper({ title: "改名前的标题" }));
+    await client.invalidateQueries({ queryKey: ["papers"] });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    on("GET", "/api/papers/p-1", async () => {
+      await gate;
+      return jsonResponse(savedPaper({ title: "改名后的标题" }));
+    });
+    await renderAt("/papers/p-1");
+    expect(query('input[aria-label="试卷标题"]')).toBeNull();
+    expect(mounted.container.textContent).toContain("正在打开试卷…");
+
+    release();
+    for (let i = 0; i < 10 && !query('input[aria-label="试卷标题"]'); i += 1) await flush();
+    expect(query<HTMLInputElement>('input[aria-label="试卷标题"]')?.value).toBe("改名后的标题");
+    expect(statusText()).toBe("已保存");
+  });
+
+  it("缓存里的数据还新鲜也照样重取一次再建草稿（refetchOnMount: always，M-3）", async () => {
+    client.setQueryData(["papers", "p-1"], savedPaper({ title: "别的标签页改之前" }));
+    await renderAt("/papers/p-1");
+    for (let i = 0; i < 10 && !query('input[aria-label="试卷标题"]'); i += 1) await flush();
+    expect(callsTo("GET", "/api/papers/p-1")).toHaveLength(1);
+    expect(query<HTMLInputElement>('input[aria-label="试卷标题"]')?.value).toBe("期中练习");
+  });
+
+  it("有未保存修改时关页：beforeunload 同时设 returnValue = \"\"（老浏览器靠它弹确认）", async () => {
+    await renderAt("/papers/p-1");
+    await typeInto(query('input[aria-label="试卷标题"]'), "改过的标题");
+    const unload = new Event("beforeunload", { cancelable: true });
+    Object.defineProperty(unload, "returnValue", { value: "untouched", writable: true, configurable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    expect((unload as Event & { returnValue: unknown }).returnValue).toBe("");
   });
 
   it("没改动时点「卷库」直接走", async () => {
