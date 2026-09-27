@@ -598,13 +598,13 @@ describe("QuestionEditor · 10d §四 AI 标签与 AI 建议", () => {
     { id: "sg-2", name: "数列", confidence: 0.41, reason: "" },
   ];
 
-  it("AI 挂上的标签带「AI」角标，教师挂的没有", async () => {
+  it("自动挂上的标签带「自动」角标，教师挂的没有（09b §六：界面不写「AI」）", async () => {
     await mount(makeQuestion({ tags: ["几何", "函数"], aiTagNames: ["函数"] }));
     const chips = Array.from(container.querySelectorAll<HTMLButtonElement>(".tag-list button"));
     const ai = chips.find((chip) => chip.textContent!.includes("函数"))!;
     const manual = chips.find((chip) => chip.textContent!.includes("几何"))!;
     expect(ai.dataset.tagSource).toBe("ai");
-    expect(ai.querySelector(".tag-ai-marker")!.textContent).toBe("AI");
+    expect(ai.querySelector(".tag-ai-marker")!.textContent).toBe("自动");
     expect(manual.dataset.tagSource).toBe("manual");
     expect(manual.querySelector(".tag-ai-marker")).toBeNull();
   });

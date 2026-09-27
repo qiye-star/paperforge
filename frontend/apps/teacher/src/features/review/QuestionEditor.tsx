@@ -52,7 +52,7 @@
  */
 
 import { useRef, useState, type Dispatch } from "react";
-import { Plus, Sparkles, Tag, X } from "lucide-react";
+import { Plus, Tag, X } from "lucide-react";
 import {
   applyMove,
   applyResize,
@@ -351,9 +351,7 @@ export function QuestionEditor({
     <aside className="editor-panel">
       <div className="editor-head">
         <div className="editor-title">
-          <span className="eyebrow">
-            <Sparkles size={12} /> AI 提取结果
-          </span>
+          <span className="eyebrow">识别结果</span>
           <h2>
             第 {question.number} 题 · {typeLabels[question.type]}
           </h2>
@@ -493,11 +491,11 @@ export function QuestionEditor({
               type="button"
               key={tag}
               data-tag-source={aiTags.has(tag) ? "ai" : "manual"}
-              title={aiTags.has(tag) ? "识题后由模型自动挂上的标签，点击摘掉" : undefined}
+              title={aiTags.has(tag) ? "识题后自动挂上的标签，点击摘掉" : undefined}
               onClick={() => detachTag(tag)}
             >
               {tag}
-              {aiTags.has(tag) ? <i className="tag-ai-marker">AI</i> : null}
+              {aiTags.has(tag) ? <i className="tag-ai-marker">自动</i> : null}
               <X size={11} />
             </button>
           ))}
@@ -509,9 +507,7 @@ export function QuestionEditor({
         */}
         {question.tagSuggestions.length > 0 ? (
           <div className="tag-ai-suggestions" data-tag-ai-suggestions>
-            <span className="tag-ai-title">
-              <Sparkles size={11} /> AI 建议
-            </span>
+            <span className="tag-ai-title">建议标签</span>
             {question.tagSuggestions.map((suggestion) => (
               <span
                 className="tag-ai-chip"

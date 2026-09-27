@@ -31,8 +31,9 @@
  */
 
 import { useEffect, useRef, type Dispatch } from "react";
-import { AlertTriangle, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { typeLabels } from "@jianti/domain";
+import { QuestionNumber } from "@jianti/ui";
 
 import { Disclosure } from "./Disclosure";
 import { LooseImageRail } from "./LooseImageRail";
@@ -114,11 +115,10 @@ function MergeBadge({ question }: { question: ReviewQuestion }) {
   return null;
 }
 
-function ConsistencyIcon({ question }: { question: ReviewQuestion }) {
-  if (question.status === "approved") return <Check size={14} className="status-ok" />;
-  if (question.status === "needs_attention")
-    return <AlertTriangle size={14} className="status-warn" />;
-  return <i className="status-dot" />;
+/** 已通过的题标一个中性的「已通过」；没通过的靠题号上的红圈表示（docs/rebuild/09b §5.2，决策 46）。 */
+function ApprovedMark({ question }: { question: ReviewQuestion }) {
+  if (question.status !== "approved") return null;
+  return <span className="question-list-state">已通过</span>;
 }
 
 export function QuestionList({
@@ -204,7 +204,12 @@ export function QuestionList({
       data-diagnosed={diagnosed.has(question.id) ? "" : undefined}
       onClick={() => select(question.id)}
     >
-      <span className="question-number">{question.number}</span>
+      <QuestionNumber
+        value={question.number}
+        tone={question.status === "approved" ? "neutral" : "attention"}
+        selected={question.id === activeQuestionId}
+        className="question-number"
+      />
       <span className="question-list-main">
         <strong>
           {typeLabels[question.type]}
@@ -219,7 +224,7 @@ export function QuestionList({
             : "无一致性信息"}
         </small>
       </span>
-      <ConsistencyIcon question={question} />
+      <ApprovedMark question={question} />
     </button>
   );
 
