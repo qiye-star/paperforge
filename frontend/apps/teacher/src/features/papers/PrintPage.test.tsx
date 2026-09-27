@@ -141,6 +141,10 @@ function toolbarText(): string {
   return mounted.container.querySelector(".paper-print-toolbar")?.textContent ?? "";
 }
 
+function linkByText(text: string): HTMLAnchorElement | undefined {
+  return [...mounted.container.querySelectorAll("a")].find((a) => a.textContent?.includes(text));
+}
+
 beforeEach(() => {
   mounted = createMount();
   client = createQueryClient();
@@ -189,6 +193,17 @@ describe("PrintPage——请求与页面结构", () => {
     await renderPage("/papers/p-1/print/answers?autoprint=0");
     expect(document.title).toBe("初中数学练习卷（解析卷）");
   });
+
+  it("document.title：点「返回卷库」离开打印页后恢复成进入之前的标题", async () => {
+    document.title = "卷库 · 卷匠";
+    await renderPage("/papers/p-1/print?autoprint=0");
+    expect(document.title).toBe("初中数学练习卷");
+
+    await click(linkByText("返回卷库"));
+    await waitFor(() => mounted.container.textContent === "卷库", "已经跳转到卷库占位页");
+
+    expect(document.title).toBe("卷库 · 卷匠");
+  });
 });
 
 describe("PrintPage——自动打印", () => {
@@ -220,6 +235,22 @@ describe("PrintPage——自动打印", () => {
 
     await dispatch(firstImage()!, "error");
     await waitFor(() => toolbarText().includes("1 张题图加载失败，请点重新打印"), "失败提示已展示");
+
+    expect(printSpy).not.toHaveBeenCalled();
+  });
+
+  it("等待题图加载期间点「返回卷库」离开后，题图 load 不再触发 window.print（也不再是别的页面上弹出打印框）", async () => {
+    await renderPage("/papers/p-1/print");
+    await waitFor(() => firstImage() !== null, "题图已渲染");
+    const pendingImage = firstImage()!;
+
+    await click(linkByText("返回卷库"));
+    await waitFor(() => mounted.container.textContent === "卷库", "已经跳转到卷库占位页");
+
+    // PrintPage 已经卸载，但事件监听器还挂在这个脱离了 DOM 树的 <img> 节点上——
+    // 这正是回归要防的坑：等待流程的 continuation 不能因为图片终于 load 了就在别的页面上弹打印框。
+    await dispatch(pendingImage, "load");
+    for (let i = 0; i < 5; i += 1) await flush();
 
     expect(printSpy).not.toHaveBeenCalled();
   });

@@ -53,8 +53,19 @@ export function PrintPage({ variant }: PrintPageProps) {
   const wantPrintRef = useRef(false);
   const autoTriedRef = useRef(false);
   const printingRef = useRef(false);
+  /** 组件是否还挂载着——`waitForPrintAssets` 的等待横跨好几个事件循环，教师完全可能在等待期间就点了
+   * 「返回卷库」离开。`.then` continuation 落地前必须先查这个标志，否则会在别的页面上突然弹出打印对话框
+   * （`window.print()` 对当前最上层文档生效，不是对已经卸载的 `PrintPage` 生效）。 */
+  const mountedRef = useRef(true);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [failedCount, setFailedCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const model = useMemo(() => {
     if (!data) return null;
@@ -69,7 +80,11 @@ export function PrintPage({ variant }: PrintPageProps) {
 
   useEffect(() => {
     if (!data) return;
+    const previousTitle = document.title;
     document.title = variant === "answers" ? `${data.title}（解析卷）` : data.title;
+    return () => {
+      document.title = previousTitle;
+    };
   }, [data, variant]);
 
   useEffect(() => {
@@ -88,9 +103,12 @@ export function PrintPage({ variant }: PrintPageProps) {
     setFailedCount(null);
     setProgress({ loaded: 0, total: 0 });
     void waitForPrintAssets(rootEl, {
-      onProgress: (loaded, total) => setProgress({ loaded, total }),
+      onProgress: (loaded, total) => {
+        if (mountedRef.current) setProgress({ loaded, total });
+      },
     }).then((result) => {
       printingRef.current = false;
+      if (!mountedRef.current) return; // 等待期间教师已经离开这页——不弹打印对话框、不碰已经卸载的状态。
       setProgress(null);
       setFailedCount(result.failed);
       if (result.failed === 0) window.print();
@@ -133,7 +151,7 @@ export function PrintPage({ variant }: PrintPageProps) {
         <Link to={printPath(paperId, variant === "answers" ? "student" : "answers")}>
           {variant === "answers" ? "切到学生卷" : "切到解析卷"}
         </Link>
-        <button type="button" onClick={handleReprint}>
+        <button type="button" onClick={handleReprint} disabled={progress !== null}>
           重新打印
         </button>
         {progress ? (
