@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * `QuestionGrid`（docs/rebuild/11 Task 14）的展示契约：视图切换、分页导航（上一页/第 p / n 页/下一页）、
- * 空状态文案、页全选回调（含「已全选当前页 → 再点取消」）、逐题回调转发（选择/展开/生成变式/选中整组/
+ * 空状态文案（按 `emptyReason`）、页全选回调（含「已全选当前页 → 再点取消」）、逐题回调转发（选择/展开/生成变式/选中整组/
  * 设为主版本/拆开都原样带上 questionId 传给容器）。
  *
  * 挂载/点击走共享的 `features/settings/shared/domTestUtils.ts`（同 `FolderTree.test.tsx`/
@@ -56,6 +56,8 @@ function question(id: string, number: string): BankQuestionOut {
         number,
         uploadedAt: new Date(2026, 8, 27, 10, 49).toISOString(),
         sourceRemoved: false,
+        origin: "original",
+        generatedFrom: null,
         hasAnswer: true,
       },
     ],
@@ -124,9 +126,18 @@ describe("QuestionGrid 视图与列表", () => {
     expect(Array.from(cards).map((card) => card.getAttribute("data-question-card"))).toEqual(["q-1", "q-2"]);
   });
 
-  it("空状态：「这个文件夹还是空的」", async () => {
+  it("空状态默认（emptyReason 缺省 = filtered）：「没有符合条件的题目」，不说「文件夹」", async () => {
     await render(props({ items: [] }));
+    const empty = mounted.container.querySelector(".empty-state")!;
+    expect(empty.textContent).toContain("没有符合条件的题目");
+    expect(empty.textContent).not.toContain("文件夹");
+  });
+
+  it("空状态按 emptyReason：folder →「这个文件夹还是空的」，unfiled →「没有未分类的题目」", async () => {
+    await render(props({ items: [], emptyReason: "folder" }));
     expect(mounted.container.querySelector(".empty-state")!.textContent).toContain("这个文件夹还是空的");
+    await render(props({ items: [], emptyReason: "unfiled" }));
+    expect(mounted.container.querySelector(".empty-state")!.textContent).toContain("没有未分类的题目");
   });
 
   it("查询中不显示空状态（即使 items 为空）", async () => {
@@ -237,6 +248,8 @@ describe("QuestionGrid 逐题回调转发", () => {
           number: "1",
           uploadedAt: new Date(2026, 8, 27, 10, 49).toISOString(),
           sourceRemoved: false,
+          origin: "original",
+          generatedFrom: null,
           hasAnswer: true,
         },
       ],

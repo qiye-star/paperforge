@@ -136,6 +136,22 @@ export function patchBankUrl(state: BankUrlState, patch: Partial<BankUrlState>):
   return next;
 }
 
+/** 列表为空时 `QuestionGrid` 说哪一句。 */
+export type BankEmptyReason = "folder" | "unfiled" | "filtered";
+
+/**
+ * 有任一检索条件（关键词 / 题型 / 标签 / 来源 / 答案 / 智能目录）→ `filtered`（「没有符合条件的题目」），哪怕同时
+ * 在文件夹里——空是条件筛出来的，不是文件夹空；否则在自建文件夹里 → `folder`、在「未分类」→ `unfiled`；什么都没选
+ * 也是 `filtered`（查询仍按教学范围过滤）。看的是 URL 里已提交的条件（`q` 是防抖后的），与这次结果对应。
+ */
+export function bankEmptyReason(state: BankUrlState): BankEmptyReason {
+  const filtered = Boolean(
+    state.q.trim() || state.type || state.tag || state.documentId || state.answerStatus || state.smart?.value,
+  );
+  if (filtered || !state.folderId) return "filtered";
+  return state.folderId === UNFILED ? "unfiled" : "folder";
+}
+
 /** 题库每页卡片数——后端 `pageSize` 的默认值（上限 100），显式带上让 query key 不依赖服务端缺省。 */
 export const BANK_PAGE_SIZE = 30;
 

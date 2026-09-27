@@ -23,8 +23,23 @@ function source(over: Partial<QuestionSourceFields> = {}): QuestionSourceFields 
     number: "11",
     uploadedAt: LOCAL_1049,
     sourceRemoved: false,
+    origin: "original",
+    generatedFrom: null,
     ...over,
   };
+}
+
+/** 变式采用时合成的文档里的一道题：服务端给 `sourceRemoved: true`（合成文档没有原卷，这一位兼作写锁）。 */
+function generated(over: Partial<QuestionSourceFields> = {}): QuestionSourceFields {
+  return source({
+    documentName: "AI 变式 · 2021答案.pdf",
+    sectionLabel: "AI 变式",
+    number: "1",
+    sourceRemoved: true,
+    origin: "generated",
+    generatedFrom: { documentName: "2021答案.pdf", sectionLabel: "数学部分", number: "11" },
+    ...over,
+  });
 }
 
 describe("formatQuestionSource", () => {
@@ -68,6 +83,35 @@ describe("formatQuestionSource", () => {
     expect(formatQuestionSource(source({ uploadedAt: "", sourceRemoved: true })).detail).toBe(
       "上传时间未知 · 原卷已移除",
     );
+  });
+});
+
+describe("formatQuestionSource：变式合成文档（origin = generated）", () => {
+  it("标题写父题出处「AI 变式 · 由《2021答案》数学部分第 11 题生成」，不重复「AI 变式」、不写合成文档自己的题号", () => {
+    expect(formatQuestionSource(generated()).title).toBe("AI 变式 · 由《2021答案》数学部分第 11 题生成");
+  });
+
+  it("说明只有时间：不写「上传」，也不写「原卷已移除」（合成文档本来就没有原卷）", () => {
+    expect(formatQuestionSource(generated()).detail).toBe("9月27日 10:49");
+  });
+
+  it("父题节名 / 题号为空的那一段略过", () => {
+    const from = { documentName: "2021答案.pdf", sectionLabel: " ", number: "11" };
+    expect(formatQuestionSource(generated({ generatedFrom: from })).title).toBe("AI 变式 · 由《2021答案》第 11 题生成");
+    expect(formatQuestionSource(generated({ generatedFrom: { ...from, number: "" } })).title).toBe(
+      "AI 变式 · 由《2021答案》生成",
+    );
+  });
+
+  it("父题已删除（generatedFrom 为 null）：退回合成文档名「AI 变式 · 2021答案」", () => {
+    expect(formatQuestionSource(generated({ generatedFrom: null }))).toEqual({
+      title: "AI 变式 · 2021答案",
+      detail: "9月27日 10:49",
+    });
+  });
+
+  it("时间解析不了：写「时间未知」", () => {
+    expect(formatQuestionSource(generated({ uploadedAt: "不是时间" })).detail).toBe("时间未知");
   });
 });
 

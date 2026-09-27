@@ -60,6 +60,7 @@ import { describeBankError } from "./bankErrors";
 import {
   UNFILED,
   UNSET,
+  bankEmptyReason,
   parseBankUrl,
   patchBankUrl,
   toBankFilters,
@@ -590,6 +591,7 @@ export function BankPage() {
             isFetching={overview.isFetching}
             pagination={data.pagination}
             onPageChange={(page) => patchUrl({ page })}
+            emptyReason={bankEmptyReason(urlState)}
           />
         </main>
       </div>

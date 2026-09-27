@@ -4,6 +4,7 @@ import {
   BANK_PAGE_SIZE,
   UNFILED,
   UNSET,
+  bankEmptyReason,
   parseBankUrl,
   patchBankUrl,
   toBankFilters,
@@ -248,5 +249,36 @@ describe("toBankFilters", () => {
     expect(state).toMatchObject({ tag: "", documentId: "", folderId: "" });
     expect(toBankFilters(state, scope)).toEqual({ subject: "数学", stage: "high", page: 1, pageSize: 30 });
     expect(toBankFilters(parseBankUrl(params("grade=")), scope)).not.toHaveProperty("grade");
+  });
+});
+
+describe("bankEmptyReason", () => {
+  const base: BankUrlState = { q: "", page: 1, view: "list" };
+
+  it("自建文件夹、没有检索条件 → folder（「这个文件夹还是空的」）", () => {
+    expect(bankEmptyReason({ ...base, folderId: "folder-1" })).toBe("folder");
+  });
+
+  it("「未分类」、没有检索条件 → unfiled", () => {
+    expect(bankEmptyReason({ ...base, folderId: UNFILED })).toBe("unfiled");
+  });
+
+  it("没选文件夹 → filtered（查询仍按教学范围过滤，不说「文件夹」）", () => {
+    expect(bankEmptyReason(base)).toBe("filtered");
+    expect(bankEmptyReason({ ...base, folderId: "" })).toBe("filtered");
+  });
+
+  it("有任一检索条件（关键词 / 题型 / 标签 / 来源 / 答案 / 智能目录）→ filtered，哪怕同时在文件夹里", () => {
+    const inFolder: BankUrlState = { ...base, folderId: "folder-1" };
+    expect(bankEmptyReason({ ...inFolder, q: "函数" })).toBe("filtered");
+    expect(bankEmptyReason({ ...inFolder, type: "single" })).toBe("filtered");
+    expect(bankEmptyReason({ ...inFolder, tag: "期中" })).toBe("filtered");
+    expect(bankEmptyReason({ ...inFolder, documentId: "doc-1" })).toBe("filtered");
+    expect(bankEmptyReason({ ...inFolder, answerStatus: "missing" })).toBe("filtered");
+    expect(bankEmptyReason({ ...base, smart: { dimension: "grade", value: "高一" } })).toBe("filtered");
+  });
+
+  it("只有空白 / 空串的条件不算检索条件", () => {
+    expect(bankEmptyReason({ ...base, folderId: "folder-1", q: "  ", tag: "", documentId: "" })).toBe("folder");
   });
 });

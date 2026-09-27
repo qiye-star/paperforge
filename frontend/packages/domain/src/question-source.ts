@@ -7,9 +7,22 @@
  *
  * **始终带上传时间**：库里已有同名的几份（副本、重传），只有上传时间分得开。
  *
+ * 变式采用时合成的文档（`origin = "generated"`，名字「AI 变式 · 2021答案.pdf」、节名「AI 变式」）另写一句：
+ *
+ *   title  = 「AI 变式 · 由《2021答案》数学部分第 11 题生成」（父题的出处；父题已删除时退回合成文档名「AI 变式 · 2021答案」）
+ *   detail = 「9月27日 23:48」（采用时间；不写「上传」，也不写「原卷已移除」——合成文档本来就没有原卷，
+ *            服务端的 `sourceRemoved` 对它恒为真，是写锁不是「被移除」）
+ *
  * 纯函数、零 IO、零 React。入参只要来源的这几个字段（结构类型）——本包不能 import `@jianti/api-client`
  * 的生成类型，调用方直接把 `QuestionSourceOut` 传进来即可。
  */
+
+/** 变式题的父题出处（`QuestionGeneratedFromOut`）。 */
+export interface QuestionSourceGeneratedFrom {
+  documentName: string;
+  sectionLabel: string;
+  number: string;
+}
 
 /** `formatQuestionSource` 用到的来源字段（`QuestionSourceOut` 的子集）。 */
 export interface QuestionSourceFields {
@@ -18,16 +31,23 @@ export interface QuestionSourceFields {
   number: string;
   /** 文档上传时间（服务端 ISO 8601）；不带时区后缀的按 UTC 解释。 */
   uploadedAt: string;
-  /** 原卷 PDF 已被「只移除原卷」删掉。 */
+  /** 原卷 PDF 已被「只移除原卷」删掉。合成文档恒为真（`origin = "generated"` 时不看这一位）。 */
   sourceRemoved: boolean;
+  /** `generated` = 变式采用时合成的文档（没有原卷、没有审核台）。 */
+  origin: "original" | "generated";
+  /** 只有 `generated` 才有：父题的出处；父题已删除时为 `null`。 */
+  generatedFrom: QuestionSourceGeneratedFrom | null;
 }
 
 export interface FormattedQuestionSource {
   /** 「2021答案 · 数学部分 · 第 11 题」 */
   title: string;
-  /** 「9月27日 10:49 上传」，原卷已移除时「9月27日 10:49 上传 · 原卷已移除」 */
+  /** 「9月27日 10:49 上传」，原卷已移除时「9月27日 10:49 上传 · 原卷已移除」；合成文档只有「9月27日 23:48」 */
   detail: string;
 }
+
+/** 合成文档那条来源的标签（与服务端合成文档的节名一致）。 */
+const GENERATED_LABEL = "AI 变式";
 
 const PDF_SUFFIX = /\.pdf$/i;
 
@@ -65,15 +85,34 @@ function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-/** 「M月D日 HH:mm 上传」，本机时区；时间解析不了时写「上传时间未知」（仍然占住这一段，不悄悄省掉）。 */
+/** 「M月D日 HH:mm」，本机时区；解析不了返回 `null`。 */
+function localTimeLabel(value: string): string | null {
+  const date = parseUploadedAt(value);
+  if (!date) return null;
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+/** 「M月D日 HH:mm 上传」；时间解析不了时写「上传时间未知」（仍然占住这一段，不悄悄省掉）。 */
 function uploadedLabel(uploadedAt: string): string {
-  const date = parseUploadedAt(uploadedAt);
-  if (!date) return "上传时间未知";
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())} 上传`;
+  const time = localTimeLabel(uploadedAt);
+  return time ? `${time} 上传` : "上传时间未知";
+}
+
+/** 合成文档来源的标题：「AI 变式 · 由《2021答案》数学部分第 11 题生成」，父题节名 / 题号为空的那段略过。 */
+function generatedTitle(source: QuestionSourceFields): string {
+  const from = source.generatedFrom;
+  // 父题已删除：合成文档名本身就是「AI 变式 · 原卷名」。
+  if (!from) return questionSourceDocumentTitle(source.documentName);
+  const number = from.number.trim();
+  const location = `${from.sectionLabel.trim()}${number ? `第 ${number} 题` : ""}`;
+  return `${GENERATED_LABEL} · 由《${questionSourceDocumentTitle(from.documentName)}》${location}生成`;
 }
 
 /** 一个来源的两行文字（见文件头）。 */
 export function formatQuestionSource(source: QuestionSourceFields): FormattedQuestionSource {
+  if (source.origin === "generated") {
+    return { title: generatedTitle(source), detail: localTimeLabel(source.uploadedAt) ?? "时间未知" };
+  }
   const title = [questionSourceDocumentTitle(source.documentName), questionSourceLocation(source)]
     .filter(Boolean)
     .join(" · ");

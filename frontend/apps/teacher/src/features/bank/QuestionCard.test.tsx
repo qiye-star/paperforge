@@ -66,6 +66,8 @@ function baseQuestion(): BankQuestionOut {
         number: "5",
         uploadedAt: UPLOADED_AT,
         sourceRemoved: false,
+        origin: "original",
+        generatedFrom: null,
         hasAnswer: true,
       },
     ],
@@ -89,6 +91,43 @@ function baseQuestion(): BankQuestionOut {
     isVariation: false,
     variation: null,
     variationBlockedReason: null,
+  };
+}
+
+/**
+ * 变式采用后的题：住在合成文档里（名字「AI 变式 · 2021答案.pdf」、节名「AI 变式」、题号从 1 起），服务端对它
+ * `sourceRemoved: true`（合成文档没有原卷，这一位兼作写锁），`generatedFrom` 是父题的出处。
+ */
+function generatedQuestion(): BankQuestionOut {
+  const base = baseQuestion();
+  return {
+    ...base,
+    id: "q-variation",
+    documentId: "doc-generated",
+    number: "1",
+    isVariation: true,
+    variationBlockedReason: "is_variation",
+    sources: [
+      {
+        questionId: "q-variation",
+        documentId: "doc-generated",
+        documentName: "AI 变式 · 2021答案.pdf",
+        sectionLabel: "AI 变式",
+        number: "1",
+        uploadedAt: UPLOADED_AT,
+        sourceRemoved: true,
+        origin: "generated",
+        generatedFrom: { documentName: "2021答案.pdf", sectionLabel: "数学部分", number: "11" },
+        hasAnswer: true,
+      },
+    ],
+    document: {
+      ...base.document,
+      documentId: "doc-generated",
+      documentName: "AI 变式 · 2021答案.pdf",
+      origin: "generated",
+      sourceRemoved: true,
+    },
   };
 }
 
@@ -234,6 +273,8 @@ describe("QuestionCard 来源行", () => {
           number: "5",
           uploadedAt: UPLOADED_AT,
           sourceRemoved: false,
+          origin: "original",
+          generatedFrom: null,
           hasAnswer: false,
         },
       ],
@@ -266,15 +307,21 @@ describe("QuestionCard 来源行", () => {
     expect(link.getAttribute("href")).toBe("/documents/doc-1/review?question=q-main");
   });
 
-  it("生成的合成文档（自己所在文档 origin = generated）：来源不给链接，纯文字", async () => {
-    const question: BankQuestionOut = {
-      ...baseQuestion(),
-      document: { ...baseQuestion().document, origin: "generated" },
-      isVariation: true,
-    };
-    await render(props({ question }));
-    const el = mounted.container.querySelector('[data-question-source-link="q-main"]')!;
+  it("生成的合成文档（来源 origin = generated）：来源不给链接，纯文字", async () => {
+    await render(props({ question: generatedQuestion() }));
+    const el = mounted.container.querySelector('[data-question-source-link="q-variation"]')!;
     expect(el.tagName).toBe("SPAN");
+  });
+
+  it("变式题的来源行写父题出处 + 采用时间：不重复「AI 变式」、不写合成文档的题号、没有「上传」「原卷已移除」", async () => {
+    await render(props({ question: generatedQuestion() }));
+    const row = mounted.container.querySelector(".question-source-row")!;
+    expect(row.querySelector('[data-question-source-link="q-variation"]')!.textContent).toBe(
+      "AI 变式 · 由《2021答案》数学部分第 11 题生成",
+    );
+    expect(row.querySelector("small")!.textContent).toBe("9月27日 10:49");
+    expect(row.textContent).not.toContain("原卷已移除");
+    expect(row.textContent).not.toContain("上传");
   });
 
   it("展开的其余来源：非主版本给「设为主版本」，每条都给「拆开」；确认后才回调", async () => {
@@ -290,6 +337,8 @@ describe("QuestionCard 来源行", () => {
           number: "5",
           uploadedAt: UPLOADED_AT,
           sourceRemoved: false,
+          origin: "original",
+          generatedFrom: null,
           hasAnswer: false,
         },
       ],
@@ -328,6 +377,8 @@ describe("QuestionCard 来源行", () => {
           number: "5",
           uploadedAt: UPLOADED_AT,
           sourceRemoved: false,
+          origin: "original",
+          generatedFrom: null,
           hasAnswer: true,
         },
       ],
@@ -352,6 +403,8 @@ describe("QuestionCard 来源行", () => {
           number: "5",
           uploadedAt: UPLOADED_AT,
           sourceRemoved: false,
+          origin: "original",
+          generatedFrom: null,
           hasAnswer: true,
         },
       ],
