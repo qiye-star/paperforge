@@ -102,22 +102,6 @@ async def test_literal_path_approved_does_not_get_swallowed_by_id_route(
     assert response.status_code != 422
 
 
-async def test_batch_delete_stub_returns_not_implemented(
-    client: AsyncClient,
-    mint_token: MintTokenFn,
-    seeded_teacher: SeededTeacher,
-    seeded_questions: SeededQuestions,
-) -> None:
-    token = mint_token(sub=seeded_teacher.user.casdoor_id)
-    response = await client.post(
-        "/questions/batch-delete",
-        headers=_auth_headers(token),
-        json={"ids": [str(seeded_questions.questions[0].id)]},
-    )
-    assert response.status_code == 501
-    assert response.json()["code"] == "not_implemented"
-
-
 async def test_batch_delete_rejects_empty_ids(
     client: AsyncClient, mint_token: MintTokenFn, seeded_teacher: SeededTeacher
 ) -> None:

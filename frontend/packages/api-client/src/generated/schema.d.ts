@@ -133,6 +133,10 @@ export interface paths {
          *
          *     不为一个新列表端点另立一套读权限；分页/排序/超限 422 全部复用 ``PageParams`` 与
          *     ``parse_sort``，与 ``GET /questions`` 逐字一致（超限一律 422，不静默截断）。
+         *
+         *     docs/rebuild/11 R14：变式生成采用后写的合成文档（``mime_type = GENERATED_DOCUMENT_MIME``，
+         *     ``docs/rebuild/11 §4.3``）排除在外——它不是教师上传的原卷，不该出现在上传工作台的队列
+         *     列表里，也不能进审核台（题卡上不给「编辑」，那部分校验在题目/审核端点，与本端点无关）。
          */
         get: operations["listDocuments"];
         put?: never;
@@ -1158,8 +1162,9 @@ export interface paths {
          * 改名 / 移动题库文件夹
          * @description ``parentId`` 是否在请求体里出现（``model_fields_set``）决定要不要移动；出现且值与当前
          *
-         *     不同才真的跑 ``check_move`` 与并发锁（未变化时是纯改名，或整个请求都是幂等的原样重放）。
-         *     改名/移动前都要查一次同级重名（哪怕名字没变，排除自身之后这条查询天然为假，代价可忽略）。
+         *     不同才真的跑 ``check_move``（未变化时是纯改名，或整个请求都是幂等的原样重放）。并发锁
+         *     （``lock_for_write``）无论是否真的移动都先取一遍——两个并发请求把**同一位置**的两个不同
+         *     文件夹改成同一个名字，是重名校验本身要防的竞态，与「是否移动」无关。
          */
         patch: operations["updateQuestionFolder"];
         trace?: never;
@@ -1213,8 +1218,57 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 批量删除题目（契约占位，实现见 11；取代旧系统 DELETE /api/questions 携带 JSON body） */
+        /**
+         * 批量删除题目（按合并组整组展开 R19；被组卷/作业引用则整批 409；删除权限见 R3）
+         * @description 取代旧系统 ``DELETE /api/questions`` 携带 JSON body 的那一处（06 硬规则：不用 DELETE
+         *
+         *     带 body）。docs/rebuild/11 R3/R8/R19：
+         *
+         *     1. ``ids`` 去重后必须全部存在且属于本租户，否则 404（与 ``move_questions_to_folder``
+         *        同一措辞）。
+         *     2. 按 R19 展开成整组——每个 id 换成它所在合并组的全部成员（不在组里就是它自己）。
+         *     3. 展开后每一道都要过 ``jianti_domains.bank.access.can_delete_question``（教师只能删
+         *        自己创建的题、学校管理员只能删校本题库的题），否则整批 404——不静默摘掉几道就当成功。
+         *     4. 收集只属于这些题的对象 key（题图/变式图，在动数据库之前）；落库顺序：先删这些组的
+         *        ``question_merge_groups`` 行（``main_question_id`` 对 ``questions`` 是 RESTRICT，
+         *        必须先删组才轮到删题；**不调用** ``leave_group``——整组都删，没有谁需要继承内容，
+         *        R19）→ 显式清掉 CASCADE 子表 → 删 ``questions`` 本身。撞上 ``paper_items``/
+         *        ``assignment_items``/``submission_scores``/``mistake_book`` 的 RESTRICT 外键，
+         *        ``IntegrityError`` 翻译成 ``QuestionReferencedError``（409），回滚这个 SAVEPOINT，
+         *        不静默把题从试卷/作业里删掉（R8，旧系统 ``lib/question-bulk-actions.ts`` 的行为是
+         *        明确要消灭的技术债）。
+         *     5. 提交之后清理本租户不再被任何题引用的孤儿 ``tags`` 行。
+         *     6. 对象删除是尽力而为的（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，
+         *        从不让这次已经成功的数据库删除变成 500。
+         */
         post: operations["batchDeleteQuestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/batch-move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量移动题目到文件夹（folderId=null 为未分类；按合并组整组展开，R19）
+         * @description 题库里挪一张合并卡片的文件夹，动的是它背后的全部来源题（R19）——不是只挪主版本那一行
+         *
+         *     （换过主版本的卡片仍然待在原文件夹，这条端点是唯一会改它的入口）。
+         *
+         *     顺序：``folderId`` 非空先校验它是本租户的文件夹（否则 404「目标文件夹不存在」）→
+         *     ``ids`` 去重后必须全部存在且属于本租户（否则 404「部分题目不存在或不属于当前教师」，
+         *     与 ``batch_delete_questions`` 同一措辞）→ 按 R19 展开成整组 → 一条 ``UPDATE`` 落库。
+         *     ``moved`` 是展开后的题数，不是请求里 ``ids`` 的个数。
+         */
+        post: operations["moveQuestionsToFolder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3066,6 +3120,28 @@ export interface components {
             message: string;
             /** Ok */
             ok: boolean;
+        };
+        /**
+         * MoveQuestionsRequest
+         * @description ``POST /questions/batch-move`` 的请求体。``folderId`` 刻意**必填**（没有默认值）：
+         *
+         *     旧系统把"没传 folderId"悄悄当成"不动"，这是一个 bug——这里改成显式必填，缺这个键就是
+         *     422，``null`` 才是「移到未分类」。``ids`` 去重后按 R19 展开成整组，上限与
+         *     ``BatchDeleteQuestionsRequest`` 同一条旧系统依据（``lib/question-bulk-actions.ts``
+         *     一次最多操作 500 道）。
+         */
+        MoveQuestionsRequest: {
+            /** Folderid */
+            folderId: string | null;
+            /** Ids */
+            ids: string[];
+        };
+        /** MoveQuestionsResult */
+        MoveQuestionsResult: {
+            /** Folderid */
+            folderId: string | null;
+            /** Moved */
+            moved: number;
         };
         /** Page[DocumentListItemOut] */
         Page_DocumentListItemOut_: {
@@ -6451,6 +6527,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchDeleteResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    moveQuestionsToFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveQuestionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveQuestionsResult"];
                 };
             };
             /** @description Validation Error */

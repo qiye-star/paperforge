@@ -3369,6 +3369,66 @@
         "title": "ModelTestResultOut",
         "type": "object"
       },
+      "MoveQuestionsRequest": {
+        "additionalProperties": false,
+        "description": "``POST /questions/batch-move`` 的请求体。``folderId`` 刻意**必填**（没有默认值）：\n\n旧系统把\"没传 folderId\"悄悄当成\"不动\"，这是一个 bug——这里改成显式必填，缺这个键就是\n422，``null`` 才是「移到未分类」。``ids`` 去重后按 R19 展开成整组，上限与\n``BatchDeleteQuestionsRequest`` 同一条旧系统依据（``lib/question-bulk-actions.ts``\n一次最多操作 500 道）。",
+        "properties": {
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids",
+          "folderId"
+        ],
+        "title": "MoveQuestionsRequest",
+        "type": "object"
+      },
+      "MoveQuestionsResult": {
+        "properties": {
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "moved": {
+            "title": "Moved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "moved",
+          "folderId"
+        ],
+        "title": "MoveQuestionsResult",
+        "type": "object"
+      },
       "Page_DocumentListItemOut_": {
         "properties": {
           "items": {
@@ -7112,7 +7172,7 @@
     },
     "/documents": {
       "get": {
-        "description": "鉴权沿用 ``GET /documents/{id}`` 在本路由里已有的读侧先例（``QUESTION_APPROVE``），\n\n不为一个新列表端点另立一套读权限；分页/排序/超限 422 全部复用 ``PageParams`` 与\n``parse_sort``，与 ``GET /questions`` 逐字一致（超限一律 422，不静默截断）。",
+        "description": "鉴权沿用 ``GET /documents/{id}`` 在本路由里已有的读侧先例（``QUESTION_APPROVE``），\n\n不为一个新列表端点另立一套读权限；分页/排序/超限 422 全部复用 ``PageParams`` 与\n``parse_sort``，与 ``GET /questions`` 逐字一致（超限一律 422，不静默截断）。\n\ndocs/rebuild/11 R14：变式生成采用后写的合成文档（``mime_type = GENERATED_DOCUMENT_MIME``，\n``docs/rebuild/11 §4.3``）排除在外——它不是教师上传的原卷，不该出现在上传工作台的队列\n列表里，也不能进审核台（题卡上不给「编辑」，那部分校验在题目/审核端点，与本端点无关）。",
         "operationId": "listDocuments",
         "parameters": [
           {
@@ -11077,7 +11137,7 @@
         ]
       },
       "patch": {
-        "description": "``parentId`` 是否在请求体里出现（``model_fields_set``）决定要不要移动；出现且值与当前\n\n不同才真的跑 ``check_move`` 与并发锁（未变化时是纯改名，或整个请求都是幂等的原样重放）。\n改名/移动前都要查一次同级重名（哪怕名字没变，排除自身之后这条查询天然为假，代价可忽略）。",
+        "description": "``parentId`` 是否在请求体里出现（``model_fields_set``）决定要不要移动；出现且值与当前\n\n不同才真的跑 ``check_move``（未变化时是纯改名，或整个请求都是幂等的原样重放）。并发锁\n（``lock_for_write``）无论是否真的移动都先取一遍——两个并发请求把**同一位置**的两个不同\n文件夹改成同一个名字，是重名校验本身要防的竞态，与「是否移动」无关。",
         "operationId": "updateQuestionFolder",
         "parameters": [
           {
@@ -11374,6 +11434,7 @@
     },
     "/questions/batch-delete": {
       "post": {
+        "description": "取代旧系统 ``DELETE /api/questions`` 携带 JSON body 的那一处（06 硬规则：不用 DELETE\n\n带 body）。docs/rebuild/11 R3/R8/R19：\n\n1. ``ids`` 去重后必须全部存在且属于本租户，否则 404（与 ``move_questions_to_folder``\n   同一措辞）。\n2. 按 R19 展开成整组——每个 id 换成它所在合并组的全部成员（不在组里就是它自己）。\n3. 展开后每一道都要过 ``jianti_domains.bank.access.can_delete_question``（教师只能删\n   自己创建的题、学校管理员只能删校本题库的题），否则整批 404——不静默摘掉几道就当成功。\n4. 收集只属于这些题的对象 key（题图/变式图，在动数据库之前）；落库顺序：先删这些组的\n   ``question_merge_groups`` 行（``main_question_id`` 对 ``questions`` 是 RESTRICT，\n   必须先删组才轮到删题；**不调用** ``leave_group``——整组都删，没有谁需要继承内容，\n   R19）→ 显式清掉 CASCADE 子表 → 删 ``questions`` 本身。撞上 ``paper_items``/\n   ``assignment_items``/``submission_scores``/``mistake_book`` 的 RESTRICT 外键，\n   ``IntegrityError`` 翻译成 ``QuestionReferencedError``（409），回滚这个 SAVEPOINT，\n   不静默把题从试卷/作业里删掉（R8，旧系统 ``lib/question-bulk-actions.ts`` 的行为是\n   明确要消灭的技术债）。\n5. 提交之后清理本租户不再被任何题引用的孤儿 ``tags`` 行。\n6. 对象删除是尽力而为的（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，\n   从不让这次已经成功的数据库删除变成 500。",
         "operationId": "batchDeleteQuestions",
         "parameters": [
           {
@@ -11442,7 +11503,84 @@
             "description": "Validation Error"
           }
         },
-        "summary": "批量删除题目（契约占位，实现见 11；取代旧系统 DELETE /api/questions 携带 JSON body）",
+        "summary": "批量删除题目（按合并组整组展开 R19；被组卷/作业引用则整批 409；删除权限见 R3）",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
+    "/questions/batch-move": {
+      "post": {
+        "description": "题库里挪一张合并卡片的文件夹，动的是它背后的全部来源题（R19）——不是只挪主版本那一行\n\n（换过主版本的卡片仍然待在原文件夹，这条端点是唯一会改它的入口）。\n\n顺序：``folderId`` 非空先校验它是本租户的文件夹（否则 404「目标文件夹不存在」）→\n``ids`` 去重后必须全部存在且属于本租户（否则 404「部分题目不存在或不属于当前教师」，\n与 ``batch_delete_questions`` 同一措辞）→ 按 R19 展开成整组 → 一条 ``UPDATE`` 落库。\n``moved`` 是展开后的题数，不是请求里 ``ids`` 的个数。",
+        "operationId": "moveQuestionsToFolder",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveQuestionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveQuestionsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "批量移动题目到文件夹（folderId=null 为未分类；按合并组整组展开，R19）",
         "tags": [
           "questions"
         ]
