@@ -264,6 +264,15 @@ def test_null_byte_in_stem_rejected() -> None:
     assert excinfo.value.code == "field_invalid"
 
 
+def test_lone_surrogate_in_stem_rejected() -> None:
+    # 控制器裁定：js_length 用 surrogatepass 放行孤立代理项参与计数，但它们不是合法字符——
+    # UTF-8 无法编码孤立代理项，放过关会在落库时才崩溃，bounded_text 要像空字节一样拒绝它。
+    raw = [_variation(stem="若 x=1\ud800，变式")]
+    with pytest.raises(VariationRuleError) as excinfo:
+        _validate(raw, count=1)
+    assert excinfo.value.code == "field_invalid"
+
+
 # ---------------------------------------------------------------------------
 # LaTeX 配平
 # ---------------------------------------------------------------------------
@@ -345,6 +354,26 @@ def test_json_code_fence_stripped_and_parsed_by_pool() -> None:
     content = "```json\n" + json.dumps({"variations": VALID_VARIATIONS}, ensure_ascii=False) + "\n```"
     pool = select_candidate_pool(content, target_count=2, rules=_rules())
     assert len(pool.variations) == 2
+
+
+def test_invalid_json_for_oversized_integer_literal() -> None:
+    # json.loads 对数字字面量做 int() 转换；超过 4300 位（Python 整数-字符串转换的位数上限）时
+    # 抛纯 ValueError，不是 json.JSONDecodeError 的子类——旧 JS `catch {}` 把它当无效 JSON 处理，
+    # 这里也必须收成同一个 invalid_json，不能让它冒成未分类异常（会在 API 层变成 500）。
+    content = '{"variations": [' + "9" * 4301 + "]}"
+    with pytest.raises(VariationRuleError) as excinfo:
+        select_candidate_pool(content, target_count=1, rules=_rules())
+    assert excinfo.value.code == "invalid_json"
+
+
+def test_invalid_json_for_deeply_nested_content() -> None:
+    # 深度嵌套的数组/对象会让 json.loads 的（可能是纯 Python）解码器递归耗尽 Python 调用栈，
+    # 抛 RecursionError——同样不是 JSONDecodeError 子类，必须收成 invalid_json。
+    depth = 100_000
+    content = "[" * depth + "]" * depth
+    with pytest.raises(VariationRuleError) as excinfo:
+        select_candidate_pool(content, target_count=1, rules=_rules())
+    assert excinfo.value.code == "invalid_json"
 
 
 # ---------------------------------------------------------------------------
@@ -438,6 +467,37 @@ def test_review_passed_and_revised_status_recorded_with_reviewer() -> None:
     assert result.variations[1].answer == "B"
 
 
+def test_review_verdict_pass_but_modified_content_reports_revised() -> None:
+    # 「改没改」不能只看 verdict：审校模型说 pass 但偷偷改了内容，仍要落成 revised——
+    # 这条能把 `changed` 硬编码成 False 的实现挡下来（该实现下本用例会得到 "passed"，测试失败）。
+    candidates = _validate(VALID_VARIATIONS)
+    modified_first = {**candidates[0].to_content_json(), "analysis": "代入计算，已复核无误。"}
+    content = _review_content(
+        [
+            _entry(1, modified_first),  # verdict 默认 "pass"
+            _entry(2, candidates[1].to_content_json()),
+        ]
+    )
+    result = apply_review(content, candidates=candidates, rules=_rules(), reviewer="审校模型")
+    assert result.reviews[0].status == "revised"
+    assert result.reviews[1].status == "passed"
+
+
+def test_review_whitespace_only_change_still_reports_passed() -> None:
+    # 只有首尾空白差异：bounded_text 会 strip 掉，最终 ValidatedVariation 与候选逐字段相等，
+    # changed 应为 False——与「改没改」用结构化相等而非字符串/序列化比较的设计一致。
+    candidates = _validate(VALID_VARIATIONS)
+    padded_first = {**candidates[0].to_content_json(), "analysis": f"  {candidates[0].analysis}\n"}
+    content = _review_content(
+        [
+            _entry(1, padded_first),
+            _entry(2, candidates[1].to_content_json()),
+        ]
+    )
+    result = apply_review(content, candidates=candidates, rules=_rules(), reviewer="审校模型")
+    assert result.reviews[0].status == "passed"
+
+
 def test_review_below_threshold_rejected() -> None:
     candidates = _validate(VALID_VARIATIONS)
     content = _review_content(
@@ -471,6 +531,19 @@ def test_review_score_90_point_0_treated_as_90_and_passes() -> None:
         [
             _entry(1, candidates[0].to_content_json(), score=90.0),
             _entry(2, candidates[1].to_content_json(), score=90.0),
+        ]
+    )
+    result = apply_review(content, candidates=candidates, rules=_rules(), reviewer="审校模型")
+    assert result.reviews[0].score == 90
+
+
+def test_review_score_as_numeric_string_accepted() -> None:
+    # 旧 JS `Number(item.score)` 对数字字符串一样生效：`"90"` 等价于 `90`，不能拒绝。
+    candidates = _validate(VALID_VARIATIONS)
+    content = _review_content(
+        [
+            _entry(1, candidates[0].to_content_json(), score="90"),
+            _entry(2, candidates[1].to_content_json()),
         ]
     )
     result = apply_review(content, candidates=candidates, rules=_rules(), reviewer="审校模型")
@@ -555,6 +628,19 @@ def test_review_index_out_of_range_rejected() -> None:
     assert excinfo.value.code == "review_index_invalid"
 
 
+def test_review_index_as_numeric_string_accepted() -> None:
+    # 旧 JS `Number(item.index)` 对数字字符串一样生效：`"1"` 等价于 `1`，不能拒绝。
+    candidates = _validate(VALID_VARIATIONS)
+    first_final = candidates[0].to_content_json()
+    entries: list[dict[str, Any]] = [
+        {"index": "1", "verdict": "pass", "score": 90, "issues": [], "finalVariation": first_final},
+        _entry(2, candidates[1].to_content_json()),
+    ]
+    content = _review_content(entries)
+    result = apply_review(content, candidates=candidates, rules=_rules(), reviewer="审校模型")
+    assert result.variations[0].answer == candidates[0].answer
+
+
 def test_review_count_mismatch_rejected() -> None:
     candidates = _validate(VALID_VARIATIONS)
     content = _review_content([_entry(1, candidates[0].to_content_json())])
@@ -609,6 +695,12 @@ _VALID_STORED_REVIEW: dict[str, Any] = {
 def test_parse_stored_review_rejects_out_of_range_score() -> None:
     with pytest.raises(VariationRuleError):
         parse_stored_review({**_VALID_STORED_REVIEW, "score": 120})
+
+
+def test_parse_stored_review_accepts_numeric_string_score() -> None:
+    # 同一个 _integer_in_range 也用在这里：数字字符串 "91" 要能当 91 用，不能拒绝。
+    review = parse_stored_review({**_VALID_STORED_REVIEW, "score": "91"})
+    assert review.score == 91
 
 
 def test_parse_stored_review_accepts_valid_record() -> None:

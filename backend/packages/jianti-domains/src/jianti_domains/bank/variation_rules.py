@@ -23,6 +23,7 @@ task-4-report.md）。
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -48,6 +49,10 @@ MAX_ISSUES = 5
 REVIEW_PASS_SCORE = 75
 
 _DEFAULT_CHANGE_NOTE = "调整题目条件与设问方式"
+#: 孤立代理项（不成对的 U+D800–U+DFFF）：``text_rules.js_length`` 用 ``surrogatepass`` 故意放行
+#: 它们参与计数（JS ``String.length`` 对孤立代理项一样宽容），但落库字段仍要拒绝——UTF-8 无法
+#: 编码孤立代理项，放它们过关会在持久化时才崩溃。与空字节一样，在 ``bounded_text`` 里当无效字符处理。
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class VariationRuleError(Exception):
@@ -61,9 +66,13 @@ class VariationRuleError(Exception):
 
 
 def bounded_text(value: object, limit: int, *, required: bool = False) -> str:
-    """旧 ``boundedText``：非字符串一律视为空串；必填校验、长度上限（``js_length``）、空字节一起查。"""
+    """旧 ``boundedText``：非字符串一律视为空串；必填校验、长度上限（``js_length``）、空字节、
+    孤立代理项一起查。孤立代理项是本移植特有的加固（旧 JS 字符串本就不可能出现孤立代理项，
+    这里的输入是 ``json.loads`` 解出来的 Python ``str``，模型输出可能带 ``\\ud800`` 这类值——
+    ``js_length`` 用 ``surrogatepass`` 放行它们参与计数，但它们不是合法字符，落库前必须挡住。
+    """
     text = value.strip() if isinstance(value, str) else ""
-    if (required and not text) or js_length(text) > limit or "\x00" in text:
+    if (required and not text) or js_length(text) > limit or "\x00" in text or _LONE_SURROGATE.search(text):
         raise VariationRuleError("field_invalid", "变式题字段不完整、包含无效字符或长度超限")
     return text
 
@@ -77,26 +86,39 @@ def _parse_json_object(content: str, *, invalid_message: str) -> dict[str, Any] 
     stripped = _strip_fence(content)
     try:
         parsed = json.loads(stripped)
-    except json.JSONDecodeError as err:
+    # 旧 JS `try { JSON.parse(...) } catch { throw ... }` 把**任何**解析失败都收成同一个
+    # invalid_json；`json.JSONDecodeError` 只覆盖语法错误——`json.loads` 在数字字面量超过
+    # 4300 位（Python 整数-字符串转换的位数上限）时抛纯 `ValueError`，深度嵌套时抛
+    # `RecursionError`，两者都不是 `JSONDecodeError` 子类，裸接只会让它们冒出去变成未分类的
+    # 500，而不是 Task 5 `_rules_or_reject` 能识别的 422 variation_rejected。
+    except (ValueError, RecursionError) as err:
         raise VariationRuleError("invalid_json", invalid_message) from err
     return parsed if isinstance(parsed, dict) else None
 
 
 def _integer_in_range(value: object, *, minimum: int, maximum: int) -> int | None:
-    """旧 JS ``Number.isInteger(Number(value))`` 的窄化版本：排除 ``bool``（``int`` 子类，与
-    ``diagrams._to_finite_float`` 的既有约定一致），只接受真正的整数或恰好是整数的浮点数
-    （JSON 里的 ``90.0`` 要能当 ``90`` 用——规格「``90.0`` 视为 ``90`` 通过」）。越界与非法
-    数值统一返回 ``None``，由调用方决定错误码（两者在旧实现里就是同一条错误）。
+    """旧 JS ``Number.isInteger(Number(value))`` 的窄化版本：与 ``diagrams._to_finite_float`` 同一个
+    既有约定一致——排除 ``bool``（``int`` 子类）、接受可解析的非空数字字符串（旧
+    ``Number(item.score)``/``Number(item.index)`` 都会先做这次隐式字符串转数字：
+    ``"score": "90"``、``"index": "1"`` 在旧实现里合法，不能拒绝）。只接受恰好是整数的有限数值
+    （JSON 里的 ``90.0``/``"90.0"`` 要能当 ``90`` 用——规格「``90.0`` 视为 ``90`` 通过」）。越界与
+    非法数值统一返回 ``None``，由调用方决定错误码（两者在旧实现里就是同一条错误）。
     """
     if isinstance(value, bool):
         return None
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, float) and value.is_integer():
-        number = int(value)
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str) and value.strip():
+        try:
+            number = float(value)
+        except ValueError:
+            return None
     else:
         return None
-    return number if minimum <= number <= maximum else None
+    if not math.isfinite(number) or not number.is_integer():
+        return None
+    result = int(number)
+    return result if minimum <= result <= maximum else None
 
 
 @dataclass(frozen=True, slots=True)
