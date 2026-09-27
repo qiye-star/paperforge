@@ -7,12 +7,17 @@
  * 幂等键的去留是这台机器的核心：
  * - 打开对话框生成新键（`newIdempotencyKey()` = `crypto.randomUUID()`，36 位）；
  * - **保留键**：409 且同键运行还在 `generating|validating|reviewing`（继续轮询等它出结果）、POST 网络错误（服务端
- *   照样跑完，轮询 / 重试用同一个键拿缓存，不重复计费）、网络失败后运行一直不出现（重试即幂等重放）；
+ *   照样跑完，轮询 / 重试用同一个键拿缓存，不重复计费）、网络失败后 30 s 都没看到运行（「网络中断，请重试」，
+ *   重试即幂等重放——这时 `pendingReplay`，对话框锁住参数，因为服务端重放只认键、不看参数）；
  * - **换新键**：其余 409、其余 POST 失败、轮询到 `failed`/`complete`/`cancelled`——这个键在服务端已经用掉了，
  *   再用它只会撞 409。
  *
  * reducer 必须是纯的：需要换键的事件由调用方带上备用的 `nextKey`（不换键时直接丢掉）；POST / 轮询事件带上它们
- * 发出时的 `key`，与当前键对不上就忽略——防止上一次尝试迟到的结果污染这一次。
+ * 发出时的 `key`，与当前键对不上就忽略——防止上一次尝试迟到的结果污染这一次；时间也由调用方带进来（`now`）。
+ *
+ * 网络中断的判定**按时间**而不是按轮询次数：一次失败的轮询要经过 `http.ts` 的 GET 重试（约 7.5 s 退避），离线时
+ * 请求可能根本发不出去，数次数会拖到几分钟甚至永远不动。`useVariationRun` 在 POST 网络失败后每秒派发一次 `TICK`，
+ * 距「最近一次确认运行还在」（POST 网络失败的那一刻，之后每轮询到一次进行中的运行就推到那一刻）满 30 s → 网络中断。
  */
 import { ApiError, type VariationRunOut, type components } from "@jianti/api-client";
 
@@ -37,19 +42,24 @@ export interface VariationRunState {
   error: VariationRunError | null;
   /** 勾选的候选 id，始终按候选顺序（= 入库后的题号顺序）。 */
   selected: string[];
-  /** 本次 POST 以网络错误结束——之后才开始数「连续 null 轮询」。 */
-  postNetworkError: boolean;
-  /** POST 网络失败之后连续拿到 null（运行还不存在）的轮询次数。 */
-  nullPolls: number;
+  /**
+   * POST 已经结束却没拿到结果、只能靠轮询的那一刻（ms）：POST 网络错误，或 409「同键正在生成」；之后每轮询到一次
+   * 进行中的运行就推到那一刻。`null` = POST 还在途（它自己会带回结果）。距它满 `NETWORK_FALLBACK_MS` 仍没看到运行
+   * → 网络中断（否则轮询一直失败时对话框会永远停在 running、又不能关）。
+   */
+  networkErrorAt: number | null;
+  /** 失败但**保留了键**（网络中断）：这个键可能已经在服务端生成了结果，重试只能原样重放，参数不能再改。 */
+  pendingReplay: boolean;
 }
 
 export type VariationRunEvent =
   | { type: "START" }
-  | { type: "POLLED"; key: string; run: VariationRunOut | null; nextKey: string }
+  | { type: "POLLED"; key: string; run: VariationRunOut | null; nextKey: string; now: number }
   | { type: "POST_OK"; key: string; run: VariationRunOut }
-  | { type: "POST_CONFLICT"; key: string; status: string; message: string; nextKey: string }
+  | { type: "POST_CONFLICT"; key: string; status: string; message: string; nextKey: string; now: number }
   | { type: "POST_FAILED"; key: string; code: string; message: string; nextKey: string }
-  | { type: "POST_NETWORK_ERROR"; key: string }
+  | { type: "POST_NETWORK_ERROR"; key: string; now: number }
+  | { type: "TICK"; now: number }
   | { type: "TOGGLE"; candidateId: string }
   | { type: "ACCEPT" }
   | { type: "ACCEPTED" }
@@ -59,9 +69,11 @@ export type VariationRunEvent =
 /** 后端 `GenerateVariationsRequest.idempotencyKey` 的正则（全局约束）。 */
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{16,100}$/;
 
-/** 轮询间隔；20 次 = 30 s。 */
+/** 轮询间隔。 */
 export const POLL_INTERVAL_MS = 1500;
-export const MAX_NULL_POLLS_AFTER_NETWORK_ERROR = 20;
+/** POST 网络失败后多久还没看到运行就判网络中断；`useVariationRun` 每 `NETWORK_TICK_MS` 派发一次 `TICK` 检查。 */
+export const NETWORK_FALLBACK_MS = 30_000;
+export const NETWORK_TICK_MS = 1000;
 export const NETWORK_INTERRUPTED_MESSAGE = "网络中断，请重试";
 
 const IN_PROGRESS: ReadonlySet<string> = new Set<VariationRunStatus>(["generating", "validating", "reviewing"]);
@@ -91,8 +103,8 @@ export function initialVariationRunState(key: string): VariationRunState {
     stage: null,
     error: null,
     selected: [],
-    postNetworkError: false,
-    nullPolls: 0,
+    networkErrorAt: null,
+    pendingReplay: false,
   };
 }
 
@@ -116,28 +128,30 @@ function toReviewing(state: VariationRunState, run: VariationRunOut): VariationR
     stage: run.status,
     error: null,
     selected: run.candidates.map((candidate) => candidate.id),
-    postNetworkError: false,
-    nullPolls: 0,
+    networkErrorAt: null,
+    pendingReplay: false,
   };
 }
 
+/** 失败；`key` 与当前键相同 = 保留了键（只有网络中断会这样）→ `pendingReplay`。 */
 function toFailed(state: VariationRunState, error: VariationRunError, key: string): VariationRunState {
-  return { ...state, phase: "failed", key, error, postNetworkError: false, nullPolls: 0 };
+  return { ...state, phase: "failed", key, error, networkErrorAt: null, pendingReplay: key === state.key };
 }
 
-function applyPolled(state: VariationRunState, run: VariationRunOut | null, nextKey: string): VariationRunState {
-  if (run === null) {
-    // 运行还不存在：POST 还在途就只是还没建好；POST 已网络失败则开始数，连续 20 次 → 网络中断（保留键）。
-    if (!state.postNetworkError) return state;
-    const nullPolls = state.nullPolls + 1;
-    if (nullPolls >= MAX_NULL_POLLS_AFTER_NETWORK_ERROR) {
-      return toFailed(state, { code: "network_interrupted", message: NETWORK_INTERRUPTED_MESSAGE }, state.key);
-    }
-    return { ...state, nullPolls };
-  }
+/** POST 网络失败后满 30 s 没看到运行 → 网络中断（保留键，重试即幂等重放）；否则不变。 */
+function checkNetworkFallback(state: VariationRunState, now: number): VariationRunState {
+  if (state.networkErrorAt === null || now - state.networkErrorAt < NETWORK_FALLBACK_MS) return state;
+  return toFailed(state, { code: "network_interrupted", message: NETWORK_INTERRUPTED_MESSAGE }, state.key);
+}
+
+function applyPolled(state: VariationRunState, run: VariationRunOut | null, nextKey: string, now: number): VariationRunState {
+  // 运行还不存在（或这次轮询失败了）：POST 还在途就只是还没建好；POST 已网络失败则看时间。
+  if (run === null) return checkNetworkFallback(state, now);
   if (isRunInProgress(run.status)) {
-    if (state.stage === run.status && state.nullPolls === 0) return state;
-    return { ...state, stage: run.status, nullPolls: 0 };
+    // 看到运行还在跑：网络中断的计时从这一刻重新算。
+    const networkErrorAt = state.networkErrorAt === null ? null : now;
+    if (state.stage === run.status && state.networkErrorAt === networkErrorAt) return state;
+    return { ...state, stage: run.status, networkErrorAt };
   }
   if (run.status === "awaiting_teacher") return toReviewing(state, run);
   if (run.status === "failed") return toFailed(state, describeRunFailure(run), nextKey);
@@ -162,20 +176,24 @@ export function variationRunReducer(state: VariationRunState, event: VariationRu
       if (state.phase !== "running" || event.key !== state.key) return state;
       switch (event.type) {
         case "POLLED":
-          return applyPolled(state, event.run, event.nextKey);
+          return applyPolled(state, event.run, event.nextKey, event.now);
         case "POST_OK":
           return toReviewing(state, event.run);
         case "POST_CONFLICT":
-          // 同键运行还在跑：保留键、继续轮询，由轮询把它带到 reviewing / failed。
-          if (isRunInProgress(event.status)) return state;
+          // 同键运行还在跑：保留键、继续轮询，由轮询把它带到 reviewing / failed；POST 已结束，看门狗从现在开始计时。
+          if (isRunInProgress(event.status)) return { ...state, networkErrorAt: event.now };
           return toFailed(state, { code: "idempotency_conflict", message: event.message }, event.nextKey);
         case "POST_FAILED":
           return toFailed(state, { code: event.code, message: event.message }, event.nextKey);
         case "POST_NETWORK_ERROR":
-          return { ...state, postNetworkError: true, nullPolls: 0 };
+          return { ...state, networkErrorAt: event.now };
       }
       return state;
     }
+
+    case "TICK":
+      if (state.phase !== "running") return state;
+      return checkNetworkFallback(state, event.now);
 
     case "TOGGLE": {
       if (state.phase !== "reviewing" || !state.run) return state;
@@ -212,11 +230,11 @@ export function variationRunReducer(state: VariationRunState, event: VariationRu
  * - `idempotency_conflict` → 冲突，`extra.status` 决定保留还是换键；
  * - 其余 → 失败，文案经 `describeBankError`。
  */
-export function postErrorEvent(error: unknown, key: string, nextKey: string): VariationRunEvent {
-  if (!(error instanceof ApiError) || error.code === "http_error") return { type: "POST_NETWORK_ERROR", key };
+export function postErrorEvent(error: unknown, key: string, nextKey: string, now: number): VariationRunEvent {
+  if (!(error instanceof ApiError) || error.code === "http_error") return { type: "POST_NETWORK_ERROR", key, now };
   if (error.code === "idempotency_conflict") {
     const status = typeof error.extra.status === "string" ? error.extra.status : "";
-    return { type: "POST_CONFLICT", key, status, message: describeBankError(error), nextKey };
+    return { type: "POST_CONFLICT", key, status, message: describeBankError(error), nextKey, now };
   }
   return { type: "POST_FAILED", key, code: error.code, message: describeBankError(error), nextKey };
 }

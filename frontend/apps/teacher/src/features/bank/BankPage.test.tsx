@@ -14,7 +14,8 @@
  *    `question_referenced` 显示映射后的文案；
  * 7. 「选中整组」把不在本页的成员经 `/questions/approved?ids=…` 取回、按材料顺序进选题篮；选择跨页保留；
  * 8. 合并卡片的「拆开」打 opt-out 端点并重新请求总览；「生成变式」为那张卡片打开变式对话框（Task 16），采用成功后
- *    给页面提示并重新请求总览、关闭 / 放弃后清掉来源，来源题从数据里消失时对话框随之卸载；教学画像保存后关弹窗、给提示；
+ *    给页面提示并重新请求总览、关闭 / 放弃后清掉来源；来源题从数据里消失时，**只在对话框还没发出请求时**卸载它——
+ *    生成中 / 审阅中重新拉取丢了这张卡片，对话框留着、同一个键继续；删除了这道题则无论阶段都清掉；教学画像保存后关弹窗、给提示；
  * 9. 选择清空后选题篮抽屉收起（下次选题只出现右下角触发器）；换筛选后请求失败时保留上次的结果、给出
  *    「重试」「回到全部题目」，后者回到不带参数的 `/bank`；**换教学范围后失败不拿旧范围的结果顶上**（整页错误态）。
  */
@@ -798,7 +799,7 @@ describe("BankPage——变式对话框", () => {
     expect(query(".bank-notice")?.textContent).toContain("本批候选题已放弃，正式题库没有发生变化");
   });
 
-  it("来源题从数据里消失（被删了）→ 对话框随之卸载、来源清空；它再回来也不会自己弹回", async () => {
+  it("还没发出请求时来源题从数据里消失 → 对话框随之卸载、来源清空；它再回来也不会自己弹回", async () => {
     let items = twoCards().items;
     on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
     stubVariationEndpoints();
@@ -818,6 +819,107 @@ describe("BankPage——变式对话框", () => {
     });
     await waitFor(() => query('[data-question-card="q-1"]') !== null, "q-1 回来了");
     expect(variationDialog()).toBeNull();
+  });
+});
+
+describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
+  function byKeyCalls(): FetchCall[] {
+    return calls.filter((call) => call.method === "GET" && call.url.pathname.startsWith("/api/variation-runs/by-key/"));
+  }
+
+  async function dropCard(questionId: string, setItems: (next: BankOverview["items"]) => void, items: BankOverview["items"]) {
+    setItems(items.filter((item) => item.id !== questionId));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["bank"] });
+    });
+    await waitFor(() => query(`[data-question-card="${questionId}"]`) === null, `重新请求后 ${questionId} 不见了`);
+  }
+
+  it("生成中：重新拉取的这一页里没有这张卡片了 → 对话框还在（同一个节点）、同一个键继续轮询", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    await renderPage("/bank");
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+    const key = (callsTo("POST", "/api/questions/q-1/variations")[0]!.body as Record<string, unknown>).idempotencyKey as string;
+
+    await dropCard("q-1", (next) => (items = next), items);
+
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-workflow-loading")).not.toBeNull();
+    expect(callsTo("POST", "/api/questions/q-1/variations")).toHaveLength(1);
+    expect(byKeyCalls().length).toBeGreaterThan(0);
+    expect(byKeyCalls().every((call) => call.url.pathname === `/api/variation-runs/by-key/${key}`)).toBe(true);
+  });
+
+  it("审阅中：卡片从这一页消失 → 对话框与候选都还在，照样能采用", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => jsonResponse(variationRun(), 201));
+    on("POST", "/api/variation-runs/run-1/accept", () => jsonResponse({ runId: "run-1", accepted: 2, questions: [] }));
+    await renderPage("/bank");
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-candidate-list") !== null, "进入候选审阅");
+    const dialogNode = variationDialog();
+
+    await dropCard("q-1", (next) => (items = next), items);
+
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-candidate-list")).not.toBeNull();
+    await click(buttonByText(query(".variation-dialog > footer")!, "采用已选 (2)"));
+    await waitFor(() => variationDialog() === null, "采用后关闭对话框");
+    expect(callsTo("POST", "/api/variation-runs/run-1/accept")).toHaveLength(1);
+    expect(query(".bank-notice")?.textContent).toContain("已采用 2 道变式题");
+  });
+
+  it("删除了这道题（批量删除成功、ids 里有它）→ 生成中也清掉来源、卸载对话框", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    on("POST", "/api/questions/batch-delete", () => {
+      items = items.filter((item) => item.id !== "q-1");
+      return jsonResponse({ deleted: 1, fileCleanupFailures: 0 });
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+
+    await click(query(".bank-delete-selected"));
+    await waitFor(() => callsTo("POST", "/api/questions/batch-delete").length === 1, "POST batch-delete");
+    await waitFor(() => variationDialog() === null, "删除后卸载对话框");
+    expect(callsTo("POST", "/api/questions/batch-delete")[0]!.body).toEqual({ ids: ["q-1"] });
+  });
+
+  it("删除的不是这道题 → 生成中的对话框不受影响", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    on("POST", "/api/questions/batch-delete", () => {
+      items = items.filter((item) => item.id !== "q-2");
+      return jsonResponse({ deleted: 1, fileCleanupFailures: 0 });
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-2"] .question-check'));
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+
+    await click(query(".bank-delete-selected"));
+    await waitFor(() => query('[data-question-card="q-2"]') === null, "q-2 删掉了");
+    expect(variationDialog()).toBe(dialogNode);
   });
 });
 

@@ -4,14 +4,18 @@
  * - `start(params)`：发同步 POST `generateVariations`（不自动重试，R1），**同时**用
  *   `useQuery(qk.variationRunByKey(key), refetchInterval 1500, enabled: phase === "running")` 按幂等键轮询，
  *   把轮询到的真实阶段喂给状态机（进度条的当前步就来自这里）。轮询的每一次结果都带着它的键派发 `POLLED`
- *   （在 `queryFn` 里派发：`null → null` 这种数据没变的轮询也要计数，数据变化的 effect 看不到它）；
- *   轮询本身出错（断网、网关）当成「还没看到运行」处理。
+ *   （在 `queryFn` 里派发：`null → null` 这种数据没变的轮询也要算上，数据变化的 effect 看不到它）；
+ *   轮询本身出错（断网、网关）当成「还没看到运行」处理。`networkMode: "always"`：浏览器报离线时 TanStack 默认会把
+ *   `queryFn` 挂起，轮询就一次都不发了；`refetchIntervalInBackground`：切到别的标签页也照常轮询，免得「30 s 没看到
+ *   运行」只是因为页面在后台。
+ * - POST 网络失败后每秒派发一次 `TICK`：网络中断按时间判定（一次失败的轮询要走 `http.ts` 的 GET 重试，约 7.5 s；
+ *   离线时可能一次都回不来），不靠轮询次数。
  * - `accept()`：`useAcceptVariationCandidates`（它自己失效 `["bank"]`/`["questions"]`）。
  * - `discard()`：`useDiscardVariationRun`；成功后、以及运行已经不在等待处理（`variation_run_state_conflict`：
  *   别处已采用 / 放弃；`not_found`）时都把这次运行的缓存移除（`qk.variationRun(runId)` / `qk.variationRunByKey(key)`），
  *   免得之后再读到一份过期的非 cancelled 运行。
  */
-import { useReducer, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -32,6 +36,7 @@ import {
   POLL_INTERVAL_MS,
   errorCodeOf,
   initialVariationRunState,
+  NETWORK_TICK_MS,
   newIdempotencyKey,
   postErrorEvent,
   variationRunReducer,
@@ -78,14 +83,24 @@ export function useVariationRun(questionId: string): VariationRunController {
       } catch {
         run = null;
       }
-      dispatch({ type: "POLLED", key: pollKey, run, nextKey: newIdempotencyKey() });
+      dispatch({ type: "POLLED", key: pollKey, run, nextKey: newIdempotencyKey(), now: Date.now() });
       return run;
     },
     enabled: polling,
     refetchInterval: polling ? POLL_INTERVAL_MS : false,
+    refetchIntervalInBackground: true,
+    networkMode: "always",
     staleTime: 0,
     retry: false,
   });
+
+  // POST 网络失败后按秒计时（轮询慢或发不出去时也照样到点判网络中断）。
+  const watchingNetwork = polling && state.networkErrorAt !== null;
+  useEffect(() => {
+    if (!watchingNetwork) return;
+    const timer = setInterval(() => dispatch({ type: "TICK", now: Date.now() }), NETWORK_TICK_MS);
+    return () => clearInterval(timer);
+  }, [watchingNetwork]);
 
   function forgetRun(runId: string, key: string) {
     queryClient.removeQueries({ queryKey: qk.variationRun(runId), exact: true });
@@ -98,7 +113,7 @@ export function useVariationRun(questionId: string): VariationRunController {
     dispatch({ type: "START" });
     generateVariations(questionId, { ...params, idempotencyKey: requestKey }).then(
       ({ run }) => dispatch({ type: "POST_OK", key: requestKey, run }),
-      (error: unknown) => dispatch(postErrorEvent(error, requestKey, newIdempotencyKey())),
+      (error: unknown) => dispatch(postErrorEvent(error, requestKey, newIdempotencyKey(), Date.now())),
     );
   }
 

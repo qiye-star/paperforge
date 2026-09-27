@@ -4,12 +4,13 @@
  * 与两个 mutation hook、`useModelProfiles` 换成可控的假实现；轮询走真 `QueryClient` + fake timers（1500 ms 一次）。
  *
  * 断言：默认参数；quick 模式隐藏审校下拉；提交体字段与 `idempotencyKey` 格式（`crypto.randomUUID()`）；
- * 进度条的当前步来自轮询到的真实阶段；409 进行中保留键继续轮询；失败文案按 code；网络失败后 20 次 null 轮询 →
- * 「网络中断，请重试」且重试用同一个键；失败后重试换新键；关闭 / Esc / 点背景的规则。
+ * 进度条的当前步来自轮询到的真实阶段；409 进行中保留键继续轮询；失败文案按 code；网络失败后 **30 s**（按时间：
+ * 每次轮询都很慢、或者浏览器离线一次都发不出去也一样）→「网络中断，请重试」，这时参数锁定、只能原样重试（同一个键、
+ * 同样的参数）；失败后换了键的重试参数照常可改；关闭 / Esc / 点背景的规则；对外报告「已发出请求」（`onActiveChange`）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
-import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, onlineManager, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError, createQueryClient, type ModelProfile, type VariationRunOut } from "@jianti/api-client";
 
@@ -58,18 +59,20 @@ let client: QueryClient;
 const onClose = vi.fn();
 const onAccepted = vi.fn();
 const onDiscarded = vi.fn();
+const onActiveChange = vi.fn();
 
 beforeEach(() => {
   mounted = createMount();
   client = createQueryClient();
   h.profiles = { items: [], defaultProfileId: null };
-  for (const fn of [h.generate, h.fetchByKey, h.accept, h.discard, onClose, onAccepted, onDiscarded]) fn.mockReset();
+  for (const fn of [h.generate, h.fetchByKey, h.accept, h.discard, onClose, onAccepted, onDiscarded, onActiveChange]) fn.mockReset();
   h.fetchByKey.mockResolvedValue(null);
 });
 
 afterEach(async () => {
   await mounted.unmount();
   client.clear();
+  onlineManager.setOnline(true);
   vi.useRealTimers();
 });
 
@@ -81,6 +84,7 @@ async function renderDialog(stem = "3. 已知函数 $f(x)=x^2$，求最小值") 
         onClose={onClose}
         onAccepted={onAccepted}
         onDiscarded={onDiscarded}
+        onActiveChange={onActiveChange}
       />
     </QueryClientProvider>,
   );
@@ -359,7 +363,7 @@ describe("失败文案按 code", () => {
     expect(postedBody(1).idempotencyKey).not.toBe(postedBody(0).idempotencyKey);
   });
 
-  it("POST 网络失败 → 继续轮询；30 s（20 次）都没看到运行 → 「网络中断，请重试」，重试用同一个键", async () => {
+  it("POST 网络失败 → 继续轮询；30 s 都没看到运行 → 「网络中断，请重试」，重试用同一个键", async () => {
     vi.useFakeTimers();
     h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await renderDialog();
@@ -374,8 +378,42 @@ describe("失败文案按 code", () => {
     expect(formError()).toBe("网络中断，请重试");
 
     h.generate.mockReturnValueOnce(new Promise(() => {}));
-    await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
+    await click(buttonByText($(".variation-dialog > footer")!, "重试"));
     expect(postedBody(1).idempotencyKey).toBe(postedBody(0).idempotencyKey);
+  });
+
+  it("每次轮询都要 8 s（http.ts 的 GET 重试退避）：照样按时间在 30 s 后判定，不拖到 20 次轮询之后", async () => {
+    vi.useFakeTimers();
+    h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    h.fetchByKey.mockImplementation(
+      () => new Promise((_resolve, reject) => setTimeout(() => reject(new TypeError("Failed to fetch")), 8_000)),
+    );
+    await renderDialog();
+    await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
+    await advance(0);
+
+    await advance(29_000);
+    expect($(".variation-workflow-loading")).not.toBeNull();
+    expect(h.fetchByKey.mock.calls.length).toBeLessThanOrEqual(5); // 慢轮询不会叠起来
+
+    await advance(2_000);
+    expect(formError()).toBe("网络中断，请重试");
+  });
+
+  it("浏览器离线：轮询照样发（networkMode always），哪怕一次都没回来，30 s 后也判网络中断", async () => {
+    vi.useFakeTimers();
+    onlineManager.setOnline(false);
+    h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    h.fetchByKey.mockReturnValue(new Promise(() => {}));
+    await renderDialog();
+    await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
+    await advance(0);
+
+    expect(h.fetchByKey).toHaveBeenCalled();
+    await advance(29_000);
+    expect($(".variation-workflow-loading")).not.toBeNull();
+    await advance(2_000);
+    expect(formError()).toBe("网络中断，请重试");
   });
 
   it("POST 网络失败但运行在服务端照样跑完 → 轮询拿到候选", async () => {
@@ -392,6 +430,73 @@ describe("失败文案按 code", () => {
     await advance(3000);
 
     expect($(".variation-candidate-list")).not.toBeNull();
+  });
+});
+
+describe("待重放时锁定参数", () => {
+  async function interrupt(): Promise<Record<string, unknown>> {
+    vi.useFakeTimers();
+    h.profiles = { items: [profile("p-1", "通义千问")], defaultProfileId: null };
+    h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await renderDialog();
+    await chooseOption(select("count"), "3");
+    await chooseOption(select("generatorProfileId"), "p-1");
+    await typeInto($('input[name="focus"]'), "改为生活情境");
+    await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
+    await advance(0);
+    await advance(31_000);
+    expect(formError()).toBe("网络中断，请重试");
+    return postedBody(0);
+  }
+
+  it("网络中断（保留了键）：表单全部禁用，主按钮只剩「重试」，底注说明为什么", async () => {
+    await interrupt();
+
+    const controls = [...mounted.container.querySelectorAll<HTMLInputElement>(".variation-form input, .variation-form select, .variation-form textarea, .variation-form button")];
+    expect(controls.length).toBeGreaterThan(5);
+    expect(controls.every((control) => control.disabled)).toBe(true);
+    expect(buttonByText($(".variation-dialog > footer")!, "开始生成")).toBeUndefined();
+    expect(buttonByText($(".variation-dialog > footer")!, "重试")?.disabled).toBe(false);
+    expect($(".variation-dialog > footer p")?.textContent).toBe(
+      "刚才的请求可能已在服务端生成完毕；重试会沿用同一个请求标识和上面的参数，不会重复生成。要改参数请关闭后重新打开。",
+    );
+    // 关闭照样可以。
+    expect(buttonByText($(".variation-dialog > footer")!, "取消")?.disabled).toBe(false);
+  });
+
+  it("重试：同一个键、同样的参数（服务端重放只认键）", async () => {
+    const first = await interrupt();
+    h.generate.mockReturnValueOnce(new Promise(() => {}));
+    await click(buttonByText($(".variation-dialog > footer")!, "重试"));
+
+    expect(postedBody(1)).toEqual(first);
+    expect(first).toMatchObject({ count: 3, generatorProfileId: "p-1", focus: "改为生活情境" });
+  });
+
+  it("换了键的失败（如额度用完）不锁：参数照常可改，按钮仍是「开始生成」", async () => {
+    h.generate.mockRejectedValueOnce(new ApiError("quota_exceeded", 429, "无关文案", {}));
+    await renderDialog();
+    await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
+    await settle();
+
+    expect(formError()).toBe("本月变式额度已用完，请联系管理员");
+    expect(select("count")?.disabled).toBe(false);
+    expect($<HTMLInputElement>('input[name="focus"]')?.disabled).toBe(false);
+    expect(buttonByText($(".variation-dialog > footer")!, "开始生成")?.disabled).toBe(false);
+  });
+});
+
+describe("对外报告「已发出请求」", () => {
+  it("编辑中是 false；一开始生成就是 true，进入审阅后仍是 true", async () => {
+    h.generate.mockResolvedValue({ run: makeRun(), cached: false });
+    await renderDialog();
+    expect(onActiveChange).toHaveBeenLastCalledWith(false);
+
+    await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
+    expect(onActiveChange).toHaveBeenLastCalledWith(true);
+    await settle();
+    expect($(".variation-candidate-list")).not.toBeNull();
+    expect(onActiveChange).toHaveBeenLastCalledWith(true);
   });
 });
 

@@ -5,15 +5,19 @@
  * 状态全在 `useVariationRun`（`variationRunMachine` 纯 reducer）里：这里只持有表单参数。
  * - 编辑 / 失败：参数表单（质量模式卡片、难度、数量、题图工具、命题模型、审校模型（仅独立审校）、重点变化、补充要求），
  *   失败时表单上方给 `describeBankError` 的文案，「开始生成」即重试（键换没换由状态机决定）；
+ *   **网络中断保留了键时（`pendingReplay`）锁住参数、主按钮换成「重试」**——服务端按键重放、不看参数，这时改了参数
+ *   也拿不到改过的结果；要改参数只能关掉重开（新键）。
  * - 运行中：三步进度，**当前步来自轮询到的真实阶段**（`generating`/`validating`/`reviewing`）；
  * - 审阅：`CandidateReview`。
  *
  * 关闭（右上角、取消、Esc、点背景）：有候选时等于「放弃本批」，否则直接关；运行、采用、放弃进行中不可关闭。
  * 骨架照 `settings/shared/ConfirmDialog.tsx`：Esc、点背景（只认点在遮罩本身）、打开时焦点落到对话框上。
  * 对话框只在 `BankPage` 有变式来源时挂载、按来源 id 换 key——每次打开都是新状态机、新幂等键。
+ * `onActiveChange(active)`：一旦发出过请求（阶段离开 editing）就报 `true`，页面据此不再因为重新拉取的数据里
+ * 暂时找不到这张卡片而卸载对话框（生成还在跑、候选还没处理，卸载 = 候选成孤儿、重开再计费一次）。
  */
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, LoaderCircle, WandSparkles, X } from "lucide-react";
+import { Check, LoaderCircle, RotateCw, WandSparkles, X } from "lucide-react";
 
 import { useModelProfiles, type BankQuestion, type components } from "@jianti/api-client";
 import { MathText } from "@jianti/ui";
@@ -38,6 +42,8 @@ export interface VariationDialogProps {
   onAccepted: (accepted: number, qualityMode: VariationQualityMode) => void;
   /** 放弃本批成功。 */
   onDiscarded: () => void;
+  /** 是否已经发出过请求（阶段不是 editing）；挂载时报一次，之后变化时报。 */
+  onActiveChange?: (active: boolean) => void;
 }
 
 const DIFFICULTY_OPTIONS: ReadonlyArray<{ value: VariationDifficulty; label: string }> = [
@@ -57,7 +63,7 @@ function stepClass(index: number, stage: VariationRunStatus | null, quick: boole
   return index < current ? "done" : "active";
 }
 
-export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: VariationDialogProps) {
+export function VariationDialog({ question, onClose, onAccepted, onDiscarded, onActiveChange }: VariationDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const runner = useVariationRun(question.id);
@@ -78,6 +84,13 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
   const hasCandidates = state.run !== null && (state.phase === "reviewing" || state.phase === "accepting" || state.phase === "done");
   const busy = running || state.phase === "accepting" || runner.discarding;
   const reviewed = qualityMode === "reviewed";
+  /** 网络中断、键保留着等重放：参数不能再改。 */
+  const locked = state.phase === "failed" && state.pendingReplay;
+  const active = state.phase !== "editing";
+
+  useEffect(() => {
+    onActiveChange?.(active);
+  }, [active, onActiveChange]);
 
   function submit() {
     const params: VariationParams = {
@@ -200,14 +213,26 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
               <div className="variation-form">
                 <fieldset className="variation-quality wide">
                   <legend>质量模式</legend>
-                  <button type="button" className={reviewed ? "active" : ""} aria-pressed={reviewed} onClick={() => setQualityMode("reviewed")}>
+                  <button
+                    type="button"
+                    className={reviewed ? "active" : ""}
+                    aria-pressed={reviewed}
+                    disabled={locked}
+                    onClick={() => setQualityMode("reviewed")}
+                  >
                     <span>
                       <b>独立审校</b>
                       <em>推荐</em>
                     </span>
                     <small>生成 Agent 命题，另一个审校 Agent 独立求解并修订</small>
                   </button>
-                  <button type="button" className={reviewed ? "" : "active"} aria-pressed={!reviewed} onClick={() => setQualityMode("quick")}>
+                  <button
+                    type="button"
+                    className={reviewed ? "" : "active"}
+                    aria-pressed={!reviewed}
+                    disabled={locked}
+                    onClick={() => setQualityMode("quick")}
+                  >
                     <span>
                       <b>快速生成</b>
                     </span>
@@ -216,7 +241,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
                 </fieldset>
                 <label>
                   <span>难度</span>
-                  <select name="difficulty" value={difficulty} onChange={(event) => setDifficulty(event.target.value as VariationDifficulty)}>
+                  <select name="difficulty" disabled={locked} value={difficulty} onChange={(event) => setDifficulty(event.target.value as VariationDifficulty)}>
                     {DIFFICULTY_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
@@ -226,7 +251,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
                 </label>
                 <label>
                   <span>数量</span>
-                  <select name="count" value={count} onChange={(event) => setCount(Number(event.target.value))}>
+                  <select name="count" disabled={locked} value={count} onChange={(event) => setCount(Number(event.target.value))}>
                     <option value={1}>1 道</option>
                     <option value={2}>2 道</option>
                     <option value={3}>3 道</option>
@@ -236,6 +261,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
                   <span>题图工具</span>
                   <select
                     name="diagramMode"
+                    disabled={locked}
                     value={diagramMode}
                     onChange={(event) => setDiagramMode(event.target.value as VariationDiagramMode)}
                   >
@@ -246,7 +272,11 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
                 </label>
                 <label className={reviewed ? undefined : "wide"}>
                   <span>命题模型</span>
-                  <select name="generatorProfileId" value={generatorProfileId} onChange={(event) => setGeneratorProfileId(event.target.value)}>
+                  <select
+                    name="generatorProfileId"
+                    disabled={locked}
+                    value={generatorProfileId}
+                    onChange={(event) => setGeneratorProfileId(event.target.value)}>
                     <option value="">默认模型</option>
                     {enabledProfiles.map((profile) => (
                       <option key={profile.id} value={profile.id}>
@@ -258,7 +288,11 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
                 {reviewed ? (
                   <label>
                     <span>审校模型（可选）</span>
-                    <select name="reviewerProfileId" value={reviewerProfileId} onChange={(event) => setReviewerProfileId(event.target.value)}>
+                    <select
+                      name="reviewerProfileId"
+                      disabled={locked}
+                      value={reviewerProfileId}
+                      onChange={(event) => setReviewerProfileId(event.target.value)}>
                       <option value="">与命题模型相同，但使用独立上下文</option>
                       {enabledProfiles.map((profile) => (
                         <option key={profile.id} value={profile.id}>
@@ -272,6 +306,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
                   <span>希望重点改变什么（可选）</span>
                   <input
                     name="focus"
+                    disabled={locked}
                     maxLength={120}
                     value={focus}
                     onChange={(event) => setFocus(event.target.value)}
@@ -282,6 +317,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
                   <span>补充要求（可选）</span>
                   <textarea
                     name="instructions"
+                    disabled={locked}
                     maxLength={500}
                     value={instructions}
                     onChange={(event) => setInstructions(event.target.value)}
@@ -299,16 +335,18 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded }: 
 
             <footer>
               <p>
-                {reviewed
-                  ? "默认采用固定双 Agent 流程，避免自由对话带来的成本与不确定性。"
-                  : "快速模式成本更低，建议老师更仔细核对答案。"}
+                {locked
+                  ? "刚才的请求可能已在服务端生成完毕；重试会沿用同一个请求标识和上面的参数，不会重复生成。要改参数请关闭后重新打开。"
+                  : reviewed
+                    ? "默认采用固定双 Agent 流程，避免自由对话带来的成本与不确定性。"
+                    : "快速模式成本更低，建议老师更仔细核对答案。"}
               </p>
               <div>
                 <button type="button" className="btn" disabled={running} onClick={requestClose}>
                   取消
                 </button>
                 <button type="button" className="btn btn-primary" disabled={running} onClick={submit}>
-                  <WandSparkles size={14} /> 开始生成
+                  {locked ? <RotateCw size={14} /> : <WandSparkles size={14} />} {locked ? "重试" : "开始生成"}
                 </button>
               </div>
             </footer>

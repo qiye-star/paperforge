@@ -19,10 +19,13 @@
  * - 删除确认在 `BulkActions`/`SelectionBasket` 里各自做过（共用 `buildDeleteConfirmMessage`），这里不再确认；
  *   写操作的错误一律经 `describeBankError` 按 `code` 翻译：批量移动/删除给 `BulkActions` 的 `error`，
  *   教学画像给弹窗的 `error`，其余（文件夹、合并、选中整组）走页面级 `.bank-notice.error`。
- * - 「生成变式」记下 `variationSource`（点击时那张卡片的快照），在它上面挂 `VariationDialog`（Task 16，按来源 id 换 key：
- *   每次打开都是新状态机、新幂等键）。关闭、采用成功、放弃成功都清掉它；来源题从当前数据里消失（被删了）时也清掉——
- *   对话框随之卸载，不在一张已经不存在的卡片上继续。采用成功的提示走页面级 `.bank-notice`，计数照旧只来自
- *   `useAcceptVariationCandidates` 失效后重新请求的总览。
+ * - 「生成变式」记下 `variation.source`（点击时那张卡片的快照），在它上面挂 `VariationDialog`（Task 16，按来源 id 换 key：
+ *   每次打开都是新状态机、新幂等键）。关闭、采用成功、放弃成功都清掉它；批量删除成功且删掉的就是这道题时也清掉。
+ *   来源题从当前这一页的数据里消失时，**只在对话框还没发出请求时**（`variation.active === false`，由对话框的
+ *   `onActiveChange` 报上来）才清掉：生成要好几分钟，期间切回窗口 / 前进后退都会重新拉取，这张卡片可能只是被别处
+ *   新入库的题挤到了下一页、或合并组换了主版本（R20 本来就容忍）——这时卸载对话框，POST 照样在服务端跑完计费、
+ *   候选成了孤儿，重开又是新键、再计费一次；原题真的被删 / 改了，服务端在检查点 ②/③ 会拒绝。采用成功的提示走页面级
+ *   `.bank-notice`，计数照旧只来自 `useAcceptVariationCandidates` 失效后重新请求的总览。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -176,10 +179,17 @@ export function BankPage() {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [notice, setNotice] = useState<PageNotice | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
-  /** 「生成变式」的原题（点击时的卡片快照）；非空时挂 `VariationDialog`。 */
-  const [variationSource, setVariationSource] = useState<BankQuestion | null>(null);
-  // 来源题从当前数据里消失（被删了，或别处的改动让它离开了这一页）→ 清掉来源，对话框随之卸载。
-  if (variationSource && !items.some((item) => item.id === variationSource.id)) setVariationSource(null);
+  /**
+   * 「生成变式」的原题（点击时的卡片快照）；非空时挂 `VariationDialog`。`active`：对话框已经发出过请求（阶段离开了
+   * editing），这之后不再因为数据里暂时找不到这张卡片而卸载它。
+   */
+  const [variation, setVariation] = useState<{ source: BankQuestion; active: boolean } | null>(null);
+  const variationSource = variation?.source ?? null;
+  // 还没发出请求时，来源题从当前数据里消失（被删了，或别处的改动让它离开了这一页）→ 清掉来源，对话框随之卸载。
+  if (variation && !variation.active && !items.some((item) => item.id === variation.source.id)) setVariation(null);
+  const reportVariationActive = useCallback((active: boolean) => {
+    setVariation((current) => (current && current.active !== active ? { ...current, active } : current));
+  }, []);
 
   // ---- 写操作（都已在 api-client 里失效 ["bank"]，这里不碰任何计数） ---------------------------
   const createFolder = useCreateQuestionFolder();
@@ -344,6 +354,8 @@ export function BankPage() {
       {
         onSuccess: (result) => {
           dropFromSelection(ids);
+          // 删掉的就是变式来源：无论对话框在哪个阶段都清掉（原题已经不在了）。
+          setVariation((current) => (current && ids.includes(current.source.id) ? null : current));
           setNotice({ kind: "success", text: `已永久删除 ${result.deleted} 道题` });
         },
       },
@@ -532,9 +544,10 @@ export function BankPage() {
             onToggleSelect={toggleSelect}
             onToggleSelectPage={toggleSelectPage}
             onToggleExpand={toggleExpand}
-            onGenerateVariation={(questionId) =>
-              setVariationSource(items.find((item) => item.id === questionId) ?? null)
-            }
+            onGenerateVariation={(questionId) => {
+              const source = items.find((item) => item.id === questionId);
+              setVariation(source ? { source, active: false } : null);
+            }}
             onSelectGroup={(memberQuestionIds) => void selectGroup(memberQuestionIds)}
             onSetMain={handleSetMain}
             onOptOut={handleOptOut}
@@ -560,13 +573,14 @@ export function BankPage() {
         <VariationDialog
           key={variationSource.id}
           question={variationSource}
-          onClose={() => setVariationSource(null)}
+          onActiveChange={reportVariationActive}
+          onClose={() => setVariation(null)}
           onAccepted={(accepted, qualityMode) => {
-            setVariationSource(null);
+            setVariation(null);
             setNotice({ kind: "success", text: variationAcceptedNotice(accepted, qualityMode) });
           }}
           onDiscarded={() => {
-            setVariationSource(null);
+            setVariation(null);
             setNotice({ kind: "success", text: VARIATION_DISCARDED_NOTICE });
           }}
         />
