@@ -243,6 +243,15 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
         if (items.some((item) => item.questionId === addition.question.id)) continue;
         items = [...items, { questionId: addition.question.id, sectionId: addition.sectionId, score: addition.score }];
       }
+      // R16 的补齐是「按板块轮转」返回的（choice/answer/choice/answer/…），字面顺序追加会打断
+      // 「数组按 settings.sections 顺序分组」这条不变式（fix round 1 CRITICAL：之后 moveItem 在
+      // 板块边界判断上会静默失效）。智能补齐永不带材料（R16 候选池排除带材料的题），所以只需要
+      // 按板块次序做一次稳定排序——同板块内相对顺序（含原有条目与新追加条目的先后）保持不变，
+      // 不需要 `removeSection` 那种"移动条目要排到末尾"的次级排序键。
+      const rankOf = new Map(state.settings.sections.map((section, index) => [section.id, index]));
+      items = items
+        .slice()
+        .sort((a, b) => (rankOf.get(a.sectionId) ?? Number.POSITIVE_INFINITY) - (rankOf.get(b.sectionId) ?? Number.POSITIVE_INFINITY));
       return { ...state, items, questions };
     }
 
@@ -285,12 +294,22 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
       const targetSectionId = sections[targetIndex]!.id;
       const newSections = sections.filter((section) => section.id !== action.id);
       const rankOf = new Map(newSections.map((section, i) => [section.id, i]));
+      // §4.5：并入目标板块的「末尾」，不是随便哪个位置——排序键三层：板块次序 → 是否是被并入的
+      // 条目（并入的排在目标板块自己原有条目之后）→ 原始下标（同一层内维持相对顺序，材料组因为
+      // 组内条目原本就连续、moved 标记又一致，排序后仍然整体挨在一起、不会被拆散）。
       const items = state.items
-        .map((item) => (item.sectionId === action.id ? { ...item, sectionId: targetSectionId } : item))
-        // 稳定排序：把改了板块的条目挪进目标板块所在的分组区间，维持「按板块顺序分组」的不变式；
-        // 同一板块内相对顺序不变（Array.prototype.sort 自 ES2019 起是稳定排序）。
-        .slice()
-        .sort((a, b) => (rankOf.get(a.sectionId) ?? 0) - (rankOf.get(b.sectionId) ?? 0));
+        .map((item, originalIndex) => {
+          const moved = item.sectionId === action.id;
+          return { item: moved ? { ...item, sectionId: targetSectionId } : item, moved, originalIndex };
+        })
+        .sort((a, b) => {
+          const rankA = rankOf.get(a.item.sectionId) ?? Number.POSITIVE_INFINITY;
+          const rankB = rankOf.get(b.item.sectionId) ?? Number.POSITIVE_INFINITY;
+          if (rankA !== rankB) return rankA - rankB;
+          if (a.moved !== b.moved) return a.moved ? 1 : -1;
+          return a.originalIndex - b.originalIndex;
+        })
+        .map(({ item }) => item);
       return { ...state, settings: { ...state.settings, sections: newSections }, items };
     }
 

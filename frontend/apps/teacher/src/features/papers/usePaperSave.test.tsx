@@ -14,9 +14,10 @@ import { act, createElement } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 
 import { createQueryClient, type Paper } from "@jianti/api-client";
+import type { QueryClient } from "@tanstack/react-query";
 
 import { createMount, flush, type Mounted } from "../settings/shared/domTestUtils";
-import type { PaperDraft } from "./paperReducer";
+import { paperFingerprint, type PaperDraft } from "./paperReducer";
 import { usePaperSave, type PaperSaveController } from "./usePaperSave";
 
 // ---- fetch 打桩（按 method + pathname，最简版，本文件只需要两条路由） ----------
@@ -110,12 +111,20 @@ function Harness({ draft }: { draft: PaperDraft }) {
 }
 
 let mounted: Mounted;
+let currentQueryClient: QueryClient | undefined;
 
 async function mount(draft: PaperDraft): Promise<void> {
-  const queryClient = createQueryClient();
+  currentQueryClient = createQueryClient();
   mounted = createMount();
   await mounted.render(
-    createElement(QueryClientProvider, { client: queryClient }, createElement(Harness, { draft })),
+    createElement(QueryClientProvider, { client: currentQueryClient }, createElement(Harness, { draft })),
+  );
+}
+
+/** 复用同一个 QueryClient/root 重新渲染——模拟"草稿变了，组件重渲染"，不是重新挂载。 */
+async function rerender(draft: PaperDraft): Promise<void> {
+  await mounted.render(
+    createElement(QueryClientProvider, { client: currentQueryClient! }, createElement(Harness, { draft })),
   );
 }
 
@@ -220,5 +229,30 @@ describe("状态转移", () => {
 
     expect(caught).toBeDefined();
     expect(latest.value!.status).toBe("error");
+  });
+});
+
+describe("markSaved（fix round 1 Important：打开已保存的卷不该先闪一下「未保存」）", () => {
+  it("设为已保存基线后 status 为 saved；之后编辑转 dirty", async () => {
+    // 模拟 `hydrate` 打开一份已有题目的已保存试卷：这时候 `savedFingerprint` 还是初始的 null，
+    // 光靠 `deriveSaveStatus` 会先判成 dirty——Task 12 的 PaperBuilderPage 需要在 hydrate 之后
+    // 立刻调 `markSaved(paperFingerprint(hydratedState))`，把这份"服务端已保存的版本"设为基线。
+    const draft = newDraft({ paperId: "p-1", items: [{ questionId: "q1", sectionId: "objective", score: 5 }] });
+    await mount(draft);
+    expect(latest.value!.status).toBe("dirty");
+
+    const baseline = paperFingerprint(draft);
+    await act(async () => {
+      latest.value!.markSaved(baseline);
+    });
+    expect(latest.value!.status).toBe("saved");
+
+    const edited: PaperDraft = { ...draft, title: "改过的标题" };
+    await rerender(edited);
+    expect(latest.value!.status).toBe("dirty");
+
+    // 改回原值：指纹与基线重新相等，回到 saved（同 paperReducer 侧的语义）。
+    await rerender(draft);
+    expect(latest.value!.status).toBe("saved");
   });
 });

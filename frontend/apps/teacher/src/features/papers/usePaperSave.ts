@@ -3,13 +3,14 @@
  * 走 `POST /papers`（`useCreatePaper`），已有卷走 `PUT /papers/{id}`（`useSavePaper`，整体替换，
  * R20 后写覆盖、不做乐观锁）。
  *
- * `savedFingerprintRef` 用 `useRef` 而不是 `useState`——它只是`deriveSaveStatus` 的一个输入，
- * 真正驱动界面重渲染的是 `useCreatePaper`/`useSavePaper` 的 `isPending`（保存中）与本地 `failed`
- * 状态（保存失败）的变化；保存成功那次状态变化本身就会触发重渲染，写 ref 的时机（`mutateAsync`
- * resolve 之后、`save()` 的 await 恢复时）先于那次重渲染真正 flush，所以下一次渲染读到的已经是
- * 更新后的指纹——不需要额外的 `useState` 来"通知"它变了。
+ * `savedFingerprint` 用 `useState`（fix round 1：原先是 `useRef`）——`markSaved()` 需要在没有任何
+ * mutation 发生的情况下也能让 `status` 立刻反映出来（打开一份已保存的卷：`hydrate` 之后直接调
+ * `markSaved(paperFingerprint(state))`，界面要读到「已保存」，Task 12 靠这个决定打印按钮是否可点、
+ * 离开是否要拦截确认）——这时候没有 `useCreatePaper`/`useSavePaper` 的 `isPending` 变化可以顺路
+ * 触发重渲染，纯 `useRef` 赋值不会让组件重新读到新值。`useState` 让这条路径与"保存成功"共用同一套
+ * 机制，不用为 `markSaved` 单独发明一个强制刷新的手段。
  */
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { useCreatePaper, useSavePaper, type Paper } from "@jianti/api-client";
 
@@ -22,10 +23,16 @@ export interface PaperSaveController {
   saving: boolean;
   /** `paperId` 为空走创建、否则走整体替换；成功后更新已保存指纹并原样返回 `PaperOut`；失败原样抛出。 */
   save: () => Promise<Paper>;
+  /**
+   * 不发请求、直接把某个指纹设为「已保存基线」。打开一份已有卷时用：`hydrate` 完成后立刻调
+   * `markSaved(paperFingerprint(hydratedState))`，让 `status` 从一开始就是 `saved`（而不是先短暂
+   * 闪一下 `dirty`）——`hydrate` 拿到的数据本身就是服务端已保存的版本，不是教师做出的改动。
+   */
+  markSaved: (fingerprint: string) => void;
 }
 
 export function usePaperSave(draft: PaperDraft): PaperSaveController {
-  const savedFingerprintRef = useRef<string | null>(null);
+  const [savedFingerprint, setSavedFingerprint] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const createMutation = useCreatePaper();
   const saveMutation = useSavePaper();
@@ -43,7 +50,7 @@ export function usePaperSave(draft: PaperDraft): PaperSaveController {
       const result = draft.paperId
         ? await saveMutation.mutateAsync({ paperId: draft.paperId, body })
         : await createMutation.mutateAsync({ ...body, folderId: draft.folderId });
-      savedFingerprintRef.current = fingerprintAtCall;
+      setSavedFingerprint(fingerprintAtCall);
       return result;
     } catch (error) {
       setFailed(true);
@@ -53,11 +60,11 @@ export function usePaperSave(draft: PaperDraft): PaperSaveController {
 
   const status = deriveSaveStatus({
     fingerprint,
-    savedFingerprint: savedFingerprintRef.current,
+    savedFingerprint,
     hasItems: draft.items.length > 0,
     saving,
     failed,
   });
 
-  return { status, saving, save };
+  return { status, saving, save, markSaved: setSavedFingerprint };
 }

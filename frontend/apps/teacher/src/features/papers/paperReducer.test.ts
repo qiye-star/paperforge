@@ -236,6 +236,39 @@ describe("removeSection", () => {
     const result = paperReducer(state, { type: "removeSection", id: "objective" });
     expect(result).toBe(state);
   });
+
+  it("目标板块已有条目时，并入的条目排在目标板块末尾（§4.5，fix round 1 IMPORTANT 复现）", () => {
+    // [o1(objective), s1(subjective)]，删 objective（第一个板块）→ 并入后一个板块 subjective，
+    // 落在 s1 之后（不是排在 s1 之前）：[s1, o1]。
+    const o1 = makeQuestion({ id: "o1", type: "single" });
+    const s1 = makeQuestion({ id: "s1", type: "answer" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [o1] }); // -> objective
+    state = paperReducer(state, { type: "addQuestions", questions: [s1] }); // -> subjective
+    expect(state.items.map((it) => it.questionId)).toEqual(["o1", "s1"]);
+
+    const result = paperReducer(state, { type: "removeSection", id: "objective" });
+    expect(result.settings.sections.map((s) => s.id)).toEqual(["subjective"]);
+    expect(result.items).toEqual([
+      { questionId: "s1", sectionId: "subjective", score: 10 },
+      { questionId: "o1", sectionId: "subjective", score: 5 },
+    ]);
+  });
+
+  it("材料组整体并入目标板块末尾，组内条目保持连续", () => {
+    const material = { id: "m1", content: "材料", assets: [], memberQuestionIds: ["o1", "o2"] };
+    const o1 = makeQuestion({ id: "o1", type: "fill", material });
+    const o2 = makeQuestion({ id: "o2", type: "fill", material });
+    const s1 = makeQuestion({ id: "s1", type: "answer" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [o1, o2] }); // 材料组 -> objective
+    state = paperReducer(state, { type: "addQuestions", questions: [s1] }); // -> subjective
+    expect(state.items.map((it) => it.questionId)).toEqual(["o1", "o2", "s1"]);
+
+    const result = paperReducer(state, { type: "removeSection", id: "objective" });
+    expect(result.items.map((it) => it.questionId)).toEqual(["s1", "o1", "o2"]);
+    expect(result.items.every((it) => it.sectionId === "subjective")).toBe(true);
+  });
 });
 
 describe("updateSection", () => {
@@ -340,6 +373,45 @@ describe("applySmartFill", () => {
     });
     expect(state.items).toEqual([{ questionId: "q1", sectionId: "objective", score: 5 }]);
     expect(state.questions.q1).toBe(q1);
+  });
+
+  it("按板块轮转返回的补题重新按板块分组，之后 moveItem 仍正常工作（fix round 1 CRITICAL 复现）", () => {
+    const sections = [
+      section({ id: "choice", acceptedTypes: ["single", "multiple"] }),
+      section({ id: "answer", acceptedTypes: ["answer"] }),
+    ];
+    const c1 = makeQuestion({ id: "c1", type: "single" });
+    const c2 = makeQuestion({ id: "c2", type: "single" });
+    const a1 = makeQuestion({ id: "a1", type: "answer" });
+    const a2 = makeQuestion({ id: "a2", type: "answer" });
+    const c3 = makeQuestion({ id: "c3", type: "single" });
+    const a3 = makeQuestion({ id: "a3", type: "answer" });
+    const c4 = makeQuestion({ id: "c4", type: "single" });
+
+    let state = emptyDraft({ settings: { ...CLASSROOM_QUIZ_SETTINGS, sections } });
+    state = paperReducer(state, { type: "addQuestions", questions: [c1, c2] }); // -> choice
+    state = paperReducer(state, { type: "addQuestions", questions: [a1] }); // -> answer
+    expect(state.items.map((it) => it.questionId)).toEqual(["c1", "c2", "a1"]);
+
+    // R16 按板块轮转返回：a2、c3、a3、c4——字面顺序追加会把它们原样接在数组末尾，打断
+    // 「数组按 settings.sections 顺序分组」的不变式（之前 moveItem 在板块边界判断上会静默失效）。
+    state = paperReducer(state, {
+      type: "applySmartFill",
+      additions: [
+        { sectionId: "answer", score: 10, question: a2 },
+        { sectionId: "choice", score: 5, question: c3 },
+        { sectionId: "answer", score: 10, question: a3 },
+        { sectionId: "choice", score: 5, question: c4 },
+      ],
+    });
+
+    expect(state.items.map((it) => it.questionId)).toEqual(["c1", "c2", "c3", "c4", "a1", "a2", "a3"]);
+
+    const movedUp = paperReducer(state, { type: "moveItem", id: "c3", delta: -1 });
+    expect(movedUp.items.map((it) => it.questionId)).toEqual(["c1", "c3", "c2", "c4", "a1", "a2", "a3"]);
+
+    const movedDown = paperReducer(state, { type: "moveItem", id: "c2", delta: 1 });
+    expect(movedDown.items.map((it) => it.questionId)).toEqual(["c1", "c3", "c2", "c4", "a1", "a2", "a3"]);
   });
 });
 
