@@ -25,7 +25,7 @@
  * 暂时找不到这张卡片而卸载对话框（生成还在跑、候选还没处理，卸载 = 候选成孤儿、重开再计费一次）。
  */
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, LoaderCircle, RotateCw, WandSparkles, X } from "lucide-react";
+import { Check, CopyPlus, LoaderCircle, RotateCw, X } from "lucide-react";
 
 import { useModelProfiles, type BankQuestion, type components } from "@jianti/api-client";
 import { MathText } from "@jianti/ui";
@@ -193,7 +193,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded, on
       >
         <header>
           <span>
-            <WandSparkles size={18} />
+            <CopyPlus size={18} />
           </span>
           <div>
             <h2 id={titleId}>{hasCandidates ? "核对变式题候选" : "生成变式题"}</h2>
@@ -381,7 +381,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded, on
                   取消
                 </button>
                 <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>
-                  {locked ? <RotateCw size={14} /> : <WandSparkles size={14} />} {locked ? "重试" : "开始生成"}
+                  {locked ? <RotateCw size={14} /> : <CopyPlus size={14} />} {locked ? "重试" : "开始生成"}
                 </button>
               </div>
             </footer>

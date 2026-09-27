@@ -19,7 +19,7 @@ import {
   ChevronDown,
   ImageIcon,
   Pencil,
-  WandSparkles,
+  CopyPlus,
 } from "lucide-react";
 import { MathText } from "@jianti/ui";
 import { formatQuestionSource, typeLabels } from "@jianti/domain";
@@ -171,7 +171,7 @@ function VariationBadges({ question }: { question: BankQuestionOut }) {
     <>
       {question.isVariation ? (
         <span className="variation-badge">
-          <WandSparkles size={11} /> AI 变式
+          变式题
         </span>
       ) : null}
       {review && review.mode === "multi_agent" ? (
@@ -197,7 +197,7 @@ function QuestionTags({ tags }: { tags: BankQuestionOut["tags"] }) {
       {shown.map((tag) => (
         <span className="question-tag" key={tag.id} data-tag-source={tag.source}>
           #{tag.name}
-          {tag.source === "ai" ? <sup>AI</sup> : null}
+          {tag.source === "ai" ? <sup>自动</sup> : null}
         </span>
       ))}
       {rest > 0 ? <span className="question-tag">+{rest}</span> : null}
@@ -316,7 +316,7 @@ function QuestionExpandedDetails({ question }: { question: BankQuestionOut }) {
 
       {question.variation ? (
         <p className="variation-note">
-          <WandSparkles size={12} /> 变式说明：{question.variation.changeNote || "基于原题生成"}
+          变式说明：{question.variation.changeNote || "基于原题生成"}
         </p>
       ) : null}
 
@@ -420,7 +420,7 @@ export function QuestionCard({
           title={blockedReason ? VARIATION_BLOCKED_TITLES[blockedReason] : undefined}
           onClick={onGenerateVariation}
         >
-          <WandSparkles size={13} /> 生成变式
+          <CopyPlus size={13} /> 生成变式
         </button>
         {blockedReason === "answer_missing" ? (
           <Link className="row-action" to={`/?answerImport=${encodeURIComponent(question.documentId)}`}>

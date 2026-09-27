@@ -45,7 +45,7 @@ describe("describeBankError", () => {
   it.each([
     ["not_approved", "原题不存在或尚未入库"],
     ["needs_review", "请先完成人工核对，再基于这道题生成变式"],
-    ["is_variation", "为避免知识点逐代漂移，暂不支持继续改写 AI 变式题"],
+    ["is_variation", "为避免知识点逐代漂移，暂不支持继续改写变式题"],
     ["answer_missing", "本题暂无答案，无法生成变式。可先通过答案补录补齐"],
   ])("variation_source_ineligible + extra.reason=%s → 固定文案", (reason, expected) => {
     expect(

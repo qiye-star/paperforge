@@ -4,11 +4,11 @@
  * 摘要行多了可展开的「规则层淘汰 M 道」。
  */
 .variation-dialog:focus { outline: none; }
-.variation-workflow-loading li.pending { color: #9aa49f; }
-.variation-workflow-loading li.pending span { background: #eff2f0; color: #8f9a95; }
-.variation-workflow-loading li.active { color: #207650; font-weight: 800; }
-.variation-workflow-loading li.active span { box-shadow: 0 0 0 3px rgba(32,118,80,.16); }
-.variation-workflow-loading li.done span { background: #27805a; color: #fff; }
+.variation-workflow-loading li.pending { color: var(--text-3); }
+.variation-workflow-loading li.pending span { background: var(--bg); color: var(--text-3); }
+.variation-workflow-loading li.active { color: var(--primary-hover); font-weight: 600; }
+.variation-workflow-loading li.active span { box-shadow: 0 0 0 3px var(--primary-ring); }
+.variation-workflow-loading li.done span { background: var(--primary); color: var(--on-primary); }
 .variation-rejected-toggle { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
-.variation-rejected-toggle:hover { color: #8a6539; }
-.variation-rejected-reasons { margin: 7px 0 0; border: 1px dashed #eadcc6; border-radius: 8px; padding: 6px 10px 6px 24px; background: #fffaf2; color: #8a6539; font-size: 8px; line-height: 1.55; }
+.variation-rejected-toggle:hover { color: var(--notice); }
+.variation-rejected-reasons { margin: 7px 0 0; border: 1px dashed var(--notice-line); border-radius: var(--radius); padding: 6px 10px 6px 24px; background: var(--surface-2); color: var(--notice); font-size: 12px; line-height: 1.55; }

@@ -112,9 +112,9 @@ async function render(value: QuestionCardProps): Promise<void> {
 }
 
 describe("QuestionCard 徽标", () => {
-  it("isVariation 时显示「AI 变式」", async () => {
+  it("isVariation 时显示「变式题」（09b：界面不写「AI」）", async () => {
     await render(props({ question: { ...baseQuestion(), isVariation: true } }));
-    expect(mounted.container.querySelector(".variation-badge")!.textContent).toContain("AI 变式");
+    expect(mounted.container.querySelector(".variation-badge")!.textContent).toContain("变式题");
   });
 
   it("multi_agent + revised → 「审校后修订」", async () => {
@@ -190,7 +190,7 @@ describe("QuestionCard 徽标", () => {
     expect(mounted.container.querySelector(".has-image")!.textContent).toContain("含图");
   });
 
-  it("标签：前 3 个 #tag + 第 4 个起折叠成 +N，source = ai 的带 AI 角标", async () => {
+  it("标签：前 3 个 #tag + 第 4 个起折叠成 +N，source = ai 的带「自动」角标（09b：界面不写「AI」）", async () => {
     await render(
       props({
         question: {
@@ -205,8 +205,8 @@ describe("QuestionCard 徽标", () => {
       }),
     );
     const tagEls = Array.from(mounted.container.querySelectorAll(".question-tag"));
-    expect(tagEls.map((el) => el.textContent)).toEqual(["#函数", "#导数AI", "#极限", "+1"]);
-    expect(tagEls[1]!.querySelector("sup")!.textContent).toBe("AI");
+    expect(tagEls.map((el) => el.textContent)).toEqual(["#函数", "#导数自动", "#极限", "+1"]);
+    expect(tagEls[1]!.querySelector("sup")!.textContent).toBe("自动");
     expect(tagEls[0]!.querySelector("sup")).toBeNull();
   });
 });

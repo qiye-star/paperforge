@@ -37,7 +37,7 @@ function variationSourceIneligibleMessage(error: ApiError): string {
     case "needs_review":
       return "请先完成人工核对，再基于这道题生成变式";
     case "is_variation":
-      return "为避免知识点逐代漂移，暂不支持继续改写 AI 变式题";
+      return "为避免知识点逐代漂移，暂不支持继续改写变式题";
     case "answer_missing":
       return "本题暂无答案，无法生成变式。可先通过答案补录补齐";
     default:

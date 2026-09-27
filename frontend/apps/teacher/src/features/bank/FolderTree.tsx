@@ -26,7 +26,7 @@ import {
   MapPin,
   Move,
   Pencil,
-  Sparkles,
+  UserRound,
   Tags,
   Trash2,
   type LucideIcon,
@@ -361,7 +361,7 @@ export function FolderTree({
       <section className="teacher-profile-card">
         <button type="button" className="teacher-profile-summary" onClick={onEditProfile}>
           <span>
-            <Sparkles size={14} />
+            <UserRound size={14} />
           </span>
           <div>
             <strong>我的教学画像</strong>
