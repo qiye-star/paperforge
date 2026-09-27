@@ -9,10 +9,10 @@
 /* Model settings and usage */
 .model-settings-page { max-width: 1380px; padding-top: 29px; }
 .model-settings-header { align-items: center; margin-bottom: 20px; }
-.model-settings-header h1 { font-size: 36px; }
+.model-settings-header h1 { font-size: 20px; }
 .usage-panel { padding: 25px; box-shadow: var(--shadow-pop); }
 .usage-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
-.usage-panel-head h2 { margin: 5px 0 4px; font-family: inherit; font-size: 23px; }
+.usage-panel-head h2 { margin: 5px 0 4px; font-family: inherit; font-size: 16px; }
 .usage-panel-head p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .usage-controls { display: flex; align-items: center; gap: 8px; }
 .usage-controls select { height: 38px; min-width: 130px; border: 1px solid var(--line); border-radius: var(--radius-card); padding: 0 31px 0 11px; background: var(--surface); color: var(--text-2); font-size: 12px; outline: none; }
@@ -71,7 +71,7 @@
 }
 
 @media (max-width: 650px) {
-  .model-settings-page { padding: 22px 10px 45px; }.model-settings-header { align-items: flex-start; }.model-settings-header h1 { font-size: 30px; }
+  .model-settings-page { padding: 22px 10px 45px; }.model-settings-header { align-items: flex-start; }.model-settings-header h1 { font-size: 20px; }
   .usage-panel { padding: 14px; }.usage-controls { display: grid; grid-template-columns: 1fr 1fr; }.month-stepper { grid-column: 1 / -1; grid-template-columns: 36px 1fr 36px; }.usage-controls select { min-width: 0; width: 100%; }.metric-switch { width: 100%; }.metric-switch button { flex: 1; }
   .usage-metrics { grid-template-columns: 1fr 1fr; gap: 7px; }.usage-metric { grid-template-columns: 1fr; padding: 11px; }.usage-metric > i { width: 29px; height: 29px; }.usage-metric strong { font-size: 16px; }.usage-metric small { white-space: normal; }
   .usage-model-grid { grid-template-columns: 1fr; }.token-breakdown { grid-template-columns: repeat(2,minmax(0,1fr)); }.usage-model-title b { max-width: 100px; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

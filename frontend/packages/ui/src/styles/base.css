@@ -20,6 +20,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline-offset: 2px;
 }
 ::placeholder { color: var(--placeholder); }
+/* 字重只用 400 / 500 / 600（09b §1.2）：浏览器默认 bold = 700 */
+b, strong, th { font-weight: 600; }
+/* small / sup 的浏览器默认是「小一号」，会掉到 12px 以下 */
+small, sup, sub { font-size: 12px; }
+h1, h2, h3, h4 { font-weight: 600; }
 
 /* ---- 页面骨架 ---- */
 .page-shell { max-width: 1440px; margin: 0 auto; padding: 16px 24px 32px; }

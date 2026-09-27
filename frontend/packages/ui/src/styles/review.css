@@ -149,12 +149,12 @@
 .status-doc-kind { color: var(--ink); font-size: 12px; font-weight: 600; }
 .status-parse-mode { color: var(--primary); font-size: 12px; font-weight: 600; }
 .review-status-stats { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
-.status-note { flex-basis: 100%; color: var(--attention-text); font-size: 12px; line-height: 1.4; }
+.status-note { flex-basis: 100%; color: var(--text-3); font-size: 12px; line-height: 1.4; }
 .status-vision-degraded { color: var(--attention-text); }
 .review-status-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
 .review-batch-actions { display: flex; gap: 5px; }
-.review-batch-actions button { min-height: 30px; border: 1px solid var(--attention); border-radius: var(--radius); padding: 5px 9px; background: var(--surface); color: var(--attention-text); font-size: 12px; font-weight: 600; cursor: pointer; }
-.review-batch-actions button:hover:not(:disabled) { border-color: var(--attention); background: var(--attention-soft); }
+.review-batch-actions button { min-height: 30px; border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 0 12px; background: var(--surface); color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; }
+.review-batch-actions button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .review-batch-actions button:disabled { opacity: .5; cursor: not-allowed; }
 
 /* ---- 图片资产画廊（.asset-gallery-cards） ---- */
