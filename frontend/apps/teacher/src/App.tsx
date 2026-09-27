@@ -5,6 +5,7 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
 import { BankPage } from "./features/bank";
+import { PaperLibraryPage } from "./features/papers";
 import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
 import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
 import { UploadPage } from "./features/upload/UploadPage";
@@ -28,7 +29,8 @@ const router = createBrowserRouter([
       // docs/rebuild/11：题库（检索状态在 URL 里，`/bank?q=…&type=…&folderId=…&page=…`）。
       { path: "bank", element: <BankPage /> },
       { path: "papers/new", element: <PlaceholderPage title="制卷" /> },
-      { path: "papers", element: <PlaceholderPage title="卷库" /> },
+      // docs/rebuild/12 Task 14：试卷库（文件夹 / 检索 / 排序 / 视图 / 选中都在 URL 里）。
+      { path: "papers", element: <PaperLibraryPage /> },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },
       { path: "assignments", element: <PlaceholderPage title="作业批改" /> },
       // docs/rebuild/10c。用量页懒加载：Recharts 只在这一页用，不进上传工作台的首屏包。
