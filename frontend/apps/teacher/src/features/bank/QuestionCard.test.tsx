@@ -259,7 +259,7 @@ describe("QuestionCard 顶部元信息行", () => {
     expect(mounted.container.querySelector(".question-meta")!.textContent).toContain("· 原题号 5");
   });
 
-  it("变式题：不写合成文档名、不写「原题号」（那是合成文档里的序号），「AI 变式」只剩徽标一处", async () => {
+  it("变式题：不写合成文档名、不写「原题号」（那是合成文档里的序号），「变式题」只剩徽标一处", async () => {
     await render(props({ question: generatedQuestion() }));
     const meta = mounted.container.querySelector(".question-meta")!;
     const label = meta.querySelector(".source-label")!;
@@ -267,7 +267,8 @@ describe("QuestionCard 顶部元信息行", () => {
     expect(label.getAttribute("title")).toBeNull();
     expect(meta.querySelector(".source-question-number")).toBeNull();
     expect(meta.textContent).not.toContain("原题号");
-    expect(meta.textContent!.split("AI 变式")).toHaveLength(2);
+    expect(meta.textContent!.split("变式题")).toHaveLength(2);
+    expect(meta.textContent).not.toContain("AI");
   });
 });
 
