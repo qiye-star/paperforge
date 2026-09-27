@@ -34,8 +34,28 @@ function sectionOf(sections: PaperSectionSettings[], sectionId: string): PaperSe
   return section;
 }
 
-/** R7：新题进 `sectionForType` 板块末尾，分值按 R4；带材料且卷上已有同材料组时，
- * 插在组内按 `materialOrder` 排序的位置，板块跟组走（忽略卷上已存在的题）。 */
+/** 维持「整份数组按 `settings.sections` 顺序分组」这条不变式（`redistribute` 已经保证的同一顺序）：
+ * 板块非空时紧跟在它最后一条之后；板块为空时插在下一个「有条目的后续板块」的第一条之前，
+ * 都没有就放到数组末尾。`insertItems`（不带材料组的题）与 `moveToSection` 共用。 */
+function sectionAppendIndex(items: DraftItem[], sections: PaperSectionSettings[], sectionId: string): number {
+  let lastIndex = -1;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i]!.sectionId === sectionId) lastIndex = i;
+  }
+  if (lastIndex !== -1) return lastIndex + 1;
+
+  const rankOf = new Map(sections.map((section, index) => [section.id, index]));
+  const myRank = rankOf.get(sectionId) ?? Number.POSITIVE_INFINITY;
+  for (let i = 0; i < items.length; i++) {
+    const rank = rankOf.get(items[i]!.sectionId) ?? Number.POSITIVE_INFINITY;
+    if (rank > myRank) return i;
+  }
+  return items.length;
+}
+
+/** R7：新题插入到目标位置后，分值按 R4 用「它实际落位的板块内序号」取值——带材料且卷上已有
+ * 同材料组时，插在组内按 `materialOrder` 排序的位置、板块跟组走；否则进 `sectionForType` 板块末尾
+ * （忽略卷上已存在的题）。插入结果始终维持「整份数组按板块顺序分组」的不变式。 */
 export function insertItems(
   items: DraftItem[],
   sections: PaperSectionSettings[],
@@ -46,32 +66,35 @@ export function insertItems(
   for (const { questionId, meta } of added) {
     if (result.some((item) => item.questionId === questionId)) continue;
 
-    if (meta.materialId) {
-      const groupEntries = result
-        .map((item, index) => ({ item, index }))
-        .filter(({ item }) => metaOf(item.questionId).materialId === meta.materialId);
-      if (groupEntries.length > 0) {
-        const sectionId = groupEntries[0]!.item.sectionId;
-        const order = meta.materialOrder ?? Number.POSITIVE_INFINITY;
-        let insertAt = groupEntries[groupEntries.length - 1]!.index + 1;
-        for (const entry of groupEntries) {
-          const otherOrder = metaOf(entry.item.questionId).materialOrder ?? Number.POSITIVE_INFINITY;
-          if (order < otherOrder) {
-            insertAt = entry.index;
-            break;
-          }
+    let sectionId: string;
+    let insertAt: number;
+
+    const groupEntries = meta.materialId
+      ? result
+          .map((item, index) => ({ item, index }))
+          .filter(({ item }) => metaOf(item.questionId).materialId === meta.materialId)
+      : [];
+
+    if (groupEntries.length > 0) {
+      sectionId = groupEntries[0]!.item.sectionId;
+      const order = meta.materialOrder ?? Number.POSITIVE_INFINITY;
+      insertAt = groupEntries[groupEntries.length - 1]!.index + 1;
+      for (const entry of groupEntries) {
+        const otherOrder = metaOf(entry.item.questionId).materialOrder ?? Number.POSITIVE_INFINITY;
+        if (order < otherOrder) {
+          insertAt = entry.index;
+          break;
         }
-        const indexInSection = result.filter((item) => item.sectionId === sectionId).length;
-        const score = initialScore(sectionOf(sections, sectionId), indexInSection);
-        result = [...result.slice(0, insertAt), { questionId, sectionId, score }, ...result.slice(insertAt)];
-        continue;
       }
+    } else {
+      sectionId = sectionForType(sections, meta.type);
+      insertAt = sectionAppendIndex(result, sections, sectionId);
     }
 
-    const sectionId = sectionForType(sections, meta.type);
-    const indexInSection = result.filter((item) => item.sectionId === sectionId).length;
+    // 分值按「它实际落位的板块内序号」——不是板块里已有条目的总数（那是插在末尾时的特例）。
+    const indexInSection = result.slice(0, insertAt).filter((item) => item.sectionId === sectionId).length;
     const score = initialScore(sectionOf(sections, sectionId), indexInSection);
-    result = [...result, { questionId, sectionId, score }];
+    result = [...result.slice(0, insertAt), { questionId, sectionId, score }, ...result.slice(insertAt)];
   }
   return result;
 }
@@ -99,7 +122,8 @@ export function moveUnit(items: DraftItem[], questionId: string, delta: -1 | 1, 
   return [...items.slice(0, start), ...nextUnit, ...unit, ...items.slice(nextEnd)];
 }
 
-/** 整组（单题或材料组）搬到目标板块末尾，分值按目标板块 R4 重算。 */
+/** 整组（单题或材料组）搬到目标板块末尾，分值按目标板块 R4 重算。插入位置沿用
+ * `sectionAppendIndex` 的规则，维持「整份数组按板块顺序分组」的不变式。 */
 export function moveToSection(
   items: DraftItem[],
   sections: PaperSectionSettings[],
@@ -114,13 +138,14 @@ export function moveToSection(
   const group = items.slice(start, end);
   const rest = [...items.slice(0, start), ...items.slice(end)];
   const section = sectionOf(sections, sectionId);
-  const countBefore = rest.filter((item) => item.sectionId === sectionId).length;
+  const insertAt = sectionAppendIndex(rest, sections, sectionId);
+  const countBefore = rest.slice(0, insertAt).filter((item) => item.sectionId === sectionId).length;
   const movedGroup = group.map((item, offset) => ({
     ...item,
     sectionId,
     score: initialScore(section, countBefore + offset),
   }));
-  return [...rest, ...movedGroup];
+  return [...rest.slice(0, insertAt), ...movedGroup, ...rest.slice(insertAt)];
 }
 
 /** R21：按题型重新分配到 `sectionForType` 对应的板块；材料组跟组内第一题的题型走；分值按目标板块重算。 */
