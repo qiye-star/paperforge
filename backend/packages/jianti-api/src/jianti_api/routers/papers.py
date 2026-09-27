@@ -81,6 +81,7 @@ async def get_paper_library(
 @router.post(
     "/papers/smart-fill",
     response_model=SmartFillOut,
+    status_code=200,
     operation_id="smartFillPaper",
     summary="智能补齐到目标分值（无状态：收当前草稿，返回建议补进的题与差额）",
 )
