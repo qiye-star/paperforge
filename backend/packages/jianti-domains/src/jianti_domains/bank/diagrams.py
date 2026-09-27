@@ -27,6 +27,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from jianti_domains.bank.text_rules import js_length
+
 _CANVAS_WIDTH = 720
 _CANVAS_HEIGHT = 480
 _MAX_ELEMENTS = 48
@@ -93,8 +95,10 @@ def _exact_keys(value: Mapping[str, Any], allowed: list[str], label: str) -> Non
 
 
 def _text(value: object, limit: int, required: bool = False) -> str:
+    # 长度按 JS ``String.length``（UTF-16 码元数）算，不能用 Python ``len()``（码点数）——
+    # astral 平面字符（如 emoji）在 JS 里按代理对算 2，Python 默认按 1，`js_length` 复刻前者。
     result = value.strip() if isinstance(value, str) else ""
-    if (required and not result) or len(result) > limit or _CONTROL_CHARS.search(result):
+    if (required and not result) or js_length(result) > limit or _CONTROL_CHARS.search(result):
         raise DiagramError("题图文字为空、包含控制字符或长度超限")
     return result
 
@@ -131,7 +135,11 @@ def parse_question_diagram(value: object) -> dict[str, Any] | None:
         return None
     root = _record(value, "题图")
     _exact_keys(root, ["version", "kind", "altText", "elements"], "题图")
-    if root.get("version") != 1:
+    version = root.get("version")
+    # JS `root.version !== 1` 是严格相等：`true !== 1`。Python `bool` 是 `int` 子类，
+    # `True != 1` 为 False，裸 `!=` 比较会让 "version": true 悄悄通过校验——用 `type(...) is not
+    # int` 排除掉这个别名（与 `_bool()`/`_to_finite_float()` 已有的 bool 排除保持一致）。
+    if type(version) is not int or version != 1:
         raise DiagramError("题图版本无效")
     kind = str(root.get("kind"))
     if kind not in ("geometry", "coordinate", "chart"):

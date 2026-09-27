@@ -83,6 +83,12 @@ def test_invalid_version_rejected() -> None:
         parse_question_diagram(diagram)
 
 
+def test_version_true_rejected() -> None:  # Python bool 是 int 子类，True == 1 但 JS `!== 1` 拒绝它
+    diagram = _diagram([{"type": "point", "at": [10, 10], "label": ""}], version=True)
+    with pytest.raises(DiagramError, match="题图版本无效"):
+        parse_question_diagram(diagram)
+
+
 def test_invalid_kind_rejected() -> None:
     diagram = _diagram([{"type": "point", "at": [10, 10], "label": ""}], kind="map")
     with pytest.raises(DiagramError, match="题图类型无效"):
@@ -111,6 +117,35 @@ def test_label_41_chars_rejected() -> None:
     diagram = _diagram([{"type": "point", "at": [10, 10], "label": "a" * 41}])
     with pytest.raises(DiagramError):
         parse_question_diagram(diagram)
+
+
+# label 上限 40：长度按 JS `String.length`（UTF-16 码元）算，不是 Python `len()`（码点）——
+# "😀" 是 astral 平面字符，JS 里按代理对算 2 个码元，Python `len("😀")` 却是 1。
+def test_label_21_emoji_rejected_42_utf16_units() -> None:
+    diagram = _diagram([{"type": "point", "at": [10, 10], "label": "\U0001f600" * 21}])
+    with pytest.raises(DiagramError):
+        parse_question_diagram(diagram)
+
+
+def test_label_20_emoji_accepted_40_utf16_units() -> None:
+    diagram = _diagram([{"type": "point", "at": [10, 10], "label": "\U0001f600" * 20}])
+    parsed = parse_question_diagram(diagram)
+    assert parsed is not None
+    assert parsed["elements"][0]["label"] == "\U0001f600" * 20
+
+
+# altText 上限 180：同一个 UTF-16 码元计数问题，换一个字段（altText 而不是 label）覆盖。
+def test_alt_text_91_emoji_rejected_182_utf16_units() -> None:
+    diagram = _diagram([{"type": "point", "at": [10, 10], "label": ""}], altText="\U0001f600" * 91)
+    with pytest.raises(DiagramError):
+        parse_question_diagram(diagram)
+
+
+def test_alt_text_90_emoji_accepted_180_utf16_units() -> None:
+    diagram = _diagram([{"type": "point", "at": [10, 10], "label": ""}], altText="\U0001f600" * 90)
+    parsed = parse_question_diagram(diagram)
+    assert parsed is not None
+    assert parsed["altText"] == "\U0001f600" * 90
 
 
 def test_text_with_control_char_rejected() -> None:
