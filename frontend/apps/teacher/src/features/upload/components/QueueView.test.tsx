@@ -577,3 +577,41 @@ describe("队列暂停 / 继续", () => {
     expect(container.querySelector("[data-queue-controls]")).toBeNull();
   });
 });
+
+describe("已保存的文档 · 状态页签（docs/rebuild/09b 第七节）", () => {
+  const DOCS = [
+    serverDoc({ id: "d-1", name: "待审一.pdf", status: "reviewing" }),
+    serverDoc({ id: "d-2", name: "待审二.pdf", status: "reviewing" }),
+    serverDoc({ id: "d-3", name: "识题中.pdf", status: "extracting" }),
+    serverDoc({ id: "d-4", name: "已入库.pdf", status: "complete" }),
+  ];
+  const names = () => Array.from(container.querySelectorAll(".upload-task")).map((row) => row.textContent ?? "");
+  const tab = (value: string) => container.querySelector<HTMLButtonElement>(`[data-doc-tab="${value}"]`);
+
+  it("默认「全部」，页签带计数；没有失败文档时不出「失败」", async () => {
+    await renderQueue({ tasks: [], serverDocuments: DOCS });
+    expect(names()).toHaveLength(4);
+    expect(tab("all")!.getAttribute("aria-pressed")).toBe("true");
+    expect(tab("reviewing")!.textContent).toBe("待审核2");
+    expect(tab("working")!.textContent).toBe("识题中1");
+    expect(tab("complete")!.textContent).toBe("已入库1");
+    expect(tab("failed")).toBeNull();
+  });
+
+  it("点页签只显示该状态的文档，再点「全部」恢复", async () => {
+    await renderQueue({ tasks: [], serverDocuments: DOCS });
+    await act(async () => {
+      tab("reviewing")!.click();
+    });
+    expect(names().map((text) => text.includes("待审"))).toEqual([true, true]);
+    await act(async () => {
+      tab("all")!.click();
+    });
+    expect(names()).toHaveLength(4);
+  });
+
+  it("有失败文档时出现「失败」页签", async () => {
+    await renderQueue({ tasks: [], serverDocuments: [...DOCS, serverDoc({ id: "d-5", name: "坏卷.pdf", status: "failed" })] });
+    expect(tab("failed")!.textContent).toBe("失败1");
+  });
+});

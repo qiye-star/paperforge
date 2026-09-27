@@ -19,6 +19,7 @@
  */
 import type { DocumentListItem } from "@jianti/api-client";
 import { Pause, Play } from "lucide-react";
+import { useState } from "react";
 
 import { UploadTaskRow, type QueueTask, type UseExistingTarget } from "./UploadTaskRow";
 
@@ -51,6 +52,23 @@ interface QueueViewProps {
   error?: string | null;
   /** 整个队列控件是否禁用（比如没有队列总览可读时）。 */
   controlsDisabled?: boolean;
+}
+
+/**
+ * 「已保存的文档」的页签（docs/rebuild/09b 第七节，画布 `J-Home`）：只在客户端按状态筛，默认「全部」。
+ * 「失败」只在有失败文档时出现。
+ */
+type DocumentTab = "all" | "reviewing" | "working" | "complete" | "failed";
+const DOCUMENT_TABS: ReadonlyArray<{ value: DocumentTab; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "reviewing", label: "待审核" },
+  { value: "working", label: "识题中" },
+  { value: "complete", label: "已入库" },
+  { value: "failed", label: "失败" },
+];
+function tabOf(status: DocumentListItem["status"]): Exclude<DocumentTab, "all"> {
+  if (status === "reviewing" || status === "complete" || status === "failed") return status;
+  return "working"; // uploading / extracting
 }
 
 /** 服务端文档 → 队列行。纯映射，测试可以直接构造 `serverDocuments` fixture。 */
@@ -96,6 +114,16 @@ export function QueueView({
     .map(serverTask);
 
   const isEmpty = tasks.length === 0 && serverRows.length === 0;
+  const [documentTab, setDocumentTab] = useState<DocumentTab>("all");
+  const tabCounts = new Map<DocumentTab, number>([["all", serverRows.length]]);
+  for (const row of serverRows) {
+    const tab = row.serverStatus ? tabOf(row.serverStatus) : "working";
+    tabCounts.set(tab, (tabCounts.get(tab) ?? 0) + 1);
+  }
+  const visibleTabs = DOCUMENT_TABS.filter((tab) => tab.value !== "failed" || (tabCounts.get("failed") ?? 0) > 0);
+  const activeTab = visibleTabs.some((tab) => tab.value === documentTab) ? documentTab : "all";
+  const shownServerRows =
+    activeTab === "all" ? serverRows : serverRows.filter((row) => (row.serverStatus ? tabOf(row.serverStatus) : "working") === activeTab);
 
   return (
     <div className="upload-queue">
@@ -170,8 +198,25 @@ export function QueueView({
             <h2>已保存的文档</h2>
             <p>{serverLoading ? "读取中…" : `${serverRows.length} 份`}</p>
           </div>
+          {serverRows.length > 0 ? (
+            <div className="upload-doc-tabs" role="group" aria-label="按状态筛选文档">
+              {visibleTabs.map((tab) => (
+                <button
+                  type="button"
+                  key={tab.value}
+                  className={`upload-doc-tab${activeTab === tab.value ? " active" : ""}${tab.value === "reviewing" ? " attention" : ""}`}
+                  aria-pressed={activeTab === tab.value}
+                  data-doc-tab={tab.value}
+                  onClick={() => setDocumentTab(tab.value)}
+                >
+                  {tab.label}
+                  <span className="upload-doc-tab-count">{tabCounts.get(tab.value) ?? 0}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
           <ul className="upload-task-list">
-            {serverRows.map((task) => (
+            {shownServerRows.map((task) => (
               <UploadTaskRow
                 key={task.key}
                 task={task}
