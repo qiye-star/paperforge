@@ -9,7 +9,8 @@
  *   `queryFn` 挂起，轮询就一次都不发了；`refetchIntervalInBackground`：切到别的标签页也照常轮询，免得「30 s 没看到
  *   运行」只是因为页面在后台。
  * - POST 网络失败后每秒派发一次 `TICK`：网络中断按时间判定（一次失败的轮询要走 `http.ts` 的 GET 重试，约 7.5 s；
- *   离线时可能一次都回不来），不靠轮询次数。
+ *   离线时可能一次都回不来），不靠轮询次数；计时器停顿过（后台节流 / 冻结 / 休眠）之后的第一下不下结论，见状态机。
+ *   时间一律用单调时钟 `performance.now()`。
  * - `accept()`：`useAcceptVariationCandidates`（它自己失效 `["bank"]`/`["questions"]`）。
  * - `discard()`：`useDiscardVariationRun`；成功后、以及运行已经不在等待处理（`variation_run_state_conflict`：
  *   别处已采用 / 放弃；`not_found`）时都把这次运行的缓存移除（`qk.variationRun(runId)` / `qk.variationRunByKey(key)`），
@@ -42,6 +43,13 @@ import {
   variationRunReducer,
   type VariationRunState,
 } from "./variationRunMachine";
+
+/**
+ * 看门狗的时钟：单调时钟（`performance.now()`），只比相对差值——系统改时间 / 校时让墙钟跳变，不能影响网络中断的判定。
+ */
+function monotonicNow(): number {
+  return performance.now();
+}
 
 /** 对话框表单交给 `start()` 的参数（幂等键由状态机提供）。 */
 export type VariationParams = Omit<GenerateVariationsRequest, "idempotencyKey">;
@@ -83,7 +91,7 @@ export function useVariationRun(questionId: string): VariationRunController {
       } catch {
         run = null;
       }
-      dispatch({ type: "POLLED", key: pollKey, run, nextKey: newIdempotencyKey(), now: Date.now() });
+      dispatch({ type: "POLLED", key: pollKey, run, nextKey: newIdempotencyKey(), now: monotonicNow() });
       return run;
     },
     enabled: polling,
@@ -98,7 +106,7 @@ export function useVariationRun(questionId: string): VariationRunController {
   const watchingNetwork = polling && state.networkErrorAt !== null;
   useEffect(() => {
     if (!watchingNetwork) return;
-    const timer = setInterval(() => dispatch({ type: "TICK", now: Date.now() }), NETWORK_TICK_MS);
+    const timer = setInterval(() => dispatch({ type: "TICK", now: monotonicNow() }), NETWORK_TICK_MS);
     return () => clearInterval(timer);
   }, [watchingNetwork]);
 
@@ -113,7 +121,7 @@ export function useVariationRun(questionId: string): VariationRunController {
     dispatch({ type: "START" });
     generateVariations(questionId, { ...params, idempotencyKey: requestKey }).then(
       ({ run }) => dispatch({ type: "POST_OK", key: requestKey, run }),
-      (error: unknown) => dispatch(postErrorEvent(error, requestKey, newIdempotencyKey(), Date.now())),
+      (error: unknown) => dispatch(postErrorEvent(error, requestKey, newIdempotencyKey(), monotonicNow())),
     );
   }
 

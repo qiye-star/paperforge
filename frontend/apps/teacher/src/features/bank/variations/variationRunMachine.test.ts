@@ -1,7 +1,8 @@
 /**
  * `variationRunMachine` 纯 reducer 的全部分支（Task 16 brief 规则，照旧 `QuestionBank.tsx:414-451` 的换键策略）：
  * 409 进行中保留键继续轮询、其余失败换新键、网络错误保留键、轮询驱动阶段、POST 网络失败后 **30 s**（按时间，不按轮询次数）
- * 没看到运行 → 「网络中断，请重试」且保留键、`pendingReplay`；过期键 / 非运行态的事件一律忽略。
+ * 没看到运行 → 「网络中断，请重试」且保留键、`pendingReplay`；计时器停顿过（后台节流 / 冻结 / 休眠）之后到的第一下
+ * 不下结论、重新给一个窗口；过期键 / 非运行态的事件一律忽略。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,7 @@ import { makeCandidate, makeRun, makeRunningRun } from "./variationFixtures";
 import {
   IDEMPOTENCY_KEY_PATTERN,
   NETWORK_FALLBACK_MS,
+  NETWORK_TICK_MS,
   NETWORK_INTERRUPTED_MESSAGE,
   initialVariationRunState,
   newIdempotencyKey,
@@ -39,6 +41,13 @@ function nullPoll(now = 0, key = K1): VariationRunEvent {
   return { type: "POLLED", key, run: null, nextKey: K2, now };
 }
 
+/** 按正常节奏（每 `NETWORK_TICK_MS`）从 `from` 到 `to`（含）派发 TICK。 */
+function ticks(state: VariationRunState, from: number, to: number): VariationRunState {
+  let next = state;
+  for (let now = from; now <= to; now += NETWORK_TICK_MS) next = reduce(next, { type: "TICK", now });
+  return next;
+}
+
 /** POST 在 `at` 时刻以网络错误结束。 */
 function networkError(at = 1_000): VariationRunEvent {
   return { type: "POST_NETWORK_ERROR", key: K1, now: at };
@@ -58,6 +67,7 @@ describe("初始与 START", () => {
       error: null,
       selected: [],
       networkErrorAt: null,
+      watchdogServicedAt: null,
       pendingReplay: false,
     });
   });
@@ -211,11 +221,11 @@ describe("轮询驱动阶段", () => {
 describe("网络中断：按时间判定", () => {
   it(`POST 网络失败后 ${NETWORK_FALLBACK_MS} ms 内没看到运行 → failed「网络中断，请重试」，保留键、pendingReplay`, () => {
     let state = reduce(running(), networkError(1_000));
+    state = ticks(state, 2_000, 9_000);
     // 只有一次很慢的轮询（http.ts 的 GET 重试 ~7.5 s）：不按次数，按时间。
-    state = reduce(state, nullPoll(9_000));
+    state = reduce(state, nullPoll(9_500));
+    state = ticks(state, 10_000, 30_000);
     expect(state).toMatchObject({ phase: "running", networkErrorAt: 1_000 });
-    state = reduce(state, { type: "TICK", now: 1_000 + NETWORK_FALLBACK_MS - 1 });
-    expect(state.phase).toBe("running");
     state = reduce(state, { type: "TICK", now: 1_000 + NETWORK_FALLBACK_MS });
     expect(state).toMatchObject({
       phase: "failed",
@@ -231,13 +241,13 @@ describe("网络中断：按时间判定", () => {
   });
 
   it("满 30 s 的那次 null 轮询也会触发（不必等 TICK）", () => {
-    const state = reduce(running(), networkError(1_000), nullPoll(31_000));
+    const state = reduce(ticks(reduce(running(), networkError(1_000)), 2_000, 30_000), nullPoll(31_000));
     expect(state).toMatchObject({ phase: "failed", key: K1, pendingReplay: true });
   });
 
   it("离线时一次轮询都没有：只靠 TICK 也能在 30 s 后判定", () => {
     let state = reduce(running(), networkError(0));
-    for (let now = 1_000; now < 30_000; now += 1_000) state = reduce(state, { type: "TICK", now });
+    state = ticks(state, 1_000, 29_000);
     expect(state.phase).toBe("running");
     state = reduce(state, { type: "TICK", now: 30_000 });
     expect(state.phase).toBe("failed");
@@ -255,10 +265,10 @@ describe("网络中断：按时间判定", () => {
   });
 
   it("网络失败后看到运行还在跑 → 计时从那一刻重新算；之后再 30 s 没见到才判中断", () => {
-    let state = reduce(running(), networkError(0));
+    let state = ticks(reduce(running(), networkError(0)), 1_000, 19_000);
     state = reduce(state, { type: "POLLED", key: K1, run: makeRunningRun("generating"), nextKey: K2, now: 20_000 });
     expect(state).toMatchObject({ phase: "running", stage: "generating", networkErrorAt: 20_000 });
-    state = reduce(state, { type: "TICK", now: 45_000 });
+    state = ticks(state, 21_000, 49_000);
     expect(state.phase).toBe("running");
     state = reduce(state, { type: "TICK", now: 50_000 });
     expect(state).toMatchObject({ phase: "failed", key: K1, pendingReplay: true });
@@ -277,9 +287,11 @@ describe("网络中断：按时间判定", () => {
     let state = reduce(running(), { type: "POST_CONFLICT", key: K1, status: "generating", message: "同一批变式题正在生成，请稍候", nextKey: K2, now: 0 });
     state = reduce(state, { type: "POLLED", key: K1, run: makeRunningRun("generating"), nextKey: K2, now: 1_500 });
     expect(state.networkErrorAt).toBe(1_500);
-    state = reduce(state, nullPoll(20_000), { type: "TICK", now: 31_000 });
+    state = ticks(state, 2_000, 19_000);
+    state = reduce(state, nullPoll(20_000));
+    state = ticks(state, 20_000, 31_000);
     expect(state.phase).toBe("running");
-    state = reduce(state, { type: "TICK", now: 31_500 });
+    state = reduce(state, { type: "TICK", now: 32_000 });
     expect(state).toMatchObject({ phase: "failed", key: K1, pendingReplay: true, error: { code: "network_interrupted" } });
   });
 
@@ -288,6 +300,45 @@ describe("网络中断：按时间判定", () => {
     expect(failed.pendingReplay).toBe(false);
     const conflict = reduce(running(), { type: "POST_CONFLICT", key: K1, status: "failed", message: "上次失败", nextKey: K2, now: 0 });
     expect(conflict.pendingReplay).toBe(false);
+  });
+});
+
+describe("网络中断：计时器停顿（后台节流 / 冻结 / 休眠）后不下结论", () => {
+  /** POST 网络失败后，轮询每 1.5 s 看到一次进行中的运行、TICK 每 1 s 一次，一直到 15 s。 */
+  function liveUntil15s(): VariationRunState {
+    let state = reduce(running(), networkError(0));
+    for (let now = 500; now <= 15_000; now += 500) {
+      if (now % 1_500 === 0) state = reduce(state, { type: "POLLED", key: K1, run: makeRunningRun("generating"), nextKey: K2, now });
+      if (now % NETWORK_TICK_MS === 0) state = reduce(state, { type: "TICK", now });
+    }
+    expect(state).toMatchObject({ phase: "running", networkErrorAt: 15_000 });
+    return state;
+  }
+
+  it("停顿 60 s 后只来了一下 TICK → 仍是 running（重新给一个窗口）；随后的轮询看到 generating → 继续 running", () => {
+    let state = reduce(liveUntil15s(), { type: "TICK", now: 75_000 });
+    expect(state).toMatchObject({ phase: "running", networkErrorAt: 75_000, error: null });
+    state = reduce(state, { type: "POLLED", key: K1, run: makeRunningRun("generating"), nextKey: K2, now: 75_300 });
+    expect(state).toMatchObject({ phase: "running", stage: "generating", key: K1, networkErrorAt: 75_300 });
+  });
+
+  it("停顿之后网真的断了：再过 30 s 正常节奏的 TICK、一次成功轮询都没有 → 照样判网络中断", () => {
+    let state = reduce(liveUntil15s(), { type: "TICK", now: 75_000 });
+    state = ticks(state, 76_000, 104_000);
+    expect(state.phase).toBe("running");
+    state = reduce(state, { type: "TICK", now: 105_000 });
+    expect(state).toMatchObject({ phase: "failed", key: K1, pendingReplay: true, error: { code: "network_interrupted" } });
+  });
+
+  it(`间隔正好 ${3 * NETWORK_TICK_MS} ms 仍算正常节奏（下结论）；多 1 ms 就算停顿（重新给窗口）`, () => {
+    const beforeGap = ticks(reduce(running(), networkError(0)), 1_000, 27_000);
+    expect(reduce(beforeGap, { type: "TICK", now: 30_000 }).phase).toBe("failed");
+    expect(reduce(beforeGap, { type: "TICK", now: 30_001 })).toMatchObject({ phase: "running", networkErrorAt: 30_001 });
+  });
+
+  it("停顿后先到的是一次失败的轮询（null）→ 同样不下结论，重新给窗口", () => {
+    const state = reduce(ticks(reduce(running(), networkError(0)), 1_000, 10_000), nullPoll(70_000));
+    expect(state).toMatchObject({ phase: "running", networkErrorAt: 70_000 });
   });
 });
 

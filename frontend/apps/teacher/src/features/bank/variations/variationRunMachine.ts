@@ -18,6 +18,12 @@
  * 网络中断的判定**按时间**而不是按轮询次数：一次失败的轮询要经过 `http.ts` 的 GET 重试（约 7.5 s 退避），离线时
  * 请求可能根本发不出去，数次数会拖到几分钟甚至永远不动。`useVariationRun` 在 POST 网络失败后每秒派发一次 `TICK`，
  * 距「最近一次确认运行还在」（POST 网络失败的那一刻，之后每轮询到一次进行中的运行就推到那一刻）满 30 s → 网络中断。
+ *
+ * **计时器停顿过就不下结论**：标签页在后台被节流（Chrome 隐藏 5 分钟后链式计时器一分钟才醒一次）、被冻结、电脑休眠时，
+ * 轮询与 TICK 会在同一次唤醒里一起到——轮询刚发出去、还没回来，TICK 先拿着「60 s 前」的时间下了结论，随后回来的
+ * `generating` 又被忽略。所以记下看门狗最近一次被服务的时刻（TICK 或轮询，取较晚者，`watchdogServicedAt`）：
+ * 距它超过 `3 × NETWORK_TICK_MS`（停顿过）时，这一下只把计时重新起算（`networkErrorAt = now`，让恢复后的轮询说话），
+ * 正常节奏里的那一下才按 30 s 判定。时间用单调时钟（hook 里是 `performance.now()`），只比相对差值。
  */
 import { ApiError, type VariationRunOut, type components } from "@jianti/api-client";
 
@@ -48,6 +54,8 @@ export interface VariationRunState {
    * → 网络中断（否则轮询一直失败时对话框会永远停在 running、又不能关）。
    */
   networkErrorAt: number | null;
+  /** 看门狗最近一次被服务（TICK 或轮询）的时刻；和上一次隔得太久 = 计时器停顿过，这一下不下结论。 */
+  watchdogServicedAt: number | null;
   /** 失败但**保留了键**（网络中断）：这个键可能已经在服务端生成了结果，重试只能原样重放，参数不能再改。 */
   pendingReplay: boolean;
 }
@@ -74,6 +82,8 @@ export const POLL_INTERVAL_MS = 1500;
 /** POST 网络失败后多久还没看到运行就判网络中断；`useVariationRun` 每 `NETWORK_TICK_MS` 派发一次 `TICK` 检查。 */
 export const NETWORK_FALLBACK_MS = 30_000;
 export const NETWORK_TICK_MS = 1000;
+/** 看门狗两次被服务之间超过它 = 计时器停顿过（后台节流 / 冻结 / 休眠）。 */
+export const WATCHDOG_GAP_MS = 3 * NETWORK_TICK_MS;
 export const NETWORK_INTERRUPTED_MESSAGE = "网络中断，请重试";
 
 const IN_PROGRESS: ReadonlySet<string> = new Set<VariationRunStatus>(["generating", "validating", "reviewing"]);
@@ -104,6 +114,7 @@ export function initialVariationRunState(key: string): VariationRunState {
     error: null,
     selected: [],
     networkErrorAt: null,
+    watchdogServicedAt: null,
     pendingReplay: false,
   };
 }
@@ -129,29 +140,54 @@ function toReviewing(state: VariationRunState, run: VariationRunOut): VariationR
     error: null,
     selected: run.candidates.map((candidate) => candidate.id),
     networkErrorAt: null,
+    watchdogServicedAt: null,
     pendingReplay: false,
   };
 }
 
 /** 失败；`key` 与当前键相同 = 保留了键（只有网络中断会这样）→ `pendingReplay`。 */
 function toFailed(state: VariationRunState, error: VariationRunError, key: string): VariationRunState {
-  return { ...state, phase: "failed", key, error, networkErrorAt: null, pendingReplay: key === state.key };
+  return {
+    ...state,
+    phase: "failed",
+    key,
+    error,
+    networkErrorAt: null,
+    watchdogServicedAt: null,
+    pendingReplay: key === state.key,
+  };
 }
 
-/** POST 网络失败后满 30 s 没看到运行 → 网络中断（保留键，重试即幂等重放）；否则不变。 */
-function checkNetworkFallback(state: VariationRunState, now: number): VariationRunState {
-  if (state.networkErrorAt === null || now - state.networkErrorAt < NETWORK_FALLBACK_MS) return state;
-  return toFailed(state, { code: "network_interrupted", message: NETWORK_INTERRUPTED_MESSAGE }, state.key);
+/** 开始（或重新开始）看门狗计时：POST 已结束却没拿到结果，或刚确认过运行还在。 */
+function armWatchdog(state: VariationRunState, now: number): VariationRunState {
+  return { ...state, networkErrorAt: now, watchdogServicedAt: now };
+}
+
+/**
+ * 看门狗被服务一次（TICK，或一次没看到运行的轮询）：
+ * - 没在计时（POST 还在途）→ 不变；
+ * - 距上一次被服务超过 `WATCHDOG_GAP_MS`（计时器停顿过）→ 不下结论，从现在重新起算；
+ * - 满 30 s 没看到运行 → 网络中断（保留键，重试即幂等重放）；
+ * - 否则只记下这次被服务的时刻。
+ */
+function serviceWatchdog(state: VariationRunState, now: number): VariationRunState {
+  if (state.networkErrorAt === null) return state;
+  const lastServiced = state.watchdogServicedAt ?? state.networkErrorAt;
+  if (now - lastServiced > WATCHDOG_GAP_MS) return armWatchdog(state, now);
+  if (now - state.networkErrorAt >= NETWORK_FALLBACK_MS) {
+    return toFailed(state, { code: "network_interrupted", message: NETWORK_INTERRUPTED_MESSAGE }, state.key);
+  }
+  return { ...state, watchdogServicedAt: now };
 }
 
 function applyPolled(state: VariationRunState, run: VariationRunOut | null, nextKey: string, now: number): VariationRunState {
-  // 运行还不存在（或这次轮询失败了）：POST 还在途就只是还没建好；POST 已网络失败则看时间。
-  if (run === null) return checkNetworkFallback(state, now);
+  // 运行还不存在（或这次轮询失败了）：POST 还在途就只是还没建好；POST 已结束则交给看门狗。
+  if (run === null) return serviceWatchdog(state, now);
   if (isRunInProgress(run.status)) {
-    // 看到运行还在跑：网络中断的计时从这一刻重新算。
-    const networkErrorAt = state.networkErrorAt === null ? null : now;
-    if (state.stage === run.status && state.networkErrorAt === networkErrorAt) return state;
-    return { ...state, stage: run.status, networkErrorAt };
+    // 看到运行还在跑：在计时的话从这一刻重新算。
+    if (state.networkErrorAt !== null) return { ...armWatchdog(state, now), stage: run.status };
+    if (state.stage === run.status) return state;
+    return { ...state, stage: run.status };
   }
   if (run.status === "awaiting_teacher") return toReviewing(state, run);
   if (run.status === "failed") return toFailed(state, describeRunFailure(run), nextKey);
@@ -181,19 +217,19 @@ export function variationRunReducer(state: VariationRunState, event: VariationRu
           return toReviewing(state, event.run);
         case "POST_CONFLICT":
           // 同键运行还在跑：保留键、继续轮询，由轮询把它带到 reviewing / failed；POST 已结束，看门狗从现在开始计时。
-          if (isRunInProgress(event.status)) return { ...state, networkErrorAt: event.now };
+          if (isRunInProgress(event.status)) return armWatchdog(state, event.now);
           return toFailed(state, { code: "idempotency_conflict", message: event.message }, event.nextKey);
         case "POST_FAILED":
           return toFailed(state, { code: event.code, message: event.message }, event.nextKey);
         case "POST_NETWORK_ERROR":
-          return { ...state, networkErrorAt: event.now };
+          return armWatchdog(state, event.now);
       }
       return state;
     }
 
     case "TICK":
       if (state.phase !== "running") return state;
-      return checkNetworkFallback(state, event.now);
+      return serviceWatchdog(state, event.now);
 
     case "TOGGLE": {
       if (state.phase !== "reviewing" || !state.run) return state;

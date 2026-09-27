@@ -100,6 +100,16 @@ function qualityButton(label: string): HTMLButtonElement | undefined {
   return buttonByText($(".variation-quality")!, label);
 }
 
+/**
+ * fake timers + 假的 `performance.now()`：hook 的看门狗用单调时钟，vitest 默认只假 `Date`，不加 `performance`
+ * 的话推进 30 s 时 `performance.now()` 几乎不动。
+ */
+function installFakeClock(): void {
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate", "Date", "performance"],
+  });
+}
+
 async function advance(ms: number): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -237,7 +247,7 @@ describe("参数表单", () => {
 
 describe("运行中：阶段订阅", () => {
   it("当前步来自轮询到的真实阶段；POST 返回后进入候选审阅", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     const post = deferred<{ run: VariationRunOut; cached: boolean }>();
     h.generate.mockReturnValue(post.promise);
     const polls: Array<VariationRunOut | null> = [null, makeRunningRun("generating"), makeRunningRun("validating"), makeRunningRun("reviewing")];
@@ -277,7 +287,7 @@ describe("运行中：阶段订阅", () => {
   });
 
   it("快速模式：第 3 步显示「已选择快速模式」并跳过", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockReturnValue(new Promise(() => {}));
     await renderDialog();
     await click(qualityButton("快速生成"));
@@ -291,7 +301,7 @@ describe("运行中：阶段订阅", () => {
   });
 
   it("轮询先看到 awaiting_teacher（POST 还在途）→ 直接进入审阅", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockReturnValue(new Promise(() => {}));
     h.fetchByKey.mockResolvedValue(makeRun());
     await renderDialog();
@@ -302,7 +312,7 @@ describe("运行中：阶段订阅", () => {
   });
 
   it("409 同键正在生成 → 保留键、继续轮询直到出结果", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockRejectedValue(
       new ApiError("idempotency_conflict", 409, "同一批变式题正在生成，请稍候", { runId: "run-1", status: "reviewing" }),
     );
@@ -324,7 +334,7 @@ describe("运行中：阶段订阅", () => {
   });
 
   it("轮询到 failed（僵尸扫描）→ 显示失败文案，回到表单；重试换新键", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockReturnValueOnce(new Promise(() => {}));
     h.fetchByKey.mockResolvedValue(makeRunningRun("failed", { errorCode: "variation_run_interrupted", error: "生成进程意外中断，请重新发起" }));
     await renderDialog();
@@ -364,7 +374,7 @@ describe("失败文案按 code", () => {
   });
 
   it("POST 网络失败 → 继续轮询；30 s 都没看到运行 → 「网络中断，请重试」，重试用同一个键", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await renderDialog();
     await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
@@ -383,7 +393,7 @@ describe("失败文案按 code", () => {
   });
 
   it("每次轮询都要 8 s（http.ts 的 GET 重试退避）：照样按时间在 30 s 后判定，不拖到 20 次轮询之后", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     h.fetchByKey.mockImplementation(
       () => new Promise((_resolve, reject) => setTimeout(() => reject(new TypeError("Failed to fetch")), 8_000)),
@@ -400,8 +410,22 @@ describe("失败文案按 code", () => {
     expect(formError()).toBe("网络中断，请重试");
   });
 
+  it("墙钟往回拨（系统改时间）不拖延判定：看门狗用单调时钟", async () => {
+    installFakeClock();
+    h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await renderDialog();
+    await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
+    await advance(0);
+
+    vi.setSystemTime(Date.now() - 10 * 60_000);
+    await advance(29_000);
+    expect($(".variation-workflow-loading")).not.toBeNull();
+    await advance(2_000);
+    expect(formError()).toBe("网络中断，请重试");
+  });
+
   it("浏览器离线：轮询照样发（networkMode always），哪怕一次都没回来，30 s 后也判网络中断", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     onlineManager.setOnline(false);
     h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     h.fetchByKey.mockReturnValue(new Promise(() => {}));
@@ -417,7 +441,7 @@ describe("失败文案按 code", () => {
   });
 
   it("POST 网络失败但运行在服务端照样跑完 → 轮询拿到候选", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     let polls = 0;
     h.fetchByKey.mockImplementation(async () => {
@@ -435,7 +459,7 @@ describe("失败文案按 code", () => {
 
 describe("待重放时锁定参数", () => {
   async function interrupt(): Promise<Record<string, unknown>> {
-    vi.useFakeTimers();
+    installFakeClock();
     h.profiles = { items: [profile("p-1", "通义千问")], defaultProfileId: null };
     h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await renderDialog();
@@ -520,7 +544,7 @@ describe("关闭", () => {
   });
 
   it("运行中：Esc、点背景都不关", async () => {
-    vi.useFakeTimers();
+    installFakeClock();
     h.generate.mockReturnValue(new Promise(() => {}));
     await renderDialog();
     await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
