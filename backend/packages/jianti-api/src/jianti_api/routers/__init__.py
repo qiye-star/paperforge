@@ -35,9 +35,11 @@
   词表；``setQuestionTags`` 按名 get-or-create 后整集替换该题标签，补上规格验收 28
   「标签只能从该学段学科的目录中选」此前缺失的写入入口，见 ``tags.py``）
 
+- ``/paper-folders``（12 Task 3：卷库文件夹的创建/改名移动/删除，与题库文件夹同一套
+  8 层 / 同级不重名规则，``scope_label="卷库"``，见 ``paper_folders.py``）
+
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
-``question-folders``（11）/ ``paper-folders``、``paper-templates``（12）/ ``classes``、
-``assignments``、``submissions``、``practice``（13）。
+``paper-templates``（12）/ ``classes``、``assignments``、``submissions``、``practice``（13）。
 """
 
 from fastapi import APIRouter
@@ -50,6 +52,7 @@ from jianti_api.routers import (
     files,
     health,
     models,
+    paper_folders,
     papers,
     platform,
     question_folders,
@@ -83,6 +86,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 与 questions.router 的 ``/questions/{id}`` 段数不同、无冲突）。
     variations.router,
     papers.router,
+    # 12 阶段 Task 3：卷库文件夹的创建/改名移动/删除（``/paper-folders``，独立前缀，
+    # 与 papers.router 的 ``/paper-library``、``/papers`` 无冲突）。
+    paper_folders.router,
     tenant.router,
     files.router,
     models.router,
@@ -99,6 +105,7 @@ __all__ = [
     "files",
     "health",
     "models",
+    "paper_folders",
     "papers",
     "platform",
     "question_folders",

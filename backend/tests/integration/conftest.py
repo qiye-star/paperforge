@@ -221,6 +221,12 @@ class CommittedTenantFactory:
         text("DELETE FROM question_folders WHERE tenant_id = ANY(:ids)"),
         # 题目删掉时 question_tags / question_assets 随之 CASCADE。
         text("DELETE FROM questions WHERE tenant_id = ANY(:ids)"),
+        # 12 阶段 Task 3：paper_folders 并发/非空删除测试建的试卷与文件夹。papers 先删——
+        # paper_items 对 papers 是 CASCADE，本任务未建 paper_items 行，纯粹图顺序清晰。
+        # paper_folders 自引用 RESTRICT，单条按 tenant_id 过滤的 DELETE 语句内自洽（同一
+        # 语句删掉的父子行互不挡道，同 question_folders 那行的道理）。
+        text("DELETE FROM papers WHERE tenant_id = ANY(:ids)"),
+        text("DELETE FROM paper_folders WHERE tenant_id = ANY(:ids)"),
         # 11 阶段 Task 10：变式采用测试挂上的标签与可选标签目录（两张表对 tenants 都是 RESTRICT）。
         text("DELETE FROM tags WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM tag_catalog WHERE tenant_id = ANY(:ids)"),
