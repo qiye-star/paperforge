@@ -199,3 +199,65 @@ class AnswerSource(StrEnum):
 
     ORIGINAL = "original"
     INFERRED = "inferred"
+
+
+class VariationReviewStatus(StrEnum):
+    """lib/types.ts:17，双 Agent 审校（生成器 → 规则检查 → 独立审校模型）的结论。
+
+    docs/rebuild/11：从 ``jianti_adapters.db.enums`` 移到顶层——``jianti_domains.bank``
+    的规则层（候选题存活判定）与变式工作流都要引用它，不再只是一个 ORM 列类型。
+    """
+
+    RULES_PASSED = "rules_passed"
+    PASSED = "passed"
+    REVISED = "revised"
+
+
+class VariationQualityMode(StrEnum):
+    """app/api/questions/[questionId]/variations/route.ts 实测取值。docs/rebuild/11 迁入顶层。"""
+
+    QUICK = "quick"
+    REVIEWED = "reviewed"
+
+
+class VariationRunStatus(StrEnum):
+    """docs/rebuild/11 §3：generating/awaiting_teacher/complete/cancelled/failed 在旧系统
+    实测存在（app/api/questions/[questionId]/variations/route.ts,
+    app/api/variation-runs/[runId]/accept/route.ts）；validating/reviewing 是新系统为双
+    Agent 管道拆出的中间态，供进度展示——旧系统的生成过程是进程内同步跑完，不持久化这两态。
+    docs/rebuild/11 迁入顶层。
+    """
+
+    GENERATING = "generating"
+    VALIDATING = "validating"
+    REVIEWING = "reviewing"
+    AWAITING_TEACHER = "awaiting_teacher"
+    COMPLETE = "complete"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
+
+
+class VariationCandidateStatus(StrEnum):
+    """app/api/variation-runs/[runId]/accept/route.ts 实测取值。docs/rebuild/11 迁入顶层。"""
+
+    AWAITING_TEACHER = "awaiting_teacher"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+class VariationDiagramMode(StrEnum):
+    """docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略，旧系统没有这个维度
+    （题图生成是本阶段新增能力）。``auto`` 由命题模型按题目是否需要配图自行决定；
+    ``never`` 强制本批变式一律不出题图。"""
+
+    AUTO = "auto"
+    NEVER = "never"
+
+
+class VariationDifficulty(StrEnum):
+    """docs/rebuild/11 §2.1 / 全局约束：变式相对原题的难度调节，默认 ``similar``。"""
+
+    EASIER = "easier"
+    SIMILAR = "similar"
+    HARDER = "harder"
+    MIXED = "mixed"

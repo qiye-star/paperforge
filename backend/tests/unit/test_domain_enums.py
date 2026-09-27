@@ -8,6 +8,7 @@ _MOVED = (
     "QuestionStatus", "QuestionType", "AnswerStatus", "QuestionVisibility",
     "AssetKind", "AssetRole", "AssetSource",
     "ExtractionAgreement", "ExtractionVariantSource", "AnswerSource",
+    "VariationReviewStatus", "VariationQualityMode", "VariationRunStatus", "VariationCandidateStatus",
 )
 
 

@@ -32,6 +32,7 @@ from jianti_adapters.db.enums import (
     RegionSource,
     TagSource,
     VariationCandidateStatus,
+    VariationDiagramMode,
     VariationQualityMode,
     VariationRunStatus,
 )
@@ -349,11 +350,13 @@ class QuestionTagSuggestion(UUIDPrimaryKey, TenantScoped, Base):
     __table_args__ = (UniqueConstraint("question_id", "name"),)
 
 
-class VariationRun(UUIDPrimaryKey, TenantScoped, Base):
+class VariationRun(UUIDPrimaryKey, TenantScoped, CreatedByMixin, Base):
     """变式生成任务：生成器模型 → 规则检查 → 独立审校模型（或单次快速模式），
 
     由 docs/rebuild/11 §3 的内容哈希门控——``source_snapshot_hash`` 在生成时、
     模型调用全部完成后、教师采用时三次校验，源题在此期间发生变化则拒绝采用。
+    ``created_by``（迁移 0015）：发起这次生成的教师，用量归属与合成文档的创建者都需要它；
+    教师账号被删除时置空，运行记录本身保留。
     """
 
     __tablename__ = "variation_runs"
@@ -372,6 +375,12 @@ class VariationRun(UUIDPrimaryKey, TenantScoped, Base):
     reviewer_profile_id: Mapped[UUID | None]
     status: Mapped[VariationRunStatus] = mapped_column(
         enum_col(VariationRunStatus, "variation_runs_status"), default=VariationRunStatus.GENERATING
+    )
+    #: docs/rebuild/11 §2.1（迁移 0015）：题图 DSL 的生成策略，参数在生成请求里无处可存——
+    #: ``auto`` 由命题模型按题目是否需要配图自行决定，``never`` 强制本批变式一律不出题图。
+    diagram_mode: Mapped[VariationDiagramMode] = mapped_column(
+        enum_col(VariationDiagramMode, "variation_runs_diagram_mode", length=16),
+        default=VariationDiagramMode.AUTO,
     )
     result_json: Mapped[dict[str, Any] | None]
     error: Mapped[str | None]
