@@ -1,0 +1,123 @@
+{
+  "hashes": [
+    {
+      "payload": {
+        "id": "q1",
+        "type": "single",
+        "stem": "已知 $x^2=4$，求 $x$",
+        "options": [
+          {
+            "key": "A",
+            "content": "2"
+          },
+          {
+            "key": "B",
+            "content": "-2"
+          }
+        ],
+        "answer": "A",
+        "analysis": "开方得 $x=\\pm 2$。",
+        "tags": [
+          "一元二次方程",
+          "开方"
+        ],
+        "assets": []
+      },
+      "expected": "c20d80646f8c250dbf0a3a4e31eb546a1c15c49d7b633af14f3539d19d17419b"
+    },
+    {
+      "payload": {
+        "id": "5d6f1c1e-8a4b-4c3e-9f0a-1b2c3d4e5f60",
+        "type": "fill",
+        "stem": "填空：___",
+        "options": [],
+        "answer": "3",
+        "analysis": "",
+        "tags": [],
+        "assets": [
+          "documents/5d6f1c1e-8a4b-4c3e-9f0a-1b2c3d4e5f60/crops/q/a.jpg"
+        ]
+      },
+      "expected": "7979da52d75201bb27899fb748a7b527392b91ea9000ab2c42b6fda3ff67542e"
+    },
+    {
+      "payload": {
+        "id": "q3",
+        "type": "answer",
+        "stem": "引号\"与反斜杠\\、换行\n制表\t、控制\u0001、DEL、行分隔 、emoji😀、</script>",
+        "options": [],
+        "answer": "$\\frac{1}{2}$",
+        "analysis": "多行\r\n解析",
+        "tags": [
+          "Algebra",
+          "a",
+          "三角",
+          "函数"
+        ],
+        "assets": [
+          "documents/x/xobjects/abc.png",
+          "0b9c7a52-0000-4000-8000-000000000001"
+        ]
+      },
+      "expected": "057dfc4d3ef526e213e9f77dc62c91de5ac06e472e37df89750b193451d8f0b9"
+    },
+    {
+      "payload": {
+        "id": "q4",
+        "type": "multiple",
+        "stem": "全角ＡＢＣ与半角abc",
+        "options": [
+          {
+            "key": "A",
+            "content": "１"
+          },
+          {
+            "key": "B",
+            "content": "①"
+          }
+        ],
+        "answer": "AB",
+        "analysis": "见【解析】",
+        "tags": [
+          "数与式"
+        ],
+        "assets": []
+      },
+      "expected": "521d6d1fe3a02b92ab16afb41623fc107de189d9d0927aeecd733ba4d37dac0f"
+    }
+  ],
+  "stems": [
+    {
+      "input": "（1）已知：x＝２，求 Y。",
+      "expected": "1已知x=2求y"
+    },
+    {
+      "input": "如图，△ABC 中，∠A＝90°！",
+      "expected": "如图△abc中∠a=90°"
+    },
+    {
+      "input": "Hello, World! 【注意】",
+      "expected": "helloworld注意"
+    },
+    {
+      "input": "ＡＢＣ　ｄｅｆ",
+      "expected": "abcdef"
+    },
+    {
+      "input": "‘单引号’“双引号”",
+      "expected": "单引号双引号"
+    },
+    {
+      "input": "  多  空  白  ",
+      "expected": "多空白"
+    },
+    {
+      "input": "ΣΑΣ İstanbul",
+      "expected": "σαςi̇stanbul"
+    },
+    {
+      "input": "①②③ ㎡ ℃",
+      "expected": "123m2°c"
+    }
+  ]
+}
