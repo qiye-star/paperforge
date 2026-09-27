@@ -1,0 +1,562 @@
+/**
+ * `paperReducer`/`paperFingerprint`/`deriveSaveStatus` 的纯 reducer 测试（docs/rebuild/12 Task 11，
+ * 契约 §4.5）。`actions.reduce(paperReducer, state)` 风格：每个 `it` 只验证一个动作的效果。
+ *
+ * 夹具是本文件私有的（不放共享 `paperFixtures.ts`——那是 Task 10 file 结构表里别的任务的范围）。
+ */
+import { describe, expect, it } from "vitest";
+
+import type { PaperSectionSettings, PaperSettings } from "@jianti/domain";
+import type { BankQuestion, Paper, PaperTemplate } from "@jianti/api-client";
+
+import { deriveSaveStatus, paperFingerprint, paperReducer, toWriteBody, type PaperDraft } from "./paperReducer";
+
+// ---- 夹具 ----------------------------------------------------------------
+
+function makeQuestion(over: Partial<BankQuestion> = {}): BankQuestion {
+  return {
+    id: "q-1",
+    analysis: "解析",
+    answer: "A",
+    answerStatus: "present",
+    assets: [],
+    bbox: null,
+    confidence: 0.9,
+    document: {
+      documentId: "doc-1",
+      documentName: "2021答案.pdf",
+      examType: null,
+      grade: null,
+      origin: "original",
+      region: null,
+      school: null,
+      sourceRemoved: false,
+      subject: null,
+      textbook: null,
+      year: null,
+    },
+    documentId: "doc-1",
+    folderId: null,
+    isVariation: false,
+    material: null,
+    merge: null,
+    mergeOptOut: false,
+    needsHumanReview: false,
+    number: "1",
+    options: null,
+    pageNumber: 1,
+    score: 5,
+    sectionId: "sec-1",
+    sources: [],
+    status: "approved",
+    stem: "题干",
+    tags: [],
+    type: "single",
+    variation: null,
+    variationBlockedReason: null,
+    visibility: "private",
+    ...over,
+  };
+}
+
+function section(over: Partial<PaperSectionSettings> & { id: string }): PaperSectionSettings {
+  return { title: `板块${over.id}`, acceptedTypes: [], defaultScore: 5, scoreSequence: [], ...over };
+}
+
+const CLASSROOM_QUIZ_SETTINGS: PaperSettings = {
+  version: 1,
+  presetKey: "classroom_quiz",
+  subject: "数学",
+  stage: "middle",
+  columns: 1,
+  showCandidateInfo: true,
+  notice: "请在规定时间内完成，保持卷面整洁。",
+  sections: [
+    section({ id: "objective", title: "客观题", acceptedTypes: ["single", "multiple", "fill"], defaultScore: 5 }),
+    section({ id: "subjective", title: "解答题", acceptedTypes: ["answer"], defaultScore: 10 }),
+  ],
+};
+
+function emptyDraft(over: Partial<PaperDraft> = {}): PaperDraft {
+  return {
+    paperId: null,
+    folderId: null,
+    title: "期中练习",
+    subtitle: "",
+    settings: CLASSROOM_QUIZ_SETTINGS,
+    items: [],
+    questions: {},
+    selectedQuestionId: null,
+    ...over,
+  };
+}
+
+// ---- addQuestions ---------------------------------------------------------
+
+describe("addQuestions", () => {
+  it("按题型进对应板块、分值取 scoreSequence/defaultScore", () => {
+    const single = makeQuestion({ id: "q1", type: "single" });
+    const answer = makeQuestion({ id: "q2", type: "answer" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [single, answer] });
+    expect(state.items).toEqual([
+      { questionId: "q1", sectionId: "objective", score: 5 },
+      { questionId: "q2", sectionId: "subjective", score: 10 },
+    ]);
+    expect(state.questions.q1).toBe(single);
+    expect(state.questions.q2).toBe(answer);
+  });
+
+  it("已在卷上的题目被忽略", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] });
+    const again = paperReducer(state, { type: "addQuestions", questions: [q1] });
+    expect(again.items).toEqual(state.items);
+  });
+
+  it("材料小题贴组：同一次调用里后加入的题也能查到先加入的题的 meta（合并 map）", () => {
+    const material = { id: "m1", content: "材料", assets: [], memberQuestionIds: ["q1", "q2"] };
+    const q1 = makeQuestion({ id: "q1", type: "fill", material });
+    const q2 = makeQuestion({ id: "q2", type: "fill", material });
+    let state = emptyDraft();
+    // 一次性同批加入材料组的两道小题：insertItems 内部对同批 added 里的题调用 metaOf 时，
+    // 必须查到「本次也在新增」的另一道题的材料信息（否则贴组会失败）。
+    state = paperReducer(state, { type: "addQuestions", questions: [q1, q2] });
+    expect(state.items.map((item) => item.questionId)).toEqual(["q1", "q2"]);
+    expect(state.items.every((item) => item.sectionId === "objective")).toBe(true);
+  });
+});
+
+// ---- moveItem --------------------------------------------------------------
+
+describe("moveItem", () => {
+  it("单元移动", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    const q2 = makeQuestion({ id: "q2", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1, q2] });
+    const moved = paperReducer(state, { type: "moveItem", id: "q2", delta: -1 });
+    expect(moved.items.map((item) => item.questionId)).toEqual(["q2", "q1"]);
+  });
+
+  it("到板块边界不动", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] });
+    const moved = paperReducer(state, { type: "moveItem", id: "q1", delta: -1 });
+    expect(moved.items).toEqual(state.items);
+  });
+});
+
+// ---- setItemSection ---------------------------------------------------------
+
+describe("setItemSection", () => {
+  it("整组搬到目标板块、分值按目标板块重算", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] });
+    const moved = paperReducer(state, { type: "setItemSection", id: "q1", sectionId: "subjective" });
+    expect(moved.items).toEqual([{ questionId: "q1", sectionId: "subjective", score: 10 }]);
+  });
+});
+
+// ---- setItemScore ---------------------------------------------------------
+
+describe("setItemScore", () => {
+  function draftWithItem(): PaperDraft {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    return paperReducer(emptyDraft(), { type: "addQuestions", questions: [q1] });
+  }
+
+  it("合法分值（0.5 步长、0..100 内）正常更新", () => {
+    const state = draftWithItem();
+    const updated = paperReducer(state, { type: "setItemScore", id: "q1", score: 7.5 });
+    expect(updated.items[0]!.score).toBe(7.5);
+  });
+
+  it("越界（< 0 或 > 100）时状态不变", () => {
+    const state = draftWithItem();
+    expect(paperReducer(state, { type: "setItemScore", id: "q1", score: -1 })).toBe(state);
+    expect(paperReducer(state, { type: "setItemScore", id: "q1", score: 100.5 })).toBe(state);
+  });
+
+  it("非 0.5 步长时状态不变", () => {
+    const state = draftWithItem();
+    expect(paperReducer(state, { type: "setItemScore", id: "q1", score: 3.3 })).toBe(state);
+  });
+
+  it("NaN 时状态不变", () => {
+    const state = draftWithItem();
+    expect(paperReducer(state, { type: "setItemScore", id: "q1", score: Number.NaN })).toBe(state);
+  });
+});
+
+// ---- addSection / removeSection / updateSection ----------------------------
+
+describe("addSection", () => {
+  it("生成唯一 id，两次调用互不相同", () => {
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addSection" });
+    const first = state.settings.sections.at(-1)!;
+    state = paperReducer(state, { type: "addSection" });
+    const second = state.settings.sections.at(-1)!;
+    expect(first.id).not.toBe(second.id);
+    expect(first.title).toBe("自定义板块");
+    expect(first.acceptedTypes.sort()).toEqual(["answer", "fill", "multiple", "single"]);
+    expect(first.defaultScore).toBe(5);
+    expect(first.scoreSequence).toEqual([]);
+    expect(state.settings.sections).toHaveLength(4);
+  });
+});
+
+describe("removeSection", () => {
+  it("条目并入前一板块", () => {
+    const q1 = makeQuestion({ id: "q1", type: "answer" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] }); // -> subjective 板块
+    state = paperReducer(state, { type: "removeSection", id: "subjective" });
+    expect(state.settings.sections.map((s) => s.id)).toEqual(["objective"]);
+    expect(state.items).toEqual([{ questionId: "q1", sectionId: "objective", score: 10 }]);
+  });
+
+  it("删第一个板块时并入后一个板块", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] }); // -> objective 板块
+    state = paperReducer(state, { type: "removeSection", id: "objective" });
+    expect(state.settings.sections.map((s) => s.id)).toEqual(["subjective"]);
+    expect(state.items).toEqual([{ questionId: "q1", sectionId: "subjective", score: 5 }]);
+  });
+
+  it("只剩一个板块时不动", () => {
+    const state = emptyDraft({
+      settings: { ...CLASSROOM_QUIZ_SETTINGS, sections: [CLASSROOM_QUIZ_SETTINGS.sections[0]!] },
+    });
+    const result = paperReducer(state, { type: "removeSection", id: "objective" });
+    expect(result).toBe(state);
+  });
+});
+
+describe("updateSection", () => {
+  it("改默认分不回写已有分值", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] });
+    expect(state.items[0]!.score).toBe(5);
+    const updated = paperReducer(state, {
+      type: "updateSection",
+      id: "objective",
+      patch: { defaultScore: 8 },
+    });
+    expect(updated.settings.sections.find((s) => s.id === "objective")!.defaultScore).toBe(8);
+    expect(updated.items[0]!.score).toBe(5);
+  });
+});
+
+// ---- setPreset / resetSectionsToPreset / applyTemplate ---------------------
+
+describe("setPreset", () => {
+  it("不动板块与条目", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] });
+    const updated = paperReducer(state, { type: "setPreset", value: "daily_homework" });
+    expect(updated.settings.sections).toBe(state.settings.sections);
+    expect(updated.items).toBe(state.items);
+  });
+
+  it("注意事项等于旧预设默认文案时换成新预设默认文案", () => {
+    const state = emptyDraft(); // notice === classroom_quiz 的默认文案
+    const updated = paperReducer(state, { type: "setPreset", value: "daily_homework" });
+    expect(updated.settings.notice).toBe("独立完成，写清必要步骤；订正时请使用不同颜色。");
+    expect(updated.settings.presetKey).toBe("daily_homework");
+  });
+
+  it("注意事项已被教师改过时不换", () => {
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "setNotice", value: "我自己写的注意事项" });
+    const updated = paperReducer(state, { type: "setPreset", value: "daily_homework" });
+    expect(updated.settings.notice).toBe("我自己写的注意事项");
+  });
+});
+
+describe("resetSectionsToPreset", () => {
+  it("按预设重排板块，题目按题型重新分配、分值重置", () => {
+    const q1 = makeQuestion({ id: "q1", type: "answer" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] }); // subjective, score 10
+    state = paperReducer(state, { type: "setItemScore", id: "q1", score: 20 }); // 教师改过分值
+    const updated = paperReducer(state, { type: "resetSectionsToPreset" });
+    expect(updated.settings.sections.map((s) => s.id)).toEqual(["objective", "subjective"]);
+    expect(updated.items).toEqual([{ questionId: "q1", sectionId: "subjective", score: 10 }]);
+  });
+});
+
+describe("applyTemplate", () => {
+  it("换预设 + 板块结构 / 注意事项 / 分栏 / 考生信息栏，题目按题型重新分配、分值按 R4 重置", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, { type: "addQuestions", questions: [q1] });
+
+    const template: PaperTemplate = {
+      id: "tpl-1",
+      name: "我的模板",
+      subject: "数学",
+      stage: "middle",
+      presetKey: "gaokao_math",
+      adjustables: {
+        columns: 2,
+        showCandidateInfo: false,
+        notice: "模板注意事项",
+        sections: [
+          { id: "choice", title: "选择题", acceptedTypes: ["single", "multiple"], defaultScore: 4, scoreSequence: [] },
+          { id: "answer", title: "解答题", acceptedTypes: ["answer"], defaultScore: 10, scoreSequence: [] },
+        ],
+      },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+
+    const updated = paperReducer(state, { type: "applyTemplate", template });
+    expect(updated.settings.presetKey).toBe("gaokao_math");
+    expect(updated.settings.columns).toBe(2);
+    expect(updated.settings.showCandidateInfo).toBe(false);
+    expect(updated.settings.notice).toBe("模板注意事项");
+    expect(updated.settings.sections.map((s) => s.id)).toEqual(["choice", "answer"]);
+    expect(updated.items).toEqual([{ questionId: "q1", sectionId: "choice", score: 4 }]);
+  });
+});
+
+// ---- applySmartFill ---------------------------------------------------------
+
+describe("applySmartFill", () => {
+  it("按给定 sectionId/score 追加并缓存卡片", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = emptyDraft();
+    state = paperReducer(state, {
+      type: "applySmartFill",
+      additions: [{ sectionId: "objective", score: 5, question: q1 }],
+    });
+    expect(state.items).toEqual([{ questionId: "q1", sectionId: "objective", score: 5 }]);
+    expect(state.questions.q1).toBe(q1);
+  });
+});
+
+// ---- hydrate ---------------------------------------------------------------
+
+describe("hydrate", () => {
+  function paperOut(over: Partial<Paper> = {}): Paper {
+    return {
+      id: "p-1",
+      folderId: "f-1",
+      title: "期中练习",
+      subtitle: "建议用时 90 分钟",
+      settings: {
+        version: 1,
+        presetKey: "classroom_quiz",
+        subject: "数学",
+        stage: "middle",
+        columns: 1,
+        showCandidateInfo: true,
+        notice: "请在规定时间内完成，保持卷面整洁。",
+        sections: [
+          { id: "objective", title: "客观题", acceptedTypes: ["single", "multiple", "fill"], defaultScore: 5 },
+          { id: "subjective", title: "解答题", acceptedTypes: ["answer"], defaultScore: 10 },
+        ],
+      },
+      items: [],
+      totalScore: 0,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      ...over,
+    };
+  }
+
+  it("把 PaperOut 转成草稿，questions 缓存来自 items[*].question", () => {
+    const q1 = makeQuestion({ id: "q1", type: "answer", score: 10 });
+    const paper = paperOut({
+      items: [{ questionId: "q1", sectionId: "subjective", score: 10, inBank: true, question: q1 }],
+    });
+    const state = paperReducer(emptyDraft(), { type: "hydrate", paper });
+    expect(state.paperId).toBe("p-1");
+    expect(state.folderId).toBe("f-1");
+    expect(state.items).toEqual([{ questionId: "q1", sectionId: "subjective", score: 10 }]);
+    expect(state.questions.q1).toBe(q1);
+    expect(state.selectedQuestionId).toBeNull();
+  });
+
+  it("按 settings.sections 的次序稳定排序（不用 redistribute，不重排/不重置分值）", () => {
+    const q1 = makeQuestion({ id: "q1", type: "answer" });
+    const q2 = makeQuestion({ id: "q2", type: "single" });
+    const q3 = makeQuestion({ id: "q3", type: "answer" });
+    const paper = paperOut({
+      items: [
+        { questionId: "q1", sectionId: "subjective", score: 20, inBank: true, question: q1 },
+        { questionId: "q2", sectionId: "objective", score: 3, inBank: true, question: q2 },
+        { questionId: "q3", sectionId: "subjective", score: 15, inBank: true, question: q3 },
+      ],
+    });
+    const state = paperReducer(emptyDraft(), { type: "hydrate", paper });
+    // objective 排前面（settings.sections 次序），subjective 内部维持 q1/q3 原始相对顺序，分值原样保留。
+    expect(state.items).toEqual([
+      { questionId: "q2", sectionId: "objective", score: 3 },
+      { questionId: "q1", sectionId: "subjective", score: 20 },
+      { questionId: "q3", sectionId: "subjective", score: 15 },
+    ]);
+  });
+
+  it("sectionId 不在板块里的条目归入第一个板块", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    const paper = paperOut({
+      items: [{ questionId: "q1", sectionId: "stale-section", score: 5, inBank: true, question: q1 }],
+    });
+    const state = paperReducer(emptyDraft(), { type: "hydrate", paper });
+    expect(state.items).toEqual([{ questionId: "q1", sectionId: "objective", score: 5 }]);
+  });
+
+  it("scoreSequence 缺省（生成类型可选）时落回 []", () => {
+    const paper = paperOut();
+    const state = paperReducer(emptyDraft(), { type: "hydrate", paper });
+    expect(state.settings.sections.every((s) => Array.isArray(s.scoreSequence) && s.scoreSequence.length === 0)).toBe(true);
+  });
+});
+
+// ---- selectQuestion ---------------------------------------------------------
+
+describe("selectQuestion", () => {
+  it("不改指纹", () => {
+    const state = emptyDraft();
+    const before = paperFingerprint(state);
+    const selected = paperReducer(state, { type: "selectQuestion", id: "q1" });
+    expect(selected.selectedQuestionId).toBe("q1");
+    expect(paperFingerprint(selected)).toBe(before);
+  });
+});
+
+// ---- toWriteBody -------------------------------------------------------------
+
+describe("toWriteBody", () => {
+  it("转成 PaperWriteIn 形状（不含 questions/selectedQuestionId/paperId/folderId）", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    const state = paperReducer(emptyDraft(), { type: "addQuestions", questions: [q1] });
+    const body = toWriteBody(state);
+    expect(body).toEqual({
+      title: "期中练习",
+      subtitle: "",
+      settings: CLASSROOM_QUIZ_SETTINGS,
+      items: [{ questionId: "q1", sectionId: "objective", score: 5 }],
+    });
+  });
+});
+
+// ---- paperFingerprint / deriveSaveStatus ------------------------------------
+
+describe("paperFingerprint / deriveSaveStatus", () => {
+  it("新卷无题 → idle", () => {
+    const state = emptyDraft();
+    const status = deriveSaveStatus({
+      fingerprint: paperFingerprint(state),
+      savedFingerprint: null,
+      hasItems: state.items.length > 0,
+      saving: false,
+      failed: false,
+    });
+    expect(status).toBe("idle");
+  });
+
+  it("新卷有题 → dirty", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    const state = paperReducer(emptyDraft(), { type: "addQuestions", questions: [q1] });
+    const status = deriveSaveStatus({
+      fingerprint: paperFingerprint(state),
+      savedFingerprint: null,
+      hasItems: state.items.length > 0,
+      saving: false,
+      failed: false,
+    });
+    expect(status).toBe("dirty");
+  });
+
+  it("保存成功后 savedFingerprint = fingerprint → saved", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    const state = paperReducer(emptyDraft(), { type: "addQuestions", questions: [q1] });
+    const fingerprint = paperFingerprint(state);
+    const status = deriveSaveStatus({
+      fingerprint,
+      savedFingerprint: fingerprint,
+      hasItems: true,
+      saving: false,
+      failed: false,
+    });
+    expect(status).toBe("saved");
+  });
+
+  it("再改一次 → dirty", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = paperReducer(emptyDraft(), { type: "addQuestions", questions: [q1] });
+    const savedFingerprint = paperFingerprint(state);
+    state = paperReducer(state, { type: "setTitle", value: "期末练习" });
+    const status = deriveSaveStatus({
+      fingerprint: paperFingerprint(state),
+      savedFingerprint,
+      hasItems: true,
+      saving: false,
+      failed: false,
+    });
+    expect(status).toBe("dirty");
+  });
+
+  it("改回原值 → saved", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = paperReducer(emptyDraft(), { type: "addQuestions", questions: [q1] });
+    const savedFingerprint = paperFingerprint(state);
+    state = paperReducer(state, { type: "setTitle", value: "期末练习" });
+    state = paperReducer(state, { type: "setTitle", value: "期中练习" }); // 改回原标题
+    const status = deriveSaveStatus({
+      fingerprint: paperFingerprint(state),
+      savedFingerprint,
+      hasItems: true,
+      saving: false,
+      failed: false,
+    });
+    expect(status).toBe("saved");
+  });
+
+  it("请求中 → saving", () => {
+    const status = deriveSaveStatus({
+      fingerprint: "a",
+      savedFingerprint: null,
+      hasItems: true,
+      saving: true,
+      failed: false,
+    });
+    expect(status).toBe("saving");
+  });
+
+  it("失败 → error", () => {
+    const status = deriveSaveStatus({
+      fingerprint: "a",
+      savedFingerprint: null,
+      hasItems: true,
+      saving: false,
+      failed: true,
+    });
+    expect(status).toBe("error");
+  });
+
+  it("只改选中题 → 仍 saved（选中状态不进指纹）", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    let state = paperReducer(emptyDraft(), { type: "addQuestions", questions: [q1] });
+    const savedFingerprint = paperFingerprint(state);
+    state = paperReducer(state, { type: "selectQuestion", id: "q1" });
+    const status = deriveSaveStatus({
+      fingerprint: paperFingerprint(state),
+      savedFingerprint,
+      hasItems: true,
+      saving: false,
+      failed: false,
+    });
+    expect(status).toBe("saved");
+  });
+});
