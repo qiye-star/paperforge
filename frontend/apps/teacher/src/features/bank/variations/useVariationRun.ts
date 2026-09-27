@@ -15,6 +15,11 @@
  * - `discard()`：`useDiscardVariationRun`；成功后、以及运行已经不在等待处理（`variation_run_state_conflict`：
  *   别处已采用 / 放弃；`not_found`）时都把这次运行的缓存移除（`qk.variationRun(runId)` / `qk.variationRunByKey(key)`），
  *   免得之后再读到一份过期的非 cancelled 运行。
+ * - `checkReplayBeforeClose()`（final-review-D M3）：教师在 `pendingReplay`（网络中断、保留了键）时点关闭——
+ *   这个键可能已经在服务端跑完了。先做**一次**`fetchVariationRunByKey(key)`（不是重新走轮询的 `useQuery`），
+ *   `awaiting_teacher` 就分发 `REPLAY_RESUMED` 转去审阅，还在跑就分发同一个事件回到 `running`（看门狗接管）；
+ *   两种都返回 `true`（调用方不要关闭）。查不到、状态是终态、或请求本身失败，返回 `false`——调用方按原来的
+ *   样子关闭（`reset()` 换新键 + `onClose()`）。
  */
 import { useEffect, useReducer, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +42,7 @@ import {
   POLL_INTERVAL_MS,
   errorCodeOf,
   initialVariationRunState,
+  isRunInProgress,
   NETWORK_TICK_MS,
   newIdempotencyKey,
   postErrorEvent,
@@ -70,6 +76,12 @@ export interface VariationRunController {
   accept: () => Promise<VariationAcceptOut | null>;
   discard: () => Promise<DiscardOutcome>;
   reset: () => void;
+  /**
+   * 待重放（`pendingReplay`）时关闭前的最后一次确认：`true` = 已经处理（转去审阅，或回到运行中
+   * 让看门狗接管），调用方不要再关闭；`false` = 没有可等的了（终态/查不到/请求失败），调用方按
+   * 原来的样子关闭。不在 `pendingReplay` 时直接返回 `false`（不适用）。
+   */
+  checkReplayBeforeClose: () => Promise<boolean>;
 }
 
 export function useVariationRun(questionId: string): VariationRunController {
@@ -167,6 +179,22 @@ export function useVariationRun(questionId: string): VariationRunController {
     }
   }
 
+  async function checkReplayBeforeClose(): Promise<boolean> {
+    if (state.phase !== "failed" || !state.pendingReplay) return false;
+    const key = state.key;
+    let run: VariationRunOut | null = null;
+    try {
+      run = await fetchVariationRunByKey(key);
+    } catch {
+      run = null;
+    }
+    if (run && (run.status === "awaiting_teacher" || isRunInProgress(run.status))) {
+      dispatch({ type: "REPLAY_RESUMED", key, run, now: monotonicNow() });
+      return true;
+    }
+    return false;
+  }
+
   return {
     state,
     discarding,
@@ -176,5 +204,6 @@ export function useVariationRun(questionId: string): VariationRunController {
     accept,
     discard,
     reset: () => dispatch({ type: "RESET", nextKey: newIdempotencyKey() }),
+    checkReplayBeforeClose,
   };
 }

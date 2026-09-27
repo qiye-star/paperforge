@@ -270,15 +270,15 @@ describe("CandidateReview 经对话框", () => {
     expect(h.accept).not.toHaveBeenCalled();
   });
 
-  it("采用失败（source_changed）→ 留在审阅、显示文案、勾选不变，可以再放弃本批", async () => {
-    h.accept.mockRejectedValue(new ApiError("source_changed", 409, "无关文案", {}));
+  it("采用失败（source_changed）→ 留在审阅、显示服务端按情形写的文案（final-review-D M4：透传 detail，不用固定兜底），勾选不变，可以再放弃本批", async () => {
+    h.accept.mockRejectedValue(new ApiError("source_changed", 409, "原题在采用前发生了变化，请放弃本批并重新生成", {}));
     h.discard.mockResolvedValue(makeRun({ status: "cancelled" }));
     await openReviewing(makeRun());
 
     await click(buttonByText($(".variation-dialog > footer")!, "采用已选 (2)"));
     await settle();
 
-    expect($(".variation-dialog > .form-error")?.textContent).toBe("原题在生成后发生了变化，请放弃本批并重新生成");
+    expect($(".variation-dialog > .form-error")?.textContent).toBe("原题在采用前发生了变化，请放弃本批并重新生成");
     expect($$(".variation-candidate.selected")).toHaveLength(2);
     expect(onAccepted).not.toHaveBeenCalled();
 

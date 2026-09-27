@@ -9,7 +9,9 @@
  * 组里就是它自己）再落库，回执里的 `moved`/`deleted` 是展开后的题数，不是请求 `ids` 的个数。
  *
  * 两个 mutation 都失效 `["bank"]`（`bank.ts` 的 `invalidateBank`，题库卡片/计数变了）与
- * `qk.questions()`（各题详情的公共前缀，与 `questionMerge.ts` 同一口径）。
+ * `qk.questions()`（各题详情的公共前缀，与 `questionMerge.ts` 同一口径）——`useDeleteQuestions`
+ * 另外还失效 `qk.documents()`：批量删除会把整个合并组摘掉，跨了文档（final-review-C M3，
+ * `invalidateAfterDeleteQuestions`）；批量移动不删题，不需要这一条。
  *
  * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
  */
@@ -55,11 +57,23 @@ export function useMoveQuestions() {
   });
 }
 
+/**
+ * `useDeleteQuestions` 专属的失效目标：在 `invalidateBankAndQuestions` 之外再失效 `qk.documents()`
+ * （final-review-C M3）。批量删除会把整个合并组从题库里摘掉（R19），10f 的合并 mutation 已经因为
+ * 「合并组跨文档」而失效 `qk.documents()`——批量删除同样跨文档，却漏了这一条：一份 30 s
+ * `staleTime` 内取到的审核组合（`qk.documentReview`，前缀是 `qk.documents()`）会继续显示这些
+ * 已经被删掉的题，编辑其中一题还会 404。批量移动不删题，不受影响，不需要这一条。
+ */
+export function invalidateAfterDeleteQuestions(queryClient: QueryClient): void {
+  invalidateBankAndQuestions(queryClient);
+  void queryClient.invalidateQueries({ queryKey: qk.documents() });
+}
+
 /** `mutate({ ids })`。 */
 export function useDeleteQuestions() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: BatchDeleteQuestionsRequest) => batchDeleteQuestions(body),
-    onSuccess: () => invalidateBankAndQuestions(queryClient),
+    onSuccess: () => invalidateAfterDeleteQuestions(queryClient),
   });
 }

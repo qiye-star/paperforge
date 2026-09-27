@@ -20,6 +20,7 @@ vi.mock("../auth/session", () => ({
 
 import {
   batchDeleteQuestions,
+  invalidateAfterDeleteQuestions,
   invalidateBankAndQuestions,
   moveQuestionsToFolder,
   type BatchDeleteResult,
@@ -93,5 +94,18 @@ describe("invalidateBankAndQuestions", () => {
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: ["bank"] });
     expect(spy).toHaveBeenNthCalledWith(2, { queryKey: qk.questions() });
+  });
+});
+
+describe("invalidateAfterDeleteQuestions", () => {
+  it("useDeleteQuestions 专属：在 invalidateBankAndQuestions 之外，再失效 qk.documents()（final-review-C M3——合并组跨文档，" +
+    "批量删除会让 30s staleTime 内已取到的审核组合还显示已删的题）", () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    invalidateAfterDeleteQuestions(client);
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenNthCalledWith(1, { queryKey: ["bank"] });
+    expect(spy).toHaveBeenNthCalledWith(2, { queryKey: qk.questions() });
+    expect(spy).toHaveBeenNthCalledWith(3, { queryKey: qk.documents() });
   });
 });

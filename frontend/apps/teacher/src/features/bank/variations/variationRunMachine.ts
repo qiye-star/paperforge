@@ -72,6 +72,7 @@ export type VariationRunEvent =
   | { type: "ACCEPT" }
   | { type: "ACCEPTED" }
   | { type: "ACCEPT_FAILED"; code: string; message: string }
+  | { type: "REPLAY_RESUMED"; key: string; run: VariationRunOut; now: number }
   | { type: "RESET"; nextKey: string };
 
 /** 后端 `GenerateVariationsRequest.idempotencyKey` 的正则（全局约束）。 */
@@ -256,6 +257,26 @@ export function variationRunReducer(state: VariationRunState, event: VariationRu
     case "RESET":
       if (state.phase === "running" || state.phase === "accepting") return state;
       return initialVariationRunState(event.nextKey);
+
+    case "REPLAY_RESUMED": {
+      // 待重放（网络中断保留键）时，教师点了关闭：`useVariationRun.checkReplayBeforeClose` 按键
+      // 做了最后一次 GET，用这个事件把结果喂回来。键对不上、或已经不是 pendingReplay 的 failed
+      // （比如同时从别处换了键）就忽略——和其他事件一样防一手迟到的结果。
+      if (state.phase !== "failed" || !state.pendingReplay || event.key !== state.key) return state;
+      // 候选已经就绪：走 `toReviewing`——和轮询在 running 阶段发现 awaiting_teacher 是同一个转换。
+      if (event.run.status === "awaiting_teacher") return toReviewing(state, event.run);
+      // 还在跑：回到 running 让轮询接手，顺手把看门狗重新计时（这次 GET 本身就是一次「确认运行
+      // 还在」，等价于轮询在计时期间看到进行中的运行、把 networkErrorAt 推到现在）。
+      if (isRunInProgress(event.run.status)) {
+        return armWatchdog(
+          { ...state, phase: "running", stage: event.run.status, error: null, pendingReplay: false },
+          event.now,
+        );
+      }
+      // failed / complete / cancelled：这个键没有可等的了。原样返回——调用方（hook）按「今天的样子」关闭，
+      // 不在这里换键（没有人会再用这个键发请求；下一次打开对话框走全新的 `useReducer` 拿到全新的键）。
+      return state;
+    }
   }
 }
 

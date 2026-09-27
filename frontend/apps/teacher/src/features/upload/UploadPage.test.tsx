@@ -19,6 +19,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 import {
   useBindUnknownAnswer,
+  useDocument,
   useDocumentList,
   useModelProfiles,
   usePauseQueue,
@@ -41,6 +42,7 @@ vi.mock("@jianti/api-client", async () => {
   return {
     ...actual,
     useBindUnknownAnswer: vi.fn(),
+    useDocument: vi.fn(),
     useDocumentList: vi.fn(),
     useModelProfiles: vi.fn(),
     usePauseQueue: vi.fn(),
@@ -62,6 +64,7 @@ vi.mock("./lib/answerImportQuestions", async (importOriginal) => {
 
 const mocked = {
   bindUnknownAnswer: vi.mocked(useBindUnknownAnswer),
+  document: vi.mocked(useDocument),
   documentList: vi.mocked(useDocumentList),
   modelProfiles: vi.mocked(useModelProfiles),
   pauseQueue: vi.mocked(usePauseQueue),
@@ -118,6 +121,10 @@ beforeEach(() => {
       items: [documentItem({ id: "doc-1", name: "期中卷.pdf" })],
       pagination: { page: 1, pageSize: 100, pageCount: 1, total: 1 },
     }) as unknown as ReturnType<typeof useDocumentList>,
+  );
+  // 默认没有深链目标不在可见列表里的场景——大多数用例走不到这条 `useDocument` 回退。
+  mocked.document.mockReturnValue(
+    queryResult(undefined, { isError: false }) as unknown as ReturnType<typeof useDocument>,
   );
   mocked.modelProfiles.mockReturnValue(
     queryResult({ items: [], defaultProfileId: null }) as unknown as ReturnType<typeof useModelProfiles>,
@@ -208,5 +215,35 @@ describe("UploadPage · ?answerImport= 深链", () => {
     await renderAt("/?answerImport=doc-unknown");
 
     expect(dialog()).toBeNull();
+  });
+
+  it("id 不在最近 100 份里，但 GET /documents/{id} 查得到（final-review-C I1）：仍打开弹窗，用查到的文档名，参数照样摘掉", async () => {
+    mocked.document.mockReturnValue(
+      queryResult({ id: "doc-old", name: "老卷子.pdf" }) as unknown as ReturnType<typeof useDocument>,
+    );
+
+    await renderAt("/?answerImport=doc-old&resume=doc-old");
+
+    const opened = dialog();
+    expect(opened).not.toBeNull();
+    expect(opened?.textContent).toContain("老卷子.pdf");
+    expect(lastLocationSearch).not.toContain("answerImport");
+    expect(lastLocationSearch).toContain("resume=doc-old");
+    // 只在确认它不在可见列表里之后才去查——查的正是这个 id。
+    expect(mocked.document).toHaveBeenCalledWith("doc-old");
+  });
+
+  it("id 不在最近 100 份里，GET /documents/{id} 也 404：静默忽略，不开弹窗，参数照样摘掉", async () => {
+    mocked.document.mockReturnValue(
+      queryResult(undefined, { isError: true, error: new Error("not found") }) as unknown as ReturnType<
+        typeof useDocument
+      >,
+    );
+
+    await renderAt("/?answerImport=doc-gone&resume=doc-gone");
+
+    expect(dialog()).toBeNull();
+    expect(lastLocationSearch).not.toContain("answerImport");
+    expect(lastLocationSearch).toContain("resume=doc-gone");
   });
 });

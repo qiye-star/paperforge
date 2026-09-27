@@ -482,9 +482,9 @@ describe("待重放时锁定参数", () => {
     expect(buttonByText($(".variation-dialog > footer")!, "开始生成")).toBeUndefined();
     expect(buttonByText($(".variation-dialog > footer")!, "重试")?.disabled).toBe(false);
     expect($(".variation-dialog > footer p")?.textContent).toBe(
-      "刚才的请求可能已在服务端生成完毕；重试会沿用同一个请求标识和上面的参数，不会重复生成。要改参数请关闭后重新打开。",
+      "刚才的请求可能已经在服务端生成完毕；在这批结果被取回或确认丢失之前，参数保持锁定——点「重试」按原样重放，点「取消」会先去确认一次这批结果。",
     );
-    // 关闭照样可以。
+    // 关闭照样可以（会先按键查一次，见下面「关闭前先按键查一次」）。
     expect(buttonByText($(".variation-dialog > footer")!, "取消")?.disabled).toBe(false);
   });
 
@@ -507,6 +507,63 @@ describe("待重放时锁定参数", () => {
     expect(select("count")?.disabled).toBe(false);
     expect($<HTMLInputElement>('input[name="focus"]')?.disabled).toBe(false);
     expect(buttonByText($(".variation-dialog > footer")!, "开始生成")?.disabled).toBe(false);
+  });
+
+  describe("关闭前先按键查一次（final-review-D M3）", () => {
+    it("按键查到 awaiting_teacher（候选已就绪）→ 直接进入审阅，不关闭、不发新的 POST", async () => {
+      const first = await interrupt();
+      h.fetchByKey.mockResolvedValueOnce(makeRun());
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect($(".variation-candidate-list")).not.toBeNull();
+      expect(h.generate).toHaveBeenCalledTimes(1);
+      expect(h.fetchByKey.mock.calls.at(-1)![0]).toBe(first.idempotencyKey);
+    });
+
+    it("按键查到仍在生成 → 留在运行中（看门狗接管），不关闭、不发新的 POST", async () => {
+      await interrupt();
+      h.fetchByKey.mockResolvedValueOnce(makeRunningRun("generating"));
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect($(".variation-workflow-loading")).not.toBeNull();
+      expect(h.generate).toHaveBeenCalledTimes(1);
+    });
+
+    it("按键查到 failed（这个键已经没有可等的了）→ 按今天的样子关闭", async () => {
+      await interrupt();
+      h.fetchByKey.mockResolvedValueOnce(makeRunningRun("failed", { errorCode: "variation_run_interrupted" }));
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("查不到（404 → null）→ 按今天的样子关闭", async () => {
+      await interrupt();
+      h.fetchByKey.mockResolvedValueOnce(null);
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("这次按键查的请求本身失败（网络错误）→ 同样按今天的样子关闭", async () => {
+      await interrupt();
+      h.fetchByKey.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

@@ -2,22 +2,28 @@
  * 题库操作的错误文案——只按 `ApiError.code` 分支，不匹配 `detail` 文案
  * （frontend/CLAUDE.md 硬规则；风格照 `features/settings/shared/errorMessages.ts`）。
  *
- * 少数几个码的文案由服务端按具体情形生成（规则层校验原因、幂等冲突原因等），这里只透传
- * `detail`——那是"展示"不是"分支"：分支判断仍然只看 `code`。
+ * 少数几个码的文案由服务端按具体情形生成，这里只透传 `detail`——那是"展示"不是"分支"：分支判断
+ * 仍然只看 `code`。目前一共四个：`variation_rejected`（规则层校验原因）、`idempotency_conflict`
+ * （幂等冲突原因）、`variation_source_ineligible` 的图片类原因（未在下面四个固定原因之列时，见
+ * `variationSourceIneligibleMessage`），以及 `source_changed`——服务端按上下文写了三句不同的话
+ * （生成时检查点②失败、采用时哈希不一致、原题已被删除），这里不区分是哪一句，有 `detail` 就用它，
+ * 没有（理论上不会发生）才退回下面的固定文案兜底。
  */
 import { ApiError } from "@jianti/api-client";
 
 const FIXED_MESSAGES: Readonly<Record<string, string>> = {
   question_referenced: "有题目已被组卷或作业引用，不能删除",
-  folder_not_empty: "请先移走文件夹中的题目和子文件夹，再删除此文件夹",
+  folder_not_empty: "请先移走文件夹中的题目和子文件夹，再删除此文件夹（其中可能有其他学科/学段或尚未入库的题目）",
   folder_depth_exceeded: "题库文件夹最多支持 8 层",
   duplicate_name: "同一位置已有同名文件夹",
-  source_changed: "原题在生成后发生了变化，请放弃本批并重新生成",
   quota_exceeded: "本月变式额度已用完，请联系管理员",
   model_timeout: "模型响应超时，可在模型配置里调大超时后重试",
   // 僵尸扫描写进运行的 errorCode（轮询到 failed 时才会见到，不是 HTTP 错误码）。
   variation_run_interrupted: "生成进程意外中断，请重新发起",
 };
+
+/** `source_changed` 没有 detail 时的兜底（服务端理应总是给 detail，这里只是防御）。 */
+const SOURCE_CHANGED_FALLBACK = "原题在生成后发生了变化，请放弃本批并重新生成";
 
 /** 这两个码的文案由服务端按具体情形生成（规则层原因/幂等冲突原因就在 detail 里），直接透传。 */
 const DETAIL_PASSTHROUGH_CODES = new Set(["variation_rejected", "idempotency_conflict"]);
@@ -45,6 +51,8 @@ export function describeBankError(error: unknown): string {
 
   const fixed = FIXED_MESSAGES[error.code];
   if (fixed) return fixed;
+
+  if (error.code === "source_changed") return error.detail || SOURCE_CHANGED_FALLBACK;
 
   if (error.code === "variation_source_ineligible") return variationSourceIneligibleMessage(error);
 

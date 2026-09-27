@@ -153,6 +153,18 @@ export function BankPage() {
     set(toSearchParams(patchBankUrl(current, patch)), { replace });
   }, []);
 
+  // 当前页比总览刚返回的 `pageCount` 还大（翻到最后一页之后批量删除/移动清空了它，或后端不会
+  // 主动钳制页码）时，把 URL 的 page 拉回最后一页（C-M1）。只看**这一次真正成功**的响应
+  // （不是 `keepPreviousData` 占位、也不是失败后回退用的 `lastGood`）——那两种都可能是上一个
+  // page 的旧数字，拿来钳这一次的 URL 会钳错。
+  useEffect(() => {
+    const pagination = overview.data?.pagination;
+    if (!pagination || overview.isPlaceholderData) return;
+    if (pagination.pageCount > 0 && pagination.page > pagination.pageCount) {
+      patchUrl({ page: pagination.pageCount }, true);
+    }
+  }, [overview.data, overview.isPlaceholderData, patchUrl]);
+
   // ---- 搜索框：本地 state → 防抖 → URL（replace） -------------------------------------------
   const [queryInput, setQueryInput] = useState(urlState.q);
   const debouncedQuery = useDebouncedValue(queryInput, SEARCH_DEBOUNCE_MS);
@@ -424,6 +436,26 @@ export function BankPage() {
     </div>
   ) : null;
 
+  // 挂载条件与 `key`/回调都只看 `variationSource`——与下面 `!data` 分支是否命中无关。一个教学范围
+  // 切换请求失败（`data` 变回 `undefined`，见 D-M1）不该卸载一个正在生成/审阅/采用/放弃的对话框：
+  // 两个 return 分支因此共用同一个节点，而不是只在下面「有数据」的分支里挂。
+  const variationDialogNode = variationSource ? (
+    <VariationDialog
+      key={variationSource.id}
+      question={variationSource}
+      onActiveChange={reportVariationActive}
+      onClose={() => setVariation(null)}
+      onAccepted={(accepted, qualityMode) => {
+        setVariation(null);
+        setNotice({ kind: "success", text: variationAcceptedNotice(accepted, qualityMode) });
+      }}
+      onDiscarded={() => {
+        setVariation(null);
+        setNotice({ kind: "success", text: VARIATION_DISCARDED_NOTICE });
+      }}
+    />
+  ) : null;
+
   if (!data) {
     return (
       <div className="page-shell bank-page bank-explorer-page">
@@ -434,6 +466,7 @@ export function BankPage() {
             <h2>正在加载题库…</h2>
           </div>
         )}
+        {variationDialogNode}
       </div>
     );
   }
@@ -545,6 +578,9 @@ export function BankPage() {
             onToggleSelectPage={toggleSelectPage}
             onToggleExpand={toggleExpand}
             onGenerateVariation={(questionId) => {
+              // 当前对话框已经发出过请求（生成中/审阅中/采用中/放弃中，包括待重放）时忽略——
+              // 键盘用户可能绕过遮罩点到别的卡片，换掉 `variation` 会连带卸载正在计费的那一个（D-M2）。
+              if (variation?.active) return;
               const source = items.find((item) => item.id === questionId);
               setVariation(source ? { source, active: false } : null);
             }}
@@ -569,22 +605,7 @@ export function BankPage() {
         />
       ) : null}
 
-      {variationSource ? (
-        <VariationDialog
-          key={variationSource.id}
-          question={variationSource}
-          onActiveChange={reportVariationActive}
-          onClose={() => setVariation(null)}
-          onAccepted={(accepted, qualityMode) => {
-            setVariation(null);
-            setNotice({ kind: "success", text: variationAcceptedNotice(accepted, qualityMode) });
-          }}
-          onDiscarded={() => {
-            setVariation(null);
-            setNotice({ kind: "success", text: VARIATION_DISCARDED_NOTICE });
-          }}
-        />
-      ) : null}
+      {variationDialogNode}
 
       <TeacherProfileDialog
         profile={data.profile}

@@ -342,6 +342,61 @@ describe("网络中断：计时器停顿（后台节流 / 冻结 / 休眠）后�
   });
 });
 
+describe("REPLAY_RESUMED（待重放时关闭前按键查一次，final-review-D M3）", () => {
+  /** 到 pendingReplay 的最短路径：网络失败后按正常节奏 TICK 到 30 s。 */
+  function pendingReplayState(): VariationRunState {
+    const state = ticks(reduce(running(), networkError(0)), 1_000, 29_000);
+    return reduce(state, { type: "TICK", now: 30_000 });
+  }
+
+  it("awaiting_teacher → 和轮询发现 awaiting_teacher 走同一个转换（toReviewing），键不变", () => {
+    const failed = pendingReplayState();
+    expect(failed).toMatchObject({ phase: "failed", key: K1, pendingReplay: true });
+    const run = makeRun();
+    const state = reduce(failed, { type: "REPLAY_RESUMED", key: failed.key, run, now: 99_999 });
+    expect(state).toMatchObject({ phase: "reviewing", run, stage: "awaiting_teacher", key: K1, pendingReplay: false });
+    expect(state.selected).toEqual(["cand-1", "cand-2"]);
+  });
+
+  it("仍在生成 → 回到 running，看门狗重新武装（不再是 pendingReplay，也不换键）", () => {
+    const failed = pendingReplayState();
+    const state = reduce(failed, { type: "REPLAY_RESUMED", key: failed.key, run: makeRunningRun("generating"), now: 99_999 });
+    expect(state).toMatchObject({
+      phase: "running",
+      stage: "generating",
+      key: K1,
+      error: null,
+      pendingReplay: false,
+      networkErrorAt: 99_999,
+      watchdogServicedAt: 99_999,
+    });
+  });
+
+  it.each(["failed", "complete", "cancelled"] as const)(
+    "%s（这个键已经没有可等的了）→ 原样返回，交给调用方按今天的样子关闭",
+    (status) => {
+      const failed = pendingReplayState();
+      expect(variationRunReducer(failed, { type: "REPLAY_RESUMED", key: failed.key, run: makeRun({ status }), now: 0 })).toBe(
+        failed,
+      );
+    },
+  );
+
+  it("键对不上 / 不是 pendingReplay 的 failed / 不在 failed 阶段 → 忽略（同一个对象）", () => {
+    const failed = pendingReplayState();
+    expect(variationRunReducer(failed, { type: "REPLAY_RESUMED", key: K2, run: makeRun(), now: 0 })).toBe(failed);
+
+    const quotaFailed = reduce(running(), { type: "POST_FAILED", key: K1, code: "quota_exceeded", message: "额度用完", nextKey: K2 });
+    expect(quotaFailed.pendingReplay).toBe(false);
+    expect(
+      variationRunReducer(quotaFailed, { type: "REPLAY_RESUMED", key: quotaFailed.key, run: makeRun(), now: 0 }),
+    ).toBe(quotaFailed);
+
+    const run = running();
+    expect(variationRunReducer(run, { type: "REPLAY_RESUMED", key: run.key, run: makeRun(), now: 0 })).toBe(run);
+  });
+});
+
 describe("审阅与采用", () => {
   it("TOGGLE：取消勾选、再勾回来；顺序始终按候选顺序", () => {
     let state = reviewing(makeRun({ candidates: [makeCandidate(1), makeCandidate(2), makeCandidate(3)] }));

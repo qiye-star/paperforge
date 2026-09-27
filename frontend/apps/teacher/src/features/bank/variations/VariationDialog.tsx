@@ -11,6 +11,10 @@
  * - 审阅：`CandidateReview`。
  *
  * 关闭（右上角、取消、Esc、点背景）：有候选时等于「放弃本批」，否则直接关；运行、采用、放弃进行中不可关闭。
+ * **待重放（`pendingReplay`）时关闭会先按键查一次**（final-review-D M3，`useVariationRun.
+ * checkReplayBeforeClose`）：这个键可能已经在服务端跑完/还在跑，直接关闭会把它的结果晾在一边、重开又是
+ * 新键再计费一次。候选已就绪就转去审阅、还在跑就回到运行中（两种都不关闭），只有查不到 / 是终态 / 请求本身
+ * 失败才真的关闭——查的这段时间（`checkingReplay`）关闭类操作都锁住。
  * 骨架照 `settings/shared/ConfirmDialog.tsx`：Esc、点背景（只认点在遮罩本身）、打开时焦点落到对话框上。
  * 对话框只在 `BankPage` 有变式来源时挂载、按来源 id 换 key——每次打开都是新状态机、新幂等键。
  * `onActiveChange(active)`：一旦发出过请求（阶段离开 editing）就报 `true`，页面据此不再因为重新拉取的数据里
@@ -71,6 +75,8 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded, on
   const profiles = useModelProfiles();
   const enabledProfiles = (profiles.data?.items ?? []).filter((profile) => profile.enabled);
 
+  // 待重放时点关闭：先按键查一次（D-M3），期间锁住关闭类操作，防止重复触发或与「重试」的 POST 抢跑。
+  const [checkingReplay, setCheckingReplay] = useState(false);
   const [qualityMode, setQualityMode] = useState<VariationQualityMode>("reviewed");
   const [difficulty, setDifficulty] = useState<VariationDifficulty>("similar");
   const [count, setCount] = useState(2);
@@ -82,7 +88,7 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded, on
 
   const running = state.phase === "running";
   const hasCandidates = state.run !== null && (state.phase === "reviewing" || state.phase === "accepting" || state.phase === "done");
-  const busy = running || state.phase === "accepting" || runner.discarding;
+  const busy = running || state.phase === "accepting" || runner.discarding || checkingReplay;
   const reviewed = qualityMode === "reviewed";
   /** 网络中断、键保留着等重放：参数不能再改。 */
   const locked = state.phase === "failed" && state.pendingReplay;
@@ -118,10 +124,33 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded, on
     if (result) onAccepted(result.accepted, mode);
   }
 
+  /**
+   * 待重放时（`locked`：网络中断、保留了键）关闭前先按键查一次（D-M3）——这个键可能已经在服务端
+   * 跑完了。`useVariationRun.checkReplayBeforeClose` 处理了三种结果：候选已就绪 → 转去审阅；还在跑 →
+   * 回到运行中（看门狗接管）；两种都返回 `true`，这里就不关闭。查不到 / 是终态 / 请求本身失败 → 返回
+   * `false`，按原来的样子关闭（换新键 + `onClose`）。
+   */
+  async function closeAfterReplayCheck() {
+    setCheckingReplay(true);
+    try {
+      const resumed = await runner.checkReplayBeforeClose();
+      if (!resumed) {
+        runner.reset();
+        onClose();
+      }
+    } finally {
+      setCheckingReplay(false);
+    }
+  }
+
   function requestClose() {
     if (busy) return;
     if (hasCandidates) {
       void discard();
+      return;
+    }
+    if (locked) {
+      void closeAfterReplayCheck();
       return;
     }
     runner.reset();
@@ -336,16 +365,16 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded, on
             <footer>
               <p>
                 {locked
-                  ? "刚才的请求可能已在服务端生成完毕；重试会沿用同一个请求标识和上面的参数，不会重复生成。要改参数请关闭后重新打开。"
+                  ? "刚才的请求可能已经在服务端生成完毕；在这批结果被取回或确认丢失之前，参数保持锁定——点「重试」按原样重放，点「取消」会先去确认一次这批结果。"
                   : reviewed
                     ? "默认采用固定双 Agent 流程，避免自由对话带来的成本与不确定性。"
                     : "快速模式成本更低，建议老师更仔细核对答案。"}
               </p>
               <div>
-                <button type="button" className="btn" disabled={running} onClick={requestClose}>
+                <button type="button" className="btn" disabled={busy} onClick={requestClose}>
                   取消
                 </button>
-                <button type="button" className="btn btn-primary" disabled={running} onClick={submit}>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>
                   {locked ? <RotateCw size={14} /> : <WandSparkles size={14} />} {locked ? "重试" : "开始生成"}
                 </button>
               </div>

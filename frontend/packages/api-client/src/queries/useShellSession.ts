@@ -8,6 +8,7 @@
  * `currentApp`）取，不需要调用方在每个 app 里重复传一遍。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { getSession, getSessionApp, logout, setActiveTenantId, subscribeSession, type SessionState } from "../auth";
 import { useTeacherMode } from "./tenantSettings";
@@ -49,10 +50,26 @@ export function useActiveTenantRole(): string | null {
   }, [session]);
 }
 
+/**
+ * 切换教学租户后要清空的缓存（final-review-C M6）——`qk.*` 没有一个 key 带租户 id，
+ * `queryClient` 因此整体属于切换前的那个租户：不清空的话，切换后旧租户的题库/文件夹/统计会
+ * 一直挂在屏幕上直到某个别的事件恰好触发重新请求，写操作按 id 命中也可能悄悄改到另一个租户的数据
+ * （`TeacherProfileDialog` 就是这样，会用旧租户的 `profile` 打开、把值存进新租户）。
+ *
+ * 用 `queryClient.clear()`（不是按 `removeQueries` 挑着留）：`getSession()`/`subscribeSession()`
+ * 的会话状态（当前用户、租户列表、`activeTenantId`）走的是 `auth/session.ts` 里一个独立的、不经过
+ * TanStack Query 的模块级订阅（见该文件顶部注释），并不在这份 `queryClient` 缓存里，所以没有
+ * "session/me" 这条 query 需要在清空时特意保留。
+ */
+export function clearSessionQueryCache(queryClient: QueryClient): void {
+  queryClient.clear();
+}
+
 export function useShellSession(): ShellSessionResult {
   const [session, setSessionState] = useState<SessionState | null>(() => getSession());
   useEffect(() => subscribeSession(setSessionState), []);
   const { teacherMode, isLoading: teacherModeLoading } = useTeacherMode();
+  const queryClient = useQueryClient();
 
   const tenants = useMemo<ShellSessionTenant[]>(
     () => (session?.tenants ?? []).map((membership) => ({
@@ -65,7 +82,8 @@ export function useShellSession(): ShellSessionResult {
 
   const onSwitchTenant = useCallback((tenantId: string) => {
     setActiveTenantId(tenantId);
-  }, []);
+    clearSessionQueryCache(queryClient);
+  }, [queryClient]);
 
   const onLogout = useCallback(() => {
     const app = getSessionApp();

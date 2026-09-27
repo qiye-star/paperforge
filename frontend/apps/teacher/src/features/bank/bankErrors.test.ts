@@ -17,15 +17,29 @@ describe("describeBankError", () => {
 
   it.each([
     ["question_referenced", "有题目已被组卷或作业引用，不能删除"],
-    ["folder_not_empty", "请先移走文件夹中的题目和子文件夹，再删除此文件夹"],
+    ["folder_not_empty", "请先移走文件夹中的题目和子文件夹，再删除此文件夹（其中可能有其他学科/学段或尚未入库的题目）"],
     ["folder_depth_exceeded", "题库文件夹最多支持 8 层"],
     ["duplicate_name", "同一位置已有同名文件夹"],
-    ["source_changed", "原题在生成后发生了变化，请放弃本批并重新生成"],
     ["quota_exceeded", "本月变式额度已用完，请联系管理员"],
     ["model_timeout", "模型响应超时，可在模型配置里调大超时后重试"],
     ["variation_run_interrupted", "生成进程意外中断，请重新发起"],
   ])("%s → 固定文案，只看 code 不看 detail", (code, expected) => {
     expect(describeBankError(apiError(code, { detail: "无关的服务端说明，不应该出现" }))).toBe(expected);
+  });
+
+  it("source_changed：有 detail 就用服务端按具体情形写的那句（final-review-D M4）", () => {
+    expect(describeBankError(apiError("source_changed", { detail: "原题在这批候选生成期间被修改，请放弃本批并重新生成" }))).toBe(
+      "原题在这批候选生成期间被修改，请放弃本批并重新生成",
+    );
+    expect(describeBankError(apiError("source_changed", { detail: "原题已不存在，无法采用本批候选题" }))).toBe(
+      "原题已不存在，无法采用本批候选题",
+    );
+  });
+
+  it("source_changed：没有 detail 时退回固定文案兜底", () => {
+    expect(describeBankError(apiError("source_changed", { detail: "" }))).toBe(
+      "原题在生成后发生了变化，请放弃本批并重新生成",
+    );
   });
 
   it.each([

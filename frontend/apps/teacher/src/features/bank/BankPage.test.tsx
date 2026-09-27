@@ -475,6 +475,24 @@ describe("BankPage——检索状态进 URL", () => {
     expect(currentParams().get("type")).toBe("fill");
   });
 
+  it("当前页比总览返回的 pageCount 大（比如批量操作后这一页空了）：page 被回退到最后一页，用 replace 不留历史（final-review-C M1）", async () => {
+    on("GET", "/api/bank/overview", (call) => {
+      const requestedPage = Number(call.url.searchParams.get("page") ?? "1");
+      return jsonResponse(overview({ items: [], pagination: { page: requestedPage, pageCount: 1, pageSize: 30, total: 0 } }));
+    });
+    await mounted.render(<Harness entry="/bank?page=3" />);
+    await waitFor(() => query(".bank-explorer") !== null, "题库页挂载");
+
+    await waitFor(() => currentParams().has("page") === false, "page 被回退到 1（省略参数）");
+    expect(overviewCalls().at(-1)!.url.searchParams.get("page")).toBe("1");
+
+    // replace：没有多出一条历史记录，后退还在原地（唯一的历史条目）。
+    await act(async () => {
+      void navigateTo?.(-1);
+    });
+    expect(currentParams().has("page")).toBe(false);
+  });
+
   it("「清除 N 项」清掉 q/题型/标签/来源/答案筛选（保留文件夹位置），输入框同步清空", async () => {
     on("GET", "/api/bank/overview", () => jsonResponse(overview({ folders: [makeFolder({ id: "f-1", name: "期中卷" })] })));
     await renderPage("/bank?q=函数&type=single&tag=期中&folderId=f-1");
@@ -538,7 +556,9 @@ describe("BankPage——文件夹写操作都以重新请求的总览为准", ()
     await click(query('.bank-folder-row button[title="删除空文件夹"]'));
     await waitFor(() => query(".bank-notice.error") !== null, "错误提示");
 
-    expect(query(".bank-notice.error")?.textContent).toBe("请先移走文件夹中的题目和子文件夹，再删除此文件夹");
+    expect(query(".bank-notice.error")?.textContent).toBe(
+      "请先移走文件夹中的题目和子文件夹，再删除此文件夹（其中可能有其他学科/学段或尚未入库的题目）",
+    );
   });
 });
 
@@ -761,6 +781,24 @@ describe("BankPage——变式对话框", () => {
     expect(query(".variation-source")?.textContent).not.toContain("第二题");
   });
 
+  it("对话框已发出请求（active）时，另一张卡片的「生成变式」被忽略，不替换当前对话框（final-review-D M2）", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoCards()));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    await renderPage("/bank");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+
+    await click(buttonByText(query('[data-question-card="q-2"]')!, "生成变式"));
+
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-workflow-loading")).not.toBeNull();
+    expect(callsTo("POST", "/api/questions/q-2/variations")).toHaveLength(0);
+  });
+
   it("采用成功：页面提示「已采用 N 道…审校记录已随题保存」，关闭对话框并重新请求总览", async () => {
     stubVariationEndpoints();
     on("POST", "/api/questions/q-1/variations", () => jsonResponse(variationRun(), 201));
@@ -898,6 +936,35 @@ describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
     await waitFor(() => callsTo("POST", "/api/questions/batch-delete").length === 1, "POST batch-delete");
     await waitFor(() => variationDialog() === null, "删除后卸载对话框");
     expect(callsTo("POST", "/api/questions/batch-delete")[0]!.body).toEqual({ ids: ["q-1"] });
+  });
+
+  it("切换教学范围后新范围的总览请求失败（500）：运行中的对话框仍然挂载、继续轮询同一个键（final-review-D M1）", async () => {
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("subject") === "语文" ? problem(500, "internal_error") : jsonResponse(twoCards()),
+    );
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    await mounted.render(<Harness entry="/bank" withScope />);
+    await waitFor(() => query('[data-question-card="q-1"]') !== null, "数学范围加载");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+    const key = (callsTo("POST", "/api/questions/q-1/variations")[0]!.body as Record<string, unknown>)
+      .idempotencyKey as string;
+
+    await act(async () => {
+      setScopeSubject?.("语文");
+    });
+    await waitFor(() => query(".bank-notice.error") !== null, "语文范围的总览请求失败");
+
+    // 换范围之前那个 `if (!data)` 分支不再卸载对话框：同一个节点，还在生成中，POST 只发过一次。
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-workflow-loading")).not.toBeNull();
+    expect(callsTo("POST", "/api/questions/q-1/variations")).toHaveLength(1);
+    expect(byKeyCalls().length).toBeGreaterThan(0);
+    expect(byKeyCalls().every((call) => call.url.pathname === `/api/variation-runs/by-key/${key}`)).toBe(true);
   });
 
   it("删除的不是这道题 → 生成中的对话框不受影响", async () => {
