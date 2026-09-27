@@ -11,6 +11,9 @@
 
 ``VariationReviewOut`` 在 ``bank_schemas``（题库卡片的变式审校记录与候选的审校记录是同一个形状），这里导入，
 不重新定义同名模型（撞名会被 OpenAPI 改写成前缀长名）。
+
+``VariationAcceptOut``（Task 10，``acceptVariationCandidates`` 的回执）：``questions`` 是新入库的变式题卡片
+（``BankQuestionOut``，与题库列表同一份组装），前端拿它直接插进当前列表、不必再拉一次总览。
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from jianti_adapters.db.enums import (
     VariationRunStatus,
 )
 from jianti_adapters.db.models.bank import VariationCandidate, VariationRun
-from jianti_api.bank_schemas import VariationReviewOut
+from jianti_api.bank_schemas import BankQuestionOut, VariationReviewOut
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import JiantiError
 from jianti_domains.bank.diagrams import DiagramError, render_question_diagram_svg
@@ -111,6 +114,14 @@ class VariationRunOut(CamelModel):
     candidates: list[VariationCandidateOut]
 
 
+class VariationAcceptOut(CamelModel):
+    """采用回执（§4.1）：``accepted`` 是新入库的题数，``questions`` 按请求里 ``candidateIds`` 的顺序。"""
+
+    run_id: UUID
+    accepted: int
+    questions: list[BankQuestionOut]
+
+
 def _workflow_out(run: VariationRun) -> VariationWorkflowOut:
     data: dict[str, Any] = dict(run.result_json or {})
     return VariationWorkflowOut(
@@ -185,6 +196,7 @@ async def build_run_out(session: AsyncSession, run: VariationRun, *, cached: boo
 
 
 __all__ = [
+    "VariationAcceptOut",
     "VariationCandidateOut",
     "VariationContentOut",
     "VariationOptionOut",

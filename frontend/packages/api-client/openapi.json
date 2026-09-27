@@ -1,6 +1,27 @@
 {
   "components": {
     "schemas": {
+      "AcceptVariationCandidatesRequest": {
+        "additionalProperties": false,
+        "description": "§4.1：``candidateIds`` 1~3 个、不重复（越界 / 重复 / 不是 uuid → 422）。顺序即入库后的题号顺序。",
+        "properties": {
+          "candidateIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Candidateids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidateIds"
+        ],
+        "title": "AcceptVariationCandidatesRequest",
+        "type": "object"
+      },
       "AnswerImportBatchRequest": {
         "additionalProperties": false,
         "description": "``POST .../batches`` 的请求体。\n\n``import_id`` 缺省时新建一行导入并返回它的 id；带上时必须是**本目标卷**的既有导入\n（否则 404）。``extra=\"forbid\"`` 是这里一条实打实的防线：旧实现往这个 body 里塞\nbase64 dataURL 的 ``images`` 数组，多传一个键就 422，不给那条反模式留回头的路。",
@@ -7452,6 +7473,34 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VariationAcceptOut": {
+        "description": "采用回执（§4.1）：``accepted`` 是新入库的题数，``questions`` 按请求里 ``candidateIds`` 的顺序。",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/BankQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "runId": {
+            "format": "uuid",
+            "title": "Runid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId",
+          "accepted",
+          "questions"
+        ],
+        "title": "VariationAcceptOut",
         "type": "object"
       },
       "VariationCandidateOut": {
@@ -15185,6 +15234,170 @@
           }
         },
         "summary": "读取一次变式生成的运行与候选",
+        "tags": [
+          "variations"
+        ]
+      }
+    },
+    "/variation-runs/{run_id}/accept": {
+      "post": {
+        "description": "未选的候选标记 ``rejected``、运行 ``complete``。\n\n错误：运行不存在 404；运行已入库 / 不在等待教师处理 / 候选不属于本批或已处理 / 被并发请求抢先 → 409\n``variation_run_state_conflict``（``extra.status``）；原题被删、变了或离开题库（检查点 ③）→ 409\n``source_changed``；候选没过规则层复验 → 422 ``variation_rejected``。",
+        "operationId": "acceptVariationCandidates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptVariationCandidatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariationAcceptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "采用一批变式候选中的 1~3 道，直接入题库（合成文档承载）",
+        "tags": [
+          "variations"
+        ]
+      }
+    },
+    "/variation-runs/{run_id}/discard": {
+      "post": {
+        "description": "候选全部 ``rejected``、运行 ``cancelled``；已 ``cancelled`` → 原样 200；其余状态 → 409\n``variation_run_state_conflict``；运行不存在 404。",
+        "operationId": "discardVariationRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariationRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "放弃一批变式候选（已放弃时幂等）",
         "tags": [
           "variations"
         ]

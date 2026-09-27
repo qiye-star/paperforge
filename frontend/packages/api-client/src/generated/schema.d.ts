@@ -1939,10 +1939,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/variation-runs/{run_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 采用一批变式候选中的 1~3 道，直接入题库（合成文档承载）
+         * @description 未选的候选标记 ``rejected``、运行 ``complete``。
+         *
+         *     错误：运行不存在 404；运行已入库 / 不在等待教师处理 / 候选不属于本批或已处理 / 被并发请求抢先 → 409
+         *     ``variation_run_state_conflict``（``extra.status``）；原题被删、变了或离开题库（检查点 ③）→ 409
+         *     ``source_changed``；候选没过规则层复验 → 422 ``variation_rejected``。
+         */
+        post: operations["acceptVariationCandidates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/variation-runs/{run_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 放弃一批变式候选（已放弃时幂等）
+         * @description 候选全部 ``rejected``、运行 ``cancelled``；已 ``cancelled`` → 原样 200；其余状态 → 409
+         *     ``variation_run_state_conflict``；运行不存在 404。
+         */
+        post: operations["discardVariationRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AcceptVariationCandidatesRequest
+         * @description §4.1：``candidateIds`` 1~3 个、不重复（越界 / 重复 / 不是 uuid → 422）。顺序即入库后的题号顺序。
+         */
+        AcceptVariationCandidatesRequest: {
+            /** Candidateids */
+            candidateIds: string[];
+        };
         /**
          * AnswerImportBatchRequest
          * @description ``POST .../batches`` 的请求体。
@@ -4690,6 +4743,21 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VariationAcceptOut
+         * @description 采用回执（§4.1）：``accepted`` 是新入库的题数，``questions`` 按请求里 ``candidateIds`` 的顺序。
+         */
+        VariationAcceptOut: {
+            /** Accepted */
+            accepted: number;
+            /** Questions */
+            questions: components["schemas"]["BankQuestionOut"][];
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
         };
         /** VariationCandidateOut */
         VariationCandidateOut: {
@@ -8032,6 +8100,78 @@ export interface operations {
         };
     };
     getVariationRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acceptVariationCandidates: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptVariationCandidatesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationAcceptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discardVariationRun: {
         parameters: {
             query?: never;
             header?: {

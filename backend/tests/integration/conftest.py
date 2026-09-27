@@ -219,7 +219,11 @@ class CommittedTenantFactory:
         # 11 阶段 Task 6：question_folders 并发测试建的根级文件夹。删在 questions 之前——
         # questions.folder_id 是 ON DELETE SET NULL 不阻塞，但顺序上先删依赖方更清楚。
         text("DELETE FROM question_folders WHERE tenant_id = ANY(:ids)"),
+        # 题目删掉时 question_tags / question_assets 随之 CASCADE。
         text("DELETE FROM questions WHERE tenant_id = ANY(:ids)"),
+        # 11 阶段 Task 10：变式采用测试挂上的标签与可选标签目录（两张表对 tenants 都是 RESTRICT）。
+        text("DELETE FROM tags WHERE tenant_id = ANY(:ids)"),
+        text("DELETE FROM tag_catalog WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM extraction_runs WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM document_jobs WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM document_sections WHERE tenant_id = ANY(:ids)"),

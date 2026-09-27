@@ -1,4 +1,5 @@
-"""变式生成的应用服务（docs/rebuild/11 §2.1/§3/§4，Task 9）：前置校验、幂等、僵尸扫描、检查点 ①②、阶段可追溯。
+"""变式生成的应用服务（docs/rebuild/11 §2.1/§3/§4）：Task 9 的前置校验、幂等、僵尸扫描、检查点 ①②、
+阶段可追溯；Task 10 的采用（检查点 ③、合成文档、两阶段清理）与放弃。
 
 只收 ``session / ctx / model / storage``，不认识 FastAPI——R1 裁定同步请求，将来改成后台任务时
 服务函数不用动。工作流本身（命题 → 规则层 → 审校）是纯逻辑，在
@@ -25,29 +26,59 @@
 
 模型调用可能持续几分钟：调用方传进来的 ``model`` 应当是 ``jianti_api.deps.scoped_model``（配额 / 用量
 各开短会话），本服务自己在每次模型调用之前都已提交、不留未结束的事务。
+
+**采用**（``accept_variation_candidates``，§2.1⑥、§3.2③、§4.3、§4.4）：非锁预检（运行状态、所选候选、
+原题哈希、规则层复验）→ 结束只读事务 → **事务之前**把题图 PNG 写进存储（key 在新合成文档下）→ 事务：
+``FOR UPDATE`` 锁运行 → 检查点 ③（``FOR UPDATE`` 锁原题后重算哈希，并复查在题库里 / 非待复核 / 非变式）→
+合成文档 + 节 + ``approved`` 题目（不进合并组，R21）+ 标签（``source = ai``，R13）+ 题图 → 候选与运行收尾 →
+提交。没提交就回滚并删掉写过的 PNG（``gather(return_exceptions=True)``）。原题在生成之后被换下主版本不算
+变化（R20）：检查的始终是运行记下的那一行。
+
+**放弃**（``discard_variation_run``）：已 ``cancelled`` 原样返回（幂等）；只有 ``awaiting_teacher`` 能放弃。
+采用 / 放弃都不经过 ``_RunWriter``：它们只处理 ``awaiting_teacher`` 的运行（生成阶段的写入早已结束），
+互斥靠锁住运行行（``FOR UPDATE``）之后的状态复查。
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, CursorResult, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.diagram_raster import render_diagram_png
 from jianti_adapters.bank.question_groups import main_question_id_for
 from jianti_adapters.bank.search_repository import load_teacher_profile
 from jianti_adapters.bank.snapshots import VariationSourceRow, load_variation_source
+from jianti_adapters.bank.tags import get_or_create_tags
 from jianti_adapters.db.enums import (
+    AnswerStatus,
+    AssetKind,
+    AssetRole,
+    DocumentStatus,
+    QuestionStatus,
+    QuestionType,
+    TagSource,
     VariationCandidateStatus,
     VariationDiagramMode,
     VariationQualityMode,
     VariationRunStatus,
 )
-from jianti_adapters.db.models.bank import TagCatalog, VariationCandidate, VariationRun
+from jianti_adapters.db.models.bank import (
+    Question,
+    QuestionAsset,
+    QuestionTag,
+    TagCatalog,
+    VariationCandidate,
+    VariationRun,
+)
+from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_adapters.models.registry import resolve_profile, visible_profiles
 from jianti_core.errors import (
     IdempotencyConflictError,
@@ -55,17 +86,28 @@ from jianti_core.errors import (
     JiantiError,
     NotFoundError,
     SourceChangedError,
+    ValidationError,
+    VariationRejectedError,
     VariationRunStateConflictError,
     VariationSourceIneligibleError,
 )
 from jianti_core.time import now
 from jianti_core.types import TenantContext
+from jianti_domains.bank.diagrams import render_question_diagram_svg
 from jianti_domains.bank.profile import allowed_variation_tags
 from jianti_domains.bank.provenance import is_variation_question
 from jianti_domains.bank.variation_hash import variation_source_hash
 from jianti_domains.bank.variation_prompts import PromptSource
-from jianti_domains.bank.variation_rules import RuleContext
+from jianti_domains.bank.variation_rules import (
+    ReviewRecord,
+    RuleContext,
+    ValidatedVariation,
+    VariationRuleError,
+    parse_stored_review,
+    validate_variations,
+)
 from jianti_domains.bank.variations import (
+    GENERATED_DOCUMENT_MIME,
     STALE_RUN_AFTER,
     VariationOutcome,
     VariationParams,
@@ -77,7 +119,7 @@ from jianti_domains.billing.access import ProfileOwnership, can_view_profile
 from jianti_domains.ingestion.prompts import page_label
 from jianti_domains.model_calls import ModelImage, ResolvedModelProfile
 from jianti_domains.ports import ModelPort, StoragePort
-from jianti_domains.storage_keys import bucket_for, parse_key
+from jianti_domains.storage_keys import bucket_for, generated_key, parse_key
 from jianti_domains.taxonomy import stage_from_grade
 
 #: 僵尸运行被扫成 ``failed`` 时写进 ``error`` 的文案（全局约束，照旧）。
@@ -129,6 +171,20 @@ _MAX_ERROR_LENGTH: Final[int] = 1000
 _UNEXPECTED_ERROR: Final[str] = "变式题工作流失败"
 #: 本请求要写阶段 / 结果时，运行已经不在跑（多半是轮询的 GET 把它判成了僵尸）。
 _RUN_NOT_ACTIVE: Final[str] = "这批变式题已被判定为生成中断，本批候选题未保存，请重新发起"
+
+#: 一次最多采用几道（§4.1 ``candidateIds[1..3]``；路由的请求模型先拦一道，服务层再兜一次）。
+MAX_ACCEPTED_CANDIDATES: Final[int] = 3
+#: quick 模式没有审校分数时的置信度（全局约束）；reviewed 模式 = ``score / 100``。
+QUICK_CONFIDENCE: Final[float] = 0.85
+#: 合成文档（全局约束、§4.3）：名字 ``AI 变式 · {原文档名}`` 截到 180 字；唯一一节的标签。
+GENERATED_DOCUMENT_PREFIX: Final[str] = "AI 变式 · "
+MAX_GENERATED_DOCUMENT_NAME: Final[int] = 180
+GENERATED_SECTION_LABEL: Final[str] = "AI 变式"
+#: 变式题没有原卷：题目与题图的框都是「整页」（旧实现的 ``{x:0, y:0, width:100, height:100}``）。
+_FULL_PAGE_BBOX: Final[dict[str, int]] = {"x": 0, "y": 0, "width": 100, "height": 100}
+#: 题图 DSL 的画布（全局约束 720×480）= 栅格化出的 PNG 尺寸。
+_DIAGRAM_WIDTH: Final[int] = 720
+_DIAGRAM_HEIGHT: Final[int] = 480
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,14 +643,392 @@ async def start_variation_run(
     return run, False
 
 
+# ── 采用与放弃 ─────────────────────────────────────────────────────────────
+
+
+async def _load_run(
+    session: AsyncSession, *, tenant_id: UUID, run_id: UUID, lock: bool = False
+) -> VariationRun | None:
+    """本租户的一条运行；``lock=True`` 时 ``SELECT ... FOR UPDATE``（采用 / 放弃互斥，同一批只处理一次）。
+
+    ``populate_existing``：锁住之后读到的必须是库里的最新值，不是同一个 session 预检时留在 identity map
+    里的那份。
+    """
+    stmt = (
+        select(VariationRun)
+        .where(VariationRun.tenant_id == tenant_id, VariationRun.id == run_id)
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        stmt = stmt.with_for_update()
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def _run_candidates(session: AsyncSession, run: VariationRun) -> list[VariationCandidate]:
+    return list(
+        (
+            await session.execute(
+                select(VariationCandidate)
+                .where(VariationCandidate.tenant_id == run.tenant_id, VariationCandidate.run_id == run.id)
+                .order_by(VariationCandidate.ordinal)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    )
+
+
+def _ensure_acceptable(run: VariationRun) -> None:
+    if run.status is VariationRunStatus.COMPLETE:
+        raise VariationRunStateConflictError("这批候选题已经入库", status=run.status.value)
+    if run.status is not VariationRunStatus.AWAITING_TEACHER:
+        raise VariationRunStateConflictError("这批候选题当前不可采用", status=run.status.value)
+
+
+def _pick_candidates(
+    run: VariationRun,
+    candidates: Sequence[VariationCandidate],
+    candidate_ids: Sequence[UUID],
+    *,
+    message: str,
+) -> list[VariationCandidate]:
+    """按 ``candidate_ids`` 的顺序取本批候选；任何一个不存在、不属于本批或已不在等待教师处理 → 409。"""
+    by_id = {candidate.id: candidate for candidate in candidates}
+    selected = [by_id.get(candidate_id) for candidate_id in candidate_ids]
+    picked = [
+        candidate
+        for candidate in selected
+        if candidate is not None and candidate.status is VariationCandidateStatus.AWAITING_TEACHER
+    ]
+    if len(picked) != len(candidate_ids):
+        raise VariationRunStateConflictError(message, status=run.status.value)
+    return picked
+
+
+def _source_differs(source: VariationSourceRow, expected_hash: str) -> bool:
+    """原题不再适合作为变式来源（离开题库 / 待复核 / 变式 / 无答案），或内容哈希与生成时记下的不同。"""
+    return source_ineligibility(source) is not None or variation_source_hash(source.snapshot) != expected_hash
+
+
+def _revalidate(
+    candidates: Sequence[VariationCandidate], rules: RuleContext
+) -> tuple[list[ValidatedVariation], list[ReviewRecord]]:
+    """落库的候选再过一遍完整规则层与审校记录校验（旧实现同样在采用时重跑 ``parseVariationModelContent``）：
+
+    候选区的行不是事务里刚生成的，任何一道改坏了都不该原样入库。不合格 → 422 ``variation_rejected``。
+    """
+    try:
+        variations = validate_variations(
+            [candidate.content_json for candidate in candidates], count=len(candidates), rules=rules
+        )
+        reviews = [parse_stored_review(candidate.review_json) for candidate in candidates]
+    except VariationRuleError as err:
+        raise VariationRejectedError(err.message, rule=err.code, rejected=[]) from err
+    return variations, reviews
+
+
+def _render_diagram(diagram: dict[str, Any]) -> bytes:
+    return render_diagram_png(render_question_diagram_svg(diagram))
+
+
+async def _delete_objects(storage: StoragePort, keys: Sequence[str], *, tenant_id: UUID) -> None:
+    """两阶段清理的第二阶段：尽力删，一个删不掉不影响其余（残留的交给 ``gc-objects``）。"""
+    await asyncio.gather(
+        *(storage.delete(key, bucket=bucket_for(parse_key(key), tenant_id=tenant_id)) for key in keys),
+        return_exceptions=True,
+    )
+
+
+def _confidence(review: ReviewRecord) -> float:
+    return QUICK_CONFIDENCE if review.score is None else review.score / 100
+
+
+async def _write_promoted(
+    session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    run: VariationRun,
+    source: VariationSourceRow,
+    document_id: UUID,
+    question_ids: Sequence[UUID],
+    variations: Sequence[ValidatedVariation],
+    reviews: Sequence[ReviewRecord],
+    diagram_keys: dict[UUID, str],
+) -> None:
+    """合成文档 + 它唯一的一节 + ``approved`` 题目、标签与题图（§4.3）。事务里只有数据库写入。
+
+    变式题**不进合并组**（R21）：不调用 ``enter_bank*``，``fingerprint`` / ``merge_group_id`` 留空——它们是
+    新题，不该与任何原卷题合并。``approved`` 写入由 0002 触发器兜底 ``needs_human_review = false``，这里也
+    显式写上。显式分步 ``flush``：这几张表之间没有 ORM relationship，插入顺序不交给工作单元去猜。
+    """
+    tenant_id = ctx.tenant_id
+    origin = source.document
+    moment = now()
+    session.add(
+        Document(
+            id=document_id,
+            tenant_id=tenant_id,
+            created_by=ctx.user_id,
+            name=f"{GENERATED_DOCUMENT_PREFIX}{origin.name}"[:MAX_GENERATED_DOCUMENT_NAME],
+            mime_type=GENERATED_DOCUMENT_MIME,
+            status=DocumentStatus.COMPLETE,
+            page_count=0,
+            source_removed_at=moment,
+            subject=source.subject,
+            grade=origin.grade,
+            source_year=origin.source_year,
+            source_exam_type=origin.source_exam_type,
+            source_region=origin.source_region,
+            source_textbook=origin.source_textbook,
+            source_school=origin.source_school,
+        )
+    )
+    await session.flush()
+    section = DocumentSection(
+        tenant_id=tenant_id,
+        document_id=document_id,
+        ordinal=0,
+        label=GENERATED_SECTION_LABEL,
+        subject=source.subject,
+    )
+    session.add(section)
+    await session.flush()
+
+    for index, (question_id, variation, review) in enumerate(
+        zip(question_ids, variations, reviews, strict=True), start=1
+    ):
+        session.add(
+            Question(
+                id=question_id,
+                tenant_id=tenant_id,
+                document_id=document_id,
+                section_id=section.id,
+                created_by=ctx.user_id,
+                number=str(index),
+                type=QuestionType(variation.type),
+                stem=variation.stem,
+                options=[{"key": option.key, "content": option.content} for option in variation.options],
+                answer=variation.answer,
+                analysis=variation.analysis,
+                answer_status=AnswerStatus.PRESENT,
+                page_number=1,
+                bbox=dict(_FULL_PAGE_BBOX),
+                status=QuestionStatus.APPROVED,
+                needs_human_review=False,
+                confidence=_confidence(review),
+                score=0,
+                folder_id=source.question.folder_id,
+                parent_question_id=source.question.id,
+                variation_kind=f"{run.difficulty}:{variation.change_note}",
+                variation_review_status=review.status,
+                variation_review=review.to_json(),
+            )
+        )
+    await session.flush()
+
+    for question_id, variation in zip(question_ids, variations, strict=True):
+        # R13：标签是命题模型从允许目录里挑的（缺失时回落原题标签）——``source = ai``。
+        for tag in await get_or_create_tags(session, tenant_id=tenant_id, names=list(variation.tags)):
+            session.add(
+                QuestionTag(tenant_id=tenant_id, question_id=question_id, tag_id=tag.id, source=TagSource.AI)
+            )
+        key = diagram_keys.get(question_id)
+        if key is not None and variation.diagram is not None:
+            session.add(
+                QuestionAsset(
+                    tenant_id=tenant_id,
+                    question_id=question_id,
+                    page_id=None,
+                    kind=AssetKind.FIGURE if variation.diagram["kind"] == "geometry" else AssetKind.GRAPH,
+                    role=AssetRole.QUESTION,
+                    label=str(variation.diagram["altText"]),
+                    source_key=key,
+                    crop_key=key,
+                    source=None,
+                    native_width=_DIAGRAM_WIDTH,
+                    native_height=_DIAGRAM_HEIGHT,
+                    bbox=dict(_FULL_PAGE_BBOX),
+                    position=0,
+                )
+            )
+    await session.flush()
+
+
+async def accept_variation_candidates(
+    session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    storage: StoragePort,
+    run_id: UUID,
+    candidate_ids: Sequence[UUID],
+) -> tuple[VariationRun, list[UUID]]:
+    """``acceptVariationCandidates``：把一批候选里的 1~3 道（按 ``candidate_ids`` 的顺序）采用入题库。
+
+    返回 ``(运行, 新题 id)``，新题 id 与 ``candidate_ids`` 一一对应。错误：运行不存在（或不属于本租户）404；
+    运行已入库 / 不在等待教师处理 / 候选不属于本批或已处理 / 被并发请求抢先处理 → 409
+    ``variation_run_state_conflict``（``extra.status``）；原题被删、变了或离开题库 → 409 ``source_changed``；
+    候选没过规则层复验 → 422 ``variation_rejected``。任何失败都不留下合成文档、题目或 PNG。
+    """
+    distinct = len(set(candidate_ids)) == len(candidate_ids)
+    if not (distinct and 1 <= len(candidate_ids) <= MAX_ACCEPTED_CANDIDATES):
+        raise ValidationError("请选择 1–3 道不重复的候选题入库")
+    tenant_id = ctx.tenant_id
+
+    # ── 预检（不加锁）：先挡掉明显不能采用的请求，再做规则层复验；这一步只读。
+    run = await _load_run(session, tenant_id=tenant_id, run_id=run_id)
+    if run is None:
+        raise NotFoundError()
+    _ensure_acceptable(run)
+    source_id = run.source_question_id
+    if source_id is None:
+        raise SourceChangedError("原题已不存在，无法采用本批候选题")
+    selected = _pick_candidates(
+        run, await _run_candidates(session, run), candidate_ids, message="候选题不存在、已处理或不属于本批次"
+    )
+    expected_hash = run.source_snapshot_hash
+    source = await load_variation_source(session, tenant_id=tenant_id, question_id=source_id)
+    if source is None or _source_differs(source, expected_hash):
+        raise SourceChangedError("原题在生成后发生了变化，请放弃本批并重新生成")
+    snapshot = source.snapshot
+    rules = RuleContext(
+        source_type=snapshot.type,
+        source_stem=snapshot.stem,
+        allowed_tags=await allowed_tags_for(
+            session, tenant_id=tenant_id, subject=source.subject, grade=source.document.grade
+        ),
+        fallback_tags=tuple(snapshot.tags),
+        # 采用时复验：题图照常解析，引用了题图却没有题图的仍然拒绝（生成时的 diagram_mode 已经筛过一次）。
+        allow_diagrams=None,
+    )
+    variations, reviews = _revalidate(selected, rules)
+    # 结束预检的只读事务：写对象存储期间不占着数据库事务（事务里不做 IO，§4.4）。``expire_on_commit=False``，
+    # 上面读到的对象仍可用；下面锁内会全部重读。
+    await session.commit()
+
+    document_id = uuid4()
+    question_ids = [uuid4() for _ in variations]
+    stored: list[str] = []
+    committed = False
+    try:
+        # 第一阶段：事务之前把题图写进存储，记下写过的 key。key 挂在**新**合成文档下（不复用原题的题图 key——
+        # 题库读路径按文档归属批量签名，别的文档的 key 会让整页 404）。
+        diagram_keys: dict[UUID, str] = {}
+        for question_id, variation in zip(question_ids, variations, strict=True):
+            if variation.diagram is None:
+                continue
+            key = generated_key(document_id, question_id)
+            png = await asyncio.to_thread(_render_diagram, variation.diagram)
+            # 先记 key 再写：写到一半失败的对象也在清理范围里（删一个不存在的对象是空操作）。
+            stored.append(key)
+            await storage.put_bytes(
+                key, png, bucket=bucket_for(parse_key(key), tenant_id=tenant_id), content_type="image/png"
+            )
+            diagram_keys[question_id] = key
+
+        # 事务：锁运行 → 检查点 ③ → 写入 → 提交。
+        locked_run = await _load_run(session, tenant_id=tenant_id, run_id=run_id, lock=True)
+        if locked_run is None:
+            raise NotFoundError()
+        if (
+            locked_run.status is not VariationRunStatus.AWAITING_TEACHER
+            or locked_run.source_snapshot_hash != expected_hash
+            or locked_run.source_question_id != source_id
+        ):
+            raise VariationRunStateConflictError(
+                "本批候选题已被其他操作处理，请刷新题库", status=locked_run.status.value
+            )
+        # 检查点 ③：``FOR UPDATE`` 锁住原题之后重算哈希，并复查仍在题库里、非待复核、非变式（§3.2）。
+        locked_source = await load_variation_source(
+            session, tenant_id=tenant_id, question_id=source_id, lock=True
+        )
+        if locked_source is None or _source_differs(locked_source, expected_hash):
+            raise SourceChangedError("原题在采用前发生了变化，请放弃本批并重新生成")
+        candidates = await _run_candidates(session, locked_run)
+        chosen = _pick_candidates(
+            locked_run, candidates, candidate_ids, message="部分候选题已被处理，请刷新题库"
+        )
+
+        await _write_promoted(
+            session,
+            ctx=ctx,
+            run=locked_run,
+            source=locked_source,
+            document_id=document_id,
+            question_ids=question_ids,
+            variations=variations,
+            reviews=reviews,
+            diagram_keys=diagram_keys,
+        )
+        moment = now()
+        promoted = dict(zip((candidate.id for candidate in chosen), question_ids, strict=True))
+        for candidate in candidates:
+            if candidate.id in promoted:
+                candidate.status = VariationCandidateStatus.ACCEPTED
+                candidate.promoted_question_id = promoted[candidate.id]
+                candidate.updated_at = moment
+            elif candidate.status is VariationCandidateStatus.AWAITING_TEACHER:
+                candidate.status = VariationCandidateStatus.REJECTED
+                candidate.updated_at = moment
+        locked_run.status = VariationRunStatus.COMPLETE
+        locked_run.completed_at = moment
+        # JSON 列没有可变追踪：换一个新字典赋值。生成时的可追溯信息保留，追加教师的选择（§4.2）。
+        locked_run.result_json = {
+            **(locked_run.result_json or {}),
+            "accepted_candidate_ids": [str(candidate.id) for candidate in chosen],
+            "accepted_at": moment.isoformat(),
+        }
+        await session.commit()
+        committed = True
+        return locked_run, question_ids
+    finally:
+        if not committed:
+            # 第二阶段：事务没提交 → 回滚（释放锁），再删掉第一阶段写过的 PNG，不留孤儿对象（§4.4）。
+            try:
+                await session.rollback()
+            finally:
+                await _delete_objects(storage, stored, tenant_id=tenant_id)
+
+
+async def discard_variation_run(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> VariationRun:
+    """``discardVariationRun``：候选全部 ``rejected``，运行 ``cancelled``、清空 ``error``、记完成时间。
+
+    已 ``cancelled`` → 原样返回（幂等，前端重试安全）；其余不在等待教师处理的状态 → 409
+    ``variation_run_state_conflict``。锁住运行行，与并发的采用互斥。
+    """
+    run = await _load_run(session, tenant_id=tenant_id, run_id=run_id, lock=True)
+    if run is None:
+        raise NotFoundError()
+    if run.status is VariationRunStatus.CANCELLED:
+        await session.commit()
+        return run
+    if run.status is not VariationRunStatus.AWAITING_TEACHER:
+        raise VariationRunStateConflictError("这批候选题当前不可放弃", status=run.status.value)
+    moment = now()
+    for candidate in await _run_candidates(session, run):
+        if candidate.status is VariationCandidateStatus.AWAITING_TEACHER:
+            candidate.status = VariationCandidateStatus.REJECTED
+            candidate.updated_at = moment
+    run.status = VariationRunStatus.CANCELLED
+    run.error = None
+    run.completed_at = moment
+    await session.commit()
+    return run
+
+
 __all__ = [
     "CANDIDATE_STATUSES",
+    "GENERATED_DOCUMENT_PREFIX",
+    "GENERATED_SECTION_LABEL",
+    "MAX_ACCEPTED_CANDIDATES",
+    "MAX_GENERATED_DOCUMENT_NAME",
     "MAX_SOURCE_IMAGES",
     "MAX_SOURCE_IMAGE_BYTES",
+    "QUICK_CONFIDENCE",
     "STALE_RUN_ERROR",
     "STALE_RUN_ERROR_CODE",
     "StartVariationRequest",
+    "accept_variation_candidates",
     "allowed_tags_for",
+    "discard_variation_run",
     "get_variation_run",
     "get_variation_run_by_key",
     "load_source_images",
