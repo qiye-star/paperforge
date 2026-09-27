@@ -15,6 +15,8 @@ const FIXED_MESSAGES: Readonly<Record<string, string>> = {
   source_changed: "原题在生成后发生了变化，请放弃本批并重新生成",
   quota_exceeded: "本月变式额度已用完，请联系管理员",
   model_timeout: "模型响应超时，可在模型配置里调大超时后重试",
+  // 僵尸扫描写进运行的 errorCode（轮询到 failed 时才会见到，不是 HTTP 错误码）。
+  variation_run_interrupted: "生成进程意外中断，请重新发起",
 };
 
 /** 这两个码的文案由服务端按具体情形生成（规则层原因/幂等冲突原因就在 detail 里），直接透传。 */

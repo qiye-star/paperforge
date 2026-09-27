@@ -23,6 +23,7 @@ describe("describeBankError", () => {
     ["source_changed", "原题在生成后发生了变化，请放弃本批并重新生成"],
     ["quota_exceeded", "本月变式额度已用完，请联系管理员"],
     ["model_timeout", "模型响应超时，可在模型配置里调大超时后重试"],
+    ["variation_run_interrupted", "生成进程意外中断，请重新发起"],
   ])("%s → 固定文案，只看 code 不看 detail", (code, expected) => {
     expect(describeBankError(apiError(code, { detail: "无关的服务端说明，不应该出现" }))).toBe(expected);
   });

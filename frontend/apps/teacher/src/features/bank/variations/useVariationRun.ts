@@ -1,0 +1,157 @@
+/**
+ * 变式生成的一次会话（Task 16 brief）：把 `variationRunMachine` 接到 api-client 上。
+ *
+ * - `start(params)`：发同步 POST `generateVariations`（不自动重试，R1），**同时**用
+ *   `useQuery(qk.variationRunByKey(key), refetchInterval 1500, enabled: phase === "running")` 按幂等键轮询，
+ *   把轮询到的真实阶段喂给状态机（进度条的当前步就来自这里）。轮询的每一次结果都带着它的键派发 `POLLED`
+ *   （在 `queryFn` 里派发：`null → null` 这种数据没变的轮询也要计数，数据变化的 effect 看不到它）；
+ *   轮询本身出错（断网、网关）当成「还没看到运行」处理。
+ * - `accept()`：`useAcceptVariationCandidates`（它自己失效 `["bank"]`/`["questions"]`）。
+ * - `discard()`：`useDiscardVariationRun`；成功后、以及运行已经不在等待处理（`variation_run_state_conflict`：
+ *   别处已采用 / 放弃；`not_found`）时都把这次运行的缓存移除（`qk.variationRun(runId)` / `qk.variationRunByKey(key)`），
+ *   免得之后再读到一份过期的非 cancelled 运行。
+ */
+import { useReducer, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import {
+  ApiError,
+  fetchVariationRunByKey,
+  generateVariations,
+  invalidateBankAndQuestions,
+  qk,
+  useAcceptVariationCandidates,
+  useDiscardVariationRun,
+  type GenerateVariationsRequest,
+  type VariationAcceptOut,
+  type VariationRunOut,
+} from "@jianti/api-client";
+
+import { describeBankError } from "../bankErrors";
+import {
+  POLL_INTERVAL_MS,
+  errorCodeOf,
+  initialVariationRunState,
+  newIdempotencyKey,
+  postErrorEvent,
+  variationRunReducer,
+  type VariationRunState,
+} from "./variationRunMachine";
+
+/** 对话框表单交给 `start()` 的参数（幂等键由状态机提供）。 */
+export type VariationParams = Omit<GenerateVariationsRequest, "idempotencyKey">;
+
+/** `discard()` 的结果：放弃成功 / 运行已经不在等待处理（没有可放弃的了）/ 失败（错误已记下）/ 当前不能放弃。 */
+export type DiscardOutcome = "discarded" | "gone" | "failed" | "ignored";
+
+/** 运行已经不在等待教师处理：放弃不了，也没有需要放弃的了。 */
+const RUN_GONE_CODES: ReadonlySet<string> = new Set(["variation_run_state_conflict", "not_found"]);
+
+export interface VariationRunController {
+  state: VariationRunState;
+  discarding: boolean;
+  discardError: string | null;
+  start: (params: VariationParams) => void;
+  toggle: (candidateId: string) => void;
+  /** 成功 → 采用回执；失败（错误进状态机）或当前不能采用 → `null`。 */
+  accept: () => Promise<VariationAcceptOut | null>;
+  discard: () => Promise<DiscardOutcome>;
+  reset: () => void;
+}
+
+export function useVariationRun(questionId: string): VariationRunController {
+  const [state, dispatch] = useReducer(variationRunReducer, undefined, () => initialVariationRunState(newIdempotencyKey()));
+  const queryClient = useQueryClient();
+  const acceptMutation = useAcceptVariationCandidates();
+  const discardMutation = useDiscardVariationRun();
+  const [discarding, setDiscarding] = useState(false);
+  const [discardError, setDiscardError] = useState<string | null>(null);
+
+  const polling = state.phase === "running";
+  const pollKey = state.key;
+  useQuery({
+    queryKey: qk.variationRunByKey(pollKey),
+    queryFn: async (): Promise<VariationRunOut | null> => {
+      let run: VariationRunOut | null = null;
+      try {
+        run = await fetchVariationRunByKey(pollKey);
+      } catch {
+        run = null;
+      }
+      dispatch({ type: "POLLED", key: pollKey, run, nextKey: newIdempotencyKey() });
+      return run;
+    },
+    enabled: polling,
+    refetchInterval: polling ? POLL_INTERVAL_MS : false,
+    staleTime: 0,
+    retry: false,
+  });
+
+  function forgetRun(runId: string, key: string) {
+    queryClient.removeQueries({ queryKey: qk.variationRun(runId), exact: true });
+    queryClient.removeQueries({ queryKey: qk.variationRunByKey(key), exact: true });
+  }
+
+  function start(params: VariationParams) {
+    if (state.phase !== "editing" && state.phase !== "failed") return;
+    const requestKey = state.key;
+    dispatch({ type: "START" });
+    generateVariations(questionId, { ...params, idempotencyKey: requestKey }).then(
+      ({ run }) => dispatch({ type: "POST_OK", key: requestKey, run }),
+      (error: unknown) => dispatch(postErrorEvent(error, requestKey, newIdempotencyKey())),
+    );
+  }
+
+  async function accept(): Promise<VariationAcceptOut | null> {
+    if (state.phase !== "reviewing" || !state.run || state.selected.length === 0 || discarding) return null;
+    const { runId } = state.run;
+    const key = state.key;
+    const candidateIds = state.selected;
+    setDiscardError(null);
+    dispatch({ type: "ACCEPT" });
+    try {
+      const result = await acceptMutation.mutateAsync({ runId, candidateIds });
+      forgetRun(runId, key);
+      dispatch({ type: "ACCEPTED" });
+      return result;
+    } catch (error) {
+      dispatch({ type: "ACCEPT_FAILED", code: errorCodeOf(error), message: describeBankError(error) });
+      return null;
+    }
+  }
+
+  async function discard(): Promise<DiscardOutcome> {
+    if (state.phase !== "reviewing" || !state.run || discarding) return "ignored";
+    const { runId } = state.run;
+    const key = state.key;
+    setDiscarding(true);
+    setDiscardError(null);
+    try {
+      await discardMutation.mutateAsync(runId);
+      forgetRun(runId, key);
+      return "discarded";
+    } catch (error) {
+      if (error instanceof ApiError && RUN_GONE_CODES.has(error.code)) {
+        // 别处已经采用或放弃了这批：没有可放弃的了；可能多了新题，题库照常失效一次。
+        forgetRun(runId, key);
+        invalidateBankAndQuestions(queryClient);
+        return "gone";
+      }
+      setDiscardError(describeBankError(error));
+      return "failed";
+    } finally {
+      setDiscarding(false);
+    }
+  }
+
+  return {
+    state,
+    discarding,
+    discardError,
+    start,
+    toggle: (candidateId) => dispatch({ type: "TOGGLE", candidateId }),
+    accept,
+    discard,
+    reset: () => dispatch({ type: "RESET", nextKey: newIdempotencyKey() }),
+  };
+}

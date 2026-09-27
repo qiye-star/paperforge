@@ -26,6 +26,7 @@ import { formatQuestionSource, typeLabels } from "@jianti/domain";
 
 import type { components } from "@jianti/api-client";
 import { reviewRoutePath } from "../review";
+import { stripLeadingQuestionNumber } from "./questionText";
 
 export type BankQuestionOut = components["schemas"]["BankQuestionOut"];
 type QuestionSourceOut = components["schemas"]["QuestionSourceOut"];
@@ -46,13 +47,6 @@ export interface QuestionCardProps {
    * 参数是被拆开那条来源的 `questionId`（可能是本卡片自己的 id，也可能是另一条来源的）。
    */
   onOptOut: (questionId: string) => void;
-}
-
-/** 旧 `lib/question-text.js::stripLeadingQuestionNumber` 的通用版正则（brief 给定，不再按具体题号做参数化）。 */
-const LEADING_QUESTION_NUMBER = /^\s*\d+\s*[.．、。](?!\d)/;
-
-function stripLeadingQuestionNumber(stem: string): string {
-  return stem.replace(LEADING_QUESTION_NUMBER, "").trimStart();
 }
 
 const VARIATION_BLOCKED_TITLES: Record<NonNullable<BankQuestionOut["variationBlockedReason"]>, string> = {
