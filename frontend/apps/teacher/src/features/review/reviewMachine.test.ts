@@ -3127,6 +3127,8 @@ function wireSource(questionId: string, documentId: string, over: Partial<WireSo
     number: "1",
     uploadedAt: "2026-09-27T02:49:00Z",
     sourceRemoved: false,
+    origin: "original",
+    generatedFrom: null,
     hasAnswer: true,
     ...over,
   };

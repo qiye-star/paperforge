@@ -192,6 +192,8 @@ describe("buildDeleteConfirmMessage", () => {
       questionId: id,
       sectionLabel: "",
       sourceRemoved: false,
+      origin: "original" as const,
+      generatedFrom: null,
       uploadedAt: "2026-01-01T00:00:00Z",
     });
     const selected = [

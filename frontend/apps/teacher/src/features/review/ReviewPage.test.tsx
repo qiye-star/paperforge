@@ -2341,6 +2341,8 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
       number,
       uploadedAt: LOCAL_1049,
       sourceRemoved: false,
+      origin: "original",
+      generatedFrom: null,
       hasAnswer: true,
     };
   }

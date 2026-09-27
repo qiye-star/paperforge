@@ -3858,6 +3858,18 @@ export interface components {
             parentId?: string | null;
         };
         /**
+         * QuestionGeneratedFromOut
+         * @description 变式题是从哪道题生成的：父题现在所在的文档、节与题号。
+         */
+        QuestionGeneratedFromOut: {
+            /** Documentname */
+            documentName: string;
+            /** Number */
+            number: string;
+            /** Sectionlabel */
+            sectionLabel: string;
+        };
+        /**
          * QuestionMergeOut
          * @description 10f §4.5（决策 42）：这道题所在的合并组（同一道题的几份）。
          *
@@ -4131,7 +4143,8 @@ export interface components {
          * @description 10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
          *
          *     副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
-         *     的 ``formatQuestionSource``）。
+         *     的 ``formatQuestionSource``）。``origin = generated`` 的来源是变式采用时合成的文档：没有原卷、没有审核台，
+         *     ``uploadedAt`` 是采用时间，显示时用 ``generatedFrom`` 写出处。
          */
         QuestionSourceOut: {
             /**
@@ -4141,10 +4154,16 @@ export interface components {
             documentId: string;
             /** Documentname */
             documentName: string;
+            generatedFrom: components["schemas"]["QuestionGeneratedFromOut"] | null;
             /** Hasanswer */
             hasAnswer: boolean;
             /** Number */
             number: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "original" | "generated";
             /**
              * Questionid
              * Format: uuid

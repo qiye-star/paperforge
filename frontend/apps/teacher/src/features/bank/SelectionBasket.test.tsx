@@ -144,7 +144,7 @@ describe("SelectionBasket", () => {
   it("含合并卡片（sources.length > 1）时确认文案里带 M / K", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const items = [
-      makeQuestion({ id: "q-1", sources: [{ documentId: "d-1", documentName: "a", hasAnswer: true, number: "1", questionId: "q-1", sectionLabel: "", sourceRemoved: false, uploadedAt: "2026-01-01T00:00:00Z" }, { documentId: "d-2", documentName: "b", hasAnswer: true, number: "1", questionId: "q-1b", sectionLabel: "", sourceRemoved: false, uploadedAt: "2026-01-01T00:00:00Z" }] }),
+      makeQuestion({ id: "q-1", sources: [{ documentId: "d-1", documentName: "a", hasAnswer: true, number: "1", questionId: "q-1", sectionLabel: "", sourceRemoved: false, origin: "original", generatedFrom: null, uploadedAt: "2026-01-01T00:00:00Z" }, { documentId: "d-2", documentName: "b", hasAnswer: true, number: "1", questionId: "q-1b", sectionLabel: "", sourceRemoved: false, origin: "original", generatedFrom: null, uploadedAt: "2026-01-01T00:00:00Z" }] }),
       makeQuestion({ id: "q-2", sources: [] }),
     ];
     await render({ items, ...handlers() });
