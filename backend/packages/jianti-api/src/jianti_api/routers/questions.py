@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import ConfigDict, Field, model_validator
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
@@ -57,6 +57,7 @@ from jianti_adapters.db.models.bank import (
     Question,
     QuestionAsset,
     QuestionExtractionVariant,
+    QuestionMergeGroup,
     QuestionRegion,
     QuestionTag,
     QuestionTagSuggestion,
@@ -95,7 +96,6 @@ from jianti_core.errors import (
     JiantiError,
     ModelTimeoutError,
     NotFoundError,
-    NotImplementedYetError,
     PayloadTooLargeError,
     QuestionReferencedError,
     StorageObjectMissingError,
