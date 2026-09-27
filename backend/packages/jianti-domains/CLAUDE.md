@@ -50,6 +50,19 @@
 > `GENERATED_DOCUMENT_MIME`、`STALE_RUN_AFTER = 15min`）、`folders.py`（自定义文件夹树，含环保护）、`search.py`（检索谓词、
 > `UNSET` 哨兵）、`profile.py`（教师档案校验）、`access.py`。变式内容哈希（`00-ROADMAP.md` 风险 R3）已有黄金测试锁定，
 > 见下文「关键数值」段。
+>
+> 12（`docs/rebuild/12`，组卷与打印，执行记录见该文档文末）：`folder_tree.py` 从 `bank/folders.py` 提到顶层（R11，与
+> `storage_keys.py`/`ports.py` 同样的理由——`domain-isolation` 契约只管六个领域子包互不 import，顶层兄弟模块六个领域
+> 都能合法 import）：`MAX_FOLDER_DEPTH = 8`、`normalize_folder_name`/`folder_depth`/`subtree_depth`/`check_create`/
+> `check_move`，后两者新增 `scope_label` 关键字参数（区分「题库」/「卷库」的超限文案，其余参数照 `bank/folders.py`
+> 原样保留）；`bank/folders.py` 改为回导出，`bank` 领域的既有测试一行不改。`storage_keys.py` 新增
+> `PRINT_PRESIGN_TTL_SECONDS = 600`。`papers` 领域从骨架落成五个纯逻辑模块：`presets.py`（`PaperPreset` 枚举，四个键，
+> R1——唯一数据源在前端 `@jianti/domain::paper-presets.ts`，后端只校验键，`test_paper_preset_parity.py` 解析 TS 源码
+> 钉住两边键集合一致）、`settings.py`（`PaperSettingsIO` v1 结构存取，R2，读到不合法的旧数据整体回落默认设置）、
+> `items.py`（`ItemSpec`/`check_score`/`check_items`/`total_score`，R4 分值步长、R7 材料同板块连续性校验）、
+> `smart_fill.py`（`plan_smart_fill`，R16：候选池「从未被引用的在前」排序，先补空板块再按板块顺序轮转）、
+> `print_view.py`（`PrintVariant`/`strip_for_variant`，R12——学生变体去答案与答案图，答案变体的材料只留标题、
+> 不留正文，D2）。
 
 ## 结构
 

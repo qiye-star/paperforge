@@ -56,6 +56,20 @@
 > 待重放的旧键，先按键查一次（`checkReplayBeforeClose`，5 秒超时兜底）——查到候选已就绪就直接进审阅、还在跑就留在运行中，
 > 只有查不到或已终态才真的关闭。执行记录见 `docs/rebuild/11` 文末。
 
+> **12（2026-09-28，`docs/rebuild/12`）**：`/papers` 已落地，`features/papers/` 从 `PlaceholderPage` 换成三组界面——
+> 组卷工作台（`PaperBuilderPage.tsx`：`paperReducer.ts` 状态机 + `paperFingerprint`/`deriveSaveStatus` 脏标记（D3）、
+> `usePaperSave.ts`（显式保存、`useBlocker` + `beforeunload` 离开确认）、`QuestionPicker.tsx`（左栏复用
+> `features/bank` 的 `SearchBar`/`useBankOverview`，教学范围取试卷自己的学科/学段，**R17 不做「选题篮」页签**——
+> 选题篮是题库页内存状态，已经经 `?ids=` 交接进来）、`SectionEditor.tsx`/`ItemList.tsx`/`PaperPreview.tsx`/
+> `SmartFillPanel.tsx`/`TemplateDialog.tsx`（我的模板，D4）/`ItemToolbar.tsx`（浮动工具条，R24）/
+> `BuilderSettings.tsx`/`LayoutPicker.tsx`）；试卷库（`PaperLibraryPage.tsx`/`PaperFolderTree.tsx`/`PaperTable.tsx`/
+> `PaperDetailsPanel.tsx`，文件夹规则与题库同款）；打印（`PaperSheet.tsx`——纯组件，可选 `selection` 属性驱动
+> 浮动工具条；`PrintPage.tsx`/`waitForPrintAssets.ts`——弱网下等题图全部加载完才 `window.print()`）。壳外路由
+> `/papers/new`、`/papers/:paperId`、`/papers/:paperId/print`、`/papers/:paperId/print/answers` 声明在壳路由之前
+> （R19）；壳内 `/papers` → `PaperLibraryPage`。样式：`papers.css`（组卷）、`library.css`（试卷库）、`print.css`
+> （打印页裸布局），三个都只引用 `@jianti/ui` 的令牌；卷面本身的打印规则在 `@jianti/ui` 的 `paper-sheet.css`
+> （见 `frontend/CLAUDE.md`）。执行记录见 `docs/rebuild/12` 文末。
+
 > **09b（2026-09-27，`docs/rebuild/09b`）**：`Home.tsx` 与 `/dashboard` 已删除（示例数据页）；`ShellLayout` 的导航按
 > 工作台 / 备课 / 教学 / 设置 分组、只有文字（「模型用量」改名「用量与费用」）；审核台左栏题号用 `@jianti/ui` 的 `QuestionNumber`
 > （未通过红圈、选中实心），编辑器文案「识别结果」「建议标签」、自动标签角标「自动」；设置两页页眉改「设置 / …」、图表配色对齐令牌。

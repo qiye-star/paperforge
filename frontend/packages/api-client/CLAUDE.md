@@ -45,6 +45,13 @@
 > 没有 `react-dom`/`@testing-library/react`，`useXxxMutation` 这层 `useQueryClient()` → `useMutation()` 的胶水本身不单独
 > 渲染测试，只测它转发的纯函数（失效逻辑、请求形状）——`bank`/`questionFolders`/`questionBulk`/`variations` 四个模块一致
 > 遵循这条先例。
+>
+> **12（2026-09-28，`docs/rebuild/12`）**：新增三个查询模块——`queries/papers.ts`（组卷 CRUD、`copyPaper`、
+> `smartFillPaper` 仍是纯 async 函数不是 hook——调用方自己 `dispatch` 结果，没有需要失效的缓存）、
+> `queries/paperFolders.ts`（试卷文件夹建/改/删，与 `questionFolders.ts` 同一套 `parentId` 缺省/显式 `null` 惯例）、
+> `queries/paperTemplates.ts`（我的模板 CRUD，重名 409 `duplicate_name`）；`queries/bank.ts::fetchApprovedQuestions`
+> 改按 100 个一批分批调用、按首次出现顺序合并去重（R18，组卷页从题库 `?ids=` 交接大量勾选时避免单次请求行过长）；
+> `MIGRATION_CHECKLIST.md` 剩余 5 处 `refresh()` 全部打勾。
 
 ## 结构
 

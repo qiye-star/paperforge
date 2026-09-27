@@ -46,6 +46,16 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > 冻结/休眠打断过就重新起算，不误判仍在正常进行的运行）；关闭时若还留着待重放的旧键，先按键查一次（`checkReplayBeforeClose`，
 > 5 秒超时兜底）——查到候选已就绪就直接进审阅、还在跑就留在运行中，只有查不到或已终态才真的关闭。执行记录见
 > `docs/rebuild/11` 文末。
+>
+> **12（2026-09-28，`docs/rebuild/12`）**：`apps/teacher` 的 `/papers`（试卷库，壳内）与四个壳外全屏路由
+> （`/papers/new`、`/papers/:paperId` 组卷；`/papers/:paperId/print`、`/papers/:paperId/print/answers` 打印，
+> R19）已落地，`features/papers/` 从 `PlaceholderPage` 换成组卷工作台 + 试卷库 + 打印页三组界面。`@jianti/domain`
+> 新增 `paper/` 子树（`paper-style`/`paper-presets`/`paper-numbering`/`paper-sheet-model`/`paper-items`，四套预设
+> 逐字段照抄旧 `lib/paper-templates.ts`，黄金测试钉住）。`@jianti/api-client` 新增 `queries/{papers,paperFolders,
+> paperTemplates}.ts`，`bank.ts::fetchApprovedQuestions` 改按 100 个一批分批请求（R18，配合 `deploy/nginx/nginx.conf`
+> 的 `large_client_header_buffers 4 32k;` 兜住 500 个 uuid 的地址栏直接刷新）。`@jianti/ui` 新增
+> `styles/paper-sheet.css`（从 `legacy.css` 逐字节迁出的卷面打印规则，紧跟在 `legacy.css` 之后 `@import`，**不受
+> 09b 令牌/字号/字重约束**，R15，见 `packages/ui/CLAUDE.md`）。执行记录见 `docs/rebuild/12` 文末。
 
 ## 结构与端口
 

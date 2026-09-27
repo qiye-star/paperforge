@@ -14,6 +14,16 @@
 > 入参是结构类型 `QuestionSourceFields`（本包不能 import 生成类型）；审核台、题库卡片、组卷已选题共用这一处。
 > 11 验收后：`origin = "generated"`（变式采用时的合成文档）另写「AI 变式 · 由《2021答案》数学部分第 11 题生成」/「9月27日 23:48」
 > （出处取 `generatedFrom`，父题已删退回合成文档名；不写「上传」「原卷已移除」——合成文档的 `sourceRemoved` 恒为真，是写锁）。
+>
+> **12（2026-09-28，`docs/rebuild/12`）**：新子树 `paper/`，从 `src/index.ts` 导出——`paper-style.ts`（`PaperStyle`
+> 类型与默认值，逐字段照抄旧 `lib/paper-templates.ts`）、`paper-presets.ts`（`PAPER_PRESETS` 四套预设是**唯一数据源**，
+> R1——后端只有 `PaperPreset` 枚举校验键，`test_paper_preset_parity.py` 解析这里的 TS 源码钉住两边键集合一致；
+> `defaultPresetFor` 按学科/学段选默认预设，R19）、`paper-numbering.ts`（`chineseNumber`/`formatQuestionNumber`/
+> `formatScore`/`sectionHeading`/`sectionScoreDetail`，R5/R6 板块标题与分值说明自动生成，替掉旧版手写
+> `scoreDetail` 题数一变就错的毛病）、`paper-sheet-model.ts`（`buildPaperSheetModel`/`buildOptionGrid`，R13 图片
+> 选项排版——按最大高宽比统一每格 `aspect-ratio`；R7 共用材料分组、材料正文只在组前印一次）、`paper-items.ts`
+> （`insertItems`/`moveUnit`/`moveToSection`/`redistribute`，R4 初始分、R7 材料整组移动、R21 按预设重排），
+> 各自配 `.test.ts` 与 `__golden__/`（黄金测试钉住四套预设逐字段等于旧实现）。
 
 ## `pdf/`：双路解析路径 A（08b）
 

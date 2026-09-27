@@ -13,12 +13,20 @@
 > `QuestionNumber`（红圈题号：朱红圈只表示「需要老师处理」）；`AppShell` 改为顶栏（标志、教学范围、教学模式、账号菜单）
 > + 白色分组侧栏（`NavItem.group`，纯文字，`icon` 可选），管理端 / 学生端传 `teacherContext={false}`。
 > ClickSpark / GlareHover / BentoCard / DotGridBackdrop 已删除。设计稿是设计画布「卷匠」页。
+>
+> **12（2026-09-28，`docs/rebuild/12`，R15）**：新增 `styles/paper-sheet.css`，紧跟在 `legacy.css` 之后 `@import`——
+> 从 `legacy.css` 逐字节迁出的卷面打印规则（`@page`、两个 `@media print` 块、`.paper-sheet*`/`.paper-notice*`/
+> `.paper-question*`/`.paper-print-root`）。**它是印刷内容，不受本节 09b 那几条约束**（不写死颜色、只引用
+> `tokens.css`、字号 ≥ 12px、字重 ≤ 600、无渐变/磨砂）——pt 字号、黑色边框照旧系统原样，文件头注释写明这条豁免；
+> 组卷工作台/试卷库/打印页的**界面**样式则是新写的 `apps/teacher/src/features/papers/{papers,library,print}.css`
+> （只用令牌，遵守 09b 全部约束，不列进上面 `src/` 的结构树——那里只列 `packages/ui/src/styles/` 下的现役 CSS）。答题卡规则
+> （`answer-sheet*`）仍留在 `legacy.css`，属 `13` 阶段。
 
 ## 结构
 
 ```
 src/
-├─ styles/             globals.css（只有 @import）+ tokens / legacy / base / shell / settings / bank / upload / review（09b §2）
+├─ styles/             globals.css（只有 @import）+ tokens / legacy / paper-sheet / base / shell / settings / bank / upload / review（09b §2、12）
 ├─ AppShell.tsx         顶栏 + 分组侧栏，渲染 <BrandLockup> + 教学范围选择器 + <AccountMenu> + 导航（navItems prop）
 ├─ Brand.tsx            BrandMark（圈题）/ BrandLockup（标志 + 字标），09b §3
 ├─ QuestionNumber.tsx   红圈题号，09b §5.1

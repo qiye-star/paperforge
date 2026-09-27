@@ -105,6 +105,16 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 文件夹 CRUD、`listApprovedQuestions`/`moveQuestionsToFolder`/`batchDeleteQuestions`、变式生成/查询/采用/放弃五个端点，
 > `deps.py::scoped_model`（短会话计量，避免模型调用期间请求 session idle-in-transaction）。前端 `/bank` 落地见
 > `frontend/apps/teacher/CLAUDE.md`。
+>
+> 12（教师端·组卷与打印，`docs/rebuild/12`，执行记录见该文档文末）：迁移 `0016`（`paper_items.section_id` + 唯一约束
+> `uq_paper_items_paper_id_position`）；两个新错误类（R10）——`paper_assigned` 409、`paper_question_unavailable` 422；
+> 文件夹树规则从 `bank/folders.py` 提到顶层 `jianti_domains/folder_tree.py`（R11，`bank/folders.py` 回导出，测试不变）；
+> `jianti_domains/papers/`（presets/settings/items/smart_fill/print_view，五个纯逻辑模块，R1/R2/R4/R7/R12/R16）；
+> `jianti_adapters/papers/`（repository/folder_repository/template_repository/smart_fill_repository/print_repository）；
+> `jianti_api` 新增 `paper_schemas.py`/`paper_folder_schemas.py`/`paper_template_schemas.py`，`routers/papers.py` 重写
+> （`smartFillPaper`/`createPaper`/`savePaper`/`updatePaperMeta`/`deletePaper`/`copyPaper`/`getPaperPrintData`）、
+> 新 `routers/{paper_folders,paper_templates}.py`。`storage_keys.PRINT_PRESIGN_TTL_SECONDS = 600`（打印题图预签名，
+> 其余端点仍是 300 秒）。前端组卷/试卷库/打印落地见 `frontend/apps/teacher/CLAUDE.md`。
 
 ## 依赖方向（由工具强制，不靠自觉）
 

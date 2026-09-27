@@ -46,6 +46,14 @@
 > 消掉 `listQuestions`/文件夹计数/搜索里各自一份的卡片判定）与 `main_question_id_for`（R20：变式从组主版本生成），并在
 > `enter_bank` 顶部补了守卫——变式题或所属文档 `mime_type == GENERATED_DOCUMENT_MIME` 一律返回 `"single"`、不写
 > `fingerprint`/`merge_group_id`（R21：`backfill-merge` 与 `PATCH .../approved` 这两条既有入口也不能把变式题拉进合并组）。
+>
+> 12（`docs/rebuild/12`）：模型 `PaperItem.section_id` + 唯一约束 `uq_paper_items_paper_id_position`（迁移 `0016`，整表替换式
+> 保存时兜住并发写乱序）；`bank/search_repository.py` 新增公开的 `fill_pool_conditions`（R16，供 `papers/smart_fill_repository.py`
+> 复用题库检索谓词，避免重写一套候选池筛选 SQL）；新包 `papers/`：`repository.py`（组卷 CRUD、`copy_paper` 整卷复制不做 R8
+> 可用性校验）、`folder_repository.py`（试卷文件夹，复用顶层 `folder_tree.py`）、`template_repository.py`（我的模板，重名
+> 精确匹配 409）、`smart_fill_repository.py`（候选池加载：从未被任何试卷引用的在前，其次 `created_at`，`id` 兜底）、
+> `print_repository.py`（打印数据装配：按 `variant` 裁剪材料/答案图、题图与材料图批量预签名，600 秒 TTL）；
+> `files_acl.py::sign_document_download_urls` 新增 `expires` 关键字参数供打印复用。
 
 ## 结构
 

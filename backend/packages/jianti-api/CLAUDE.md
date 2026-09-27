@@ -51,6 +51,15 @@
 > `files_acl.py` 新增批量的 `sign_document_download_urls`（题库总览一次性签完一页题的全部图，不再逐个查）。
 > 11 验收后：`QuestionSourceOut` 加 `origin`（`original`/`generated`）与 `generatedFrom`（`QuestionGeneratedFromOut`：变式父题的
 > 文档名 / 节 / 题号，父题已删为 `null`），`sourceRemoved` 不变（合成文档恒为真）。
+>
+> 12（`docs/rebuild/12`）：新 `paper_schemas.py`（`PaperWriteIn`/`PaperOut`/`PaperSummaryOut`/`PaperPrintDataOut` 等入参/出参
+> 模型族，`build_paper_out`/`build_print_data`）；`paper_folder_schemas.py`（`PaperFolderOut`，与 `paper_schemas.py` 并行的
+> 独立文件——两个任务并行开发时各自持有自己的 schema 模块，避免同一个文件的写冲突）；`paper_template_schemas.py`
+> （`PaperTemplateIn`/`PaperTemplateOut`，同样是并行任务各自持有的独立模块）；`routers/papers.py` 重写：`smartFillPaper`/
+> `createPaper`/`getPaper`（已有）/`savePaper`/`updatePaperMeta`/`deletePaper`/`copyPaper`/`getPaperPrintData`（已有，
+> 本阶段接真实数据而非契约占位），`POST /papers/smart-fill` 声明在任何 `/papers/{paperId}...` 之前（硬规则：字面量路径
+> 先于参数路径）；新 `routers/paper_folders.py`（建/改/删）、`routers/paper_templates.py`（CRUD，重名 409 `duplicate_name`）；
+> `bank_schemas.py` 的题图与材料图模型新增可空 `width`/`height`（供前端 R13 图片选项排版按最大高宽比统一尺寸）。
 
 ## 结构
 
@@ -75,7 +84,7 @@ src/jianti_api/
 | 异常到状态码的映射 | 任何 worker 才需要的逻辑 |
 | 跨领域的应用服务编排 | |
 
-## 路由分组：07 之后的实际落地状态
+## 路由分组：12 之后的实际落地状态
 
 ```
 /healthz          真实（02 落地，06 补齐 response_model/operation_id）
@@ -83,9 +92,18 @@ src/jianti_api/
 /platform          真实（05 骨架 + 07 增量）；挂 require_ops 在 router 级 dependencies；
                    model-profile CRUD/test、租户配额 list/upsert 真实；
                    repricePlatformModelProfileUsage/getPlatformUsageSummary 占位（14）
-/questions         listQuestions/getQuestion 真实；approved/batch-delete 占位
+/questions         真实（11）：listQuestions/getQuestion/listApprovedQuestions/moveQuestionsToFolder/
+                   batchDeleteQuestions，全部按整组展开（R19）
 /documents         getDocument/confirmPageUpload 真实；review/delete 占位
-/bank  /paper-library  /papers  /tenant   全部占位（501 not_implemented）
+/bank              真实（11）：getBankOverview/updateTeacherProfile
+/question-folders  真实（11）：建/改/删/移
+/variations        真实（11）：生成/`by-key`查询/按 id 查询/采用/放弃
+/papers            真实（12）：smartFillPaper/createPaper/getPaper/savePaper/updatePaperMeta/
+                   deletePaper/copyPaper/getPaperPrintData
+/paper-folders     真实（12）：建/改/删
+/paper-templates   真实（12）：CRUD，重名 409 duplicate_name
+/paper-library     真实（12）：getPaperLibrary
+/tenant            占位（501 not_implemented），写路径留给 14
 /files             真实：createUploadTicket（预签名 POST）/ createDownloadUrl
 /models            真实（07）：listModelProfiles/createModelProfile/setDefaultModelProfile/
                    updateModelProfile/deleteModelProfile/testModelProfile，全部
@@ -95,8 +113,7 @@ src/jianti_api/
                    require(Action.USAGE_VIEW)；getQuotaStatus 是 ◐ 的显式例外
                    （教师能看租户级 limits/used 聚合，看不到别人的明细）
 
-question-folders / paper-folders / paper-templates / classes / assignments /
-submissions / practice   预留，本阶段不建文件
+classes / assignments / submissions / practice   预留，13/14 阶段再建文件
 ```
 
 ## 硬规则
