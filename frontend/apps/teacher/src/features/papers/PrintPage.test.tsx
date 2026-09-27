@@ -291,6 +291,90 @@ describe("PrintPage——重新打印", () => {
   });
 });
 
+describe("PrintPage——重新打印：数据没变（I-1）", () => {
+  it("没有题图的卷：重取回来的数据与原来深相等（结构共享保留同一引用），点「重新打印」照样再打一次", async () => {
+    routes = routes.filter((route) => !(route.method === "GET" && route.path === "/api/papers/p-1/print-data"));
+    on("GET", "/api/papers/p-1/print-data", () =>
+      jsonResponse(printData({ variant: "student", items: [makePrintItem({ questionId: "q-1", assets: [] })] })),
+    );
+    await renderPage("/papers/p-1/print");
+    await waitFor(() => printSpy.mock.calls.length > 0, "首次自动打印");
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    await click(buttonByText(mounted.container, "重新打印"));
+    await waitFor(() => printDataCalls().length >= 2, "重新打印发起了第二次请求");
+    await waitFor(() => printSpy.mock.calls.length > 1, "第二次 window.print 已被调用");
+    expect(printSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("题图签名没变：重取后题图已加载完，点「重新打印」照样再打一次", async () => {
+    await renderPage("/papers/p-1/print?autoprint=0");
+    await waitFor(() => firstImage() !== null, "题图已渲染");
+    const image = firstImage()!;
+    Object.defineProperty(image, "complete", { value: true, configurable: true });
+    Object.defineProperty(image, "naturalWidth", { value: 100, configurable: true });
+
+    await click(buttonByText(mounted.container, "重新打印"));
+    await waitFor(() => printDataCalls().length >= 2, "重新打印发起了第二次请求");
+    await waitFor(() => printSpy.mock.calls.length > 0, "window.print 已被调用");
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PrintPage——切换学生卷 / 解析卷（I-2）", () => {
+  const ANSWERS_IMAGE_URL = "https://files.example/q-1-answers.png";
+
+  beforeEach(() => {
+    on("GET", "/api/papers/p-1/print-data", (call) => {
+      const variant = (call.url.searchParams.get("variant") as "student" | "answers") ?? "student";
+      const url = variant === "answers" ? ANSWERS_IMAGE_URL : IMAGE_URL;
+      return jsonResponse(
+        printData({
+          variant,
+          items: [makePrintItem({ questionId: "q-1", assets: [makePrintAsset({ id: "a-1", role: "question", url })] })],
+        }),
+      );
+    });
+  });
+
+  it("学生卷等题图期间点「切到解析卷」：学生卷的等待不再打印；解析卷重新请求、题图加载完自动打印", async () => {
+    await renderPage("/papers/p-1/print");
+    await waitFor(() => firstImage()?.src === IMAGE_URL, "学生卷题图已渲染");
+    const pendingStudentImage = firstImage()!;
+
+    await click(linkByText("切到解析卷"));
+    await waitFor(
+      () => printDataCalls().some((call) => call.url.searchParams.get("variant") === "answers"),
+      "解析卷请求已发出",
+    );
+    await waitFor(() => firstImage()?.src === ANSWERS_IMAGE_URL, "解析卷题图已渲染");
+    expect(linkByText("切到学生卷")).toBeDefined();
+
+    // 学生卷那次等待的 continuation：即使它等的图终于 load 了，也不能在解析卷页面上弹打印框。
+    await dispatch(pendingStudentImage, "load");
+    for (let i = 0; i < 5; i += 1) await flush();
+    expect(printSpy).not.toHaveBeenCalled();
+
+    const answersImage = firstImage()!;
+    if (answersImage !== pendingStudentImage) await dispatch(answersImage, "load");
+    await waitFor(() => printSpy.mock.calls.length > 0, "解析卷自动打印");
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("学生卷打印完再切到解析卷：解析卷同样自动打印（每个变体各自的「首次数据到达」）", async () => {
+    await renderPage("/papers/p-1/print");
+    await waitFor(() => firstImage() !== null, "学生卷题图已渲染");
+    await dispatch(firstImage()!, "load");
+    await waitFor(() => printSpy.mock.calls.length > 0, "学生卷自动打印");
+
+    await click(linkByText("切到解析卷"));
+    await waitFor(() => firstImage()?.src === ANSWERS_IMAGE_URL, "解析卷题图已渲染");
+    await dispatch(firstImage()!, "load");
+    await waitFor(() => printSpy.mock.calls.length > 1, "解析卷自动打印");
+    expect(printSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("PrintPage——错误态", () => {
   it("打印数据请求失败时按 describePaperError 显示错误文案", async () => {
     routes = [];
