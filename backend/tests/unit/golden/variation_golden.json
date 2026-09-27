@@ -44,7 +44,7 @@
       "payload": {
         "id": "q3",
         "type": "answer",
-        "stem": "引号\"与反斜杠\\、换行\n制表\t、控制\u0001、DEL、行分隔 、emoji😀、</script>",
+        "stem": "引号\"与反斜杠\\、换行\n制表\t、控制\u0001、DEL、行分隔 、emoji😀、</script>",
         "options": [],
         "answer": "$\\frac{1}{2}$",
         "analysis": "多行\r\n解析",
@@ -59,7 +59,7 @@
           "0b9c7a52-0000-4000-8000-000000000001"
         ]
       },
-      "expected": "057dfc4d3ef526e213e9f77dc62c91de5ac06e472e37df89750b193451d8f0b9"
+      "expected": "d9160678db2bd44971dd69365b0f628cd7049b1f2e4c705087c53f77b0578f47"
     },
     {
       "payload": {

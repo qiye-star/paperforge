@@ -20,7 +20,7 @@ const payloads = [
     answer: "A", analysis: "开方得 $x=\\pm 2$。", tags: ["一元二次方程", "开方"], assets: [] },
   { id: "5d6f1c1e-8a4b-4c3e-9f0a-1b2c3d4e5f60", type: "fill", stem: "填空：___", options: [], answer: "3", analysis: "",
     tags: [], assets: ["documents/5d6f1c1e-8a4b-4c3e-9f0a-1b2c3d4e5f60/crops/q/a.jpg"] },
-  { id: "q3", type: "answer", stem: "引号\"与反斜杠\\、换行\n制表\t、控制\u0001、DEL\u007f、行分隔 、emoji😀、</script>",
+  { id: "q3", type: "answer", stem: "引号\"与反斜杠\\、换行\n制表\t、控制\u0001、DEL\u007f、行分隔 、emoji😀、</script>",
     options: [], answer: "$\\frac{1}{2}$", analysis: "多行\r\n解析", tags: ["Algebra", "a", "三角", "函数"],
     assets: ["documents/x/xobjects/abc.png", "0b9c7a52-0000-4000-8000-000000000001"] },
   { id: "q4", type: "multiple", stem: "全角ＡＢＣ与半角abc", options: [{ key: "A", content: "１" }, { key: "B", content: "①" }],
