@@ -86,6 +86,12 @@ export const NETWORK_TICK_MS = 1000;
 /** 看门狗两次被服务之间超过它 = 计时器停顿过（后台节流 / 冻结 / 休眠）。 */
 export const WATCHDOG_GAP_MS = 3 * NETWORK_TICK_MS;
 export const NETWORK_INTERRUPTED_MESSAGE = "网络中断，请重试";
+/**
+ * 待重放（`pendingReplay`）时关闭前那一次按键查（`useVariationRun.checkReplayBeforeClose`，
+ * final-review 残留轮 item 4）的上限：一次尝试（不重试，`http.ts` 默认的 5 次退避会让每个控件在
+ * 断网时锁住 7.5 s 以上却没有任何反馈），约 5 s 没回来就 abort，按查不到处理（关闭对话框）。
+ */
+export const REPLAY_CHECK_TIMEOUT_MS = 5_000;
 
 const IN_PROGRESS: ReadonlySet<string> = new Set<VariationRunStatus>(["generating", "validating", "reviewing"]);
 

@@ -198,12 +198,21 @@ importers:
       '@types/react':
         specifier: ^19.0.1
         version: 19.3.0
+      '@types/react-dom':
+        specifier: ^19.0.1
+        version: 19.3.0(@types/react@19.3.0)
+      happy-dom:
+        specifier: ^15.11.7
+        version: 15.11.7
       openapi-typescript:
         specifier: ^7.9.0
         version: 7.13.0(typescript@5.9.3)
       react:
         specifier: ^19.0.0
         version: 19.3.0
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.3.0(react@19.3.0)
       typescript:
         specifier: ^5.7.2
         version: 5.9.3

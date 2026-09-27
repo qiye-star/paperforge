@@ -15,11 +15,14 @@
  * - `discard()`：`useDiscardVariationRun`；成功后、以及运行已经不在等待处理（`variation_run_state_conflict`：
  *   别处已采用 / 放弃；`not_found`）时都把这次运行的缓存移除（`qk.variationRun(runId)` / `qk.variationRunByKey(key)`），
  *   免得之后再读到一份过期的非 cancelled 运行。
- * - `checkReplayBeforeClose()`（final-review-D M3）：教师在 `pendingReplay`（网络中断、保留了键）时点关闭——
- *   这个键可能已经在服务端跑完了。先做**一次**`fetchVariationRunByKey(key)`（不是重新走轮询的 `useQuery`），
- *   `awaiting_teacher` 就分发 `REPLAY_RESUMED` 转去审阅，还在跑就分发同一个事件回到 `running`（看门狗接管）；
- *   两种都返回 `true`（调用方不要关闭）。查不到、状态是终态、或请求本身失败，返回 `false`——调用方按原来的
- *   样子关闭（`reset()` 换新键 + `onClose()`）。
+ * - `checkReplayBeforeClose()`（final-review-D M3，残留轮收紧为有界）：教师在 `pendingReplay`
+ *   （网络中断、保留了键）时点关闭——这个键可能已经在服务端跑完了。先做**一次**
+ *   `fetchVariationRunByKey(key, { signal, maxAttempts: 1 })`（不是重新走轮询的 `useQuery`，也不是
+ *   `http.ts` 默认的 5 次退避重试——断网时那会让每个控件锁住 7.5 s 以上却没有任何反馈）：自己起一个
+ *   `AbortController`，`REPLAY_CHECK_TIMEOUT_MS`（约 5 s）后 abort，半开连接不会把 `checkingReplay`
+ *   锁死。`awaiting_teacher` 就分发 `REPLAY_RESUMED` 转去审阅，还在跑就分发同一个事件回到
+ *   `running`（看门狗接管）；两种都返回 `true`（调用方不要关闭）。查不到、状态是终态、超时、或请求
+ *   本身失败，返回 `false`——调用方按原来的样子关闭（`reset()` 换新键 + `onClose()`）。
  */
 import { useEffect, useReducer, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,6 +43,7 @@ import {
 import { describeBankError } from "../bankErrors";
 import {
   POLL_INTERVAL_MS,
+  REPLAY_CHECK_TIMEOUT_MS,
   errorCodeOf,
   initialVariationRunState,
   isRunInProgress,
@@ -182,11 +186,18 @@ export function useVariationRun(questionId: string): VariationRunController {
   async function checkReplayBeforeClose(): Promise<boolean> {
     if (state.phase !== "failed" || !state.pendingReplay) return false;
     const key = state.key;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REPLAY_CHECK_TIMEOUT_MS);
     let run: VariationRunOut | null = null;
     try {
-      run = await fetchVariationRunByKey(key);
+      // 一次尝试、不重试（`maxAttempts: 1`）：断网时也只等最多 `REPLAY_CHECK_TIMEOUT_MS`，
+      // 不会叠上 `http.ts` 默认的 5 次退避（那会让关闭锁住 7.5 s 以上却没有任何反馈）。
+      run = await fetchVariationRunByKey(key, { signal: controller.signal, maxAttempts: 1 });
     } catch {
+      // 超时（abort）、半开连接、或其余请求失败：都当作「查不到」，交给调用方按今天的样子关闭。
       run = null;
+    } finally {
+      clearTimeout(timeout);
     }
     if (run && (run.status === "awaiting_teacher" || isRunInProgress(run.status))) {
       dispatch({ type: "REPLAY_RESUMED", key, run, now: monotonicNow() });

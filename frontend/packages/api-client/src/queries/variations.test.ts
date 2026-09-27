@@ -220,6 +220,54 @@ describe("fetchVariationRunByKey", () => {
     await fetchVariationRunByKey("key/with?special&chars");
     expect(calls[0]!.url).toBe("/api/variation-runs/by-key/key%2Fwith%3Fspecial%26chars");
   });
+
+  describe("options（final-review 残留轮 item 4：关闭前确认按键查一次要收紧成有界的一次尝试）", () => {
+    it("默认（不传 options）：GET 幂等，503 retryable 会按 http.ts 的默认策略重试到 5 次——对照组，证明下面 maxAttempts: 1 确实改变了行为", async () => {
+      vi.useFakeTimers();
+      const calls = stubFetch({ body: problem(503, "service_unavailable", {}, true), status: 503 });
+
+      const failurePromise = fetchVariationRunByKey("key-1").catch((error: unknown) => error);
+      await vi.runAllTimersAsync();
+      const failure = await failurePromise;
+
+      expect(calls).toHaveLength(5);
+      expect(failure).toBeInstanceOf(ApiError);
+    });
+
+    it("传 maxAttempts: 1：503 retryable 也只调用一次 fetch，不重试", async () => {
+      const calls = stubFetch({ body: problem(503, "service_unavailable", {}, true), status: 503 });
+
+      const failure = await fetchVariationRunByKey("key-1", { maxAttempts: 1 }).catch((error: unknown) => error);
+
+      expect(calls).toHaveLength(1);
+      expect(failure).toBeInstanceOf(ApiError);
+      expect((failure as ApiError).status).toBe(503);
+    });
+
+    it("传 signal：真的转发给底层 fetch 请求（不是只在调用方那侧空转）——abort 后请求直接失败（AbortError），不进入 http.ts 的重试分支", async () => {
+      const controller = new AbortController();
+      // 只认转发过去的 `init.signal`，不认测试里自己那个 `controller` 变量——这样才能证明
+      // `fetchVariationRunByKey` 确实把 `signal` 转给了 `apiFetchJson`/底层 `fetch`，而不是
+      // 调用方传了也没用。
+      const fetchSpy = vi.fn(
+        (_url: string, init: RequestInit = {}) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchSpy);
+
+      const failurePromise = fetchVariationRunByKey("key-1", { signal: controller.signal, maxAttempts: 1 }).catch(
+        (error: unknown) => error,
+      );
+      controller.abort();
+      const failure = await failurePromise;
+
+      expect(failure).toBeInstanceOf(DOMException);
+      expect((failure as DOMException).name).toBe("AbortError");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 describe("acceptVariationCandidates", () => {

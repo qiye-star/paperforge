@@ -163,10 +163,10 @@ function ScopeProbe(): null {
   return null;
 }
 
-function Harness({ entry, withScope = false }: { entry: string; withScope?: boolean }): ReactElement {
+function Harness({ entry, withScope = false }: { entry: string | string[]; withScope?: boolean }): ReactElement {
   const page = (
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[entry]}>
+      <MemoryRouter initialEntries={Array.isArray(entry) ? entry : [entry]}>
         <Routes>
           <Route
             path="/bank"
@@ -475,21 +475,27 @@ describe("BankPage——检索状态进 URL", () => {
     expect(currentParams().get("type")).toBe("fill");
   });
 
-  it("当前页比总览返回的 pageCount 大（比如批量操作后这一页空了）：page 被回退到最后一页，用 replace 不留历史（final-review-C M1）", async () => {
+  it("当前页比总览返回的 pageCount 大（比如批量操作后这一页空了）：page 被回退到最后一页，用 replace 不是 push（final-review-C M1，残留轮修正测试）", async () => {
     on("GET", "/api/bank/overview", (call) => {
       const requestedPage = Number(call.url.searchParams.get("page") ?? "1");
       return jsonResponse(overview({ items: [], pagination: { page: requestedPage, pageCount: 1, pageSize: 30, total: 0 } }));
     });
-    await mounted.render(<Harness entry="/bank?page=3" />);
+    // 两条历史记录（挂载前就存在的、和当前这条），这样「回退一步」在 replace 与 push 两种情况下
+    // 落地的地方不一样，才能真正分辨钳page的这一下是不是 replace：
+    // - replace（期望）：钳位改写的是当前这一条，历史长度不变，回退一步落到第 0 条（q=历史条目）；
+    // - push（bug）：钳位另起一条，历史变成 3 条，回退一步落到的还是第 1 条（page=3，钳位之前那条）。
+    // 上一版用单条历史，「回退」在两种情况下都无处可退，测不出区别（残留轮发现的问题）。
+    await mounted.render(<Harness entry={["/bank?q=历史条目", "/bank?page=3"]} />);
     await waitFor(() => query(".bank-explorer") !== null, "题库页挂载");
 
     await waitFor(() => currentParams().has("page") === false, "page 被回退到 1（省略参数）");
     expect(overviewCalls().at(-1)!.url.searchParams.get("page")).toBe("1");
 
-    // replace：没有多出一条历史记录，后退还在原地（唯一的历史条目）。
     await act(async () => {
       void navigateTo?.(-1);
     });
+    // replace：历史长度没变，回退一步直接到挂载前就有的那条（q=历史条目），而不是钳位之前的 page=3。
+    expect(currentParams().get("q")).toBe("历史条目");
     expect(currentParams().has("page")).toBe(false);
   });
 

@@ -17,7 +17,7 @@ import { ApiError, createQueryClient, type ModelProfile, type VariationRunOut } 
 import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../../settings/shared/domTestUtils";
 import { makeQuestion } from "../bankFixtures";
 import { makeRun, makeRunningRun } from "./variationFixtures";
-import { IDEMPOTENCY_KEY_PATTERN } from "./variationRunMachine";
+import { IDEMPOTENCY_KEY_PATTERN, REPLAY_CHECK_TIMEOUT_MS } from "./variationRunMachine";
 import { VariationDialog } from "./VariationDialog";
 
 const h = vi.hoisted(() => ({
@@ -562,6 +562,60 @@ describe("待重放时锁定参数", () => {
       await click(buttonByText($(".variation-dialog > footer")!, "取消"));
       await advance(0);
 
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("这一次查是有界的：只尝试一次（maxAttempts: 1）、带 abort 信号，不叠加 http.ts 默认的 5 次退避（残留轮）", async () => {
+      const first = await interrupt();
+      h.fetchByKey.mockResolvedValueOnce(makeRun());
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+
+      const [key, options] = h.fetchByKey.mock.calls.at(-1)! as [string, { signal?: AbortSignal; maxAttempts?: number }];
+      expect(key).toBe(first.idempotencyKey);
+      expect(options.maxAttempts).toBe(1);
+      expect(options.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it("查的这段时间显示「正在确认本批是否已生成…」（可见反馈，不只是按钮变灰），关闭类操作与「重试」都锁住", async () => {
+      await interrupt();
+      const pending = deferred<VariationRunOut | null>();
+      h.fetchByKey.mockReturnValueOnce(pending.promise);
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+
+      expect($(".variation-dialog > footer p")?.textContent).toBe("正在确认本批是否已生成…");
+      expect(buttonByText($(".variation-dialog > footer")!, "取消")?.disabled).toBe(true);
+      expect(buttonByText($(".variation-dialog > footer")!, "重试")?.disabled).toBe(true);
+      expect($<HTMLButtonElement>('header button[aria-label="关闭"]')?.disabled).toBe(true);
+
+      await act(async () => {
+        pending.resolve(null);
+      });
+      await advance(0);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it(`半开连接（请求挂起不回来）：约 ${REPLAY_CHECK_TIMEOUT_MS} ms 超时自动 abort，按今天的样子关闭，不会永远锁住`, async () => {
+      await interrupt();
+      h.fetchByKey.mockImplementationOnce(
+        (_key: string, options?: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+
+      await click(buttonByText($(".variation-dialog > footer")!, "取消"));
+      await advance(0);
+      expect($(".variation-dialog > footer p")?.textContent).toBe("正在确认本批是否已生成…");
+      expect(onClose).not.toHaveBeenCalled();
+
+      await advance(REPLAY_CHECK_TIMEOUT_MS - 500);
+      expect(onClose).not.toHaveBeenCalled();
+
+      await advance(500);
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });

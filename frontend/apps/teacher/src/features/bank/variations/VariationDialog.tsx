@@ -6,7 +6,7 @@
  * - 编辑 / 失败：参数表单（质量模式卡片、难度、数量、题图工具、命题模型、审校模型（仅独立审校）、重点变化、补充要求），
  *   失败时表单上方给 `describeBankError` 的文案，「开始生成」即重试（键换没换由状态机决定）；
  *   **网络中断保留了键时（`pendingReplay`）锁住参数、主按钮换成「重试」**——服务端按键重放、不看参数，这时改了参数
- *   也拿不到改过的结果；要改参数只能关掉重开（新键）。
+ *   也拿不到改过的结果；点「取消」不会立刻放行去改参数——见下面「关闭」一段，这个键可能还有候选没取走，会先查一次。
  * - 运行中：三步进度，**当前步来自轮询到的真实阶段**（`generating`/`validating`/`reviewing`）；
  * - 审阅：`CandidateReview`。
  *
@@ -14,7 +14,11 @@
  * **待重放（`pendingReplay`）时关闭会先按键查一次**（final-review-D M3，`useVariationRun.
  * checkReplayBeforeClose`）：这个键可能已经在服务端跑完/还在跑，直接关闭会把它的结果晾在一边、重开又是
  * 新键再计费一次。候选已就绪就转去审阅、还在跑就回到运行中（两种都不关闭），只有查不到 / 是终态 / 请求本身
- * 失败才真的关闭——查的这段时间（`checkingReplay`）关闭类操作都锁住。
+ * 失败 / 超时才真的关闭——**这一次查是有界的**（残留轮修正）：一次尝试不重试
+ * （`fetchVariationRunByKey(key, { maxAttempts: 1, signal })`），`REPLAY_CHECK_TIMEOUT_MS`
+ * （约 5 s）没回来就 abort，不会像轮询那样叠上 `http.ts` 默认的 5 次退避、把控件锁住 7.5 s 以上
+ * 却什么都不说；查的这段时间（`checkingReplay`）底注换成「正在确认本批是否已生成…」（可见反馈，
+ * 不只是按钮变灰），关闭类操作与「重试」都锁住，防止和这次查一起抢跑。
  * 骨架照 `settings/shared/ConfirmDialog.tsx`：Esc、点背景（只认点在遮罩本身）、打开时焦点落到对话框上。
  * 对话框只在 `BankPage` 有变式来源时挂载、按来源 id 换 key——每次打开都是新状态机、新幂等键。
  * `onActiveChange(active)`：一旦发出过请求（阶段离开 editing）就报 `true`，页面据此不再因为重新拉取的数据里
@@ -363,12 +367,14 @@ export function VariationDialog({ question, onClose, onAccepted, onDiscarded, on
             ) : null}
 
             <footer>
-              <p>
-                {locked
-                  ? "刚才的请求可能已经在服务端生成完毕；在这批结果被取回或确认丢失之前，参数保持锁定——点「重试」按原样重放，点「取消」会先去确认一次这批结果。"
-                  : reviewed
-                    ? "默认采用固定双 Agent 流程，避免自由对话带来的成本与不确定性。"
-                    : "快速模式成本更低，建议老师更仔细核对答案。"}
+              <p aria-live="polite">
+                {checkingReplay
+                  ? "正在确认本批是否已生成…"
+                  : locked
+                    ? "刚才的请求可能已经在服务端生成完毕；在这批结果被取回或确认丢失之前，参数保持锁定——点「重试」按原样重放，点「取消」会先去确认一次这批结果。"
+                    : reviewed
+                      ? "默认采用固定双 Agent 流程，避免自由对话带来的成本与不确定性。"
+                      : "快速模式成本更低，建议老师更仔细核对答案。"}
               </p>
               <div>
                 <button type="button" className="btn" disabled={busy} onClick={requestClose}>

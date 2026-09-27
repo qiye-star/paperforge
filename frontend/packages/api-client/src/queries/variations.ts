@@ -64,11 +64,20 @@ export async function fetchVariationRun(runId: string): Promise<VariationRunOut>
 /**
  * `GET /variation-runs/by-key/{idempotencyKey}`——生成期间的轮询入口（Task 16）。404（这个键还
  * 没有对应的运行，或压根不存在）落回 `null`；其余错误照抛，调用方按 `.code` 分支。
+ *
+ * `options` 透传给 `apiFetchJson`（`signal`/`maxAttempts`，两者都是 `ApiFetchOptions` 已有的字段，
+ * 这里只是把它们从调用方转发过去）——`useVariationRun.checkReplayBeforeClose`（final-review 残留轮
+ * item 4）用它把关闭前的最后一次确认收紧成**一次尝试、约 5 s 超时**：轮询用的默认调用（不传
+ * `options`）完全不受影响，还是走 `http.ts` 的默认重试。
  */
-export async function fetchVariationRunByKey(idempotencyKey: string): Promise<VariationRunOut | null> {
+export async function fetchVariationRunByKey(
+  idempotencyKey: string,
+  options: { signal?: AbortSignal; maxAttempts?: number } = {},
+): Promise<VariationRunOut | null> {
   try {
     return await apiFetchJson<VariationRunOut>(
       `/variation-runs/by-key/${encodeURIComponent(idempotencyKey)}`,
+      options,
     );
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
