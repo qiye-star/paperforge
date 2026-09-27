@@ -31,7 +31,7 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > （点击死区 + 几何空操作 + 按页对齐比较）；框选数字微调读的是被投影抹掉几何的旧值。
 >
 > **09b（2026-09-27，`docs/rebuild/09b`，决策 44~47）**：视觉改版与品牌——产品名「卷匠」、标志「圈题」；平台式布局（顶栏 +
-> 分组侧栏）、藏青主色、红圈只表示「需要老师处理」；样式拆成 `packages/ui/src/styles/{tokens,legacy,base,shell,settings,upload,review}.css`，
+> 分组侧栏）、藏青主色、红圈只表示「需要老师处理」；样式拆成 `packages/ui/src/styles/{tokens,legacy,base,shell,settings,bank,upload,review}.css`，
 > 现役样式只引用令牌；不请求外部字体；界面文案不写「AI」。四个特效组件与 `/dashboard` 已删除。设计稿是设计画布「卷匠」页，见 `packages/ui/CLAUDE.md`。
 >
 > **10e §八（验收后补充）**：左栏「题图绑定」列出全部待绑定图片；绑定面板改为勾选清单（默认勾下一题 + 再下一题，≥ 2 题落成
