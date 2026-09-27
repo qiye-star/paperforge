@@ -959,6 +959,48 @@ async def test_review_below_threshold_fails_the_run(
     assert run["errorCode"] == "variation_rejected"
     assert run["error"] == problem["detail"]
     assert run["completedAt"] is not None
+
+
+async def test_failed_run_persists_the_rule_layer_rejection_count(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    scripted: dict[str, Any],
+) -> None:
+    """final-fix Task 5（A-Minor-2）：``count=2`` 时候选池窗口是 ``target_count + 2 = 4``——命题
+
+    Agent 返回 4 道候选，3 道题型与原题（single）不一致被规则层淘汰，只剩 1 道 < 2 道要求 →
+    ``too_few_candidates`` 422（HTTP 响应体 ``extra.rejected`` 按 §4.3 截断到两条）。此前
+    ``_RunWriter.fail`` 只写 ``error``/``error_code``，``GET /variation-runs/by-key/{key}`` 对
+    失败的运行恒报 ``workflow.rejectedCandidateCount: 0``/``rejectedReasons: []``——修完之后
+    必须报出规则层真实淘汰的 3 道、3 条非空原因（不是截断后的 2 条）。
+    """
+    await _seed_profile(session_factory)
+    source = await _seed_source(session_factory, seeded_teacher)
+    bad_1 = _variation("已知 x + 7 = 9，求 x 的值是多少？", type="multiple")
+    bad_2 = _variation("已知 x + 8 = 10，求 x 的值是多少？", type="multiple")
+    bad_3 = _variation("已知 x + 6 = 8，求 x 的值是多少？", type="multiple")
+    good = _variation("已知 x + 3 = 7，求 x 的值是多少？")
+    scripted["current"] = ScriptedModel(results=[_generation(bad_1, bad_2, bad_3, good)])
+    key = _key()
+
+    response = await _generate(client, mint_token(), source.question.id, count=2, idempotencyKey=key)
+
+    assert response.status_code == 422, response.text
+    problem = response.json()
+    assert problem["code"] == "variation_rejected"
+    assert problem["extra"]["rule"] == "too_few_candidates"
+    assert len(problem["extra"]["rejected"]) == 2  # HTTP 响应体截断到两条（§4.3），不是完整计数
+
+    by_key = await client.get(f"/variation-runs/by-key/{key}", headers=_auth(mint_token()))
+    assert by_key.status_code == 200, by_key.text
+    run = by_key.json()
+    assert run["status"] == "failed"
+    workflow = run["workflow"]
+    assert workflow["rejectedCandidateCount"] == 3
+    assert len(workflow["rejectedReasons"]) == 3
+    assert all(reason for reason in workflow["rejectedReasons"])
     assert run["candidates"] == []
 
 

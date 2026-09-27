@@ -246,9 +246,11 @@ class VariationCandidateStatus(StrEnum):
 
 
 class VariationDiagramMode(StrEnum):
-    """docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略，旧系统没有这个维度
-    （题图生成是本阶段新增能力）。``auto`` 由命题模型按题目是否需要配图自行决定；
-    ``never`` 强制本批变式一律不出题图。"""
+    """docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略。旧系统的
+    ``app/api/questions/[questionId]/variations/route.ts`` 已经接受 ``diagramMode``
+    （``auto``/``never``，缺省 ``auto``，非法值报错），这里原样移植取值，不是新增维度——
+    本阶段新增的是**题图本身**的落地（DSL 解析 + SVG + PNG 栅格化），不是这个参数。
+    ``auto`` 由命题模型按题目是否需要配图自行决定；``never`` 强制本批变式一律不出题图。"""
 
     AUTO = "auto"
     NEVER = "never"

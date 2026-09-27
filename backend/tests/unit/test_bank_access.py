@@ -29,7 +29,12 @@ def test_teacher_cannot_delete_a_colleagues_question() -> None:
 
 
 def test_teacher_cannot_delete_when_created_by_is_missing() -> None:
-    """``created_by`` 为空（上传者账号已被删除）：教师的身份再也对不上它，一律拒绝。"""
+    """调用方传入的是有效创建者（题目自己的 ``created_by``，为空则是所属文档的上传者，见
+
+    ``access.py`` 模块 docstring）。这里的 ``None`` 因此只对应两条外键都是 ``NULL`` 的情形
+    ——题目自己没有创建者，它所属文档的上传者账号也已经被删除——教师的身份再也对不上任何
+    一边，一律拒绝。
+    """
     ctx = _ctx(Role.TEACHER, uuid4())
     assert can_delete_question(ctx, created_by=None, visibility=QuestionVisibility.PRIVATE) is False
 

@@ -169,6 +169,28 @@ async def test_create_duplicate_sibling_name_is_case_insensitive(
     assert response.json()["code"] == "duplicate_name"
 
 
+async def test_create_duplicate_sibling_name_with_non_ascii_uppercase_is_409(
+    client: AsyncClient, mint_token: MintTokenFn, seeded_teacher: SeededTeacher
+) -> None:
+    """final-fix Task 4（B-Minor-2）：``func.lower(QuestionFolder.name) == name.lower()`` 一侧
+
+    在 DB 里 lower、一侧在 Python 里 lower——非 ASCII 大写字符（这里用希腊字母 Ω）在两边算出
+    不一样的结果：SQLite 的 ``lower()`` 只认 ASCII，``Ω专题`` 原样不变；Python 的
+    ``str.lower()`` 按全 Unicode 规则把它变成 ``ω专题``。两侧因此永远比不出「相等」，即使
+    创建的是**逐字节相同**的名字，重名检查也形同虚设（此前探测结果：创建两次都是 201）。
+    两侧都改成 ``func.lower()`` 之后必须 409；纯 ASCII 的大小写不敏感（``Math``/``math``）
+    继续 409（``test_create_duplicate_sibling_name_is_case_insensitive`` 已覆盖，不重复）。
+    """
+    token = mint_token()
+    first = await _create(client, token, name="Ω专题")
+    assert first.status_code == 201, first.text
+
+    response = await _create(client, token, name="Ω专题")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "duplicate_name"
+
+
 async def test_create_same_name_under_different_parents_is_allowed(
     client: AsyncClient, mint_token: MintTokenFn, seeded_teacher: SeededTeacher
 ) -> None:

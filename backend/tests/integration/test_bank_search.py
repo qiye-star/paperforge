@@ -13,7 +13,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+import pytest
+from sqlalchemy import text, update
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from jianti_adapters.bank.search_repository import (
     BankQuery,
@@ -25,9 +28,12 @@ from jianti_adapters.bank.search_repository import (
     search_cards,
 )
 from jianti_adapters.bank.snapshots import load_variation_source
+from jianti_adapters.db.enums import DocumentStatus, QuestionStatus, QuestionType
 from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
+from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_domains.bank.variation_hash import variation_source_hash
 from tests.integration._seed import SeedFactory
+from tests.integration.conftest import CommittedTenantFactory
 
 _T0 = datetime(2026, 9, 1, 8, 0, tzinfo=UTC)
 
@@ -123,3 +129,72 @@ async def test_variation_source_rereads_and_locks(seed: SeedFactory) -> None:
         await load_variation_source(seed.session, tenant_id=(await seed.tenant()).id, question_id=question.id)
         is None
     )
+
+
+async def test_variation_source_lock_blocks_a_concurrent_for_update_nowait(
+    committed_engine: AsyncEngine, committed_tenant: CommittedTenantFactory
+) -> None:
+    """final-fix Task 2（B-I1）：模块 docstring 声称 ``load_variation_source(lock=True)`` 真发
+
+    ``FOR UPDATE``，但此前只测了 ``populate_existing`` 重读，从未断言过锁本身。这里用两条真正
+    独立的物理连接（``committed_engine`` 的 ``NullPool``——``db_session``/``seed`` 那条 SAVEPOINT
+    连接看不到另一条连接的行锁，见 conftest 的 ``committed_engine`` docstring）：会话 A 锁住原题
+    那一行并保持事务打开，会话 B 对同一行 ``SELECT ... FOR UPDATE NOWAIT`` 必须立刻拿不到锁
+    （asyncpg ``LockNotAvailableError``，SQLSTATE 55P03），而不是等待或悄悄拿到。
+
+    RED：临时删掉 ``snapshots.py`` 的 ``.with_for_update()``（不提交）会让这条测试失败——会话 B
+    的 ``FOR UPDATE NOWAIT`` 拿到锁、正常返回一行，断言 ``pytest.raises(DBAPIError)`` 落空。
+    """
+    tenant = await committed_tenant.tenant()
+    async with AsyncSession(committed_engine, expire_on_commit=False) as seed_session, seed_session.begin():
+        document = Document(
+            tenant_id=tenant.id,
+            name="锁测试卷",
+            mime_type="application/pdf",
+            status=DocumentStatus.COMPLETE,
+            page_count=1,
+        )
+        seed_session.add(document)
+        await seed_session.flush()
+        section = DocumentSection(
+            tenant_id=tenant.id, document_id=document.id, ordinal=1, label="第一节"
+        )
+        seed_session.add(section)
+        await seed_session.flush()
+        question = Question(
+            tenant_id=tenant.id,
+            document_id=document.id,
+            section_id=section.id,
+            number="1",
+            type=QuestionType.SINGLE,
+            stem="锁测试题干",
+            answer="A",
+            analysis="",
+            page_number=1,
+            bbox={"x": 0, "y": 0, "width": 10, "height": 10},
+            status=QuestionStatus.APPROVED,
+        )
+        seed_session.add(question)
+        await seed_session.flush()
+        question_id = question.id
+
+    locker = AsyncSession(committed_engine, expire_on_commit=False)
+    await locker.begin()
+    try:
+        locked = await load_variation_source(
+            locker, tenant_id=tenant.id, question_id=question_id, lock=True
+        )
+        assert locked is not None
+
+        async with AsyncSession(committed_engine) as other, other.begin():
+            with pytest.raises(DBAPIError) as exc_info:
+                await other.execute(
+                    text("SELECT id FROM questions WHERE id = :id FOR UPDATE NOWAIT"),
+                    {"id": str(question_id)},
+                )
+            # ``DBAPIError.orig`` 类型是 ``BaseException | None``——``getattr`` 而不是裸属性访问，
+            # 同 ``tests/integration/_helpers.py::assert_violates`` 处理 asyncpg 异常的写法一致。
+            assert getattr(exc_info.value.orig, "sqlstate", None) == "55P03"
+    finally:
+        await locker.rollback()
+        await locker.close()

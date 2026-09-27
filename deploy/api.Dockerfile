@@ -62,8 +62,11 @@ FROM base AS runtime
 
 # 题图栅格化（jianti_adapters/bank/diagram_raster.py，D2：resvg-py）靠系统字体渲染中文，
 # resvg 不带任何内置字体——不装中文字体的话中文题图会渲染成方块/缺字。
-# 只有 worker（识题/变式生成流程会调 render_diagram_png）真正需要这个包，但 api 与 worker
-# 共用同一个 runtime 层，装在这里而不是分别在 api/worker 两个 leaf stage 里重复一遍。
+# 只有 api 进程真正需要这个包（`render_diagram_png` 只被 jianti_adapters/bank/
+# variation_service.py 与 jianti_api/variation_schemas.py 调用——采用变式时生成候选题预览、
+# 生成运行回执时的题图预览，都是 HTTP 请求路径；worker 没有任何代码 import 它）。装在
+# 共用的 runtime 层而不是只装进 api 这一个 leaf stage，是因为 api 与 worker 本来就共用同一个
+# runtime 层——分别在两个 leaf stage 里各装一遍不会更省，反而多一份要保持同步的 apt 列表。
 # apt-get 需要 root：`base` 阶段末尾已经切到非 root 的 jianti，这里临时切回 root 装完包
 # 再切回去，两个 leaf stage 最终仍以 jianti 运行。
 USER root

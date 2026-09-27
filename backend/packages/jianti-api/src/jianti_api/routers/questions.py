@@ -439,6 +439,10 @@ async def batch_delete_questions(
     2. 按 R19 展开成整组——每个 id 换成它所在合并组的全部成员（不在组里就是它自己）。
     3. 展开后每一道都要过 ``jianti_domains.bank.access.can_delete_question``（教师只能删
        自己创建的题、学校管理员只能删校本题库的题），否则整批 404——不静默摘掉几道就当成功。
+       传给它的「创建者」是**有效创建者**：``questions.created_by`` 非空就用它，否则落到
+       它所属 ``documents.created_by``（识题管道的 INSERT 从不写前者，10f 决策 42「自己
+       创建」对一道导入题就是「上传了它」）——两条外键都是 NULL（上传者账号已被删除）才
+       真的拒绝。
     4. 收集只属于这些题的对象 key（题图/变式图，在动数据库之前）；落库顺序：先删这些组的
        ``question_merge_groups`` 行（``main_question_id`` 对 ``questions`` 是 RESTRICT，
        必须先删组才轮到删题；**不调用** ``leave_group``——整组都删，没有谁需要继承内容，
@@ -447,8 +451,12 @@ async def batch_delete_questions(
        ``IntegrityError`` 翻译成 ``QuestionReferencedError``（409），回滚这个 SAVEPOINT，
        不静默把题从试卷/作业里删掉（R8，旧系统 ``lib/question-bulk-actions.ts`` 的行为是
        明确要消灭的技术债）。
-    5. 提交之后清理本租户不再被任何题引用的孤儿 ``tags`` 行。
-    6. 对象删除是尽力而为的（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，
+    5. 这个 SAVEPOINT 提交之后，清理本租户不再被任何题引用的孤儿 ``tags`` 行，然后**真正
+       提交整个事务**（``session.commit()``，不是上面那次 SAVEPOINT 释放）——``get_session``
+       依赖的最终提交发生在响应已经发出之后，必须在这里提前提交，删对象才不会跑在一次可能
+       失败的 COMMIT 之前（B-Minor-1：否则失败的 COMMIT 会留下题目行，但它们的题图已经被
+       删掉，客户端却已经被告知 ``deleted: N``）。
+    6. 提交之后才尽力删除对象（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，
        从不让这次已经成功的数据库删除变成 500。
     """
     unique_ids = list(dict.fromkeys(payload.ids))
@@ -466,19 +474,24 @@ async def batch_delete_questions(
 
     expanded = await expand_to_groups(session, tenant_id=ctx.tenant_id, ids=unique_ids)
 
-    questions = list(
-        (
-            await session.execute(
-                select(Question).where(
-                    Question.tenant_id == ctx.tenant_id, Question.id.in_(expanded.question_ids)
-                )
+    rows = (
+        await session.execute(
+            select(Question, Document.created_by)
+            .join(Document, Document.id == Question.document_id)
+            .where(
+                Question.tenant_id == ctx.tenant_id,
+                Question.id.in_(expanded.question_ids),
+                Document.tenant_id == ctx.tenant_id,
             )
         )
-        .scalars()
-        .all()
-    )
-    for question in questions:
-        if not can_delete_question(ctx, created_by=question.created_by, visibility=question.visibility):
+    ).all()
+    questions = [question for question, _document_created_by in rows]
+    for question, document_created_by in rows:
+        # 有效创建者：题目自己的 created_by 优先，为空（识题管道从不写这一列）就落到
+        # 它所属文档的上传者——10f 决策 42「自己创建」对一道导入题就是「上传了它」。
+        # 两边都是 NULL（上传者账号已被删除，两条外键都 SET NULL）才真的拒绝。
+        effective_owner = question.created_by if question.created_by is not None else document_created_by
+        if not can_delete_question(ctx, created_by=effective_owner, visibility=question.visibility):
             raise NotFoundError("部分题目不存在或不属于当前教师")
 
     question_ids = [question.id for question in questions]
@@ -513,7 +526,13 @@ async def batch_delete_questions(
             ~exists(select(QuestionTag.tag_id).where(QuestionTag.tag_id == Tag.id)),
         )
     )
-    await session.flush()
+    # 必须在删对象之前真正提交（不是 SAVEPOINT 释放）：``get_session`` 的最终 commit 发生在
+    # 依赖退出栈里，FastAPI 0.141 在响应已经发送之后才关闭它——如果对象删除还留在提交之前，
+    # 一次失败的 COMMIT 会留下这些题目行，但它们的题图/变式图已经被删掉，且客户端已经被
+    # 告知 deleted: N（B-Minor-1）。这里提前 commit 不会把批量删除拆成"部分成功"：数据库
+    # 那半边此刻已经不可逆——真正需要保证原子性的是它自己（上面那个 SAVEPOINT），对象存储
+    # 从来就是尽力而为、非事务性的（见 ``_delete_objects_best_effort`` docstring）。
+    await session.commit()
 
     failures = await _delete_objects_best_effort(store, cleanup_keys, tenant_id=ctx.tenant_id)
     return BatchDeleteResult(deleted=len(question_ids), file_cleanup_failures=failures)

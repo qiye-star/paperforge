@@ -131,3 +131,29 @@ async def test_batch_delete_clears_variation_parent_link_but_keeps_provenance(
         variation_kind=child.variation_kind,
         variation_review=child.variation_review,
     )
+
+
+async def test_batch_delete_pdf_extracted_question_uses_document_uploader_as_owner(
+    seed: SeedFactory,
+) -> None:
+    """final-fix Task 1（B-C1），真实 PostgreSQL 上再钉一次：识题管道的 ``persist_question``
+
+    从不写 ``questions.created_by``——种一道形状与它一致的题（``created_by=None``，所属文档
+    的上传者是当前教师），``batch_delete_questions`` 必须把它当成教师自己的题一并删掉。
+    ``tests/api/test_question_bulk.py`` 已经用内存 SQLite 覆盖了同一条路径，这里额外用真实
+    PG 走一遍完整的 JOIN + RESTRICT 外键删除顺序，确认没有方言差异。
+    """
+    tenant = await seed.tenant(kind="school")
+    owner = await seed.user()
+    document = await seed.document(tenant.id, status="complete", created_by=owner.id)
+    section = await seed.section(document)
+    question = await seed.question(document, section, "1", status="approved", created_by=None)
+
+    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=owner.id)
+    store = InMemoryStorage()
+    payload = BatchDeleteQuestionsRequest(ids=[question.id])
+
+    result = await batch_delete_questions(payload, ctx, seed.session, store)
+
+    assert result.deleted == 1
+    assert (await seed.session.get(Question, question.id)) is None

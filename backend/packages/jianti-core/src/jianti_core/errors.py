@@ -568,11 +568,31 @@ class VariationRejectedError(ValidationError):
     不变量表）。旧系统靠错误消息文案里的「候选/审校」关键词做正则匹配来决定这条落 502 还是
     422（``app/api/questions/[questionId]/variations/route.ts::errorStatus``）——这里改成
     类型化的 422，不再依赖文案。``extra.rule`` 是触发拒绝的规则码，``extra.rejected`` 是被
-    淘汰的候选及其原因（前两条）。
+    淘汰的候选及其原因（前两条，§4.3 冻结的 HTTP 响应形状，不能变）。
+
+    ``rejected_candidate_count``/``all_rejected_reasons`` 是**实例属性**，不进 ``self.extra``
+    （``jianti_api/errors.py`` 只读 ``exc.extra`` 拼 RFC7807 的 ``extra`` 字段，这两个属性因此
+    不会泄漏进 HTTP 响应）——运行失败收尾（``variation_service.py`` 的 ``_RunWriter.fail``）
+    要把规则层完整的淘汰计数/原因写进 ``variation_runs.result_json``，供
+    ``GET /variation-runs/...`` 报出真实的 ``workflow.rejectedCandidateCount``/
+    ``rejectedReasons``，而不是把 HTTP 错误响应里那截断到两条的 ``extra.rejected`` 当成全量
+    （final-fix Task 5，A-Minor-2）。
     """
 
     code = "variation_rejected"
     default_message = "本批变式未通过质量检查，请重试"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        rejected_candidate_count: int = 0,
+        all_rejected_reasons: tuple[str, ...] = (),
+        **extra: object,
+    ) -> None:
+        super().__init__(message, **extra)
+        self.rejected_candidate_count = rejected_candidate_count
+        self.all_rejected_reasons = all_rejected_reasons
 
 
 class VariationRunStateConflictError(ConflictError):

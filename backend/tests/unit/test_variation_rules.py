@@ -326,6 +326,21 @@ def test_diagram_missing_when_stem_references_gen_ju_xia_tu() -> None:
     assert excinfo.value.code == "diagram_missing"
 
 
+def test_diagram_missing_when_allow_diagrams_is_none_and_stem_references_tu() -> None:
+    """final-fix Task 6（A-Minor-4）：``allow_diagrams=None``（未指定，只有采用时复验——
+
+    ``accept_variation_candidates`` 传的正是 ``None``——才会用到）按 ``auto`` 处理，**包括**
+    这条 ``diagram_missing`` 检查：``validate_variations`` 第 268 行只在 ``allow_diagrams is
+    False`` 时才跳过 ``parse_question_diagram``，``None`` 和 ``True`` 走的是同一条分支。此前
+    ``RuleContext.allow_diagrams`` 的字段注释写的是「按 auto 处理但不强制要求出图」，与代码
+    实际行为不符（正确说法：``None`` 与 ``True`` 在这条规则上完全等价），且没有测试钉住。
+    """
+    raw = [_variation(stem="如图，求阴影部分面积")]
+    with pytest.raises(VariationRuleError) as excinfo:
+        _validate(raw, count=1, allow_diagrams=None)
+    assert excinfo.value.code == "diagram_missing"
+
+
 def test_diagram_invalid_rejected() -> None:
     raw = [_variation(diagram={"version": 2, "kind": "geometry", "altText": "x", "elements": []})]
     with pytest.raises(VariationRuleError) as excinfo:

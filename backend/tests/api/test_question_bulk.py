@@ -53,22 +53,35 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+#: ``_seed_question`` 的 ``document_created_by`` 私有哨兵：区分「没传」与「显式传 None」，
+#: 让默认行为（文档创建者与题目创建者同一个人）与「测识题管道形状」两种调用方式共存一个签名。
+_UNSET: Any = object()
+
+
 async def _seed_question(
     session_factory: SessionFactory,
     *,
     tenant_id: UUID,
     created_by: UUID | None = None,
+    document_created_by: Any = _UNSET,
     visibility: QuestionVisibility = QuestionVisibility.PRIVATE,
     status: QuestionStatus = QuestionStatus.APPROVED,
     document_status: DocumentStatus = DocumentStatus.COMPLETE,
     stem: str = "示例题干",
     created_at: datetime | None = None,
 ) -> tuple[UUID, UUID]:
-    """一份文档 + 一节 + 一道题，返回 ``(document_id, question_id)``。"""
+    """一份文档 + 一节 + 一道题，返回 ``(document_id, question_id)``。
+
+    ``document_created_by`` 缺省时与 ``created_by`` 相同（多数测试不关心两者的差异）；
+    显式传入时可以摆出识题管道真正写出来的形状——``questions.created_by IS NULL`` 但
+    ``documents.created_by`` 是上传的教师（``ingestion/repository.py::persist_question``
+    的 INSERT 从不写前者，docs/rebuild/11 final-fix Task 1）。
+    """
+    effective_document_created_by = created_by if document_created_by is _UNSET else document_created_by
     async with session_factory() as session:
         document = Document(
             tenant_id=tenant_id,
-            created_by=created_by,
+            created_by=effective_document_created_by,
             name="批量操作测试卷",
             mime_type="application/pdf",
             page_count=1,
@@ -391,6 +404,80 @@ async def test_delete_success_cascades_assets_regions_and_tags(
         assert (await session.get(Tag, tag_id)) is None
 
 
+async def test_delete_pdf_extracted_question_uses_document_uploader_as_effective_owner(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+) -> None:
+    """final-fix Task 1（B-C1）：识题管道从不写 ``questions.created_by``——种一道形状与它
+
+    一致的题（``created_by=None``，所属文档的上传者是当前教师），批量删除必须把它当成
+    教师自己上传的题，而不是一律 404（此前的缺陷：几乎全部 PDF 导入题都删不掉）。
+    """
+    tenant_id = seeded_teacher.home_tenant.id
+    owner_id = seeded_teacher.user.id
+    _, question_id = await _seed_question(
+        session_factory, tenant_id=tenant_id, created_by=None, document_created_by=owner_id
+    )
+
+    response = await client.post(
+        "/questions/batch-delete", headers=_auth(mint_token()), json={"ids": [str(question_id)]}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["deleted"] == 1
+    assert await _question_row(session_factory, question_id) is None
+
+
+async def test_delete_pdf_extracted_question_under_a_colleagues_document_is_404(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_second_teacher: Any,
+) -> None:
+    """同样的形状（``created_by=None``），但文档是同事上传的——有效创建者是同事，仍然拒绝。"""
+    tenant_id = seeded_teacher.home_tenant.id
+    _, question_id = await _seed_question(
+        session_factory,
+        tenant_id=tenant_id,
+        created_by=None,
+        document_created_by=seeded_second_teacher.id,
+    )
+
+    response = await client.post(
+        "/questions/batch-delete", headers=_auth(mint_token()), json={"ids": [str(question_id)]}
+    )
+
+    assert response.status_code == 404, response.text
+    assert await _question_row(session_factory, question_id) is not None
+
+
+async def test_delete_when_question_and_document_creator_are_both_missing_is_404(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+) -> None:
+    """两条外键都是 NULL（题目自己没有创建者，所属文档的上传者账号也已经被删除）：
+
+    有效创建者也是 ``None``，教师的身份对不上任何一边，仍然拒绝——这是唯一真正应该
+    被拒绝的形状。
+    """
+    tenant_id = seeded_teacher.home_tenant.id
+    _, question_id = await _seed_question(
+        session_factory, tenant_id=tenant_id, created_by=None, document_created_by=None
+    )
+
+    response = await client.post(
+        "/questions/batch-delete", headers=_auth(mint_token()), json={"ids": [str(question_id)]}
+    )
+
+    assert response.status_code == 404, response.text
+    assert await _question_row(session_factory, question_id) is not None
+
+
 async def test_delete_a_colleagues_question_is_404(
     client: AsyncClient,
     session_factory: SessionFactory,
@@ -479,6 +566,64 @@ async def test_delete_storage_cleanup_failure_only_counts(
     body = response.json()
     assert body["deleted"] == 1
     assert body["fileCleanupFailures"] == 1
+
+
+async def test_delete_commits_before_deleting_storage_objects(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    memory_storage: InMemoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """final-fix Task 3（B-Minor-1）：对象删除必须跑在这次请求真正提交之后——不是
+
+    ``get_session`` 依赖退出栈里那次「响应已经发出之后」的提交，是处理函数自己在删对象
+    之前显式发出的那次。用两个 spy 记录调用顺序：``AsyncSession.commit``（不是 SAVEPOINT
+    释放的 ``nested.commit()``，那是另一个对象的方法，不会被这个 spy 拦到）与
+    ``store.delete_many``，断言前者先发生。
+    """
+    tenant_id = seeded_teacher.home_tenant.id
+    owner_id = seeded_teacher.user.id
+    document_id, question_id = await _seed_question(
+        session_factory, tenant_id=tenant_id, created_by=owner_id
+    )
+    key = crop_key(document_id, question_id, uuid4())
+    async with session_factory() as session:
+        session.add(
+            QuestionAsset(
+                tenant_id=tenant_id,
+                question_id=question_id,
+                kind="figure",
+                role="question",
+                crop_key=key,
+                bbox=_BBOX,
+            )
+        )
+        await session.commit()
+
+    events: list[str] = []
+    original_commit = AsyncSession.commit
+
+    async def _commit_spy(self: AsyncSession) -> None:
+        events.append("commit")
+        await original_commit(self)
+
+    async def _delete_many_spy(keys: list[str], *, bucket: Any) -> list[str]:
+        events.append("delete_many")
+        return []
+
+    monkeypatch.setattr(AsyncSession, "commit", _commit_spy)
+    monkeypatch.setattr(memory_storage, "delete_many", _delete_many_spy)
+
+    response = await client.post(
+        "/questions/batch-delete", headers=_auth(mint_token()), json={"ids": [str(question_id)]}
+    )
+
+    assert response.status_code == 200, response.text
+    assert "commit" in events
+    assert "delete_many" in events
+    assert events.index("commit") < events.index("delete_many")
 
 
 async def test_delete_school_admin_can_delete_school_visibility_question(

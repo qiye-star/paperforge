@@ -128,14 +128,23 @@ def _rules_or_reject[T](fn: Callable[[], T], *, rejected: tuple[str, ...] = ()) 
 
     ``err.rejected or rejected``：``select_candidate_pool`` 失败时错误自带淘汰原因
     （用它）；``apply_review`` 失败（如 ``review_below_threshold``）时错误本身不带
-    ``rejected``，落回调用方传入的候选池阶段淘汰原因（``pool.rejected``）——两种情况都只取
-    前两条写进 ``extra["rejected"]``（§4.3）。
+    ``rejected``，落回调用方传入的候选池阶段淘汰原因（``pool.rejected``）——两种情况下这都是
+    **完整**列表（``too_few_candidates`` 的 ``err.rejected``、或候选池阶段的 ``pool.rejected``
+    都没有被截断过）。HTTP 响应体的 ``extra["rejected"]`` 仍然只取前两条（§4.3 冻结的形状）；
+    完整的计数与原因额外记在异常实例的 ``rejected_candidate_count``/``all_rejected_reasons``
+    上（不进 ``extra``，见 ``VariationRejectedError`` docstring），供失败收尾把它们写进运行的
+    ``result_json``（final-fix Task 5，A-Minor-2）。
     """
     try:
         return fn()
     except VariationRuleError as err:
+        full = list(err.rejected or rejected)
         raise VariationRejectedError(
-            err.message, rule=err.code, rejected=list(err.rejected or rejected)[:2]
+            err.message,
+            rule=err.code,
+            rejected=full[:2],
+            rejected_candidate_count=len(full),
+            all_rejected_reasons=tuple(full),
         ) from err
 
 

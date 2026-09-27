@@ -176,7 +176,10 @@ class RuleContext:
     source_stem: str
     allowed_tags: tuple[str, ...]
     fallback_tags: tuple[str, ...]
-    allow_diagrams: bool | None  # None = 未指定（采用时复验用，按 auto 处理但不强制要求出图）
+    # None = 未指定（只有采用时复验——accept_variation_candidates 传 None——会用到）；
+    # 按 auto 处理，且与 True 在规则上完全等价，包括「引用了图形却没给题图数据」一样拒绝
+    # （diagram_missing）——不是"不强制要求出图"，那是 False（never）才有的豁免。
+    allow_diagrams: bool | None
 
 
 @dataclass(frozen=True, slots=True)

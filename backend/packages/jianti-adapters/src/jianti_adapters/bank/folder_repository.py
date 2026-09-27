@@ -4,8 +4,9 @@
 
 - ``load_parents``：整张 ``(id, parent_id)`` 表读进内存，供规则层算深度/查环——租户的文件夹很少
   （brief 原话），不写递归 CTE。
-- ``ensure_name_available``：创建/改名前查同级重名（``func.lower(name) == name.lower()``，
-  ASCII 大小写不敏感，排除自身）。
+- ``ensure_name_available``：创建/改名前查同级重名（两侧都用 ``func.lower()`` 在 DB 里比较，
+  排除自身——不能一侧 DB lower、一侧 Python ``str.lower()``，见 ``_duplicate_sibling_exists``
+  的说明）。
 - ``question_count``：``QuestionFolderOut.questionCount`` 用的直属**卡片**数——「卡片」＝不在
   合并组里的题 + 各组主版本（10f §4.3），「在题库里」＝``status = approved`` 且所属文档
   ``status = complete``（R25）。两条谓词用 ``jianti_adapters.bank.question_groups`` 的
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.question_groups import card_condition, in_bank_condition
@@ -98,9 +99,14 @@ class FolderRepository:
     async def _duplicate_sibling_exists(
         self, *, parent_id: UUID | None, name: str, exclude_id: UUID | None
     ) -> bool:
+        # 两边都在 DB 里 lower（不是一边 DB、一边 Python）：SQLite 的 ``lower()`` 只认 ASCII，
+        # PostgreSQL 的取决于 ``LC_CTYPE``，但只要两侧走同一条 lower()，比较就是自洽的——之前
+        # 拿 Python 的 ``str.lower()``（全 Unicode）去比 DB 的 ``func.lower()``（ASCII-only）,
+        # 非 ASCII 大写字符（比如希腊字母 Ω）两边算出的结果不一致，重名检查形同虚设
+        # （B-Minor-2：探测过"Ω专题"创建两次拿到 201/201）。
         stmt = select(QuestionFolder.id).where(
             QuestionFolder.tenant_id == self._tenant_id,
-            func.lower(QuestionFolder.name) == name.lower(),
+            func.lower(QuestionFolder.name) == func.lower(literal(name)),
         )
         stmt = stmt.where(
             QuestionFolder.parent_id.is_(None) if parent_id is None else QuestionFolder.parent_id == parent_id

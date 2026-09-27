@@ -22,7 +22,10 @@
 7. 候选落 ``variation_candidates``（``awaiting_teacher``），运行 → ``awaiting_teacher``。
 
 创建运行之后的任何失败都先把运行写成 ``failed``（``error`` 截 1000 字，``result_json.error_code``
-记 code）再抛出（§4.3）；已经不在跑的运行（被扫成 ``failed``）保留扫描写下的原因。
+记 code）再抛出（§4.3）；已经不在跑的运行（被扫成 ``failed``）保留扫描写下的原因。规则层拒绝
+（``VariationRejectedError``）额外把完整的淘汰计数/原因（不是 422 响应体里截断到两条的那份）
+merge 进 ``result_json``，与成功路径同一套键名，``GET /variation-runs/...`` 因此对失败的运行也
+能报出真实的 ``workflow.rejectedCandidateCount``/``rejectedReasons``（final-fix Task 5）。
 
 模型调用可能持续几分钟：调用方传进来的 ``model`` 应当是 ``jianti_api.deps.scoped_model``（配额 / 用量
 各开短会话），本服务自己在每次模型调用之前都已提交、不留未结束的事务。
@@ -500,14 +503,33 @@ class _RunWriter:
         await self._session.commit()
         self._status, self._data = VariationRunStatus.AWAITING_TEACHER, data
 
-    async def fail(self, *, message: str, code: str) -> None:
-        """失败收尾（调用方已回滚）：同样只写还在跑的运行——已被扫成 ``failed`` 的，保留扫描写下的原因。"""
+    async def fail(
+        self,
+        *,
+        message: str,
+        code: str,
+        rejected_candidate_count: int | None = None,
+        rejected_reasons: Sequence[str] | None = None,
+    ) -> None:
+        """失败收尾（调用方已回滚）：同样只写还在跑的运行——已被扫成 ``failed`` 的，保留扫描写下的原因。
+
+        ``rejected_candidate_count``/``rejected_reasons`` 只在异常是 ``VariationRejectedError``
+        时由调用方传入（``exc.rejected_candidate_count``/``exc.all_rejected_reasons``，完整、不截断
+        ——HTTP 422 响应体的 ``extra.rejected`` 截到两条是另一回事，见该异常类 docstring）；写进
+        ``result_json`` 时用与成功路径（``summarize_outcome``）**同样的键名**，``_workflow_out``
+        （``variation_schemas.py``）不区分运行是成功还是失败，两条路径必须共用同一套键才能读到值
+        （final-fix Task 5，A-Minor-2：此前失败的运行永远报 ``rejectedCandidateCount: 0``）。
+        """
+        data = {**self._data, "error_code": code}
+        if rejected_candidate_count is not None:
+            data["rejected_candidate_count"] = rejected_candidate_count
+            data["rejected_reasons"] = list(rejected_reasons or ())
         await self._session.execute(
             self._update_active(
                 status=VariationRunStatus.FAILED,
                 error=message[:_MAX_ERROR_LENGTH],
                 completed_at=now(),
-                result_json={**self._data, "error_code": code},
+                result_json=data,
             )
         )
 
@@ -635,7 +657,18 @@ async def start_variation_run(
             message, code = str(exc), exc.code
         else:
             message, code = _UNEXPECTED_ERROR, JiantiError.code
-        await writer.fail(message=message, code=code)
+        # 规则层拒绝（too_few_candidates / review_below_threshold）额外带着完整的淘汰计数与
+        # 原因——`fail()` 把它们写进 result_json，`GET /variation-runs/...` 才能报出真实的
+        # `workflow.rejectedCandidateCount`/`rejectedReasons`，不是恒为 0（final-fix Task 5）。
+        if isinstance(exc, VariationRejectedError):
+            await writer.fail(
+                message=message,
+                code=code,
+                rejected_candidate_count=exc.rejected_candidate_count,
+                rejected_reasons=exc.all_rejected_reasons,
+            )
+        else:
+            await writer.fail(message=message, code=code)
         await session.commit()
         raise
     # 全部写入都是不同步 identity map 的 ``UPDATE``——重读一次，回执与库里一致。
