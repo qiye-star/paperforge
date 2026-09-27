@@ -18,6 +18,10 @@ from jianti_domains.text_compare import normalize_text
 GOLDEN = json.loads((Path(__file__).parent / "golden" / "variation_golden.json").read_text(encoding="utf-8"))
 
 
+def test_golden_stems_not_empty() -> None:  # 防止黄金脚本回归成静默跑空（部分/空重新生成）
+    assert len(GOLDEN["stems"]) >= 8
+
+
 @pytest.mark.parametrize("case", GOLDEN["stems"], ids=lambda c: c["input"])
 def test_normalize_text_matches_legacy_js(case: dict[str, Any]) -> None:
     assert normalize_text(case["input"]) == case["expected"]

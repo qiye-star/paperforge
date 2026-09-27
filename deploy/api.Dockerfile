@@ -60,6 +60,18 @@ USER jianti
 # 永久 unhealthy，因此拆成两个 leaf stage 而不是共用一个 CMD。
 FROM base AS runtime
 
+# 题图栅格化（jianti_adapters/bank/diagram_raster.py，D2：resvg-py）靠系统字体渲染中文，
+# resvg 不带任何内置字体——不装中文字体的话中文题图会渲染成方块/缺字。
+# 只有 worker（识题/变式生成流程会调 render_diagram_png）真正需要这个包，但 api 与 worker
+# 共用同一个 runtime 层，装在这里而不是分别在 api/worker 两个 leaf stage 里重复一遍。
+# apt-get 需要 root：`base` 阶段末尾已经切到非 root 的 jianti，这里临时切回 root 装完包
+# 再切回去，两个 leaf stage 最终仍以 jianti 运行。
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-wqy-microhei \
+    && rm -rf /var/lib/apt/lists/*
+USER jianti
+
 FROM runtime AS api
 EXPOSE 8080
 

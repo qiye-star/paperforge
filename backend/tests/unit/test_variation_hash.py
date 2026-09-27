@@ -22,6 +22,10 @@ from jianti_domains.bank.variation_hash import (
 GOLDEN = json.loads((Path(__file__).parent / "golden" / "variation_golden.json").read_text(encoding="utf-8"))
 
 
+def test_golden_hashes_not_empty() -> None:  # 防止黄金脚本回归成静默跑空（部分/空重新生成）
+    assert len(GOLDEN["hashes"]) >= 4
+
+
 @pytest.mark.parametrize("case", GOLDEN["hashes"], ids=lambda c: c["payload"]["id"])
 def test_hash_matches_legacy_js_byte_for_byte(case: dict[str, Any]) -> None:
     p = case["payload"]
