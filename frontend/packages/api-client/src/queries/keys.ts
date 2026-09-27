@@ -35,4 +35,7 @@ export const qk = {
   usageQuota: () => ["usage", "quota"] as const,
   // docs/rebuild/10f §4.5：题目列表 / 详情的公共前缀（`question(id)` 在它下面）——合并状态一变，题库卡片与各题详情一并失效。
   questions: () => ["questions"] as const,
+  // docs/rebuild/11 §4.1（Task 11b）：变式运行——按 runId 直查，与按幂等键查（生成期间轮询，Task 16）分开建 key。
+  variationRun: (id: string) => ["variation-runs", id] as const,
+  variationRunByKey: (key: string) => ["variation-runs", "by-key", key] as const,
 } as const;
