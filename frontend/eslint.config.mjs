@@ -106,7 +106,10 @@ export default tseslint.config(
   },
 
   {
-    files: ["**/vite.config.ts", "*.mjs", "*.config.{js,mjs,ts}"],
+    // "**/*.mjs" 而不是 "*.mjs"：Task 7 的一次性黄金数据脚本
+    // `packages/domain/src/paper/__golden__/make-paper-preset-golden.mjs` 在子目录里，
+    // 不带 `**/` 的旧 pattern 只匹配仓库根。
+    files: ["**/vite.config.ts", "**/*.mjs", "*.config.{js,mjs,ts}"],
     languageOptions: { globals: { ...globals.node } },
   },
 );

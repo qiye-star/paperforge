@@ -76,3 +76,11 @@ export * from "./review/boxMath";
 
 // 10f §五（决策 43）：题目来源的两行文字（审核台「入库后合并」/「另见」、题库卡片、组卷已选题共用）。
 export * from "./question-source";
+
+// 组卷与打印（docs/rebuild/12）：预设（R1/R19/R21）、样式变量（R14/R15）、题号与分值文案（R5/R6）、
+// 卷面渲染模型（R7/R12/R13/R25）、组卷条目的纯操作（R4/R7/R21）。
+export * from "./paper/paper-style";
+export * from "./paper/paper-presets";
+export * from "./paper/paper-numbering";
+export * from "./paper/paper-sheet-model";
+export * from "./paper/paper-items";
