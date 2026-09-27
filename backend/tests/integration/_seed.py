@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -23,6 +24,7 @@ from jianti_adapters.db.models import (
     User,
 )
 from jianti_adapters.db.models.bank import QuestionAsset
+from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem
 from jianti_core.time import now
 
 if TYPE_CHECKING:
@@ -170,6 +172,51 @@ class SeedFactory:
         }
         defaults.update(overrides)
         obj = QuestionAsset(**defaults)
+        self.session.add(obj)
+        await self.session.flush()
+        return obj
+
+    async def paper(
+        self,
+        tenant: Tenant,
+        *,
+        title: str = "卷",
+        settings: dict[str, Any] | None = None,
+        folder: PaperFolder | None = None,
+        **overrides: Any,
+    ) -> Paper:
+        defaults: dict[str, Any] = {
+            "tenant_id": tenant.id,
+            "title": title,
+            "settings": settings if settings is not None else {},
+            "folder_id": folder.id if folder is not None else None,
+        }
+        defaults.update(overrides)
+        obj = Paper(**defaults)
+        self.session.add(obj)
+        await self.session.flush()
+        return obj
+
+    async def paper_item(
+        self,
+        paper: Paper,
+        question: Question,
+        *,
+        position: int,
+        section_id: str = "objective",
+        score: Decimal = Decimal(5),
+        **overrides: Any,
+    ) -> PaperItem:
+        defaults: dict[str, Any] = {
+            "tenant_id": paper.tenant_id,
+            "paper_id": paper.id,
+            "question_id": question.id,
+            "position": position,
+            "section_id": section_id,
+            "score": score,
+        }
+        defaults.update(overrides)
+        obj = PaperItem(**defaults)
         self.session.add(obj)
         await self.session.flush()
         return obj

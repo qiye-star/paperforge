@@ -1,0 +1,223 @@
+"""试卷设置的存储态（``papers.settings`` JSONB）——纯数据，不含 Pydantic（docs/plan/12 R2）。
+
+入参校验（长度、正则、分值步长……）在 ``jianti_api/paper_schemas.py``，走 Pydantic；这里只有
+两件事：写入时把 ``PaperSettings`` 摊平成 camelCase 字典（``settings_to_stored``），读取时
+**宽容地**把任意存储态字典解析回 ``PaperSettings``（``settings_from_stored``）——读到不合
+v1 形状的旧数据（缺键、类型错、未知 ``presetKey``、板块 id 重复……）一律整体回落到
+``classroom_quiz`` 的默认设置，而不是尝试挽救部分字段：半解析出来的设置比统一回落更危险
+（教师会看到一份「有点对又有点不对」的试卷）。
+
+题目顺序、分值、所属板块只存 ``paper_items``（``position``/``score``/``section_id``），不在
+这里重复一份——这正是新系统与旧版最大的结构性差异（R2）。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Final, Literal, cast
+
+from jianti_domains.enums import QuestionType
+from jianti_domains.papers.presets import FALLBACK_PRESET, PaperPreset
+from jianti_domains.taxonomy import EDUCATION_STAGES, EducationStage
+
+_SECTION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+#: 存储态设置的版本号——只有这一个合法值，出现其他值一律当「不合 v1」回落。
+_STORED_VERSION: Final = 1
+
+
+@dataclass(frozen=True)
+class SectionSettings:
+    id: str
+    title: str
+    accepted_types: tuple[QuestionType, ...]
+    default_score: Decimal
+    score_sequence: tuple[Decimal, ...] = ()
+
+
+@dataclass(frozen=True)
+class PaperSettings:
+    preset_key: PaperPreset
+    subject: str
+    stage: EducationStage
+    columns: Literal[1, 2]
+    show_candidate_info: bool
+    notice: str
+    sections: tuple[SectionSettings, ...]
+
+
+#: 课堂测试预设的默认板块（与前端 ``paper-presets.ts`` 的 ``classroom_quiz`` 一致，Task 7
+#: 的 parity 黄金测试钉住）——回落时与全新建卷共用同一份默认值。
+FALLBACK_SECTIONS: Final = (
+    SectionSettings(
+        "objective",
+        "客观题",
+        (QuestionType.SINGLE, QuestionType.MULTIPLE, QuestionType.FILL),
+        Decimal(5),
+    ),
+    SectionSettings("subjective", "解答题", (QuestionType.ANSWER,), Decimal(10)),
+)
+
+
+class _StoredSettingsError(Exception):
+    """``settings_from_stored`` 内部的统一失败哨兵——任何一步解析不通过都抛它，最外层
+
+    捕获后整体回落；从不外泄到调用方（不是 ``JiantiError``：这不是一次业务拒绝，是「宽容
+    读取」这条策略本身的实现细节）。
+    """
+
+
+def _parse_score(raw: object) -> Decimal:
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        raise _StoredSettingsError
+    try:
+        value = Decimal(str(raw))
+    except InvalidOperation as exc:
+        raise _StoredSettingsError from exc
+    if not (Decimal("0") <= value <= Decimal("100")):
+        raise _StoredSettingsError
+    doubled = value * 2
+    if doubled != doubled.to_integral_value():
+        raise _StoredSettingsError
+    return value
+
+
+def _parse_section(raw: object) -> SectionSettings:
+    if not isinstance(raw, dict):
+        raise _StoredSettingsError
+    section_id = raw.get("id")
+    if not isinstance(section_id, str) or not _SECTION_ID_RE.fullmatch(section_id):
+        raise _StoredSettingsError
+    title = raw.get("title")
+    if not isinstance(title, str) or not (1 <= len(title) <= 40):
+        raise _StoredSettingsError
+    accepted_raw = raw.get("acceptedTypes")
+    if not isinstance(accepted_raw, list) or not (1 <= len(accepted_raw) <= 4):
+        raise _StoredSettingsError
+    accepted: list[QuestionType] = []
+    for item in accepted_raw:
+        if not isinstance(item, str):
+            raise _StoredSettingsError
+        try:
+            accepted.append(QuestionType(item))
+        except ValueError as exc:
+            raise _StoredSettingsError from exc
+    if len(set(accepted)) != len(accepted):
+        raise _StoredSettingsError
+    default_score = _parse_score(raw.get("defaultScore"))
+    sequence_raw = raw.get("scoreSequence", [])
+    if not isinstance(sequence_raw, list):
+        raise _StoredSettingsError
+    sequence = tuple(_parse_score(item) for item in sequence_raw)
+    return SectionSettings(
+        id=section_id,
+        title=title,
+        accepted_types=tuple(accepted),
+        default_score=default_score,
+        score_sequence=sequence,
+    )
+
+
+def _fallback_settings(*, fallback_subject: str, fallback_stage: EducationStage) -> PaperSettings:
+    return PaperSettings(
+        preset_key=FALLBACK_PRESET,
+        subject=fallback_subject,
+        stage=fallback_stage,
+        columns=1,
+        show_candidate_info=True,
+        notice="",
+        sections=FALLBACK_SECTIONS,
+    )
+
+
+def settings_from_stored(
+    raw: object, *, fallback_subject: str, fallback_stage: EducationStage
+) -> PaperSettings:
+    """宽容解析：合 v1 形状就用，不合（缺键、类型错、未知 ``presetKey``、板块 id 重复……）
+
+    整体回落到 ``classroom_quiz`` 的默认设置（R2）。
+    """
+    try:
+        if not isinstance(raw, dict):
+            raise _StoredSettingsError
+        if raw.get("version") != _STORED_VERSION:
+            raise _StoredSettingsError
+        preset_raw = raw.get("presetKey")
+        if not isinstance(preset_raw, str):
+            raise _StoredSettingsError
+        try:
+            preset_key = PaperPreset(preset_raw)
+        except ValueError as exc:
+            raise _StoredSettingsError from exc
+        subject = raw.get("subject")
+        if not isinstance(subject, str) or len(subject) < 1:
+            raise _StoredSettingsError
+        stage_raw = raw.get("stage")
+        if not isinstance(stage_raw, str) or stage_raw not in EDUCATION_STAGES:
+            raise _StoredSettingsError
+        stage = stage_raw
+        columns_raw = raw.get("columns")
+        if (
+            not isinstance(columns_raw, int)
+            or isinstance(columns_raw, bool)
+            or columns_raw not in (1, 2)
+        ):
+            raise _StoredSettingsError
+        columns = cast(Literal[1, 2], columns_raw)
+        show_candidate_info = raw.get("showCandidateInfo")
+        if not isinstance(show_candidate_info, bool):
+            raise _StoredSettingsError
+        notice = raw.get("notice", "")
+        if not isinstance(notice, str):
+            raise _StoredSettingsError
+        sections_raw = raw.get("sections")
+        if not isinstance(sections_raw, list) or not (1 <= len(sections_raw) <= 12):
+            raise _StoredSettingsError
+        sections = tuple(_parse_section(item) for item in sections_raw)
+        section_ids = [section.id for section in sections]
+        if len(set(section_ids)) != len(section_ids):
+            raise _StoredSettingsError
+    except _StoredSettingsError:
+        return _fallback_settings(fallback_subject=fallback_subject, fallback_stage=fallback_stage)
+    return PaperSettings(
+        preset_key=preset_key,
+        subject=subject,
+        stage=stage,
+        columns=columns,
+        show_candidate_info=show_candidate_info,
+        notice=notice,
+        sections=sections,
+    )
+
+
+def settings_to_stored(settings: PaperSettings) -> dict[str, object]:
+    """摊平成 camelCase 字典，``version`` 恒为 1，``Decimal`` 一律转 ``float``（JSON number）。"""
+    return {
+        "version": _STORED_VERSION,
+        "presetKey": settings.preset_key.value,
+        "subject": settings.subject,
+        "stage": settings.stage,
+        "columns": settings.columns,
+        "showCandidateInfo": settings.show_candidate_info,
+        "notice": settings.notice,
+        "sections": [
+            {
+                "id": section.id,
+                "title": section.title,
+                "acceptedTypes": [item.value for item in section.accepted_types],
+                "defaultScore": float(section.default_score),
+                "scoreSequence": [float(item) for item in section.score_sequence],
+            }
+            for section in settings.sections
+        ],
+    }
+
+
+def resolve_section(section_id: str, settings: PaperSettings) -> str:
+    """``section_id`` 不在 ``settings.sections`` 里时归入第一个板块（R2）。"""
+    for section in settings.sections:
+        if section.id == section_id:
+            return section_id
+    return settings.sections[0].id

@@ -137,7 +137,14 @@ async def test_deleting_question_referenced_by_paper_items_raises_restrict(seed)
     question = await seed.question(bundle.document, bundle.section, "1")
     paper = await _make_paper(seed, bundle.tenant.id)
     seed.session.add(
-        PaperItem(tenant_id=bundle.tenant.id, paper_id=paper.id, question_id=question.id, position=1, score=5)
+        PaperItem(
+            tenant_id=bundle.tenant.id,
+            paper_id=paper.id,
+            question_id=question.id,
+            position=1,
+            score=5,
+            section_id="objective",
+        )
     )
     await seed.session.flush()
 

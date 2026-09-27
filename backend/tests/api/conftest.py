@@ -65,8 +65,8 @@ from jianti_adapters.db.models.ingestion import (
     ExtractionRun,
     Page,
 )
-from jianti_adapters.db.models.papers import Paper, PaperFolder
-from jianti_adapters.db.models.teaching import Student, Submission, SubmissionAnswer
+from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem, PaperTemplate
+from jianti_adapters.db.models.teaching import Assignment, Student, Submission, SubmissionAnswer
 from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_api.deps import get_session, storage
@@ -302,6 +302,13 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     papers_table = cast(Table, Paper.__table__)
     variation_runs_table = cast(Table, VariationRun.__table__)
     variation_candidates_table = cast(Table, VariationCandidate.__table__)
+    # 12 阶段 Task 1：组卷端点要读写 paper_items（题目/顺序/分值/板块）与 paper_templates
+    # （我的模板）；assignments 是 R10 `paper_assigned` 删除校验要查的表——它的 `class_id`/
+    # `student_id` 外键目标表（teaching_classes/students 之外的 assignment_classes 等）本阶段
+    # 不需要建：SQLite 默认不校验外键，`assignments.paper_id` 才是这里真正用得到的那一条。
+    paper_items_table = cast(Table, PaperItem.__table__)
+    paper_templates_table = cast(Table, PaperTemplate.__table__)
+    assignments_table = cast(Table, Assignment.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -355,6 +362,9 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     papers_table,
                     variation_runs_table,
                     variation_candidates_table,
+                    paper_items_table,
+                    paper_templates_table,
+                    assignments_table,
                 ],
             )
         yield engine

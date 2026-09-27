@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -56,8 +56,13 @@ class PaperItem(TenantScoped, Base):
     )
     position: Mapped[int]
     score: Mapped[Any] = mapped_column(SCORE, default=0)
+    #: 板块归属（docs/plan/12 R2）：题目顺序、分值、所属板块只存这张表，不再像旧版在
+    #: settings 里也存一份。
+    section_id: Mapped[str] = mapped_column(String(40))
 
-    __table_args__ = (Index("ix_paper_items_paper_id_position", "paper_id", "position"),)
+    __table_args__ = (
+        UniqueConstraint("paper_id", "position", name="uq_paper_items_paper_id_position"),
+    )
 
 
 class PaperTemplate(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):

@@ -516,6 +516,24 @@ class NotImplementedYetError(JiantiError):
     default_message = "该接口尚未实现"
 
 
+class PaperAssignedError(ConflictError):
+    """试卷已被作业引用（``assignments.paper_id`` RESTRICT，docs/rebuild/04）。旧系统没有
+    作业外键，这里显式拒绝（docs/plan/12 R10）。
+    """
+
+    code = "paper_assigned"
+    default_message = "这份试卷已布置为作业，不能删除"
+
+
+class PaperQuestionUnavailableError(ValidationError):
+    """要加入试卷的题不在题库里（未入库 / 待复核 / 不是卡片），``extra.questionIds`` 列出
+    这些 id（docs/plan/12 R8）。
+    """
+
+    code = "paper_question_unavailable"
+    default_message = "有题目已不在题库中，不能加入试卷"
+
+
 # ── 题库与变式（docs/rebuild/11，R7）──────────────────────────────────
 #
 # 六个新错误码：旧系统对「题目被引用」「文件夹非空」两条是**静默**处理（悄悄把题从试卷里

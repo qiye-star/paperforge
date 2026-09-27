@@ -154,6 +154,7 @@ async def test_delete_with_questions_is_a_typed_409_when_a_paper_references_a_qu
             question_id=question.id,
             position=1,
             score=5,
+            section_id="objective",
         )
     )
     await seed.session.flush()

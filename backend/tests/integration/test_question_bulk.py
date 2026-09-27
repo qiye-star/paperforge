@@ -37,7 +37,13 @@ async def test_batch_delete_blocked_by_paper_item_reference(seed: SeedFactory) -
     seed.session.add(paper)
     await seed.session.flush()
     seed.session.add(
-        PaperItem(tenant_id=tenant.id, paper_id=paper.id, question_id=question.id, position=0)
+        PaperItem(
+            tenant_id=tenant.id,
+            paper_id=paper.id,
+            question_id=question.id,
+            position=0,
+            section_id="objective",
+        )
     )
     await seed.session.flush()
 
