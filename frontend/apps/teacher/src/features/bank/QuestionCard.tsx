@@ -6,10 +6,11 @@
  * 只经 `onSetMain(questionId)`/`onOptOut(questionId)` 回调交给容器（`BankPage`，Task 12）落库；`window.confirm`
  * 在这里发起（拆开没有撤销端点，确认文案照抄审核台 `ReviewPage.tsx::optOutMergeNow`），确认后才调用回调。
  *
- * 「来源行」（10f §七、决策 43）：`sources[0]` 是主版本（服务端 `load_provenance` 保证），卡片底部只显示它的
- * `formatQuestionSource`；`sources` 还有其余来源时折叠成「另见 N 份」，展开才看得到、也才有「设为主版本」/「拆开」——
- * 这两个动作只作用在「其余来源」那几行，当前卡片显示的这一份（主版本）没有按钮。生成的合成文档（`document.origin ===
- * "generated"`）没有审核台，来源是它自己时不给链接，只是纯文字。
+ * 「来源行」（10f §七、决策 43）：`sources[0]` 是主版本（服务端 `load_provenance` 保证），卡片底部始终显示它的
+ * `formatQuestionSource`；在合并组里（`merge` 非空）时这一行也带「拆开」（同审核台 `MergeNotice`「本题是主版本」
+ * 分支——没有「设为主版本」，它已经是了，但「拆开」照给，后端 `optOutQuestionMerge` 对主版本一样生效）。`sources`
+ * 还有其余来源时折叠成「另见 N 份」，展开才看得到；这几行非主版本给「设为主版本」、每条都给「拆开」。生成的合成
+ * 文档（`document.origin === "generated"`）没有审核台，来源是它自己时不给链接，只是纯文字。
  */
 import { useState } from "react";
 import { Link } from "react-router";
@@ -40,7 +41,10 @@ export interface QuestionCardProps {
   onSelectGroup: (memberQuestionIds: string[]) => void;
   /** 「设为主版本」，只对「其余来源」的某一条生效，参数是那一条的 `questionId`（未必是本卡片自己的 id）。 */
   onSetMain: (questionId: string) => void;
-  /** 「拆开」，同上，先 `window.confirm` 再调用（没有撤销端点）。 */
+  /**
+   * 「拆开」，主版本那一行（在组里时）与「其余来源」的每一条都有，先 `window.confirm` 再调用（没有撤销端点）；
+   * 参数是被拆开那条来源的 `questionId`（可能是本卡片自己的 id，也可能是另一条来源的）。
+   */
   onOptOut: (questionId: string) => void;
 }
 
@@ -106,6 +110,21 @@ function CardSourceRow({
         <em className="merge-notice-warning" data-source-answers-disagree>
           各来源答案不一致
         </em>
+      ) : null}
+      {/* 主版本这一行本身就在组里（`merge` 非空）时也能拆开——同 10f 审核台 MergeNotice「本题是主版本」
+          分支：没有「设为主版本」（它已经是），但「拆开」照给，否则教师永远没法把当前显示的这一份从
+          合并卡片里拆出来（后端 optOutQuestionMerge 对主版本同样生效）。 */}
+      {question.merge ? (
+        <button
+          type="button"
+          className="btn btn-small"
+          data-source-optout={main.questionId}
+          onClick={() => {
+            if (window.confirm(OPT_OUT_CONFIRM_MESSAGE)) onOptOut(main.questionId);
+          }}
+        >
+          拆开
+        </button>
       ) : null}
       {others.length > 0 ? (
         <button

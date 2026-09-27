@@ -3,29 +3,27 @@
  * `QuestionGrid`（docs/rebuild/11 Task 14）的展示契约：视图切换、分页导航（上一页/第 p / n 页/下一页）、
  * 空状态文案、页全选回调（含「已全选当前页 → 再点取消」）、逐题回调转发（选择/展开/生成变式/选中整组/
  * 设为主版本/拆开都原样带上 questionId 传给容器）。
+ *
+ * 挂载/点击走共享的 `features/settings/shared/domTestUtils.ts`（同 `FolderTree.test.tsx`/
+ * `TeacherProfileDialog.test.tsx` 的手法）；`MemoryRouter` 包装仍需本地做——`QuestionCard`
+ * 内部用了 `react-router` 的 `Link`（编辑/去补录答案/来源行），domTestUtils 不掺路由。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createElement } from "react";
 import { MemoryRouter } from "react-router";
 
+import { buttonByText, click, createMount, type Mounted } from "../settings/shared/domTestUtils";
 import { QuestionGrid, type BankQuestionOut, type Pagination, type QuestionGridProps } from "./QuestionGrid";
 
-let container: HTMLDivElement;
-let root: Root;
+let mounted: Mounted;
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  mounted = createMount();
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  container.remove();
+  await mounted.unmount();
+  vi.restoreAllMocks();
 });
 
 function question(id: string, number: string): BankQuestionOut {
@@ -109,75 +107,68 @@ function props(over: Partial<QuestionGridProps> = {}): QuestionGridProps {
 }
 
 async function render(value: QuestionGridProps): Promise<void> {
-  await act(async () => {
-    root.render(createElement(MemoryRouter, { initialEntries: ["/bank"] }, createElement(QuestionGrid, value)));
-  });
-}
-
-async function click(element: Element | null): Promise<void> {
-  if (!element) throw new Error("click: 元素不存在");
-  await act(async () => {
-    (element as HTMLElement).click();
-  });
+  await mounted.render(createElement(MemoryRouter, { initialEntries: ["/bank"] }, createElement(QuestionGrid, value)));
 }
 
 describe("QuestionGrid 视图与列表", () => {
   it("view = list / tiles 决定 .question-cards 上的类名", async () => {
     await render(props({ view: "list" }));
-    expect(container.querySelector(".question-cards")!.className).toContain("list");
+    expect(mounted.container.querySelector(".question-cards")!.className).toContain("list");
     await render(props({ view: "tiles" }));
-    expect(container.querySelector(".question-cards")!.className).toContain("tiles");
+    expect(mounted.container.querySelector(".question-cards")!.className).toContain("tiles");
   });
 
   it("渲染每一道题的题卡（按 items 顺序）", async () => {
     await render(props());
-    const cards = container.querySelectorAll("[data-question-card]");
+    const cards = mounted.container.querySelectorAll("[data-question-card]");
     expect(Array.from(cards).map((card) => card.getAttribute("data-question-card"))).toEqual(["q-1", "q-2"]);
   });
 
   it("空状态：「这个文件夹还是空的」", async () => {
     await render(props({ items: [] }));
-    expect(container.querySelector(".empty-state")!.textContent).toContain("这个文件夹还是空的");
+    expect(mounted.container.querySelector(".empty-state")!.textContent).toContain("这个文件夹还是空的");
   });
 
   it("查询中不显示空状态（即使 items 为空）", async () => {
     await render(props({ items: [], isFetching: true }));
-    expect(container.querySelector(".empty-state")).toBeNull();
+    expect(mounted.container.querySelector(".empty-state")).toBeNull();
   });
 });
 
 describe("QuestionGrid 分页", () => {
   it("只有一页时不显示分页导航", async () => {
     await render(props({ pagination: pagination({ pageCount: 1 }) }));
-    expect(container.querySelector(".bank-pagination")).toBeNull();
+    expect(mounted.container.querySelector(".bank-pagination")).toBeNull();
   });
 
   it("多页时显示「上一页 / 第 p / n 页 / 下一页」，首页禁用上一页、末页禁用下一页", async () => {
     const value = props({ pagination: pagination({ page: 1, pageCount: 3, total: 90 }) });
     await render(value);
-    const nav = container.querySelector(".bank-pagination")!;
-    const [prev, next] = Array.from(nav.querySelectorAll("button"));
+    const nav = mounted.container.querySelector(".bank-pagination")!;
+    const prev = buttonByText(nav, "上一页")!;
+    const next = buttonByText(nav, "下一页")!;
     expect(nav.querySelector("span")!.textContent).toBe("第 1 / 3 页");
-    expect(prev!.disabled).toBe(true);
-    expect(next!.disabled).toBe(false);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
 
-    await click(next!);
+    await click(next);
     expect(value.onPageChange).toHaveBeenCalledWith(2);
   });
 
   it("末页禁用下一页，点上一页回传 page - 1", async () => {
     const value = props({ pagination: pagination({ page: 3, pageCount: 3, total: 90 }) });
     await render(value);
-    const nav = container.querySelector(".bank-pagination")!;
-    const [prev, next] = Array.from(nav.querySelectorAll("button"));
-    expect(next!.disabled).toBe(true);
-    await click(prev!);
+    const nav = mounted.container.querySelector(".bank-pagination")!;
+    const prev = buttonByText(nav, "上一页")!;
+    const next = buttonByText(nav, "下一页")!;
+    expect(next.disabled).toBe(true);
+    await click(prev);
     expect(value.onPageChange).toHaveBeenCalledWith(2);
   });
 
   it("查询中分页按钮也禁用", async () => {
     await render(props({ pagination: pagination({ page: 2, pageCount: 3, total: 90 }), isFetching: true }));
-    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>(".bank-pagination button"));
+    const buttons = Array.from(mounted.container.querySelectorAll<HTMLButtonElement>(".bank-pagination button"));
     expect(buttons.every((button) => button.disabled)).toBe(true);
   });
 });
@@ -186,25 +177,25 @@ describe("QuestionGrid 页全选", () => {
   it("当前页未全选时点击触发 onToggleSelectPage；已全选时按钮带 active 类", async () => {
     const value = props({ selectedIds: new Set() });
     await render(value);
-    const selectAll = container.querySelector<HTMLButtonElement>(".bank-list-head button")!;
+    const selectAll = mounted.container.querySelector<HTMLButtonElement>(".bank-list-head button")!;
     expect(selectAll.className).not.toContain("active");
     await click(selectAll);
     expect(value.onToggleSelectPage).toHaveBeenCalledTimes(1);
 
     await render(props({ selectedIds: new Set(["q-1", "q-2"]) }));
-    expect(container.querySelector(".bank-list-head button")!.className).toContain("active");
+    expect(mounted.container.querySelector(".bank-list-head button")!.className).toContain("active");
   });
 
   it("没有题目时页全选按钮禁用", async () => {
     await render(props({ items: [] }));
-    expect(container.querySelector<HTMLButtonElement>(".bank-list-head button")!.disabled).toBe(true);
+    expect(mounted.container.querySelector<HTMLButtonElement>(".bank-list-head button")!.disabled).toBe(true);
   });
 
   it("查询中显示「查询中…」，否则显示总数", async () => {
     await render(props({ isFetching: true }));
-    expect(container.querySelector(".bank-list-head span")!.textContent).toContain("查询中");
+    expect(mounted.container.querySelector(".bank-list-head span")!.textContent).toContain("查询中");
     await render(props({ isFetching: false, pagination: pagination({ total: 42 }) }));
-    expect(container.querySelector(".bank-list-head span")!.textContent).toBe("42 道题");
+    expect(mounted.container.querySelector(".bank-list-head span")!.textContent).toBe("42 道题");
   });
 });
 
@@ -212,7 +203,7 @@ describe("QuestionGrid 逐题回调转发", () => {
   it("onToggleSelect/onToggleExpand/onGenerateVariation 都带对应的 questionId", async () => {
     const value = props();
     await render(value);
-    const firstCard = container.querySelector('[data-question-card="q-1"]')!;
+    const firstCard = mounted.container.querySelector('[data-question-card="q-1"]')!;
     await click(firstCard.querySelector(".question-check"));
     expect(value.onToggleSelect).toHaveBeenCalledWith("q-1");
 
@@ -225,8 +216,8 @@ describe("QuestionGrid 逐题回调转发", () => {
 
   it("selectedIds/expandedIds 控制每张题卡的选中/展开态", async () => {
     await render(props({ selectedIds: new Set(["q-2"]), expandedIds: new Set(["q-1"]) }));
-    const first = container.querySelector('[data-question-card="q-1"]')!;
-    const second = container.querySelector('[data-question-card="q-2"]')!;
+    const first = mounted.container.querySelector('[data-question-card="q-1"]')!;
+    const second = mounted.container.querySelector('[data-question-card="q-2"]')!;
     expect(first.className).not.toContain("selected");
     expect(first.className).toContain("expanded");
     expect(second.className).toContain("selected");
@@ -253,8 +244,8 @@ describe("QuestionGrid 逐题回调转发", () => {
     };
     const value = props({ items: [merged] });
     await render(value);
-    await click(container.querySelector("[data-question-source-toggle]"));
-    await click(container.querySelector('[data-source-set-main="q-other"]'));
+    await click(mounted.container.querySelector("[data-question-source-toggle]"));
+    await click(mounted.container.querySelector('[data-source-set-main="q-other"]'));
     expect(value.onSetMain).toHaveBeenCalledWith("q-other");
   });
 });
