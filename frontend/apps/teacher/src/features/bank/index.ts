@@ -52,3 +52,4 @@ export {
 } from "./bankFilters";
 export { describeBankError } from "./bankErrors";
 export { useDebouncedValue } from "./useDebouncedValue";
+export { stripLeadingQuestionNumber } from "./questionText";

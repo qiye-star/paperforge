@@ -73,7 +73,7 @@ export type PaperAction =
 const ALL_QUESTION_TYPES = Object.keys(typeLabels) as QuestionType[];
 
 /** `BankMaterialOut` 没有直接的 order 字段——组内序号 = 题目 id 在 `memberQuestionIds` 里的下标。 */
-function itemMetaFromQuestion(question: BankQuestion): ItemMeta {
+export function itemMetaFromQuestion(question: BankQuestion): ItemMeta {
   const materialId = question.material?.id ?? null;
   let materialOrder: number | null = null;
   if (question.material) {
@@ -83,7 +83,7 @@ function itemMetaFromQuestion(question: BankQuestion): ItemMeta {
   return { type: question.type, materialId, materialOrder };
 }
 
-function metaLookup(questions: Record<string, BankQuestion>): (id: string) => ItemMeta {
+export function metaLookup(questions: Record<string, BankQuestion>): (id: string) => ItemMeta {
   return (id: string) => {
     const question = questions[id];
     if (!question) throw new Error(`paperReducer: unknown question in draft: ${id}`);
