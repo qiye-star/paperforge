@@ -70,6 +70,9 @@ async function sendWithRetry(path: string, options: ApiFetchOptions): Promise<Re
     try {
       response = await sendOnce(path, { ...requestInit, method });
     } catch (networkError) {
+      if (requestInit.signal?.aborted || (networkError instanceof DOMException && networkError.name === "AbortError")) {
+        throw networkError;                       // 被取消的请求不是网络故障，不重试（题库检索防抖依赖这一条）
+      }
       if (!retryAllowed || attempt >= maxAttempts) {
         throw networkError instanceof Error ? networkError : new Error("网络请求失败");
       }

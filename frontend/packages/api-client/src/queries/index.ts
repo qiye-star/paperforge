@@ -36,3 +36,11 @@ export * from "./looseImages";
 export * from "./usage";
 // docs/rebuild/10f §4.5：同一道题合并显示——「不是同一道题 / 拆开」「设为主版本」。
 export * from "./questionMerge";
+// docs/rebuild/11 §4.1：题库总览、教师档案、组卷选题全量读。
+export * from "./bank";
+// docs/rebuild/11 §4.1：题库文件夹的写路径。
+export * from "./questionFolders";
+// docs/rebuild/11 §4.1：题库批量移动 / 删除（R19）。
+export * from "./questionBulk";
+// docs/rebuild/11 §4.1/§4.3（Task 11b）：变式生成、按运行/幂等键查询、采用与放弃。
+export * from "./variations";

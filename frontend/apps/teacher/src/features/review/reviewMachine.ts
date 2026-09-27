@@ -90,10 +90,10 @@ export type ReviewLooseImageReason = Schemas["LooseImageReason"];
 export type ReviewLooseImageCandidate = Schemas["LooseImageCandidateOut"];
 export type WireAnswerRegion = Schemas["AnswerRegionOut"];
 /**
- * 同一道题合并显示（10f §4.5，决策 42/43）。来源的生成名带路由前缀——题库路由另有一个同名的 `QuestionSourceOut`
- * （筛选里的「来源」选项，与这里无关）。`PATCH /questions`、`POST …/merge/*` 的回执是 `QuestionOut`（没有 `mergeTarget`）。
+ * 同一道题合并显示（10f §4.5，决策 42/43）。11 阶段把题库筛选里的「来源」选项改名为 `BankSourceDocumentOut`（R24），
+ * 这个模型回到短名。`PATCH /questions`、`POST …/merge/*` 的回执是 `QuestionOut`（没有 `mergeTarget`）。
  */
-export type ReviewQuestionSource = Schemas["jianti_api__routers__questions__QuestionSourceOut"];
+export type ReviewQuestionSource = Schemas["QuestionSourceOut"];
 export type ReviewQuestionMerge = Schemas["QuestionMergeOut"];
 export type ReviewMergeTarget = Schemas["MergeTargetOut"];
 export type WireQuestion = Schemas["QuestionOut"];

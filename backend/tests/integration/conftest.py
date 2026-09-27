@@ -212,13 +212,26 @@ class CommittedTenantFactory:
     #: 每条语句都是静态字面量，不用 f-string 拼表名（ruff S608 同款理由，见
     #: alembic/versions/0002_invariants.py 的模块 docstring）。
     _CLEANUP_TENANT_SCOPED_SQL = (
+        # 11 阶段 Task 9：变式同键并发测试建的运行与候选（``variation_runs.tenant_id`` 对 tenants 是
+        # RESTRICT，必须在删租户之前删；候选随运行 CASCADE，这里显式先删更清楚）。
+        text("DELETE FROM variation_candidates WHERE tenant_id = ANY(:ids)"),
+        text("DELETE FROM variation_runs WHERE tenant_id = ANY(:ids)"),
+        # 11 阶段 Task 6：question_folders 并发测试建的根级文件夹。删在 questions 之前——
+        # questions.folder_id 是 ON DELETE SET NULL 不阻塞，但顺序上先删依赖方更清楚。
+        text("DELETE FROM question_folders WHERE tenant_id = ANY(:ids)"),
+        # 题目删掉时 question_tags / question_assets 随之 CASCADE。
         text("DELETE FROM questions WHERE tenant_id = ANY(:ids)"),
+        # 11 阶段 Task 10：变式采用测试挂上的标签与可选标签目录（两张表对 tenants 都是 RESTRICT）。
+        text("DELETE FROM tags WHERE tenant_id = ANY(:ids)"),
+        text("DELETE FROM tag_catalog WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM extraction_runs WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM document_jobs WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM document_sections WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM pages WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM documents WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM tenant_settings WHERE tenant_id = ANY(:ids)"),
+        # 11 阶段 Task 9：变式并发测试的租户级模型配置（``tenant_settings`` 指向它是 SET NULL，删在它之后）。
+        text("DELETE FROM model_profiles WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM tenant_members WHERE tenant_id = ANY(:ids)"),
     )
     _CLEANUP_USERS_SQL = text("DELETE FROM users WHERE id = ANY(:ids)")

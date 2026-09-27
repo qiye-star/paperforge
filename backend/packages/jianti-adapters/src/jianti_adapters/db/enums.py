@@ -36,6 +36,11 @@ from jianti_domains.enums import QuestionVisibility as QuestionVisibility
 from jianti_domains.enums import RegionPart as RegionPart
 from jianti_domains.enums import RegionSource as RegionSource
 from jianti_domains.enums import TagSource as TagSource
+from jianti_domains.enums import VariationCandidateStatus as VariationCandidateStatus
+from jianti_domains.enums import VariationDiagramMode as VariationDiagramMode
+from jianti_domains.enums import VariationQualityMode as VariationQualityMode
+from jianti_domains.enums import VariationReviewStatus as VariationReviewStatus
+from jianti_domains.enums import VariationRunStatus as VariationRunStatus
 from jianti_domains.model_calls import ModelProfileScope as ModelProfileScope
 from jianti_domains.model_calls import ModelProtocol as ModelProtocol
 from jianti_domains.model_calls import UsagePurpose as UsagePurpose
@@ -91,46 +96,6 @@ class AnswerImportStatus(StrEnum):
     PROCESSING = "processing"
     COMPLETE = "complete"
     FAILED = "failed"
-
-
-# ── bank ────────────────────────────────────────────────────────────────
-class VariationReviewStatus(StrEnum):
-    """lib/types.ts:17，双 Agent 审校（生成器 → 规则检查 → 独立审校模型）的结论。"""
-
-    RULES_PASSED = "rules_passed"
-    PASSED = "passed"
-    REVISED = "revised"
-
-
-class VariationQualityMode(StrEnum):
-    """app/api/questions/[questionId]/variations/route.ts 实测取值。"""
-
-    QUICK = "quick"
-    REVIEWED = "reviewed"
-
-
-class VariationRunStatus(StrEnum):
-    """docs/rebuild/11 §3：generating/awaiting_teacher/complete/cancelled/failed 在旧系统
-    实测存在（app/api/questions/[questionId]/variations/route.ts,
-    app/api/variation-runs/[runId]/accept/route.ts）；validating/reviewing 是新系统为双
-    Agent 管道拆出的中间态，供进度展示——旧系统的生成过程是进程内同步跑完，不持久化这两态。
-    """
-
-    GENERATING = "generating"
-    VALIDATING = "validating"
-    REVIEWING = "reviewing"
-    AWAITING_TEACHER = "awaiting_teacher"
-    COMPLETE = "complete"
-    CANCELLED = "cancelled"
-    FAILED = "failed"
-
-
-class VariationCandidateStatus(StrEnum):
-    """app/api/variation-runs/[runId]/accept/route.ts 实测取值。"""
-
-    AWAITING_TEACHER = "awaiting_teacher"
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
 
 
 # ── papers ──────────────────────────────────────────────────────────────

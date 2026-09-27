@@ -14,6 +14,9 @@ dependencies = [
     "redis>=5.0",
     "cryptography>=43.0",
     "pillow>=11.0",
+    # 题图 SVG -> PNG 栅格化（D2，取代旧实现的 sharp）；MIT、manylinux/win 预编译轮子，
+    # 已在本机实测 0.5.0 能正确渲染中文/箭头 marker/虚线（docs/rebuild/11 §一 第 8 条）。
+    "resvg-py>=0.5",
     # RS256 校验 Casdoor 签发的 JWT（docs/rebuild/05）。此前只是 arq→redis 的传递依赖，
     # 未被显式声明；cryptography 已经是直接依赖，RS256 所需的后端已经具备。
     "pyjwt>=2.10",

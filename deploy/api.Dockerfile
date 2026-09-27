@@ -60,6 +60,23 @@ USER jianti
 # 永久 unhealthy，因此拆成两个 leaf stage 而不是共用一个 CMD。
 FROM base AS runtime
 
+# 题图栅格化（jianti_adapters/bank/diagram_raster.py，D2：resvg-py）靠系统字体渲染中文，
+# resvg 不带任何内置字体——不装中文字体的话中文题图会渲染成方块/缺字。
+# 只有 api 进程真正需要这个包，两个调用点都在 HTTP 请求路径里、worker 没有任何代码 import 它：
+# `jianti_api/variation_schemas.py::_render_preview` 给 GET /variation-runs/... 的候选题渲染
+# base64 预览图（读路径，渲染失败只是没有预览，不 500）；`jianti_adapters/bank/
+# variation_service.py::_render_diagram` 在采用候选时把它写进对象存储、成为被采用题目自己的
+# 题图（写路径，是这道题从此以后的正式资产，不是预览）。装在共用的 runtime 层而不是只装进 api
+# 这一个 leaf stage，是因为 api 与 worker 本来就共用同一个 runtime 层——分别在两个 leaf stage
+# 里各装一遍不会更省，反而多一份要保持同步的 apt 列表。
+# apt-get 需要 root：`base` 阶段末尾已经切到非 root 的 jianti，这里临时切回 root 装完包
+# 再切回去，两个 leaf stage 最终仍以 jianti 运行。
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-wqy-microhei \
+    && rm -rf /var/lib/apt/lists/*
+USER jianti
+
 FROM runtime AS api
 EXPOSE 8080
 

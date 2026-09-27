@@ -110,9 +110,36 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 题库总览（契约占位，实现见 11；一次性替代旧系统 5~6 个往返） */
+        /**
+         * 题库总览：一页卡片 + 统计 + 标签 + 来源 + 文件夹 + 分面 + 教师档案
+         * @description 列表按全部筛选；``stats`` 是全租户；标签、来源、文件夹计数、分面只按教学范围（学科 + 学段，R5）。
+         *
+         *     查询条数固定（每次防抖后的按键都会打一次）：列表 2、卡片组装 5~9、统计 1、标签 1、来源 1、文件夹 1、
+         *     分面 1、档案 1——与这一页有多少张卡片、每张卡片有多少张图无关。
+         */
         get: operations["getBankOverview"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bank/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 保存教师档案（地区 / 教材版本 / 任教年级，租户级）
+         * @description 校验（``validate_teacher_profile``，文案照旧，422 ``validation_failed``）→ get-or-create
+         *     ``tenant_settings``（``routers/models.py::_ensure_tenant_settings`` 的写法）→ 整份覆盖三列。
+         */
+        put: operations["updateTeacherProfile"];
         post?: never;
         delete?: never;
         options?: never;
@@ -133,6 +160,10 @@ export interface paths {
          *
          *     不为一个新列表端点另立一套读权限；分页/排序/超限 422 全部复用 ``PageParams`` 与
          *     ``parse_sort``，与 ``GET /questions`` 逐字一致（超限一律 422，不静默截断）。
+         *
+         *     docs/rebuild/11 R14：变式生成采用后写的合成文档（``mime_type = GENERATED_DOCUMENT_MIME``，
+         *     ``docs/rebuild/11 §4.3``）排除在外——它不是教师上传的原卷，不该出现在上传工作台的队列
+         *     列表里，也不能进审核台（题卡上不给「编辑」，那部分校验在题目/审核端点，与本端点无关）。
          */
         get: operations["listDocuments"];
         put?: never;
@@ -1113,6 +1144,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/question-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 新建题库文件夹
+         * @description 顺序：名称规范化（纯计算）→ 并发锁（见 ``FolderRepository.lock_for_write``）→ 深度/父存在
+         *
+         *     校验 → 同级重名校验 → 落库。任何一步失败都不写任何行。
+         */
+        post: operations["createQuestionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/question-folders/{folder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除题库文件夹（须为空：无子文件夹、无任何状态的题）
+         * @description ``questions.folder_id`` 是 ``ON DELETE SET NULL``——数据库不会替我们拦「文件夹只挂着题」
+         *
+         *     的情形，必须应用层显式查一次（``has_children_or_questions``，任何状态的题都算，不止卡片）。
+         */
+        delete: operations["deleteQuestionFolder"];
+        options?: never;
+        head?: never;
+        /**
+         * 改名 / 移动题库文件夹
+         * @description ``parentId`` 是否在请求体里出现（``model_fields_set``）决定要不要移动；出现且值与当前
+         *
+         *     不同才真的跑 ``check_move``（未变化时是纯改名，或整个请求都是幂等的原样重放）。并发锁
+         *     （``lock_for_write``）无论是否真的移动都先取一遍——两个并发请求把**同一位置**的两个不同
+         *     文件夹改成同一个名字，是重名校验本身要防的竞态，与「是否移动」无关。
+         */
+        patch: operations["updateQuestionFolder"];
+        trace?: never;
+    };
     "/questions": {
         parameters: {
             query?: never;
@@ -1143,7 +1226,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 组卷用的全量已审题目（契约占位，实现见 11） */
+        /**
+         * 组卷选题用的题库卡片（全量 ≤ 2000，或按 ids 顺序）
+         * @description 只返回卡片（R22；候选题不在 ``questions`` 表里，天然不出现）。
+         *
+         *     不给 ids：全部卡片，按题库检索同一排序，最多 ``APPROVED_QUESTIONS_LIMIT`` 张。给了 ids：按 ids 顺序，
+         *     组内非主版本换成主版本（12 阶段「选题加入的是主版本」）、去重保留首次出现的位置，
+         *     跳过不存在或不在题库里的。
+         */
         get: operations["listApprovedQuestions"];
         put?: never;
         post?: never;
@@ -1162,8 +1252,65 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 批量删除题目（契约占位，实现见 11；取代旧系统 DELETE /api/questions 携带 JSON body） */
+        /**
+         * 批量删除题目（按合并组整组展开 R19；被组卷/作业引用则整批 409；删除权限见 R3）
+         * @description 取代旧系统 ``DELETE /api/questions`` 携带 JSON body 的那一处（06 硬规则：不用 DELETE
+         *
+         *     带 body）。docs/rebuild/11 R3/R8/R19：
+         *
+         *     1. ``ids`` 去重后必须全部存在且属于本租户，否则 404（与 ``move_questions_to_folder``
+         *        同一措辞）。
+         *     2. 按 R19 展开成整组——每个 id 换成它所在合并组的全部成员（不在组里就是它自己）。
+         *     3. 展开后每一道都要过 ``jianti_domains.bank.access.can_delete_question``（教师只能删
+         *        自己创建的题、学校管理员只能删校本题库的题），否则整批 404——不静默摘掉几道就当成功。
+         *        传给它的「创建者」是**有效创建者**：``questions.created_by`` 非空就用它，否则落到
+         *        它所属 ``documents.created_by``（识题管道的 INSERT 从不写前者，10f 决策 42「自己
+         *        创建」对一道导入题就是「上传了它」）——两条外键都是 NULL（上传者账号已被删除）才
+         *        真的拒绝。
+         *     4. 收集只属于这些题的对象 key（题图/变式图，在动数据库之前）；落库顺序：先删这些组的
+         *        ``question_merge_groups`` 行（``main_question_id`` 对 ``questions`` 是 RESTRICT，
+         *        必须先删组才轮到删题；**不调用** ``leave_group``——整组都删，没有谁需要继承内容，
+         *        R19）→ 显式清掉 CASCADE 子表 → 删 ``questions`` 本身。撞上 ``paper_items``/
+         *        ``assignment_items``/``submission_scores``/``mistake_book`` 的 RESTRICT 外键，
+         *        ``IntegrityError`` 翻译成 ``QuestionReferencedError``（409），回滚这个 SAVEPOINT，
+         *        不静默把题从试卷/作业里删掉（R8，旧系统 ``lib/question-bulk-actions.ts`` 的行为是
+         *        明确要消灭的技术债）。
+         *     5. 这个 SAVEPOINT 提交之后，清理本租户不再被任何题引用的孤儿 ``tags`` 行，然后**真正
+         *        提交整个事务**（``session.commit()``，不是上面那次 SAVEPOINT 释放）——``get_session``
+         *        依赖的最终提交发生在响应已经发出之后，必须在这里提前提交，删对象才不会跑在一次可能
+         *        失败的 COMMIT 之前（B-Minor-1：否则失败的 COMMIT 会留下题目行，但它们的题图已经被
+         *        删掉，客户端却已经被告知 ``deleted: N``）。
+         *     6. 提交之后才尽力删除对象（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，
+         *        从不让这次已经成功的数据库删除变成 500。
+         */
         post: operations["batchDeleteQuestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/batch-move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量移动题目到文件夹（folderId=null 为未分类；按合并组整组展开，R19）
+         * @description 题库里挪一张合并卡片的文件夹，动的是它背后的全部来源题（R19）——不是只挪主版本那一行
+         *
+         *     （换过主版本的卡片仍然待在原文件夹，这条端点是唯一会改它的入口）。
+         *
+         *     顺序：``folderId`` 非空先校验它是本租户的文件夹（否则 404「目标文件夹不存在」）→
+         *     ``ids`` 去重后必须全部存在且属于本租户（否则 404「部分题目不存在或不属于当前教师」，
+         *     与 ``batch_delete_questions`` 同一措辞）→ 按 R19 展开成整组 → 一条 ``UPDATE`` 落库。
+         *     ``moved`` 是展开后的题数，不是请求里 ``ids`` 的个数。
+         */
+        post: operations["moveQuestionsToFolder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1497,7 +1644,7 @@ export interface paths {
          *        不合法时一个 ``tags`` 行都不创建。
          *     3. **get-or-create**：``(tenant_id, name)`` 已存在就复用，否则插入。并发同时插入同一个
          *        新名由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方回查复用赢家的行，两个
-         *        请求都成功（见 ``_insert_tag``）。
+         *        请求都成功（见 ``jianti_adapters.bank.tags.insert_tag``）。
          *     4. **整集替换**该题的 ``question_tags``：补缺、摘多；空数组 = 清空。**绝不删 ``tags``
          *        表里不再被任何题引用的行**——标签是租户级词表（见 ``_replace_question_tags``）。
          *     5. **回执用 ``load_question_tags`` 重读一次**，返回落定后的 ``list[TagOut]``（按 name 排序，
@@ -1515,6 +1662,30 @@ export interface paths {
          */
         put: operations["setQuestionTags"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/{question_id}/variations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 基于一道题库原题生成变式候选（同步：命题 → 规则层 → 审校）
+         * @description 新建 201；同键且那批还在等教师处理 → 200 ``cached: true``（不再调用模型、不重复计费）。
+         *
+         *     错误见 §4.3：同键其余状态 409 ``idempotency_conflict``（``runId``/``status``）、原题不存在 404、
+         *     不适合生成 409 ``variation_source_ineligible``（``reason``）、规则层 / 审校拒绝 422
+         *     ``variation_rejected``、生成期间原题变了 409 ``source_changed``、模型错误沿用 07 的既有码。
+         */
+        post: operations["generateQuestionVariations"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1736,10 +1907,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/variation-runs/by-key/{idempotency_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按幂等键读取一次变式生成（POST 期间轮询阶段用）
+         * @description 还没有这个键的运行（POST 还没走到插入那一步，或键不属于本租户）→ 404。
+         *
+         *     路径参数不校验键的格式：不合格式的键本来就不可能有运行，轮询方拿到的是同一个 404
+         *     （前端 ``fetchVariationRunByKey`` 把 404 当「还没有」）。
+         */
+        get: operations["getVariationRunByKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/variation-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取一次变式生成的运行与候选 */
+        get: operations["getVariationRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/variation-runs/{run_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 采用一批变式候选中的 1~3 道，直接入题库（合成文档承载）
+         * @description 未选的候选标记 ``rejected``、运行 ``complete``。
+         *
+         *     错误：运行不存在 404；运行已入库 / 不在等待教师处理 / 候选不属于本批或已处理 / 被并发请求抢先 → 409
+         *     ``variation_run_state_conflict``（``extra.status``）；原题被删、变了或离开题库（检查点 ③）→ 409
+         *     ``source_changed``；候选没过规则层复验 → 422 ``variation_rejected``。
+         */
+        post: operations["acceptVariationCandidates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/variation-runs/{run_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 放弃一批变式候选（已放弃时幂等）
+         * @description 候选全部 ``rejected``、运行 ``cancelled``；已 ``cancelled`` → 原样 200；其余状态 → 409
+         *     ``variation_run_state_conflict``；运行不存在 404。
+         */
+        post: operations["discardVariationRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AcceptVariationCandidatesRequest
+         * @description §4.1：``candidateIds`` 1~3 个、不重复（越界 / 重复 / 不是 uuid → 422）。顺序即入库后的题号顺序。
+         */
+        AcceptVariationCandidatesRequest: {
+            /** Candidateids */
+            candidateIds: string[];
+        };
         /**
          * AnswerImportBatchRequest
          * @description ``POST .../batches`` 的请求体。
@@ -1941,17 +2205,46 @@ export interface components {
             /** Textbooks */
             textbooks: components["schemas"]["FacetCountOut"][];
         };
+        /** BankMaterialAssetOut */
+        BankMaterialAssetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Imageurl */
+            imageUrl: string | null;
+            /** Label */
+            label: string;
+        };
+        /**
+         * BankMaterialOut
+         * @description 卡片所属的共用材料（10d §三）。材料本身不作为题库条目出现。
+         */
+        BankMaterialOut: {
+            /** Assets */
+            assets: components["schemas"]["BankMaterialAssetOut"][];
+            /** Content */
+            content: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Memberquestionids */
+            memberQuestionIds: string[];
+        };
         /** BankOverviewOut */
         BankOverviewOut: {
             facets: components["schemas"]["BankFacetsOut"];
             /** Folders */
             folders: components["schemas"]["QuestionFolderOut"][];
             /** Items */
-            items: components["schemas"]["QuestionOut"][];
+            items: components["schemas"]["BankQuestionOut"][];
             pagination: components["schemas"]["Pagination"];
             profile: components["schemas"]["BankProfileOut"];
             /** Sources */
-            sources: components["schemas"]["jianti_api__routers__bank__QuestionSourceOut"][];
+            sources: components["schemas"]["BankSourceDocumentOut"][];
             stats: components["schemas"]["BankStatsOut"];
             /** Tags */
             tags: string[];
@@ -1965,6 +2258,155 @@ export interface components {
             /** Textbook */
             textbook: string;
         };
+        /** BankProfileUpdateRequest */
+        BankProfileUpdateRequest: {
+            /** Grades */
+            grades: string[];
+            /** Region */
+            region: string;
+            /** Textbook */
+            textbook: string;
+        };
+        /**
+         * BankQuestionAssetOut
+         * @description 题卡上的一张题图。``role = answer`` 的图也在这里（标对 role，前端只在解析里显示）。
+         */
+        BankQuestionAssetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Imageurl */
+            imageUrl: string | null;
+            kind: components["schemas"]["AssetKind"];
+            /** Label */
+            label: string;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+        };
+        /**
+         * BankQuestionDocumentOut
+         * @description 卡片（主版本）**自己**的文档。``subject`` 是 ``COALESCE(节学科, 文档学科)``（多学科卷按节分开）。
+         */
+        BankQuestionDocumentOut: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Documentname */
+            documentName: string;
+            /** Examtype */
+            examType: string | null;
+            /** Grade */
+            grade: string | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "original" | "generated";
+            /** Region */
+            region: string | null;
+            /** School */
+            school: string | null;
+            /** Sourceremoved */
+            sourceRemoved: boolean;
+            /** Subject */
+            subject: string | null;
+            /** Textbook */
+            textbook: string | null;
+            /** Year */
+            year: number | null;
+        };
+        /** BankQuestionOut */
+        BankQuestionOut: {
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets: components["schemas"]["BankQuestionAssetOut"][];
+            bbox: components["schemas"]["BBox"] | null;
+            /** Confidence */
+            confidence: number;
+            document: components["schemas"]["BankQuestionDocumentOut"];
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Folderid */
+            folderId: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Isvariation */
+            isVariation: boolean;
+            material: components["schemas"]["BankMaterialOut"] | null;
+            merge?: components["schemas"]["QuestionMergeOut"] | null;
+            /**
+             * Mergeoptout
+             * @default false
+             */
+            mergeOptOut: boolean;
+            /** Needshumanreview */
+            needsHumanReview: boolean | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][] | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Score */
+            score: number;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            /** Sources */
+            sources?: components["schemas"]["QuestionSourceOut"][];
+            status: components["schemas"]["QuestionStatus"];
+            /** Stem */
+            stem: string;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            type: components["schemas"]["QuestionType"];
+            variation: components["schemas"]["BankVariationOut"] | null;
+            /** Variationblockedreason */
+            variationBlockedReason: ("not_approved" | "needs_review" | "is_variation" | "answer_missing") | null;
+            visibility: components["schemas"]["QuestionVisibility"];
+        };
+        /**
+         * BankSourceDocumentOut
+         * @description 「来源」筛选的一个选项（一份文档）。
+         *
+         *     R24：原名 ``QuestionSourceOut``，与 10f 的题目来源模型撞名（OpenAPI 被改写成两个长名），改名。
+         */
+        BankSourceDocumentOut: {
+            /** Examtype */
+            examType: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Region */
+            region: string | null;
+            /** School */
+            school: string | null;
+            /** Textbook */
+            textbook: string | null;
+            /** Year */
+            year: number | null;
+        };
         /** BankStatsOut */
         BankStatsOut: {
             /** Approved */
@@ -1975,6 +2417,18 @@ export interface components {
             total: number;
             /** Withassets */
             withAssets: number;
+        };
+        /**
+         * BankVariationOut
+         * @description 变式题的来历：``variation_kind = "{difficulty}:{changeNote}"``（第一个冒号拆开）。
+         */
+        BankVariationOut: {
+            /** Changenote */
+            changeNote: string;
+            /** Difficulty */
+            difficulty: string;
+            review: components["schemas"]["VariationReviewOut"] | null;
+            reviewStatus: components["schemas"]["VariationReviewStatus"] | null;
         };
         /** BatchDeleteQuestionsRequest */
         BatchDeleteQuestionsRequest: {
@@ -2521,7 +2975,40 @@ export interface components {
             /** Count */
             count: number;
             /** Value */
-            value: string;
+            value: string | null;
+        };
+        /**
+         * GenerateVariationsRequest
+         * @description 全局约束：``count`` 1~3、``focus`` ≤ 120、``instructions`` ≤ 500、三个枚举的缺省照旧。
+         *
+         *     长度按 Python ``len``（码点）——旧 ``boundedText`` 是 JS ``.length``（UTF-16 码元），只在
+         *     增补平面字符（emoji 等）上差一位，参数校验不值得为它另写一个校验器（规则层的上限才按 UTF-16 数）。
+         */
+        GenerateVariationsRequest: {
+            /** Count */
+            count: number;
+            /** @default auto */
+            diagramMode: components["schemas"]["VariationDiagramMode"];
+            /** @default similar */
+            difficulty: components["schemas"]["VariationDifficulty"];
+            /**
+             * Focus
+             * @default
+             */
+            focus: string;
+            /** Generatorprofileid */
+            generatorProfileId?: string | null;
+            /** Idempotencykey */
+            idempotencyKey: string;
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
+            /** @default reviewed */
+            qualityMode: components["schemas"]["VariationQualityMode"];
+            /** Reviewerprofileid */
+            reviewerProfileId?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2827,7 +3314,7 @@ export interface components {
              * Format: uuid
              */
             questionId: string;
-            source: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+            source: components["schemas"]["QuestionSourceOut"];
         };
         /** ModelPresetListOut */
         ModelPresetListOut: {
@@ -3015,6 +3502,28 @@ export interface components {
             message: string;
             /** Ok */
             ok: boolean;
+        };
+        /**
+         * MoveQuestionsRequest
+         * @description ``POST /questions/batch-move`` 的请求体。``folderId`` 刻意**必填**（没有默认值）：
+         *
+         *     旧系统把"没传 folderId"悄悄当成"不动"，这是一个 bug——这里改成显式必填，缺这个键就是
+         *     422，``null`` 才是「移到未分类」。``ids`` 去重后按 R19 展开成整组，上限与
+         *     ``BatchDeleteQuestionsRequest`` 同一条旧系统依据（``lib/question-bulk-actions.ts``
+         *     一次最多操作 500 道）。
+         */
+        MoveQuestionsRequest: {
+            /** Folderid */
+            folderId: string | null;
+            /** Ids */
+            ids: string[];
+        };
+        /** MoveQuestionsResult */
+        MoveQuestionsResult: {
+            /** Folderid */
+            folderId: string | null;
+            /** Moved */
+            moved: number;
         };
         /** Page[DocumentListItemOut] */
         Page_DocumentListItemOut_: {
@@ -3314,6 +3823,13 @@ export interface components {
             /** Visionvalue */
             visionValue?: unknown | null;
         };
+        /** QuestionFolderCreateRequest */
+        QuestionFolderCreateRequest: {
+            /** Name */
+            name: string;
+            /** Parentid */
+            parentId?: string | null;
+        };
         /** QuestionFolderOut */
         QuestionFolderOut: {
             /**
@@ -3327,6 +3843,19 @@ export interface components {
             parentId: string | null;
             /** Questioncount */
             questionCount: number;
+        };
+        /**
+         * QuestionFolderUpdateRequest
+         * @description ``name``/``parent_id`` 都可选——只传其中一个就只改那一项。区分「``parentId`` 缺省」与
+         *
+         *     「显式 ``null``」靠端点里读 ``model_fields_set``，不能只看这个字段的值（两种情况这里都是
+         *     ``None``）。
+         */
+        QuestionFolderUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Parentid */
+            parentId?: string | null;
         };
         /**
          * QuestionMergeOut
@@ -3403,7 +3932,7 @@ export interface components {
              */
             sectionId: string;
             /** Sources */
-            sources?: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"][];
+            sources?: components["schemas"]["QuestionSourceOut"][];
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
@@ -3586,7 +4115,7 @@ export interface components {
              */
             sectionId: string;
             /** Sources */
-            sources?: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"][];
+            sources?: components["schemas"]["QuestionSourceOut"][];
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
@@ -3598,6 +4127,40 @@ export interface components {
             visibility: components["schemas"]["QuestionVisibility"];
         };
         /**
+         * QuestionSourceOut
+         * @description 10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
+         *
+         *     副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
+         *     的 ``formatQuestionSource``）。
+         */
+        QuestionSourceOut: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Documentname */
+            documentName: string;
+            /** Hasanswer */
+            hasAnswer: boolean;
+            /** Number */
+            number: string;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Sectionlabel */
+            sectionLabel: string;
+            /** Sourceremoved */
+            sourceRemoved: boolean;
+            /**
+             * Uploadedat
+             * Format: date-time
+             */
+            uploadedAt: string;
+        };
+        /**
          * QuestionStatus
          * @description lib/types.ts:57 逐字移植。
          * @enum {string}
@@ -3607,8 +4170,8 @@ export interface components {
          * QuestionTagsUpdateRequest
          * @description ``PUT /questions/{id}/tags`` 的请求体。``names`` 必填，**空数组合法**（= 清空本题的标签）。
          *
-         *     名字的语义校验（strip/非空/长度/数量）在 ``_normalize_tag_names`` 里做，返回类型化的
-         *     422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按
+         *     名字的语义校验（strip/非空/长度/数量）在 ``jianti_adapters.bank.tags.normalize_tag_names``
+         *     里做，返回类型化的 422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按
          *     "strip → 去重 → 计数"的固定顺序执行，拆到模型层与端点两处会漂移。
          */
         QuestionTagsUpdateRequest: {
@@ -4189,25 +4752,206 @@ export interface components {
             /** Error Type */
             type: string;
         };
-        /** QuestionSourceOut */
-        jianti_api__routers__bank__QuestionSourceOut: {
-            /** Examtype */
-            examType: string | null;
+        /**
+         * VariationAcceptOut
+         * @description 采用回执（§4.1）：``accepted`` 是新入库的题数，``questions`` 按请求里 ``candidateIds`` 的顺序。
+         */
+        VariationAcceptOut: {
+            /** Accepted */
+            accepted: number;
+            /** Questions */
+            questions: components["schemas"]["BankQuestionOut"][];
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+        };
+        /** VariationCandidateOut */
+        VariationCandidateOut: {
+            /** Diagrampreviewurl */
+            diagramPreviewUrl: string | null;
             /**
              * Id
              * Format: uuid
              */
             id: string;
-            /** Name */
-            name: string;
-            /** Region */
-            region: string | null;
-            /** School */
-            school: string | null;
-            /** Textbook */
-            textbook: string | null;
-            /** Year */
-            year: number | null;
+            /** Ordinal */
+            ordinal: number;
+            question: components["schemas"]["VariationContentOut"];
+            review: components["schemas"]["VariationReviewOut"];
+            status: components["schemas"]["VariationCandidateStatus"];
+        };
+        /**
+         * VariationCandidateStatus
+         * @description app/api/variation-runs/[runId]/accept/route.ts 实测取值。docs/rebuild/11 迁入顶层。
+         * @enum {string}
+         */
+        VariationCandidateStatus: "awaiting_teacher" | "accepted" | "rejected";
+        /**
+         * VariationContentOut
+         * @description 候选题的内容（``ValidatedVariation.to_content_json()`` 落库的那份，键本来就是 camelCase）。
+         */
+        VariationContentOut: {
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            /** Changenote */
+            changeNote: string;
+            /** Diagram */
+            diagram: {
+                [key: string]: unknown;
+            } | null;
+            /** Options */
+            options: components["schemas"]["VariationOptionOut"][];
+            /** Stem */
+            stem: string;
+            /** Tags */
+            tags: string[];
+            type: components["schemas"]["QuestionType"];
+        };
+        /**
+         * VariationDiagramMode
+         * @description docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略。旧系统的
+         *     ``app/api/questions/[questionId]/variations/route.ts`` 已经接受 ``diagramMode``
+         *     （``auto``/``never``，缺省 ``auto``，非法值报错），这里原样移植取值，不是新增维度——
+         *     本阶段新增的是**题图本身**的落地（DSL 解析 + SVG + PNG 栅格化），不是这个参数。
+         *     ``auto`` 由命题模型按题目是否需要配图自行决定；``never`` 强制本批变式一律不出题图。
+         * @enum {string}
+         */
+        VariationDiagramMode: "auto" | "never";
+        /**
+         * VariationDifficulty
+         * @description docs/rebuild/11 §2.1 / 全局约束：变式相对原题的难度调节，默认 ``similar``。
+         * @enum {string}
+         */
+        VariationDifficulty: "easier" | "similar" | "harder" | "mixed";
+        /** VariationOptionOut */
+        VariationOptionOut: {
+            /** Content */
+            content: string;
+            /** Key */
+            key: string;
+        };
+        /**
+         * VariationQualityMode
+         * @description app/api/questions/[questionId]/variations/route.ts 实测取值。docs/rebuild/11 迁入顶层。
+         * @enum {string}
+         */
+        VariationQualityMode: "quick" | "reviewed";
+        /**
+         * VariationReviewOut
+         * @description 变式的审校记录（§4.2）。变式运行的候选题（``VariationRunOut``，Task 9）复用这一个模型。
+         */
+        VariationReviewOut: {
+            /** Issues */
+            issues: string[];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "rules" | "multi_agent";
+            /** Reviewer */
+            reviewer: string | null;
+            /** Score */
+            score: number | null;
+            status: components["schemas"]["VariationReviewStatus"];
+        };
+        /**
+         * VariationReviewStatus
+         * @description lib/types.ts:17，双 Agent 审校（生成器 → 规则检查 → 独立审校模型）的结论。
+         *
+         *     docs/rebuild/11：从 ``jianti_adapters.db.enums`` 移到顶层——``jianti_domains.bank``
+         *     的规则层（候选题存活判定）与变式工作流都要引用它，不再只是一个 ORM 列类型。
+         * @enum {string}
+         */
+        VariationReviewStatus: "rules_passed" | "passed" | "revised";
+        /** VariationRunOut */
+        VariationRunOut: {
+            /** Cached */
+            cached: boolean;
+            /** Candidates */
+            candidates: components["schemas"]["VariationCandidateOut"][];
+            /** Completedat */
+            completedAt: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            diagramMode: components["schemas"]["VariationDiagramMode"];
+            difficulty: components["schemas"]["VariationDifficulty"];
+            /** Error */
+            error: string | null;
+            /** Errorcode */
+            errorCode: string | null;
+            qualityMode: components["schemas"]["VariationQualityMode"];
+            /** Requestedcount */
+            requestedCount: number;
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            /** Sourcequestionid */
+            sourceQuestionId: string | null;
+            status: components["schemas"]["VariationRunStatus"];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            workflow: components["schemas"]["VariationWorkflowOut"];
+        };
+        /**
+         * VariationRunStatus
+         * @description docs/rebuild/11 §3：generating/awaiting_teacher/complete/cancelled/failed 在旧系统
+         *     实测存在（app/api/questions/[questionId]/variations/route.ts,
+         *     app/api/variation-runs/[runId]/accept/route.ts）；validating/reviewing 是新系统为双
+         *     Agent 管道拆出的中间态，供进度展示——旧系统的生成过程是进程内同步跑完，不持久化这两态。
+         *     docs/rebuild/11 迁入顶层。
+         * @enum {string}
+         */
+        VariationRunStatus: "generating" | "validating" | "reviewing" | "awaiting_teacher" | "complete" | "cancelled" | "failed";
+        /** VariationStageOut */
+        VariationStageOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            stage: components["schemas"]["VariationRunStatus"];
+        };
+        /**
+         * VariationWorkflowOut
+         * @description 可追溯信息（规格 §4.2「阶段可追溯」）：阶段、命题 / 审校模型、规则层淘汰、审校结论、教师选择。
+         */
+        VariationWorkflowOut: {
+            /** Acceptedcandidateids */
+            acceptedCandidateIds: string[];
+            /** Diagrams */
+            diagrams: number;
+            /** Generator */
+            generator: string | null;
+            /** Generatorprofileid */
+            generatorProfileId: string | null;
+            /** Passed */
+            passed: number;
+            /** Rejectedcandidatecount */
+            rejectedCandidateCount: number;
+            /** Rejectedreasons */
+            rejectedReasons: string[];
+            /** Reviewer */
+            reviewer: string | null;
+            /** Reviewerprofileid */
+            reviewerProfileId: string | null;
+            /** Revised */
+            revised: number;
+            /** Rulespassed */
+            rulesPassed: number;
+            /** Stagehistory */
+            stageHistory: components["schemas"]["VariationStageOut"][];
         };
         /** ModelProfileListOut */
         jianti_api__routers__models__ModelProfileListOut: {
@@ -4220,40 +4964,6 @@ export interface components {
         jianti_api__routers__platform__ModelProfileListOut: {
             /** Items */
             items: components["schemas"]["ModelProfileOut"][];
-        };
-        /**
-         * QuestionSourceOut
-         * @description 10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
-         *
-         *     副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
-         *     的 ``formatQuestionSource``）。
-         */
-        jianti_api__routers__questions__QuestionSourceOut: {
-            /**
-             * Documentid
-             * Format: uuid
-             */
-            documentId: string;
-            /** Documentname */
-            documentName: string;
-            /** Hasanswer */
-            hasAnswer: boolean;
-            /** Number */
-            number: string;
-            /**
-             * Questionid
-             * Format: uuid
-             */
-            questionId: string;
-            /** Sectionlabel */
-            sectionLabel: string;
-            /** Sourceremoved */
-            sourceRemoved: boolean;
-            /**
-             * Uploadedat
-             * Format: date-time
-             */
-            uploadedAt: string;
         };
     };
     responses: never;
@@ -4416,7 +5126,21 @@ export interface operations {
     };
     getBankOverview: {
         parameters: {
-            query?: never;
+            query?: {
+                q?: string | null;
+                type?: components["schemas"]["QuestionType"] | null;
+                tag?: string | null;
+                documentId?: string | null;
+                subject?: string | null;
+                stage?: ("primary" | "middle" | "high") | null;
+                grade?: string | null;
+                region?: string | null;
+                textbook?: string | null;
+                folderId?: string | "unfiled" | null;
+                answerStatus?: components["schemas"]["AnswerStatus"] | null;
+                page?: number;
+                pageSize?: number;
+            };
             header?: {
                 "X-Tenant-Id"?: string | null;
                 authorization?: string | null;
@@ -4433,6 +5157,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateTeacherProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankProfileUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankProfileOut"];
                 };
             };
             /** @description Validation Error */
@@ -6181,6 +6941,112 @@ export interface operations {
             };
         };
     };
+    createQuestionFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionFolderCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionFolderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteQuestionFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateQuestionFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionFolderUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionFolderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listQuestions: {
         parameters: {
             query?: {
@@ -6221,7 +7087,9 @@ export interface operations {
     };
     listApprovedQuestions: {
         parameters: {
-            query?: never;
+            query?: {
+                ids?: string[] | null;
+            };
             header?: {
                 "X-Tenant-Id"?: string | null;
                 authorization?: string | null;
@@ -6237,7 +7105,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["QuestionOut"][];
+                    "application/json": components["schemas"]["BankQuestionOut"][];
                 };
             };
             /** @description Validation Error */
@@ -6274,6 +7142,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchDeleteResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    moveQuestionsToFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveQuestionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveQuestionsResult"];
                 };
             };
             /** @description Validation Error */
@@ -6785,6 +7689,53 @@ export interface operations {
             };
         };
     };
+    generateQuestionVariations: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateVariationsRequest"];
+            };
+        };
+        responses: {
+            /** @description 同一幂等键的缓存结果（cached = true） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getExtractionQueue: {
         parameters: {
             query?: never;
@@ -7111,6 +8062,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getVariationRunByKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                idempotency_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getVariationRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acceptVariationCandidates: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptVariationCandidatesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationAcceptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discardVariationRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
                 };
             };
             /** @description Validation Error */

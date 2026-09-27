@@ -4,6 +4,7 @@ import "@jianti/ui/styles/globals.css";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
+import { BankPage } from "./features/bank";
 import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
 import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
 import { UploadPage } from "./features/upload/UploadPage";
@@ -24,7 +25,8 @@ const router = createBrowserRouter([
       // 上传工作台就是首页（docs/plan/10 §2.2、契约裁定 #10：`/` → 上传工作台，
       // `/documents/:documentId/review` → 审核工作台）。
       { index: true, element: <UploadPage /> },
-      { path: "bank", element: <PlaceholderPage title="题库" /> },
+      // docs/rebuild/11：题库（检索状态在 URL 里，`/bank?q=…&type=…&folderId=…&page=…`）。
+      { path: "bank", element: <BankPage /> },
       { path: "papers/new", element: <PlaceholderPage title="制卷" /> },
       { path: "papers", element: <PlaceholderPage title="卷库" /> },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },

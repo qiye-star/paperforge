@@ -36,6 +36,16 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 >
 > **10e §八（验收后补充）**：左栏「题图绑定」列出全部待绑定图片；绑定面板改为勾选清单（默认勾下一题 + 再下一题，≥ 2 题落成
 > 共用材料的图，已绑定的可「修改绑定」，页面上点已绑定的图回到面板）；右侧题图 → 题目连线；右栏双路差异置顶。
+>
+> **11（2026-09-27，`docs/rebuild/11`）**：`apps/teacher` 的 `/bank` 落地为 `BankPage`（不再是 `PlaceholderPage`）——检索状态进
+> URL、220ms 防抖 + `AbortController`、自定义文件夹 + 智能目录、批量移动/删除、教师档案弹窗、合并卡片的来源行/拆开/设为
+> 主版本；旧版约 8 处手写乐观缓存修补全部改成 `invalidateQueries` 之后的服务端权威计数。`@jianti/api-client` 新增
+> `bank.ts`/`questionFolders.ts`/`questionBulk.ts`/`variations.ts` 四个查询模块；`http.ts` 的被 abort 请求不再重试；
+> `@jianti/ui` 的 `MathText.tsx` 补上 KaTeX 样式 import。变式生成对话框（`features/bank/variations/`）已并入分支头：
+> 纯 reducer 状态机驱动幂等键/409/僵尸/网络中断的换键规则；「网络中断」按时间判定（30 秒未见运行才下结论，计时器被节流/
+> 冻结/休眠打断过就重新起算，不误判仍在正常进行的运行）；关闭时若还留着待重放的旧键，先按键查一次（`checkReplayBeforeClose`，
+> 5 秒超时兜底）——查到候选已就绪就直接进审阅、还在跑就留在运行中，只有查不到或已终态才真的关闭。执行记录见
+> `docs/rebuild/11` 文末。
 
 ## 结构与端口
 

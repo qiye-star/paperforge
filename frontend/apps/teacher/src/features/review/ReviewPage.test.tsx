@@ -2329,7 +2329,7 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
   const LOCAL_1049 = new Date(2026, 8, 27, 10, 49).toISOString();
 
   type WireQuestionOut = components["schemas"]["QuestionOut"];
-  type WireSource = components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+  type WireSource = components["schemas"]["QuestionSourceOut"];
   type WireMerge = components["schemas"]["QuestionMergeOut"];
 
   function mergeSource(questionId: string, documentId: string, number: string): WireSource {

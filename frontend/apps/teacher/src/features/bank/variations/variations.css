@@ -1,0 +1,14 @@
+/*
+ * 变式对话框在旧 `.variation-*` 样式（packages/ui 的 globals.css，原样搬运）之上的补充：
+ * 旧版进度三步全部点亮（进程内同步跑完，没有真实阶段），这里按轮询到的阶段分 done / active / pending；
+ * 摘要行多了可展开的「规则层淘汰 M 道」。
+ */
+.variation-dialog:focus { outline: none; }
+.variation-workflow-loading li.pending { color: #9aa49f; }
+.variation-workflow-loading li.pending span { background: #eff2f0; color: #8f9a95; }
+.variation-workflow-loading li.active { color: #207650; font-weight: 800; }
+.variation-workflow-loading li.active span { box-shadow: 0 0 0 3px rgba(32,118,80,.16); }
+.variation-workflow-loading li.done span { background: #27805a; color: #fff; }
+.variation-rejected-toggle { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+.variation-rejected-toggle:hover { color: #8a6539; }
+.variation-rejected-reasons { margin: 7px 0 0; border: 1px dashed #eadcc6; border-radius: 8px; padding: 6px 10px 6px 24px; background: #fffaf2; color: #8a6539; font-size: 8px; line-height: 1.55; }

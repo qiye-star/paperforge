@@ -28,6 +28,7 @@ import { normalizeUploadConcurrency, DEFAULT_UPLOAD_CONCURRENCY } from "@jianti/
 import { useEducationScope } from "@jianti/ui";
 import {
   useBindUnknownAnswer,
+  useDocument,
   useDocumentList,
   useModelProfiles,
   usePauseQueue,
@@ -60,7 +61,7 @@ import { mergeProgress, mergeResults, resetTasksForRun } from "./lib/queueTasks"
 import type { DocumentMetadataInput } from "./lib/runFilePipeline";
 
 export function UploadPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const scope = useEducationScope();
 
@@ -72,6 +73,9 @@ export function UploadPage() {
   const [concurrencyValue, setConcurrencyValue] = useState(DEFAULT_UPLOAD_CONCURRENCY);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [answerTargetId, setAnswerTargetId] = useState<string | null>(null);
+  // `?answerImport=` 指向一份不在最近 100 份里的旧文档时（final-review-C I1），`useDocument` 查回来的
+  // 名字存在这里——`serverDocuments`（`useDocumentList`）里找不到它，`answerTargetName` 才会落到这个值上。
+  const [answerTargetNameOverride, setAnswerTargetNameOverride] = useState<string | null>(null);
   // 已经成功绑定（`POST …/bind` 返回 ok）的题号——从未匹配列表里去掉，让「未匹配 N」跟着动。
   const [boundNumbers, setBoundNumbers] = useState<string[]>([]);
   // 教师点过「仍然上传 / 仍然识别」的文件名（docs/rebuild/10f §2.3）。只在发起下一次 `run()` 时读，
@@ -273,6 +277,7 @@ export function UploadPage() {
   /** 关闭弹窗即把这一轮导入的整套状态清掉——重开（可能是另一份文档）从空开始。 */
   const closeAnswerImport = useCallback(() => {
     setAnswerTargetId(null);
+    setAnswerTargetNameOverride(null);
     setBoundNumbers([]);
     bindUnknownAnswer.reset();
     answerImport.reset();
@@ -291,8 +296,58 @@ export function UploadPage() {
   }, [serverDocuments, tasks]);
   const resumedDocumentId = resolveResumedDocumentId(resumeId, visibleDocumentIds);
 
+  // `?answerImport=:documentId`（Task F0 / docs/plan/16 §2.6，答案补录深链入口；final-review-C I1
+  // 之后不再局限于「最近 100 份」）：id 出现在可见文档里就直接打开——服务端列表是异步到达的，
+  // `visibleDocumentIds` 还没包含它时这个 effect 会在下一次它变化时再试一次。等 `useDocumentList`
+  // 首次加载完、确认这个 id 真的不在这一页最近 100 份里时，退回 `useDocument(id)` 按 id 直查一次
+  // （题库/审核台的深链可以指向任意年龄的文档，不受这个列表分页上限约束）：200 就用它的 `name` 打开
+  // 弹窗，404（或不属于这个租户）静默忽略。两条路径最终都会把参数从 URL 里摘掉（`replace`，保留
+  // `resume` 等其他参数），避免刷新/前进后退时反复重开同一个弹窗。
+  const answerImportParam = searchParams.get("answerImport");
+  const answerImportVisible = answerImportParam ? visibleDocumentIds.has(answerImportParam) : false;
+  const needsAnswerImportLookup = Boolean(answerImportParam) && !documentList.isLoading && !answerImportVisible;
+  const answerImportLookup = useDocument(needsAnswerImportLookup ? answerImportParam : null);
+
+  const clearAnswerImportParam = useCallback(() => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete("answerImport");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  useEffect(() => {
+    if (!answerImportParam) return;
+    if (answerImportVisible) {
+      setAnswerTargetId(answerImportParam);
+      clearAnswerImportParam();
+      return;
+    }
+    if (!needsAnswerImportLookup) return; // `useDocumentList` 还没加载完，等它落定后再判断一次。
+    if (answerImportLookup.data) {
+      setAnswerTargetId(answerImportParam);
+      setAnswerTargetNameOverride(answerImportLookup.data.name);
+      clearAnswerImportParam();
+      return;
+    }
+    if (answerImportLookup.isError) {
+      // 404，或这份文档不属于当前租户：按裁定静默忽略，只摘掉参数、不报错。
+      clearAnswerImportParam();
+    }
+  }, [
+    answerImportParam,
+    answerImportVisible,
+    needsAnswerImportLookup,
+    answerImportLookup.data,
+    answerImportLookup.isError,
+    clearAnswerImportParam,
+  ]);
+
   const answerTargetName = answerTargetId
-    ? (serverDocuments.find((document) => document.id === answerTargetId)?.name ?? null)
+    ? (serverDocuments.find((document) => document.id === answerTargetId)?.name ?? answerTargetNameOverride)
     : null;
   const enabledProfileCount = (modelProfiles.data?.items ?? []).filter((p) => p.enabled).length;
 

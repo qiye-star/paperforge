@@ -38,7 +38,12 @@ from jianti_adapters.db.models.identity import User
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.models.factory import get_model_discovery, get_model_gateway
 from jianti_adapters.models.metered import MeteredModel
-from jianti_adapters.models.repository import SqlQuotaRepository, SqlUsageRepository
+from jianti_adapters.models.repository import (
+    ScopedQuotaRepository,
+    ScopedUsageRepository,
+    SqlQuotaRepository,
+    SqlUsageRepository,
+)
 from jianti_adapters.queue.pool import get_task_queue
 from jianti_adapters.queue.progress import ProgressBus
 from jianti_adapters.storage.factory import get_storage
@@ -96,6 +101,26 @@ async def model(
         ctx=ctx,
     )
 
+
+
+async def scoped_model(ctx: Annotated[TenantContext, Depends(current_tenant)]) -> ModelPort:
+    """``model()`` 的长调用版本（docs/rebuild/11 Task 9）：配额读取与用量写入每次各开一个**短**会话。
+
+    变式生成是同步请求（R1），一次请求里要跑一到两次、每次可能几分钟的模型调用。``model()`` 的
+    ``SqlQuotaRepository(session)``/``SqlUsageRepository(session, …)`` 在每次调用前用请求会话读配额
+    ——那次读会开事务、借出一条连接，直到下一次阶段提交才还回去：整个模型调用期间这条连接都
+    idle-in-transaction（十几个并发生成就能耗尽连接池，事务还持着 AccessShareLock）。这里换成
+    worker 同款的 ``ScopedQuotaRepository``/``ScopedUsageRepository``（``jianti_worker.tasks.extraction
+    ._build_model``），计量逻辑不变。其余路由的调用都很短，仍用 ``model()``。
+
+    测试用 ``app.dependency_overrides[scoped_model]`` 覆盖，与 ``model`` 一致。
+    """
+    return MeteredModel(
+        get_model_gateway(),
+        quota=ScopedQuotaRepository(),
+        sink=ScopedUsageRepository(ctx.tenant_id),
+        ctx=ctx,
+    )
 
 async def model_discovery() -> ModelListingPort:
     """拉取服务商模型列表（docs/rebuild/10c）。不计量、不经过 ``MeteredModel``——列模型不消耗

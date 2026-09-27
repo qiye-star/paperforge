@@ -1,0 +1,1043 @@
+// @vitest-environment happy-dom
+/**
+ * 题库页容器（Task 12）的集成契约——Approach B：真 `createQueryClient()` + 全局打桩的 `fetch` +
+ * `MemoryRouter initialEntries={["/bank?q=函数&page=2"]}`，整页挂载真子组件（`FolderTree`/`SearchBar`/
+ * `QuestionGrid`/`QuestionCard`/`BulkActions`/`SelectionBasket`/`TeacherProfileDialog`），断言的都是
+ * 请求形状、地址栏与用户看得到的东西：
+ *
+ * 1. 首屏请求带上 URL 里的 `q=函数&page=2`（外加教学范围与默认 pageSize），挂载本身不多发请求；
+ * 2. **快速输入 5 个字只发 1 次请求**（fake timers 推进 220 ms），且输入用 replace、`page` 随之消失；
+ * 3. 改题型后 URL 的 `page` 消失；筛选用 push，「后退」回到上一个筛选；
+ * 4. 被新筛选取代的上一次请求被 abort（`signal.aborted`）；
+ * 5. 新建文件夹 → 失效 → 重新请求：**文件夹与它的计数只来自重新请求的总览**（中间不做任何本地插入/加减）；
+ * 6. 批量删除成功后头部统计在重新请求回来之前**不变**（没有本地减法），回来后是服务端的新数字；
+ *    `question_referenced` 显示映射后的文案；
+ * 7. 「选中整组」把不在本页的成员经 `/questions/approved?ids=…` 取回、按材料顺序进选题篮；选择跨页保留；
+ * 8. 合并卡片的「拆开」打 opt-out 端点并重新请求总览；「生成变式」为那张卡片打开变式对话框（Task 16），采用成功后
+ *    给页面提示并重新请求总览、关闭 / 放弃后清掉来源；来源题从数据里消失时，**只在对话框还没发出请求时**卸载它——
+ *    生成中 / 审阅中重新拉取丢了这张卡片，对话框留着、同一个键继续；删除了这道题则无论阶段都清掉；教学画像保存后关弹窗、给提示；
+ * 9. 选择清空后选题篮抽屉收起（下次选题只出现右下角触发器）；换筛选后请求失败时保留上次的结果、给出
+ *    「重试」「回到全部题目」，后者回到不带参数的 `/bank`；**换教学范围后失败不拿旧范围的结果顶上**（整页错误态）。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, type ReactElement } from "react";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+
+import { createQueryClient, type BankOverview, type components } from "@jianti/api-client";
+import { EducationScopeProvider, useEducationScope } from "@jianti/ui";
+
+import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
+import { makeFolder, makeQuestion } from "./bankFixtures";
+import { BankPage } from "./BankPage";
+
+type QuestionSourceOut = components["schemas"]["QuestionSourceOut"];
+
+// ---------------------------------------------------------------------------
+// fetch 打桩：按 `method + pathname` 路由，后注册的覆盖先注册的
+// ---------------------------------------------------------------------------
+
+interface FetchCall {
+  method: string;
+  url: URL;
+  body: unknown;
+  signal: AbortSignal | undefined;
+}
+
+type Reply = (call: FetchCall) => Response | Promise<Response>;
+
+let calls: FetchCall[] = [];
+let routes: Array<{ method: string; path: string; reply: Reply }> = [];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as unknown as Response;
+}
+
+function problem(status: number, code: string, detail = "服务端文案"): Response {
+  return jsonResponse({ type: "about:blank", title: code, status, code, detail, extra: {}, retryable: false }, status);
+}
+
+function on(method: string, path: string, reply: Reply): void {
+  routes.push({ method, path, reply });
+}
+
+/** 路径以 `*` 结尾时按前缀匹配（按幂等键轮询的地址里有随机键）。 */
+function pathMatches(pattern: string, pathname: string): boolean {
+  return pattern.endsWith("*") ? pathname.startsWith(pattern.slice(0, -1)) : pattern === pathname;
+}
+
+function installFetch(): void {
+  calls = [];
+  routes = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input), "http://localhost");
+    const method = (init.method ?? "GET").toUpperCase();
+    const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+    const call: FetchCall = { method, url, body, signal: init.signal ?? undefined };
+    calls.push(call);
+    const route = [...routes].reverse().find((candidate) => candidate.method === method && pathMatches(candidate.path, url.pathname));
+    if (!route) return Promise.reject(new Error(`用例没打桩这个请求：${method} ${url.pathname}${url.search}`));
+    return Promise.resolve(route.reply(call));
+  });
+}
+
+function overviewCalls(): FetchCall[] {
+  return calls.filter((call) => call.method === "GET" && call.url.pathname === "/api/bank/overview");
+}
+
+function callsTo(method: string, path: string): FetchCall[] {
+  return calls.filter((call) => call.method === method && call.url.pathname === path);
+}
+
+/** 挂起直到被 abort——被取消时照真 `fetch` 的样子以 `AbortError` 拒绝。 */
+function pendingUntilAbort(call: FetchCall): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    call.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+  });
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+// ---------------------------------------------------------------------------
+// 夹具
+// ---------------------------------------------------------------------------
+
+function overview(over: Partial<BankOverview> = {}): BankOverview {
+  return {
+    items: [makeQuestion({ id: "q-1", stem: "第一题" })],
+    pagination: { page: 1, pageCount: 1, pageSize: 30, total: 1 },
+    stats: { approved: 12, papers: 3, total: 12, withAssets: 4 },
+    tags: [],
+    sources: [],
+    folders: [],
+    facets: { grades: [], regions: [], textbooks: [] },
+    profile: { region: "全国", textbook: "人教版", grades: [] },
+    ...over,
+  };
+}
+
+function source(questionId: string, documentName: string): QuestionSourceOut {
+  return {
+    documentId: `doc-${questionId}`,
+    documentName,
+    hasAnswer: true,
+    number: "1",
+    questionId,
+    sectionLabel: "一、选择题",
+    sourceRemoved: false,
+    uploadedAt: "2026-09-20T08:00:00Z",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 挂载
+// ---------------------------------------------------------------------------
+
+let mounted: Mounted;
+let client: QueryClient;
+let currentSearch = "";
+let navigateTo: NavigateFunction | null = null;
+let setScopeSubject: ((value: string) => void) | null = null;
+
+function LocationProbe(): null {
+  currentSearch = useLocation().search;
+  navigateTo = useNavigate();
+  return null;
+}
+
+/** 外壳侧栏的教学范围切换器：AppShell 常驻、BankPage 不会因此重新挂载，只是 `useEducationScope()` 的值变了。 */
+function ScopeProbe(): null {
+  setScopeSubject = useEducationScope().setSubject;
+  return null;
+}
+
+function Harness({ entry, withScope = false }: { entry: string | string[]; withScope?: boolean }): ReactElement {
+  const page = (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={Array.isArray(entry) ? entry : [entry]}>
+        <Routes>
+          <Route
+            path="/bank"
+            element={
+              <>
+                <BankPage />
+                <LocationProbe />
+                {withScope ? <ScopeProbe /> : null}
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  return withScope ? <EducationScopeProvider>{page}</EducationScopeProvider> : page;
+}
+
+function query<T extends Element = HTMLElement>(selector: string): T | null {
+  return mounted.container.querySelector<T>(selector);
+}
+
+function currentParams(): URLSearchParams {
+  return new URLSearchParams(currentSearch);
+}
+
+function selectInToolbar(label: string): HTMLSelectElement | null {
+  const box = [...mounted.container.querySelectorAll(".bank-toolbar label.select-box")].find(
+    (element) => element.querySelector("span")?.textContent === label,
+  );
+  return box?.querySelector("select") ?? null;
+}
+
+function searchInput(): HTMLInputElement | null {
+  return query<HTMLInputElement>(".bank-toolbar .search-box input");
+}
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  }
+  throw new Error(`等待超时：${label}`);
+}
+
+/** fake timers 下的等待：每一轮推进 10 ms（React Query 的通知走 `setTimeout(0)`，也被接管了）。 */
+async function waitForFake(predicate: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (predicate()) return;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+  throw new Error(`等待超时：${label}`);
+}
+
+async function renderPage(entry = "/bank?q=函数&page=2"): Promise<void> {
+  await mounted.render(<Harness entry={entry} />);
+  await waitFor(() => query(".bank-explorer") !== null, "题库页挂载");
+}
+
+beforeEach(() => {
+  mounted = createMount();
+  client = createQueryClient();
+  currentSearch = "";
+  navigateTo = null;
+  installFetch();
+  on("GET", "/api/bank/overview", () => jsonResponse(overview()));
+});
+
+afterEach(async () => {
+  await mounted.unmount();
+  setScopeSubject = null;
+  window.localStorage.clear(); // EducationScopeProvider 把切换过的学科写进了 localStorage
+  client.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------------------
+// 检索状态进 URL、防抖与取消
+// ---------------------------------------------------------------------------
+
+describe("BankPage——检索状态进 URL", () => {
+  it("首屏请求带 q=函数&page=2，外加教学范围与默认 pageSize；头部是服务端的统计", async () => {
+    await renderPage();
+
+    expect(overviewCalls()).toHaveLength(1);
+    const params = overviewCalls()[0]!.url.searchParams;
+    expect(params.get("q")).toBe("函数");
+    expect(params.get("page")).toBe("2");
+    expect(params.get("subject")).toBe("数学");
+    expect(params.get("stage")).toBe("middle");
+    expect(params.get("pageSize")).toBe("30");
+    expect(searchInput()?.value).toBe("函数");
+    expect(query(".bank-summary")?.textContent).toBe("12 道已入库4 道含图3 份试卷");
+  });
+
+  it("快速输入 5 个字只发 1 次请求（220 ms 防抖）；输入改 URL 用的是 replace，page 随之消失", async () => {
+    vi.useFakeTimers();
+    await mounted.render(<Harness entry="/bank?q=函数&page=2" />);
+    await waitForFake(() => query(".bank-explorer") !== null, "题库页挂载");
+    // 挂载后防抖定时器走完也不多发请求（防抖值等于 URL 里的 q）。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(overviewCalls()).toHaveLength(1);
+
+    for (const value of ["函数的", "函数的单", "函数的单调", "函数的单调性", "函数的单调性质"]) {
+      await typeInto(searchInput(), value);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+    }
+    // 最后一个字之后才过去 50 ms：还没发。
+    expect(overviewCalls()).toHaveLength(1);
+    expect(currentParams().get("q")).toBe("函数");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(220);
+    });
+    await waitForFake(() => overviewCalls().length === 2, "防抖后的第 2 次请求");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    expect(overviewCalls()).toHaveLength(2);
+    const params = overviewCalls()[1]!.url.searchParams;
+    expect(params.get("q")).toBe("函数的单调性质");
+    expect(params.get("page")).toBe("1");
+    expect(currentParams().get("q")).toBe("函数的单调性质");
+    expect(currentParams().has("page")).toBe(false);
+    expect(searchInput()?.value).toBe("函数的单调性质");
+
+    // replace：地址栏历史里没有堆出 5 条，「后退」直接离开这个唯一的条目（MemoryRouter 停在原地）。
+    await act(async () => {
+      void navigateTo?.(-1);
+    });
+    expect(currentParams().get("q")).toBe("函数的单调性质");
+  });
+
+  it("改题型后 URL 的 page 消失、q 保留；筛选用 push，「后退」回到上一个筛选并同步回下拉框", async () => {
+    await renderPage();
+
+    await chooseOption(selectInToolbar("题型"), "single");
+    await waitFor(() => overviewCalls().length === 2, "改题型后的请求");
+
+    expect(currentParams().get("type")).toBe("single");
+    expect(currentParams().get("q")).toBe("函数");
+    expect(currentParams().has("page")).toBe(false);
+    const params = overviewCalls()[1]!.url.searchParams;
+    expect(params.get("type")).toBe("single");
+    expect(params.get("page")).toBe("1");
+
+    await act(async () => {
+      void navigateTo?.(-1);
+    });
+    await waitFor(() => currentParams().get("page") === "2", "后退到上一个筛选");
+    expect(currentParams().has("type")).toBe(false);
+    expect(selectInToolbar("题型")?.value).toBe("__all__");
+    expect(searchInput()?.value).toBe("函数");
+  });
+
+  it("地址栏被外部改了 q（前进/后退）：输入框跟着 URL 走，防抖不会把旧输入写回去", async () => {
+    await renderPage("/bank?q=函数");
+
+    await act(async () => {
+      void navigateTo?.("/bank?q=三角");
+    });
+    await waitFor(() => searchInput()?.value === "三角", "输入框跟上前进后的 q");
+
+    await act(async () => {
+      void navigateTo?.(-1);
+    });
+    await waitFor(() => searchInput()?.value === "函数", "输入框跟上后退后的 q");
+    // 等防抖窗口过去：输入框的值等于 URL，不应该再写一次地址栏。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(currentParams().get("q")).toBe("函数");
+    expect(overviewCalls().map((call) => call.url.searchParams.get("q"))).toEqual(["函数", "三角"]);
+  });
+
+  it("换筛选后请求失败（422）：保留上次的结果与整个资源管理器，显示映射后的错误与「重试」「回到全部题目」", async () => {
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("type") === "single"
+        ? problem(422, "validation_failed")
+        : jsonResponse(overview({ items: [makeQuestion({ id: "q-1", stem: "第一题" })] })),
+    );
+    await renderPage();
+
+    await chooseOption(selectInToolbar("题型"), "single");
+    await waitFor(() => query(".bank-notice.error") !== null, "检索失败提示");
+
+    expect(query(".bank-explorer")).not.toBeNull();
+    expect(query(".bank-folder-pane")).not.toBeNull();
+    expect(query(".bank-toolbar")).not.toBeNull();
+    expect(query('[data-question-card="q-1"]')).not.toBeNull();
+    const notice = query(".bank-notice.error")!;
+    expect(notice.textContent).toContain("操作失败（validation_failed）：服务端文案");
+    expect(buttonByText(notice, "重试")).toBeDefined();
+    expect(buttonByText(notice, "回到全部题目")).toBeDefined();
+
+    // 「重试」照旧失败：还是同一个筛选，资源管理器还在。
+    const before = overviewCalls().length;
+    await click(buttonByText(notice, "重试"));
+    await waitFor(() => overviewCalls().length > before, "重试的请求");
+    await waitFor(() => query(".bank-notice.error") !== null, "重试后仍有错误提示");
+    expect(query(".bank-explorer")).not.toBeNull();
+  });
+
+  it("「回到全部题目」回到不带参数的 /bank，列表重新加载、错误提示消失", async () => {
+    on("GET", "/api/bank/overview", (call) => {
+      if (call.url.searchParams.get("folderId") === "abc") return problem(422, "validation_failed");
+      if (!call.url.searchParams.has("q")) {
+        return jsonResponse(overview({ items: [makeQuestion({ id: "q-all", stem: "全部题目里的题" })] }));
+      }
+      return jsonResponse(overview());
+    });
+    await renderPage("/bank?q=函数");
+
+    // 手改地址栏：folderId 不是 uuid 也不是 unfiled，后端 422。
+    await act(async () => {
+      void navigateTo?.("/bank?q=函数&folderId=abc");
+    });
+    await waitFor(() => query(".bank-notice.error") !== null, "检索失败提示");
+    expect(query(".bank-explorer")).not.toBeNull();
+
+    await click(buttonByText(query(".bank-notice.error")!, "回到全部题目"));
+    await waitFor(() => query('[data-question-card="q-all"]') !== null, "全部题目加载出来");
+
+    expect(currentSearch).toBe("");
+    expect(searchInput()?.value).toBe("");
+    expect(query(".bank-notice.error")).toBeNull();
+    const last = overviewCalls().at(-1)!.url.searchParams;
+    expect(last.has("q")).toBe(false);
+    expect(last.has("folderId")).toBe(false);
+  });
+
+  it("换教学范围后新范围的请求失败：不拿旧范围的结果顶上（没有旧卡片/文件夹），显示整页错误态；切回去就恢复", async () => {
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("subject") === "语文"
+        ? problem(500, "internal_error")
+        : jsonResponse(
+            overview({
+              items: [makeQuestion({ id: "q-math", stem: "数学的题" })],
+              folders: [makeFolder({ id: "f-math", name: "数学文件夹" })],
+            }),
+          ),
+    );
+    await mounted.render(<Harness entry="/bank?q=函数&page=2" withScope />);
+    await waitFor(() => query('[data-question-card="q-math"]') !== null, "数学范围加载");
+    expect(overviewCalls().at(-1)!.url.searchParams.get("subject")).toBe("数学");
+
+    await act(async () => {
+      setScopeSubject?.("语文");
+    });
+    await waitFor(() => query(".bank-notice.error") !== null, "语文范围失败");
+
+    expect(overviewCalls().at(-1)!.url.searchParams.get("subject")).toBe("语文");
+    expect(query(".bank-explorer")).toBeNull();
+    expect(query('[data-question-card="q-math"]')).toBeNull();
+    expect(query(".bank-folder-row")).toBeNull();
+    const notice = query(".bank-notice.error")!;
+    expect(notice.textContent).toContain("操作失败（internal_error）：服务端文案");
+    expect(buttonByText(notice, "重试")).toBeDefined();
+    expect(buttonByText(notice, "回到全部题目")).toBeDefined();
+
+    // 切回数学：该范围自己的结果回来（缓存里的），错误条消失。
+    await act(async () => {
+      setScopeSubject?.("数学");
+    });
+    await waitFor(() => query('[data-question-card="q-math"]') !== null, "切回数学");
+    expect(query(".bank-notice.error")).toBeNull();
+  });
+
+  it("首次加载就失败（没有任何上次结果）才显示整页错误态", async () => {
+    on("GET", "/api/bank/overview", () => problem(422, "validation_failed"));
+    await mounted.render(<Harness entry="/bank?folderId=abc" />);
+    await waitFor(() => query(".bank-notice.error") !== null, "整页错误态");
+
+    expect(query(".bank-explorer")).toBeNull();
+    expect(buttonByText(query(".bank-notice.error")!, "回到全部题目")).toBeDefined();
+  });
+
+  it("被新筛选取代的上一次请求被 abort（signal.aborted）", async () => {
+    await renderPage();
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("type") === "single" ? pendingUntilAbort(call) : jsonResponse(overview()),
+    );
+
+    await chooseOption(selectInToolbar("题型"), "single");
+    await waitFor(() => overviewCalls().length === 2, "第 2 次请求发出");
+    const superseded = overviewCalls()[1]!;
+    expect(superseded.signal?.aborted).toBe(false);
+
+    await chooseOption(selectInToolbar("题型"), "fill");
+    await waitFor(() => overviewCalls().length === 3, "第 3 次请求发出");
+
+    expect(superseded.signal?.aborted).toBe(true);
+    expect(overviewCalls()[2]!.signal?.aborted).toBe(false);
+    expect(overviewCalls()[2]!.url.searchParams.get("type")).toBe("fill");
+    expect(currentParams().get("type")).toBe("fill");
+  });
+
+  it("当前页比总览返回的 pageCount 大（比如批量操作后这一页空了）：page 被回退到最后一页，用 replace 不是 push（final-review-C M1，残留轮修正测试）", async () => {
+    on("GET", "/api/bank/overview", (call) => {
+      const requestedPage = Number(call.url.searchParams.get("page") ?? "1");
+      return jsonResponse(overview({ items: [], pagination: { page: requestedPage, pageCount: 1, pageSize: 30, total: 0 } }));
+    });
+    // 两条历史记录（挂载前就存在的、和当前这条），这样「回退一步」在 replace 与 push 两种情况下
+    // 落地的地方不一样，才能真正分辨钳page的这一下是不是 replace：
+    // - replace（期望）：钳位改写的是当前这一条，历史长度不变，回退一步落到第 0 条（q=历史条目）；
+    // - push（bug）：钳位另起一条，历史变成 3 条，回退一步落到的还是第 1 条（page=3，钳位之前那条）。
+    // 上一版用单条历史，「回退」在两种情况下都无处可退，测不出区别（残留轮发现的问题）。
+    await mounted.render(<Harness entry={["/bank?q=历史条目", "/bank?page=3"]} />);
+    await waitFor(() => query(".bank-explorer") !== null, "题库页挂载");
+
+    await waitFor(() => currentParams().has("page") === false, "page 被回退到 1（省略参数）");
+    expect(overviewCalls().at(-1)!.url.searchParams.get("page")).toBe("1");
+
+    await act(async () => {
+      void navigateTo?.(-1);
+    });
+    // replace：历史长度没变，回退一步直接到挂载前就有的那条（q=历史条目），而不是钳位之前的 page=3。
+    expect(currentParams().get("q")).toBe("历史条目");
+    expect(currentParams().has("page")).toBe(false);
+  });
+
+  it("「清除 N 项」清掉 q/题型/标签/来源/答案筛选（保留文件夹位置），输入框同步清空", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ folders: [makeFolder({ id: "f-1", name: "期中卷" })] })));
+    await renderPage("/bank?q=函数&type=single&tag=期中&folderId=f-1");
+
+    await click(buttonByText(mounted.container, "清除 3 项"));
+
+    expect(currentParams().toString()).toBe("folderId=f-1");
+    expect(searchInput()?.value).toBe("");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 文件夹：失效后以服务端为准
+// ---------------------------------------------------------------------------
+
+describe("BankPage——文件夹写操作都以重新请求的总览为准", () => {
+  it("新建文件夹 → 失效 → 重新请求：文件夹与计数只来自新的总览（中间没有本地插入），并进入新文件夹", async () => {
+    await renderPage("/bank");
+    expect(query(".bank-folder-row")).toBeNull();
+
+    const gate = deferred();
+    on("POST", "/api/question-folders", () =>
+      jsonResponse({ id: "f-new", name: "新文件夹", parentId: null, questionCount: 0 }, 201),
+    );
+    on("GET", "/api/bank/overview", async () => {
+      await gate.promise;
+      return jsonResponse(
+        overview({ folders: [makeFolder({ id: "f-new", name: "新文件夹", questionCount: 2 })] }),
+      );
+    });
+    vi.spyOn(window, "prompt").mockReturnValue("新文件夹");
+    const before = overviewCalls().length;
+
+    await click(query('.folder-pane-heading button[title="新建文件夹"]'));
+    await waitFor(() => callsTo("POST", "/api/question-folders").length === 1, "POST /question-folders");
+    await waitFor(() => overviewCalls().length > before, "失效后重新请求总览");
+
+    expect(callsTo("POST", "/api/question-folders")[0]!.body).toEqual({ name: "新文件夹", parentId: null });
+    expect(query(".bank-notice")?.textContent).toContain("已创建“新文件夹”");
+    expect(currentParams().get("folderId")).toBe("f-new");
+    // 重新请求还没回来：树上没有凭 POST 回执插进去的行。
+    expect(query(".bank-folder-row")).toBeNull();
+
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() => query(".bank-folder-row") !== null, "新文件夹出现在树上");
+
+    const row = query(".bank-folder-row")!;
+    expect(row.textContent).toContain("新文件夹");
+    expect(row.querySelector("small")?.textContent).toBe("2");
+    expect(row.className).toContain("active");
+  });
+
+  it("文件夹操作失败（如 folder_not_empty）用页面级 .bank-notice.error 显示映射后的文案", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ folders: [makeFolder({ id: "f-1", name: "期中卷" })] })));
+    await renderPage("/bank");
+    on("DELETE", "/api/question-folders/f-1", () => problem(409, "folder_not_empty"));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    await click(query('.bank-folder-row button[title="删除空文件夹"]'));
+    await waitFor(() => query(".bank-notice.error") !== null, "错误提示");
+
+    expect(query(".bank-notice.error")?.textContent).toBe(
+      "请先移走文件夹中的题目和子文件夹，再删除此文件夹（其中可能有其他学科/学段或尚未入库的题目）",
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 选择与批量操作
+// ---------------------------------------------------------------------------
+
+describe("BankPage——选择篮与批量操作", () => {
+  it("批量删除成功：重新请求回来之前头部统计不变（没有本地减法），回来后是服务端的新数字；选择清空", async () => {
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    expect(query(".question-basket-trigger")?.textContent).toContain("已选 1 道");
+
+    const gate = deferred();
+    on("POST", "/api/questions/batch-delete", () => jsonResponse({ deleted: 2, fileCleanupFailures: 0 }));
+    on("GET", "/api/bank/overview", async () => {
+      await gate.promise;
+      return jsonResponse(overview({ items: [], stats: { approved: 10, papers: 3, total: 10, withAssets: 3 } }));
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    await click(query(".bank-delete-selected"));
+    await waitFor(() => callsTo("POST", "/api/questions/batch-delete").length === 1, "POST batch-delete");
+    await waitFor(() => query(".bank-notice") !== null, "成功提示");
+
+    expect(confirm).toHaveBeenCalledTimes(1); // 只在 BulkActions 里确认一次，页面不再重复确认
+    expect(callsTo("POST", "/api/questions/batch-delete")[0]!.body).toEqual({ ids: ["q-1"] });
+    expect(query(".bank-notice")?.textContent).toContain("已永久删除 2 道题");
+    expect(query(".question-basket-trigger")).toBeNull();
+    expect(query(".bank-summary")?.textContent).toBe("12 道已入库4 道含图3 份试卷");
+
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() => query(".bank-summary")?.textContent === "10 道已入库3 道含图3 份试卷", "服务端的新统计");
+  });
+
+  it("批量删除被拒（question_referenced）：命令条显示映射后的文案，选择保留，不重新请求", async () => {
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    on("POST", "/api/questions/batch-delete", () => problem(409, "question_referenced"));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const before = overviewCalls().length;
+
+    await click(query(".bank-delete-selected"));
+    await waitFor(() => query("[data-bulk-actions-error]") !== null, "命令条错误");
+
+    expect(query("[data-bulk-actions-error]")?.textContent).toBe("有题目已被组卷或作业引用，不能删除");
+    expect(query(".question-basket-trigger")?.textContent).toContain("已选 1 道");
+    expect(overviewCalls()).toHaveLength(before);
+  });
+
+  it("批量移动：请求体带有序 ids 与目标文件夹，成功后失效重新请求、提示服务端回执里的题数", async () => {
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(
+        overview({
+          items: [makeQuestion({ id: "q-1", stem: "第一题" }), makeQuestion({ id: "q-2", stem: "第二题" })],
+          folders: [makeFolder({ id: "f-1", name: "期中卷" })],
+        }),
+      ),
+    );
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-2"] .question-check'));
+    await click(query('[data-question-card="q-1"] .question-check'));
+    on("POST", "/api/questions/batch-move", () => jsonResponse({ moved: 3, folderId: "f-1" }));
+    const before = overviewCalls().length;
+
+    await chooseOption(query(".move-selected select"), "f-1");
+    await waitFor(() => overviewCalls().length > before, "移动后重新请求");
+
+    expect(callsTo("POST", "/api/questions/batch-move")[0]!.body).toEqual({ ids: ["q-2", "q-1"], folderId: "f-1" });
+    expect(query(".bank-notice")?.textContent).toContain("已移动 3 道题");
+    expect(query(".question-basket-trigger")).toBeNull();
+  });
+
+  it("「选中整组」：不在本页的成员经 /questions/approved?ids=… 取回，按材料顺序进选题篮", async () => {
+    const material = { id: "m-1", content: "阅读下面的材料", assets: [], memberQuestionIds: ["q-a", "q-b", "q-c"] };
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(overview({ items: [makeQuestion({ id: "q-a", stem: "材料第一问", material })] })),
+    );
+    on("GET", "/api/questions/approved", () =>
+      jsonResponse([makeQuestion({ id: "q-b", stem: "材料第二问" }), makeQuestion({ id: "q-c", stem: "材料第三问" })]),
+    );
+    await renderPage("/bank");
+
+    await click(query("[data-select-group]"));
+    await waitFor(() => query(".question-basket-trigger")?.textContent?.includes("已选 3 道") === true, "整组进篮");
+
+    const approved = callsTo("GET", "/api/questions/approved");
+    expect(approved).toHaveLength(1);
+    expect(approved[0]!.url.searchParams.getAll("ids")).toEqual(["q-b", "q-c"]);
+
+    await click(query(".question-basket-trigger"));
+    const stems = [...mounted.container.querySelectorAll(".question-basket ol li p")].map((p) => p.textContent);
+    expect(stems).toEqual(["材料第一问", "材料第二问", "材料第三问"]);
+  });
+
+  it("选择跨页保留：选了第 1 页的题再翻页，选题篮里还在", async () => {
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("page") === "2"
+        ? jsonResponse(
+            overview({
+              items: [makeQuestion({ id: "q-2", stem: "第二页的题" })],
+              pagination: { page: 2, pageCount: 2, pageSize: 30, total: 31 },
+            }),
+          )
+        : jsonResponse(overview({ pagination: { page: 1, pageCount: 2, pageSize: 30, total: 31 } })),
+    );
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+
+    await click(buttonByText(query(".bank-pagination")!, "下一页"));
+    await waitFor(() => query('[data-question-card="q-2"]') !== null, "第 2 页");
+
+    expect(currentParams().get("page")).toBe("2");
+    expect(query(".question-basket-trigger")?.textContent).toContain("已选 1 道");
+  });
+
+  it("选择清空后抽屉收起：开着抽屉点「取消选择」，再选一道题只出现触发器、不自己弹开抽屉", async () => {
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await click(query(".question-basket-trigger"));
+    expect(query(".question-basket")).not.toBeNull();
+
+    await click(buttonByText(query(".question-basket")!, "取消选择"));
+    expect(query(".question-basket")).toBeNull();
+    expect(query(".question-basket-trigger")).toBeNull();
+
+    await click(query('[data-question-card="q-1"] .question-check'));
+
+    expect(query(".question-basket-trigger")?.textContent).toContain("已选 1 道");
+    expect(query(".question-basket")).toBeNull();
+    expect(query(".question-basket-backdrop")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 变式对话框（Task 16）
+// ---------------------------------------------------------------------------
+
+function variationRun(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const candidate = (ordinal: number) => ({
+    id: `cand-${ordinal}`,
+    ordinal,
+    status: "awaiting_teacher",
+    diagramPreviewUrl: null,
+    question: { type: "single", stem: `候选 ${ordinal} 题干`, options: [], answer: "A", analysis: "解析", tags: [], changeNote: "改了数值", diagram: null },
+    review: { mode: "multi_agent", status: "passed", score: 90, issues: [], reviewer: "审校模型" },
+  });
+  return {
+    runId: "run-1",
+    status: "awaiting_teacher",
+    cached: false,
+    qualityMode: "reviewed",
+    diagramMode: "auto",
+    difficulty: "similar",
+    requestedCount: 2,
+    sourceQuestionId: "q-1",
+    error: null,
+    errorCode: null,
+    createdAt: "2026-09-27T08:00:00Z",
+    updatedAt: "2026-09-27T08:01:00Z",
+    completedAt: null,
+    workflow: {
+      generator: "命题模型",
+      generatorProfileId: null,
+      reviewer: "审校模型",
+      reviewerProfileId: null,
+      rejectedCandidateCount: 0,
+      rejectedReasons: [],
+      passed: 2,
+      revised: 0,
+      rulesPassed: 2,
+      diagrams: 0,
+      stageHistory: [],
+      acceptedCandidateIds: [],
+    },
+    candidates: [candidate(1), candidate(2)],
+    ...over,
+  };
+}
+
+function twoCards(): BankOverview {
+  return overview({
+    items: [makeQuestion({ id: "q-1", stem: "第一题" }), makeQuestion({ id: "q-2", stem: "第二题" })],
+  });
+}
+
+/** 对话框自己要的两个 GET：命题 / 审校模型下拉的配置列表，与生成期间按幂等键的轮询（运行还没建好 → 404）。 */
+function stubVariationEndpoints(): void {
+  on("GET", "/api/models", () => jsonResponse({ items: [], defaultProfileId: null }));
+  on("GET", "/api/variation-runs/by-key/*", () => problem(404, "not_found"));
+}
+
+function variationDialog(): HTMLElement | null {
+  return query(".variation-dialog");
+}
+
+async function openVariationFor(questionId: string): Promise<void> {
+  await click(buttonByText(query(`[data-question-card="${questionId}"]`)!, "生成变式"));
+  await waitFor(() => variationDialog() !== null, "变式对话框打开");
+}
+
+describe("BankPage——变式对话框", () => {
+  it("「生成变式」为那张卡片打开对话框；关闭后清掉来源，再点另一张打开的是另一张的", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoCards()));
+    stubVariationEndpoints();
+    await renderPage("/bank");
+    expect(variationDialog()).toBeNull();
+
+    await openVariationFor("q-2");
+    expect(query(".variation-source")?.textContent).toContain("第二题");
+    expect(query("[data-variation-source]")).toBeNull();
+
+    await click(buttonByText(query(".variation-dialog > footer")!, "取消"));
+    expect(variationDialog()).toBeNull();
+
+    await openVariationFor("q-1");
+    expect(query(".variation-source")?.textContent).toContain("第一题");
+    expect(query(".variation-source")?.textContent).not.toContain("第二题");
+  });
+
+  it("对话框已发出请求（active）时，另一张卡片的「生成变式」被忽略，不替换当前对话框（final-review-D M2）", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoCards()));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    await renderPage("/bank");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+
+    await click(buttonByText(query('[data-question-card="q-2"]')!, "生成变式"));
+
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-workflow-loading")).not.toBeNull();
+    expect(callsTo("POST", "/api/questions/q-2/variations")).toHaveLength(0);
+  });
+
+  it("采用成功：页面提示「已采用 N 道…审校记录已随题保存」，关闭对话框并重新请求总览", async () => {
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => jsonResponse(variationRun(), 201));
+    on("POST", "/api/variation-runs/run-1/accept", () => jsonResponse({ runId: "run-1", accepted: 2, questions: [] }));
+    await renderPage("/bank");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-candidate-list") !== null, "进入候选审阅");
+    const postBody = callsTo("POST", "/api/questions/q-1/variations")[0]!.body as Record<string, unknown>;
+    expect(postBody.idempotencyKey).toMatch(/^[A-Za-z0-9_-]{16,100}$/);
+
+    const before = overviewCalls().length;
+    await click(buttonByText(query(".variation-dialog > footer")!, "采用已选 (2)"));
+    await waitFor(() => variationDialog() === null, "采用后关闭对话框");
+    await waitFor(() => overviewCalls().length > before, "采用后重新请求总览");
+
+    expect(callsTo("POST", "/api/variation-runs/run-1/accept")[0]!.body).toEqual({ candidateIds: ["cand-1", "cand-2"] });
+    expect(query(".bank-notice")?.textContent).toContain("已采用 2 道变式题并加入原题文件夹，审校记录已随题保存");
+  });
+
+  it("有候选时关闭 = 放弃本批：打 discard，成功后关闭并提示「本批候选题已放弃…」", async () => {
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => jsonResponse(variationRun(), 201));
+    on("POST", "/api/variation-runs/run-1/discard", () => jsonResponse(variationRun({ status: "cancelled" })));
+    await renderPage("/bank");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-candidate-list") !== null, "进入候选审阅");
+
+    await click(query('.variation-dialog header button[aria-label="关闭"]'));
+    await waitFor(() => variationDialog() === null, "放弃后关闭对话框");
+
+    expect(callsTo("POST", "/api/variation-runs/run-1/discard")).toHaveLength(1);
+    expect(query(".bank-notice")?.textContent).toContain("本批候选题已放弃，正式题库没有发生变化");
+  });
+
+  it("还没发出请求时来源题从数据里消失 → 对话框随之卸载、来源清空；它再回来也不会自己弹回", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    await renderPage("/bank");
+    await openVariationFor("q-1");
+
+    items = items.filter((item) => item.id !== "q-1");
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["bank"] });
+    });
+    await waitFor(() => query('[data-question-card="q-1"]') === null, "重新请求后 q-1 不见了");
+    expect(variationDialog()).toBeNull();
+
+    items = twoCards().items;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["bank"] });
+    });
+    await waitFor(() => query('[data-question-card="q-1"]') !== null, "q-1 回来了");
+    expect(variationDialog()).toBeNull();
+  });
+});
+
+describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
+  function byKeyCalls(): FetchCall[] {
+    return calls.filter((call) => call.method === "GET" && call.url.pathname.startsWith("/api/variation-runs/by-key/"));
+  }
+
+  async function dropCard(questionId: string, setItems: (next: BankOverview["items"]) => void, items: BankOverview["items"]) {
+    setItems(items.filter((item) => item.id !== questionId));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["bank"] });
+    });
+    await waitFor(() => query(`[data-question-card="${questionId}"]`) === null, `重新请求后 ${questionId} 不见了`);
+  }
+
+  it("生成中：重新拉取的这一页里没有这张卡片了 → 对话框还在（同一个节点）、同一个键继续轮询", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    await renderPage("/bank");
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+    const key = (callsTo("POST", "/api/questions/q-1/variations")[0]!.body as Record<string, unknown>).idempotencyKey as string;
+
+    await dropCard("q-1", (next) => (items = next), items);
+
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-workflow-loading")).not.toBeNull();
+    expect(callsTo("POST", "/api/questions/q-1/variations")).toHaveLength(1);
+    expect(byKeyCalls().length).toBeGreaterThan(0);
+    expect(byKeyCalls().every((call) => call.url.pathname === `/api/variation-runs/by-key/${key}`)).toBe(true);
+  });
+
+  it("审阅中：卡片从这一页消失 → 对话框与候选都还在，照样能采用", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => jsonResponse(variationRun(), 201));
+    on("POST", "/api/variation-runs/run-1/accept", () => jsonResponse({ runId: "run-1", accepted: 2, questions: [] }));
+    await renderPage("/bank");
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-candidate-list") !== null, "进入候选审阅");
+    const dialogNode = variationDialog();
+
+    await dropCard("q-1", (next) => (items = next), items);
+
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-candidate-list")).not.toBeNull();
+    await click(buttonByText(query(".variation-dialog > footer")!, "采用已选 (2)"));
+    await waitFor(() => variationDialog() === null, "采用后关闭对话框");
+    expect(callsTo("POST", "/api/variation-runs/run-1/accept")).toHaveLength(1);
+    expect(query(".bank-notice")?.textContent).toContain("已采用 2 道变式题");
+  });
+
+  it("删除了这道题（批量删除成功、ids 里有它）→ 生成中也清掉来源、卸载对话框", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    on("POST", "/api/questions/batch-delete", () => {
+      items = items.filter((item) => item.id !== "q-1");
+      return jsonResponse({ deleted: 1, fileCleanupFailures: 0 });
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+
+    await click(query(".bank-delete-selected"));
+    await waitFor(() => callsTo("POST", "/api/questions/batch-delete").length === 1, "POST batch-delete");
+    await waitFor(() => variationDialog() === null, "删除后卸载对话框");
+    expect(callsTo("POST", "/api/questions/batch-delete")[0]!.body).toEqual({ ids: ["q-1"] });
+  });
+
+  it("切换教学范围后新范围的总览请求失败（500）：运行中的对话框仍然挂载、继续轮询同一个键（final-review-D M1）", async () => {
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("subject") === "语文" ? problem(500, "internal_error") : jsonResponse(twoCards()),
+    );
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    await mounted.render(<Harness entry="/bank" withScope />);
+    await waitFor(() => query('[data-question-card="q-1"]') !== null, "数学范围加载");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+    const key = (callsTo("POST", "/api/questions/q-1/variations")[0]!.body as Record<string, unknown>)
+      .idempotencyKey as string;
+
+    await act(async () => {
+      setScopeSubject?.("语文");
+    });
+    await waitFor(() => query(".bank-notice.error") !== null, "语文范围的总览请求失败");
+
+    // 换范围之前那个 `if (!data)` 分支不再卸载对话框：同一个节点，还在生成中，POST 只发过一次。
+    expect(variationDialog()).toBe(dialogNode);
+    expect(query(".variation-workflow-loading")).not.toBeNull();
+    expect(callsTo("POST", "/api/questions/q-1/variations")).toHaveLength(1);
+    expect(byKeyCalls().length).toBeGreaterThan(0);
+    expect(byKeyCalls().every((call) => call.url.pathname === `/api/variation-runs/by-key/${key}`)).toBe(true);
+  });
+
+  it("删除的不是这道题 → 生成中的对话框不受影响", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => new Promise<Response>(() => {}));
+    on("POST", "/api/questions/batch-delete", () => {
+      items = items.filter((item) => item.id !== "q-2");
+      return jsonResponse({ deleted: 1, fileCleanupFailures: 0 });
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-2"] .question-check'));
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
+    const dialogNode = variationDialog();
+
+    await click(query(".bank-delete-selected"));
+    await waitFor(() => query('[data-question-card="q-2"]') === null, "q-2 删掉了");
+    expect(variationDialog()).toBe(dialogNode);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 合并卡片与教学画像
+// ---------------------------------------------------------------------------
+
+describe("BankPage——合并卡片与教学画像", () => {
+  it("合并卡片「拆开」：确认后打 opt-out 端点，成功后重新请求总览", async () => {
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(
+        overview({
+          items: [
+            makeQuestion({
+              id: "q-a",
+              merge: { answersDisagree: false, groupId: "g-1", isMain: true, mainQuestionId: "q-a", pinned: false },
+              sources: [source("q-a", "期中卷"), source("q-b", "期末卷")],
+            }),
+          ],
+        }),
+      ),
+    );
+    await renderPage("/bank");
+    on("POST", "/api/questions/q-a/merge/opt-out", () => jsonResponse({}));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const before = overviewCalls().length;
+
+    await click(query('[data-source-optout="q-a"]'));
+    await waitFor(() => overviewCalls().length > before, "拆开后重新请求");
+
+    expect(callsTo("POST", "/api/questions/q-a/merge/opt-out")).toHaveLength(1);
+  });
+
+  it("教学画像：保存发 PUT /bank/profile，成功后关弹窗、给提示并重新请求总览", async () => {
+    await renderPage("/bank");
+    on("PUT", "/api/bank/profile", (call) => jsonResponse(call.body));
+    const before = overviewCalls().length;
+
+    await click(query(".teacher-profile-summary"));
+    expect(query('[role="dialog"]')).not.toBeNull();
+    await click(query(".profile-save"));
+    await waitFor(() => query('[role="dialog"]') === null, "弹窗关闭");
+    await waitFor(() => overviewCalls().length > before, "保存后重新请求");
+
+    expect(callsTo("PUT", "/api/bank/profile")[0]!.body).toEqual({ region: "全国", textbook: "人教版", grades: [] });
+    expect(query(".bank-notice")?.textContent).toContain("教学画像已保存，后续识题会自动使用对应地区与教材标签");
+  });
+});

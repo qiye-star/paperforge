@@ -20,23 +20,25 @@ from typing import Annotated, Any, Final
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, delete, exists, func, or_, select, update
+from pydantic import ConfigDict, Field, model_validator
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
+from jianti_adapters.bank.bulk import expand_to_groups
+from jianti_adapters.bank.folder_repository import FolderRepository
 from jianti_adapters.bank.question_groups import (
     LeaveReason,
-    Provenance,
-    SourceRow,
+    card_condition,
     enter_bank_for_question,
+    in_group_with_document,
     leave_group,
     load_provenance,
     opt_out,
     set_main,
 )
+from jianti_adapters.bank.search_repository import cards_for_ids, list_cards
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
@@ -48,10 +50,8 @@ from jianti_adapters.db.enums import (
     ExtractionVariantSource,
     QuestionStatus,
     QuestionType,
-    QuestionVisibility,
     RegionPart,
     RegionSource,
-    TagSource,
 )
 from jianti_adapters.db.models.bank import (
     Question,
@@ -60,6 +60,7 @@ from jianti_adapters.db.models.bank import (
     QuestionMergeGroup,
     QuestionRegion,
     QuestionTag,
+    QuestionTagSuggestion,
     Tag,
 )
 from jianti_adapters.db.models.ingestion import Document, DocumentImage, DocumentSection
@@ -68,9 +69,23 @@ from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.ingestion.cropper import PillowCropper
 from jianti_adapters.ingestion.repository import UNDECIDED_LOOSE_IMAGE
 from jianti_adapters.models.registry import resolve_profile
+from jianti_api.bank_schemas import BankQuestionOut, build_bank_questions
 from jianti_api.deps import get_session, model, require, storage
 from jianti_api.files_acl import sign_download_urls
 from jianti_api.pagination import Page, PageParams, Pagination, SortKey, parse_sort
+
+# ``QuestionOut`` 一族挪到了 ``jianti_api.question_schemas``（拆 ``bank_schemas`` 的 import 环，见那个
+# 模块的说明），这里原样重新导出——``documents.py``/``tags.py``/``papers.py`` 照旧从本模块 import。
+from jianti_api.question_schemas import BBox as BBox
+from jianti_api.question_schemas import QuestionOption as QuestionOption
+from jianti_api.question_schemas import QuestionOut as QuestionOut
+from jianti_api.question_schemas import QuestionSourceOut as QuestionSourceOut
+from jianti_api.question_schemas import TagOut as TagOut
+from jianti_api.question_schemas import _question_out as _question_out
+from jianti_api.question_schemas import build_question_out as build_question_out
+from jianti_api.question_schemas import load_question_tags as load_question_tags
+from jianti_api.question_schemas import provenance_update as provenance_update
+from jianti_api.question_schemas import source_out as source_out
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import (
     ConflictError,
@@ -81,13 +96,14 @@ from jianti_core.errors import (
     JiantiError,
     ModelTimeoutError,
     NotFoundError,
-    NotImplementedYetError,
     PayloadTooLargeError,
+    QuestionReferencedError,
     StorageObjectMissingError,
     ValidationError,
 )
 from jianti_core.time import now
 from jianti_core.types import TenantContext
+from jianti_domains.bank.access import can_delete_question
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.crossvalidate import compare_question
 from jianti_domains.ingestion.normalize import (
@@ -116,18 +132,6 @@ from jianti_domains.storage_keys import (
 router = APIRouter(prefix="/questions", tags=["questions"])
 
 
-class QuestionOption(CamelModel):
-    key: str
-    content: str
-
-
-class BBox(CamelModel):
-    x: float
-    y: float
-    width: float
-    height: float
-
-
 # ``QuestionRegionOut`` 定义在本文件而不是 ``documents.py``：审核复合视图
 # （``GET /documents/{id}/review`` 的 ``QuestionReviewOut.regions``）与 ``PUT
 # /questions/{id}/regions`` 的回执必须是**同一个 schema**——"形状一致"正是"前端拿到写回执
@@ -147,179 +151,6 @@ class QuestionRegionOut(CamelModel):
     source: RegionSource
     #: 10e（决策 35）：题面框（``question``）还是答案区（``answer``）。审核组合的 ``regions`` 只有题面框。
     part: RegionPart
-
-
-class TagOut(CamelModel):
-    """题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），
-
-    与这里的 ``tags`` 不是同一张表——本文件只读 ``tags``/``question_tags``，从不写
-    ``tag_catalog``。
-    """
-
-    id: UUID
-    name: str
-    #: 10d §四：``ai`` = 识题后的标签分类直接挂上的，``manual`` = 教师挂的（含采纳的「AI 建议」）。
-    #: 词表读取（``GET /tags``）没有"谁挂的"这回事，恒为 ``manual``。
-    source: TagSource = TagSource.MANUAL
-
-
-class QuestionSourceOut(CamelModel):
-    """10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
-
-    副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
-    的 ``formatQuestionSource``）。
-    """
-
-    question_id: UUID
-    document_id: UUID
-    document_name: str
-    section_label: str
-    number: str
-    uploaded_at: datetime
-    #: 原卷 PDF 已被「只移除原卷」删掉（题目还在）。
-    source_removed: bool
-    has_answer: bool
-
-
-class QuestionMergeOut(CamelModel):
-    """10f §4.5（决策 42）：这道题所在的合并组（同一道题的几份）。
-
-    不在组里时 ``QuestionOut.merge`` 为 ``null``。
-    """
-
-    group_id: UUID
-    main_question_id: UUID
-    is_main: bool
-    #: 教师点过「设为主版本」——之后新来的一份即使有答案也不自动换。
-    pinned: bool
-    #: 组内有答案的几份，答案不全相同——卡片上标「各来源答案不一致」。
-    answers_disagree: bool
-
-
-class QuestionOut(CamelModel):
-    id: UUID
-    document_id: UUID
-    section_id: UUID
-    number: str
-    type: QuestionType
-    stem: str
-    options: list[QuestionOption] | None
-    answer: str
-    analysis: str
-    answer_status: AnswerStatus
-    page_number: int
-    #: null = 还没有整体范围。识题管道按 08 的约定不输出题目整体范围（入库存 ``{}``），
-    #: 由教师在审核台框选；审核复合视图里真正的框选在 ``regions``。
-    bbox: BBox | None
-    status: QuestionStatus
-    needs_human_review: bool | None
-    confidence: float
-    #: Question.score 是 Numeric(6,2)，ORM 层读出来是 Decimal——CamelModel 的
-    #: from_attributes 校验会把它强转成 float，schema 里因此是纯 number 而不是
-    #: `number | string`（Pydantic 序列化 Decimal 会退化成字符串，见执行记录）。
-    score: float
-    visibility: QuestionVisibility
-    folder_id: UUID | None
-    #: 默认空列表而不是必填——``Question`` 模型上没有到 ``question_tags`` 的 ORM
-    #: relationship（本阶段不允许改模型），所以不存在能直接 ``model_validate`` 出来的
-    #: ``tags`` 属性；读取路径由 ``_question_out()`` 显式补上（见下方标签加载一节）。
-    tags: list[TagOut] = Field(default_factory=list)
-    #: 10f §4.5：不在组里只有自己；在组里是全组，主版本在前。由 ``_question_out()`` 显式补上。
-    sources: list[QuestionSourceOut] = Field(default_factory=list)
-    merge: QuestionMergeOut | None = None
-    #: 教师点过「不是同一道题 / 拆开」：以后不再自动合并。
-    merge_opt_out: bool = False
-
-    @field_validator("bbox", mode="before")
-    @classmethod
-    def _empty_bbox_is_unknown(cls, value: object) -> object:
-        return None if value == {} else value
-
-
-async def load_question_tags(
-    session: AsyncSession, question_ids: Sequence[UUID], *, tenant_id: UUID
-) -> dict[UUID, list[TagOut]]:
-    """一次查询取回一批题目的标签，按 ``question_id`` 分组。
-
-    公开名（不带下划线）：``GET /documents/{id}/review`` 要按题取标签复用到同一份查询
-    ——T3 给 ``QuestionOut`` 补了 ``tags`` 字段并说明「读取路径由这里显式补上」，审核
-    复合视图里的每道题也带 ``tags``，第二处读路径不该另写一条 join。
-
-    **显式 join 而不是 ``selectinload``**：``Question`` 上没有 ``tags`` relationship
-    （加它要改 ``jianti_adapters`` 的模型，不在本任务范围内），``selectinload`` 无从下手。
-    这里用一条 ``question_tags ⋈ tags`` 的 join 把整页题目的标签一次拉回、在 Python 里
-    按题目分组——``GET /questions`` 因此是 2 条 SQL（题目页 + 这一条），不是 N+1。
-    ``GET /questions/{id}`` 传单元素列表，同样是 1 条额外查询。
-
-    ``tenant_id`` 谓词是**深度防御**：``question_ids`` 的调用方都已经按租户取过题目，
-    这条查询严格来说是多余的。但这条查询的根表是 ``question_tags``（它自己就带
-    ``tenant_id``），一个未来的调用方若把未过滤的 id 列表传进来，没有这个谓词就会把
-    别的租户的标签名读出来——让查询**在它自己的条件上**就是租户作用域的，不依赖调用方
-    记得先过滤。
-    """
-    if not question_ids:
-        return {}
-    stmt = (
-        select(QuestionTag.question_id, Tag.id, Tag.name, QuestionTag.source)
-        .join(Tag, Tag.id == QuestionTag.tag_id)
-        .where(
-            QuestionTag.tenant_id == tenant_id,
-            QuestionTag.question_id.in_(list(question_ids)),
-        )
-        .order_by(Tag.name, Tag.id)
-    )
-    grouped: dict[UUID, list[TagOut]] = {}
-    for question_id, tag_id, name, source in (await session.execute(stmt)).all():
-        grouped.setdefault(question_id, []).append(TagOut(id=tag_id, name=name, source=source))
-    return grouped
-
-
-def source_out(row: SourceRow) -> QuestionSourceOut:
-    return QuestionSourceOut(
-        question_id=row.question_id,
-        document_id=row.document_id,
-        document_name=row.document_name,
-        section_label=row.section_label,
-        number=row.number,
-        uploaded_at=row.uploaded_at,
-        source_removed=row.source_removed,
-        has_answer=row.has_answer,
-    )
-
-
-def provenance_update(question: Question, provenance: Provenance | None) -> dict[str, Any]:
-    """``QuestionOut`` 的 ``sources``/``merge`` 两项（``model_copy(update=...)`` 用），审核视图也复用。"""
-    if provenance is None:
-        return {"sources": [], "merge": None}
-    merge = (
-        QuestionMergeOut(
-            group_id=provenance.group_id,
-            main_question_id=provenance.main_question_id,
-            is_main=provenance.main_question_id == question.id,
-            pinned=provenance.pinned,
-            answers_disagree=provenance.answers_disagree,
-        )
-        if provenance.group_id is not None and provenance.main_question_id is not None
-        else None
-    )
-    return {"sources": [source_out(row) for row in provenance.sources], "merge": merge}
-
-
-def _question_out(question: Question, tags: list[TagOut], provenance: Provenance | None) -> QuestionOut:
-    """``QuestionOut.model_validate`` + 注入标签与来源——``model_copy(update=...)`` 不重跑校验，
-
-    传进去的已经是 ``TagOut`` / ``QuestionSourceOut`` 实例，与字段的声明类型一致。
-    """
-    return QuestionOut.model_validate(question).model_copy(
-        update={"tags": tags, **provenance_update(question, provenance)}
-    )
-
-
-async def build_question_out(session: AsyncSession, ctx: TenantContext, question: Question) -> QuestionOut:
-    """单题的完整 ``QuestionOut``（标签 + 来源）——详情、编辑回执、手动补题、合并操作的回执共用。"""
-    tags = (await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)).get(question.id, [])
-    provenance = await load_provenance(session, tenant_id=ctx.tenant_id, questions=[question])
-    return _question_out(question, tags, provenance.get(question.id))
 
 
 class _QuestionRepository(TenantRepository[Question]):
@@ -361,34 +192,12 @@ async def list_questions(
     filters = [
         Question.tenant_id == ctx.tenant_id,
         # 10f §4.5：只返回卡片——不在合并组里的题 + 各组的主版本（同一道题在题库里只出现一次）。
-        or_(
-            Question.merge_group_id.is_(None),
-            exists(
-                select(QuestionMergeGroup.id).where(
-                    QuestionMergeGroup.id == Question.merge_group_id,
-                    QuestionMergeGroup.main_question_id == Question.id,
-                )
-            ),
-        ),
+        card_condition(),
     ]
     if params.status is not None:
         filters.append(Question.status == params.status)
     if params.document_id is not None:
-        member = aliased(Question)
-        filters.append(
-            or_(
-                Question.document_id == params.document_id,
-                and_(
-                    Question.merge_group_id.is_not(None),
-                    exists(
-                        select(member.id).where(
-                            member.merge_group_id == Question.merge_group_id,
-                            member.document_id == params.document_id,
-                        )
-                    ),
-                ),
-            )
-        )
+        filters.append(in_group_with_document(params.document_id))
 
     count_stmt = select(func.count()).select_from(Question).where(*filters)
     total = (await session.execute(count_stmt)).scalar_one()
@@ -412,16 +221,327 @@ async def list_questions(
     )
 
 
+#: ``listApprovedQuestions`` 不带 ids 时最多返回的卡片数（旧 ``getApprovedQuestions`` 的 ``LIMIT 2000``）。
+APPROVED_QUESTIONS_LIMIT: Final[int] = 2000
+
+
+class ApprovedQuestionsParams(CamelModel):
+    #: 组卷已选的题（``?ids=…&ids=…``），最多 500 个；不给就是全量卡片。
+    ids: list[UUID] | None = Field(default=None, max_length=500)
+
+
 @router.get(
     "/approved",
-    response_model=list[QuestionOut],
+    response_model=list[BankQuestionOut],
     operation_id="listApprovedQuestions",
-    summary="组卷用的全量已审题目（契约占位，实现见 11）",
+    summary="组卷选题用的题库卡片（全量 ≤ 2000，或按 ids 顺序）",
 )
 async def list_approved_questions(
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_SEARCH_OWN))],
-) -> list[QuestionOut]:
-    raise NotImplementedYetError(stage="11")
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+    params: Annotated[ApprovedQuestionsParams, Query()],
+) -> list[BankQuestionOut]:
+    """只返回卡片（R22；候选题不在 ``questions`` 表里，天然不出现）。
+
+    不给 ids：全部卡片，按题库检索同一排序，最多 ``APPROVED_QUESTIONS_LIMIT`` 张。给了 ids：按 ids 顺序，
+    组内非主版本换成主版本（12 阶段「选题加入的是主版本」）、去重保留首次出现的位置，
+    跳过不存在或不在题库里的。
+    """
+    if params.ids:
+        rows = await cards_for_ids(session, tenant_id=ctx.tenant_id, ids=params.ids)
+    else:
+        rows = await list_cards(session, tenant_id=ctx.tenant_id, limit=APPROVED_QUESTIONS_LIMIT)
+    return await build_bank_questions(session, store, tenant_id=ctx.tenant_id, questions=rows)
+
+
+# ── 批量移动 / 批量删除（docs/rebuild/11 Task 8，R19：卡片＝主版本，操作按整组展开）─────
+#
+# 两条字面量路径都必须声明在 ``/{question_id}`` 之前——本文件模块 docstring 那条规则原话。
+
+
+class MoveQuestionsRequest(CamelModel):
+    """``POST /questions/batch-move`` 的请求体。``folderId`` 刻意**必填**（没有默认值）：
+
+    旧系统把"没传 folderId"悄悄当成"不动"，这是一个 bug——这里改成显式必填，缺这个键就是
+    422，``null`` 才是「移到未分类」。``ids`` 去重后按 R19 展开成整组，上限与
+    ``BatchDeleteQuestionsRequest`` 同一条旧系统依据（``lib/question-bulk-actions.ts``
+    一次最多操作 500 道）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    ids: list[UUID] = Field(min_length=1, max_length=500)
+    folder_id: UUID | None
+
+
+class MoveQuestionsResult(CamelModel):
+    #: 展开成整组之后实际改动的题数（R19）——移动一张合并卡片时不是请求里 ``ids`` 的个数。
+    moved: int
+    folder_id: UUID | None
+
+
+@router.post(
+    "/batch-move",
+    response_model=MoveQuestionsResult,
+    operation_id="moveQuestionsToFolder",
+    summary="批量移动题目到文件夹（folderId=null 为未分类；按合并组整组展开，R19）",
+)
+async def move_questions_to_folder(
+    payload: MoveQuestionsRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> MoveQuestionsResult:
+    """题库里挪一张合并卡片的文件夹，动的是它背后的全部来源题（R19）——不是只挪主版本那一行
+
+    （换过主版本的卡片仍然待在原文件夹，这条端点是唯一会改它的入口）。
+
+    顺序：``folderId`` 非空先校验它是本租户的文件夹（否则 404「目标文件夹不存在」）→
+    ``ids`` 去重后必须全部存在且属于本租户（否则 404「部分题目不存在或不属于当前教师」，
+    与 ``batch_delete_questions`` 同一措辞）→ 按 R19 展开成整组 → 一条 ``UPDATE`` 落库。
+    ``moved`` 是展开后的题数，不是请求里 ``ids`` 的个数。
+    """
+    if payload.folder_id is not None:
+        folder = await FolderRepository(session, ctx.tenant_id).get(payload.folder_id)
+        if folder is None:
+            raise NotFoundError("目标文件夹不存在")
+
+    unique_ids = list(dict.fromkeys(payload.ids))
+    found_ids = set(
+        (
+            await session.execute(
+                select(Question.id).where(
+                    Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids)
+                )
+            )
+        ).scalars()
+    )
+    if len(found_ids) != len(unique_ids):
+        raise NotFoundError("部分题目不存在或不属于当前教师")
+
+    expanded = await expand_to_groups(session, tenant_id=ctx.tenant_id, ids=unique_ids)
+
+    await session.execute(
+        update(Question)
+        .where(Question.tenant_id == ctx.tenant_id, Question.id.in_(expanded.question_ids))
+        .values(folder_id=payload.folder_id, updated_at=now())
+    )
+    await session.flush()
+
+    return MoveQuestionsResult(moved=len(expanded.question_ids), folder_id=payload.folder_id)
+
+
+class BatchDeleteQuestionsRequest(CamelModel):
+    #: 旧系统 lib/question-bulk-actions.ts 的上限：一次最多删除 500 道题。
+    ids: list[UUID] = Field(min_length=1, max_length=500)
+
+
+class BatchDeleteResult(CamelModel):
+    deleted: int
+    file_cleanup_failures: int
+
+
+#: 批量删除要显式清干净的、以 ``questions.id`` 为外键且 ``ondelete=CASCADE`` 的子表——**不含**
+#: ``paper_items``/``assignment_items``/``submission_scores``/``mistake_book`` 那四张
+#: RESTRICT 表，那几张正是要保留下来、用来拦住这次删除的。内存 SQLite 不开外键（``tests/api/
+#: conftest.py`` 模块 docstring），真实 CASCADE 只在 PostgreSQL 生效——这里显式删一遍，两个
+#: 引擎上行为一致；孤儿标签清理（下面）也依赖 ``question_tags`` 已经先被删干净。
+async def _delete_cascaded_children(
+    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+) -> None:
+    for child_model in (
+        QuestionTag,
+        QuestionAsset,
+        QuestionRegion,
+        QuestionExtractionVariant,
+        QuestionTagSuggestion,
+    ):
+        await session.execute(
+            delete(child_model).where(
+                child_model.tenant_id == tenant_id, child_model.question_id.in_(question_ids)
+            )
+        )
+
+
+async def _collect_cleanup_object_keys(
+    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+) -> list[str]:
+    """本批要删的题各自的题图/变式图 key——只收 ``crop_key``/``source_key`` 里解析为 ``CROP``
+
+    或 ``GENERATED``、且 ``questionId`` 落在本批里的那些（R8：``xobjects/`` 可能被同一份文档
+    的其它题共用，不收；原卷 PDF、页面图同理不在这条清理路径里，那是 ``deleteDocument`` 的
+    职责）。**必须**在 ``_delete_cascaded_children`` 删掉 ``question_assets`` 行之前调用。
+    """
+    if not question_ids:
+        return []
+    id_set = set(question_ids)
+    keys: list[str] = []
+    rows = (
+        await session.execute(
+            select(QuestionAsset.question_id, QuestionAsset.crop_key, QuestionAsset.source_key).where(
+                QuestionAsset.tenant_id == tenant_id, QuestionAsset.question_id.in_(question_ids)
+            )
+        )
+    ).all()
+    for _question_id, crop_key_value, source_key_value in rows:
+        for key in (crop_key_value, source_key_value):
+            if key is None:
+                continue
+            try:
+                parsed = parse_key(key)
+            except InvalidStorageKeyError:
+                continue
+            if (
+                isinstance(parsed, DocumentKey)
+                and parsed.purpose in (Purpose.CROP, Purpose.GENERATED)
+                and parsed.question_id in id_set
+            ):
+                keys.append(key)
+    return keys
+
+
+async def _delete_objects_best_effort(store: StoragePort, keys: Sequence[str], *, tenant_id: UUID) -> int:
+    """尽力删除对象，返回失败个数——形状与 ``routers/documents.py::_delete_objects_best_effort``
+
+    一致（存储删除是显式非事务性的，见该函数 docstring：正式清理路径是 ``jianti-admin
+    gc-objects`` 的 mark-sweep，这里顺手删一次只是让常见情况立刻省下空间，绝不能让存储层的
+    故障把一次已经成功的数据库删除变成 500）。不能跨模块 import 复用那一份——``documents.py``
+    单向 import 本模块，反向 import 会造出循环，两处各自维护一份形状相同的小函数。
+    """
+    unique_keys = [key for key in dict.fromkeys(keys) if key]
+    if not unique_keys:
+        return 0
+    bucket = bucket_for(parse_key(unique_keys[0]), tenant_id=tenant_id)
+    try:
+        failed = await store.delete_many(unique_keys, bucket=bucket)
+    except Exception:  # 存储故障绝不能让已完成的数据库删除变成 500，见 docstring
+        return len(unique_keys)
+    return len(failed)
+
+
+@router.post(
+    "/batch-delete",
+    response_model=BatchDeleteResult,
+    operation_id="batchDeleteQuestions",
+    summary="批量删除题目（按合并组整组展开 R19；被组卷/作业引用则整批 409；删除权限见 R3）",
+)
+async def batch_delete_questions(
+    payload: BatchDeleteQuestionsRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_DELETE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> BatchDeleteResult:
+    """取代旧系统 ``DELETE /api/questions`` 携带 JSON body 的那一处（06 硬规则：不用 DELETE
+
+    带 body）。docs/rebuild/11 R3/R8/R19：
+
+    1. ``ids`` 去重后必须全部存在且属于本租户，否则 404（与 ``move_questions_to_folder``
+       同一措辞）。
+    2. 按 R19 展开成整组——每个 id 换成它所在合并组的全部成员（不在组里就是它自己）。
+    3. 展开后每一道都要过 ``jianti_domains.bank.access.can_delete_question``（教师只能删
+       自己创建的题、学校管理员只能删校本题库的题），否则整批 404——不静默摘掉几道就当成功。
+       传给它的「创建者」是**有效创建者**：``questions.created_by`` 非空就用它，否则落到
+       它所属 ``documents.created_by``（识题管道的 INSERT 从不写前者，10f 决策 42「自己
+       创建」对一道导入题就是「上传了它」）——两条外键都是 NULL（上传者账号已被删除）才
+       真的拒绝。
+    4. 收集只属于这些题的对象 key（题图/变式图，在动数据库之前）；落库顺序：先删这些组的
+       ``question_merge_groups`` 行（``main_question_id`` 对 ``questions`` 是 RESTRICT，
+       必须先删组才轮到删题；**不调用** ``leave_group``——整组都删，没有谁需要继承内容，
+       R19）→ 显式清掉 CASCADE 子表 → 删 ``questions`` 本身。撞上 ``paper_items``/
+       ``assignment_items``/``submission_scores``/``mistake_book`` 的 RESTRICT 外键，
+       ``IntegrityError`` 翻译成 ``QuestionReferencedError``（409），回滚这个 SAVEPOINT，
+       不静默把题从试卷/作业里删掉（R8，旧系统 ``lib/question-bulk-actions.ts`` 的行为是
+       明确要消灭的技术债）。
+    5. 这个 SAVEPOINT 提交之后，清理本租户不再被任何题引用的孤儿 ``tags`` 行，然后**真正
+       提交整个事务**（``session.commit()``，不是上面那次 SAVEPOINT 释放）——``get_session``
+       依赖的最终提交发生在响应已经发出之后，必须在这里提前提交，删对象才不会跑在一次可能
+       失败的 COMMIT 之前（B-Minor-1：否则失败的 COMMIT 会留下题目行，但它们的题图已经被
+       删掉，客户端却已经被告知 ``deleted: N``）。
+    6. 提交之后才尽力删除对象（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，
+       从不让这次已经成功的数据库删除变成 500。
+    """
+    unique_ids = list(dict.fromkeys(payload.ids))
+    found_ids = set(
+        (
+            await session.execute(
+                select(Question.id).where(
+                    Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids)
+                )
+            )
+        ).scalars()
+    )
+    if len(found_ids) != len(unique_ids):
+        raise NotFoundError("部分题目不存在或不属于当前教师")
+
+    expanded = await expand_to_groups(session, tenant_id=ctx.tenant_id, ids=unique_ids)
+
+    rows = (
+        await session.execute(
+            select(Question, Document.created_by)
+            .join(Document, Document.id == Question.document_id)
+            .where(
+                Question.tenant_id == ctx.tenant_id,
+                Question.id.in_(expanded.question_ids),
+                Document.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).all()
+    # 内连接可能悄悄丢掉一个展开出来的成员（比如它的文档跨了租户——今天走不到，因为
+    # expand_to_groups/展开前的存在性检查都已经按本租户过滤过，但这里不能假设上游
+    # 永远保证得住）：这种情况不能像别处那样默默把它排除在批量删除之外（R8），必须
+    # 同「部分题目不存在」一样整批 404，而不是悄悄少删一道就当成功。
+    if len(rows) != len(expanded.question_ids):
+        raise NotFoundError("部分题目不存在或不属于当前教师")
+    questions = [question for question, _document_created_by in rows]
+    for question, document_created_by in rows:
+        # 有效创建者：题目自己的 created_by 优先，为空（识题管道从不写这一列）就落到
+        # 它所属文档的上传者——10f 决策 42「自己创建」对一道导入题就是「上传了它」。
+        # 两边都是 NULL（上传者账号已被删除，两条外键都 SET NULL）才真的拒绝。
+        effective_owner = question.created_by if question.created_by is not None else document_created_by
+        if not can_delete_question(ctx, created_by=effective_owner, visibility=question.visibility):
+            raise NotFoundError("部分题目不存在或不属于当前教师")
+
+    question_ids = [question.id for question in questions]
+    cleanup_keys = await _collect_cleanup_object_keys(
+        session, tenant_id=ctx.tenant_id, question_ids=question_ids
+    )
+
+    nested = await session.begin_nested()
+    try:
+        if expanded.group_ids:
+            await session.execute(
+                delete(QuestionMergeGroup).where(
+                    QuestionMergeGroup.tenant_id == ctx.tenant_id,
+                    QuestionMergeGroup.id.in_(expanded.group_ids),
+                )
+            )
+        await _delete_cascaded_children(session, tenant_id=ctx.tenant_id, question_ids=question_ids)
+        await session.execute(
+            delete(Question).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(question_ids))
+        )
+        await session.flush()
+    except IntegrityError:
+        await nested.rollback()
+        raise QuestionReferencedError() from None
+    await nested.commit()
+
+    # 清理本租户不再被任何题引用的孤儿标签行——上面这批 question_tags 已经删干净，这条
+    # NOT EXISTS 只会命中真正的孤儿，不会误删还被别的题用着的标签。
+    await session.execute(
+        delete(Tag).where(
+            Tag.tenant_id == ctx.tenant_id,
+            ~exists(select(QuestionTag.tag_id).where(QuestionTag.tag_id == Tag.id)),
+        )
+    )
+    # 必须在删对象之前真正提交（不是 SAVEPOINT 释放）：``get_session`` 的最终 commit 发生在
+    # 依赖退出栈里，FastAPI 0.141 在响应已经发送之后才关闭它——如果对象删除还留在提交之前，
+    # 一次失败的 COMMIT 会留下这些题目行，但它们的题图/变式图已经被删掉，且客户端已经被
+    # 告知 deleted: N（B-Minor-1）。这里提前 commit 不会把批量删除拆成"部分成功"：数据库
+    # 那半边此刻已经不可逆——真正需要保证原子性的是它自己（上面那个 SAVEPOINT），对象存储
+    # 从来就是尽力而为、非事务性的（见 ``_delete_objects_best_effort`` docstring）。
+    await session.commit()
+
+    failures = await _delete_objects_best_effort(store, cleanup_keys, tenant_id=ctx.tenant_id)
+    return BatchDeleteResult(deleted=len(question_ids), file_cleanup_failures=failures)
 
 
 @router.get(
@@ -916,27 +1036,9 @@ async def batch_update_questions(
     return BatchUpdateQuestionsResult(updated_count=len(updates))
 
 
-class BatchDeleteQuestionsRequest(CamelModel):
-    #: 旧系统 lib/question-bulk-actions.ts 的上限：一次最多删除 500 道题。
-    ids: list[UUID] = Field(min_length=1, max_length=500)
-
-
-class BatchDeleteResult(CamelModel):
-    deleted: int
-    file_cleanup_failures: int
-
-
-@router.post(
-    "/batch-delete",
-    response_model=BatchDeleteResult,
-    operation_id="batchDeleteQuestions",
-    summary="批量删除题目（契约占位，实现见 11；取代旧系统 DELETE /api/questions 携带 JSON body）",
-)
-async def batch_delete_questions(
-    payload: BatchDeleteQuestionsRequest,
-    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_DELETE))],
-) -> BatchDeleteResult:
-    raise NotImplementedYetError(stage="11")
+# ``batchDeleteQuestions`` 的请求/响应模型与实现见本文件靠前处（``/{question_id}`` 之前——
+# 字面量路径必须声明在参数路由之前，见本文件模块 docstring），与 ``moveQuestionsToFolder``
+# 挨着放。
 
 
 # ── 题目图片资产（docs/rebuild/10 §2.4d、实施计划 §1.2「题目图片资产」）─────

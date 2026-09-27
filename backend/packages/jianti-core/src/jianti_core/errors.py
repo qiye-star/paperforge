@@ -516,6 +516,97 @@ class NotImplementedYetError(JiantiError):
     default_message = "该接口尚未实现"
 
 
+# ── 题库与变式（docs/rebuild/11，R7）──────────────────────────────────
+#
+# 六个新错误码：旧系统对「题目被引用」「文件夹非空」两条是**静默**处理（悄悄把题从试卷里
+# 删掉、悄悄跳过校验），对变式的状态冲突/规则拒绝是靠错误消息文案做正则判状态码
+# （``app/api/variation-runs/[runId]/accept/route.ts`` 的 catch 块：
+# ``/不存在/.test(message) ? 404 : /已|变化|处理|当前/.test(message) ? 409 : 422``）——
+# 本阶段把这些行为全部升级成类型化异常。
+
+
+class QuestionReferencedError(ConflictError):
+    """题目已被组卷/作业/批改引用（``paper_items``/``assignment_items``/``submission_scores``/
+    ``mistake_book`` 对 ``questions`` 是 RESTRICT）。旧系统批量删除题目时静默把题从试卷里删掉
+    （``lib/question-bulk-actions.ts``），这里改为拒绝整批（docs/rebuild/11 R8）。
+    """
+
+    code = "question_referenced"
+    default_message = "有题目已被组卷或作业引用，不能删除"
+
+
+class FolderNotEmptyError(ConflictError):
+    """文件夹内还有题目或子文件夹，不能删除（旧系统 ``app/api/question-folders/[folderId]/
+    route.ts`` 的 ``DELETE`` 处理器同一条校验，409，文案原样保留）。"""
+
+    code = "folder_not_empty"
+    default_message = "请先移走文件夹中的题目和子文件夹，再删除此文件夹"
+
+
+class FolderDepthExceededError(ValidationError):
+    """文件夹层级超过 ``MAX_QUESTION_FOLDER_DEPTH``（旧系统 ``lib/question-folder-rules.ts``
+    实测为 8）。旧系统这条校验走裸 ``Error``，落进路由的通用 catch 变成 400；这里升级成 422
+    （请求本身合法，是这次移动/创建的目标层级不被业务规则接受）。"""
+
+    code = "folder_depth_exceeded"
+    default_message = "题库文件夹最多支持 8 层"
+
+
+class VariationSourceIneligibleError(ConflictError):
+    """原题当前不满足生成变式的前置条件——未入库、待复核、本身就是变式题、缺答案、题图数量或
+    格式不满足要求。``extra.reason`` 见 docs/rebuild/11 §4.3 的枚举（``not_approved`` /
+    ``needs_review`` / ``is_variation`` / ``answer_missing`` / ``too_many_images`` /
+    ``image_missing`` / ``image_unsupported`` / ``image_too_large``）。
+    """
+
+    code = "variation_source_ineligible"
+    default_message = "这道题暂不适合生成变式"
+
+
+class VariationRejectedError(ValidationError):
+    """规则层存活候选不足，或审校模型判定不合格（审校分数线 75，见 ``docs/rebuild/04`` 领域
+    不变量表）。旧系统靠错误消息文案里的「候选/审校」关键词做正则匹配来决定这条落 502 还是
+    422（``app/api/questions/[questionId]/variations/route.ts::errorStatus``）——这里改成
+    类型化的 422，不再依赖文案。``extra.rule`` 是触发拒绝的规则码，``extra.rejected`` 是被
+    淘汰的候选及其原因（前两条，§4.3 冻结的 HTTP 响应形状，不能变）。
+
+    ``rejected_candidate_count``/``all_rejected_reasons`` 是**实例属性**，不进 ``self.extra``
+    （``jianti_api/errors.py`` 只读 ``exc.extra`` 拼 RFC7807 的 ``extra`` 字段，这两个属性因此
+    不会泄漏进 HTTP 响应）——运行失败收尾（``variation_service.py`` 的 ``_RunWriter.fail``）
+    要把规则层完整的淘汰计数/原因写进 ``variation_runs.result_json``，供
+    ``GET /variation-runs/...`` 报出真实的 ``workflow.rejectedCandidateCount``/
+    ``rejectedReasons``，而不是把 HTTP 错误响应里那截断到两条的 ``extra.rejected`` 当成全量
+    （final-fix Task 5，A-Minor-2）。
+    """
+
+    code = "variation_rejected"
+    default_message = "本批变式未通过质量检查，请重试"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        rejected_candidate_count: int = 0,
+        all_rejected_reasons: tuple[str, ...] = (),
+        **extra: object,
+    ) -> None:
+        super().__init__(message, **extra)
+        self.rejected_candidate_count = rejected_candidate_count
+        self.all_rejected_reasons = all_rejected_reasons
+
+
+class VariationRunStateConflictError(ConflictError):
+    """这批候选题当前的状态不允许本次操作（已入库 / 已放弃 / 不在等待教师处理 / 候选题已被
+    处理）。旧系统在 ``app/api/variation-runs/[runId]/accept/route.ts`` 里对「这批候选题已经
+    入库」「这批候选题当前不可采用」「候选题不存在、已处理或不属于本批次」「本批候选题已被
+    其他操作处理，请刷新题库」等一串状态冲突消息，靠正则 ``/已|变化|处理|当前/`` 统一判 409；
+    这里把它们收敛成一个类型化的 code，``extra.status`` 带当前运行状态。
+    """
+
+    code = "variation_run_state_conflict"
+    default_message = "这批候选题当前不可操作"
+
+
 # ── 存储层专用（docs/rebuild/06 §4，jianti_adapters/storage 使用）──────
 
 

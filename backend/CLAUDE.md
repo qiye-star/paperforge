@@ -91,6 +91,20 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 改回待复核 / 拆开 / 删文档前离组）；`QuestionOut.sources`/`merge`/`mergeOptOut`、审核视图 `mergeTarget`、
 > 端点 `optOutQuestionMerge`/`setQuestionMergeMain`、`listQuestions` 只返回卡片 + `documentId` 筛选；`normalize_text` 移到顶层
 > `jianti_domains/text_compare.py`（`crossvalidate` 重新导出）。
+>
+> 11（教师端·题库与变式，`docs/rebuild/11`，执行记录见该文档文末）：迁移 `0015`（`variation_runs.diagram_mode`/`created_by`）；
+> 六个新错误类（R7，`jianti_core/errors.py`）；`jianti_domains` 顶层 `enums.py` 补 `VariationDiagramMode`/`VariationDifficulty`、
+> `taxonomy.py` 补地区/年级表/教材版本/情境标签；`jianti_domains/bank/` 新增 `provenance.py`/`variation_hash.py`（内容哈希，
+> 黄金测试对齐旧 JS 逐字节，R3）/`text_rules.py`/`diagrams.py`（题图 DSL 与 SVG，R11/R12）/`variation_rules.py`/
+> `variation_prompts.py`/`variations.py`（两阶段工作流编排）/`folders.py`/`search.py`/`profile.py`/`access.py`；
+> `jianti_adapters/bank/` 新增 `diagram_raster.py`（`resvg-py` 栅格化，D2）、`folder_repository.py`、`search_repository.py`
+> （`/bank/overview` 全部聚合查询，固定 18 条 SQL）、`snapshots.py`、`tags.py`、`bulk.py`（批量移动/删除按整组展开）、
+> `variation_service.py`（生成/采用/放弃编排）；10f 的 `question_groups.py` 补三个公开卡片谓词与 `enter_bank` 变式守卫
+> （R21：变式题与合成文档永不进合并组）；新依赖 `resvg-py`，`deploy/api.Dockerfile` runtime 层装 `fonts-wqy-microhei`；
+> `jianti_api` 新增 `question_schemas.py`/`bank_schemas.py`/`variation_schemas.py`，端点 `getBankOverview`/`updateTeacherProfile`、
+> 文件夹 CRUD、`listApprovedQuestions`/`moveQuestionsToFolder`/`batchDeleteQuestions`、变式生成/查询/采用/放弃五个端点，
+> `deps.py::scoped_model`（短会话计量，避免模型调用期间请求 session idle-in-transaction）。前端 `/bank` 落地见
+> `frontend/apps/teacher/CLAUDE.md`。
 
 ## 依赖方向（由工具强制，不靠自觉）
 

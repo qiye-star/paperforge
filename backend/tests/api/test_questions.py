@@ -78,16 +78,18 @@ async def test_list_questions_without_token_is_unauthenticated(client: AsyncClie
     assert response.status_code == 401
 
 
-async def test_approved_questions_stub_returns_not_implemented(
-    client: AsyncClient, mint_token: MintTokenFn, seeded_teacher: SeededTeacher
+async def test_approved_questions_only_returns_bank_cards(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_questions: SeededQuestions,
 ) -> None:
-    """契约占位：response_model 已经在 OpenAPI 里，业务逻辑留给 11 阶段——见 NotImplementedYetError。"""
+    """11 阶段落地（原为契约占位）：只返回题库里的卡片——``seeded_questions`` 的文档还没 ``complete``，
+    里面已通过的题不在题库里。完整行为见 ``tests/api/test_bank_overview.py``。"""
     token = mint_token(sub=seeded_teacher.user.casdoor_id)
     response = await client.get("/questions/approved", headers=_auth_headers(token))
-    assert response.status_code == 501
-    body = response.json()
-    assert body["code"] == "not_implemented"
-    assert body["extra"]["stage"] == "11"
+    assert response.status_code == 200, response.text
+    assert response.json() == []
 
 
 async def test_literal_path_approved_does_not_get_swallowed_by_id_route(
@@ -95,27 +97,11 @@ async def test_literal_path_approved_does_not_get_swallowed_by_id_route(
 ) -> None:
     """字面量路径必须先于参数路径声明——否则 /questions/approved 会被当成一个 UUID 解析，
 
-    返回令人困惑的 422 而不是命中真正的处理器（501）。
+    返回令人困惑的 422 而不是命中真正的处理器。
     """
     token = mint_token(sub=seeded_teacher.user.casdoor_id)
     response = await client.get("/questions/approved", headers=_auth_headers(token))
     assert response.status_code != 422
-
-
-async def test_batch_delete_stub_returns_not_implemented(
-    client: AsyncClient,
-    mint_token: MintTokenFn,
-    seeded_teacher: SeededTeacher,
-    seeded_questions: SeededQuestions,
-) -> None:
-    token = mint_token(sub=seeded_teacher.user.casdoor_id)
-    response = await client.post(
-        "/questions/batch-delete",
-        headers=_auth_headers(token),
-        json={"ids": [str(seeded_questions.questions[0].id)]},
-    )
-    assert response.status_code == 501
-    assert response.json()["code"] == "not_implemented"
 
 
 async def test_batch_delete_rejects_empty_ids(

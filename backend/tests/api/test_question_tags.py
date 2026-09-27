@@ -44,6 +44,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from jianti_adapters.bank import tags as bank_tags
 from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
 from jianti_api.routers import tags as tags_router
 from tests.api.conftest import MintTokenFn, SeededQuestions, SeededTeacher
@@ -565,12 +566,13 @@ async def test_put_recovers_when_tag_insert_hits_the_unique_constraint(
 ) -> None:
     """``tags`` 的 ``UniqueConstraint(tenant_id, name)`` 是并发 get-or-create 的兜底。
 
-    把预检 ``_load_existing_tags`` 换成"第一次返回空"的包装，强制代码带着一个**已存在**的
-    名字走到 INSERT——这是 HTTP 这一层能构造出的、真正走进 ``_insert_tag`` 的
+    把预检 ``load_existing_tags`` 换成"第一次返回空"的包装，强制代码带着一个**已存在**的
+    名字走到 INSERT——这是 HTTP 这一层能构造出的、真正走进 ``insert_tag`` 的
     ``except IntegrityError`` 分支的唯一办法（同 ``test_patch_integrity_error_path_is_translated_to_409``
     的手法）。断言：200、回执是**既有**那行、``tags`` 没有多出来的行。
     """
-    real_precheck = tags_router._load_existing_tags
+    # 两个函数在 ``jianti_adapters.bank.tags``（Task 9 从路由挪过去公开），打桩打在那个模块上。
+    real_precheck = bank_tags.load_existing_tags
     precheck_calls = {"count": 0}
 
     async def _flaky(session: Any, *, tenant_id: UUID, names: Any) -> dict[str, Tag]:
@@ -579,17 +581,17 @@ async def test_put_recovers_when_tag_insert_hits_the_unique_constraint(
             return {}
         return await real_precheck(session, tenant_id=tenant_id, names=names)
 
-    # 再包一层 ``_insert_tag`` 只用来数它被调用了几次——**真实现照常执行**，所以约束冲突与
+    # 再包一层 ``insert_tag`` 只用来数它被调用了几次——**真实现照常执行**，所以约束冲突与
     # 回查都是真的。
-    real_insert = tags_router._insert_tag
+    real_insert = bank_tags.insert_tag
     insert_calls = {"count": 0}
 
     async def _counting_insert(session: Any, *, tenant_id: UUID, name: str) -> Tag:
         insert_calls["count"] += 1
         return await real_insert(session, tenant_id=tenant_id, name=name)
 
-    monkeypatch.setattr(tags_router, "_load_existing_tags", _flaky)
-    monkeypatch.setattr(tags_router, "_insert_tag", _counting_insert)
+    monkeypatch.setattr(bank_tags, "load_existing_tags", _flaky)
+    monkeypatch.setattr(bank_tags, "insert_tag", _counting_insert)
 
     before = await _tag_count(session_factory, tenant_id=seeded_teacher.home_tenant.id)
     response = await _put_tags(client, mint_token(), seeded_questions.questions[0].id, ["标签A"])

@@ -6,7 +6,17 @@
   已通过题，
   以及文档已入库后才单独通过的题。存下指纹，能合并就合并；
 - **离开**（``leave_group``）：拆开、题目改回待复核、所在文档被删（删之前，``leave_groups_for_document``）；
-- 审核视图的「入库后合并」提示（``find_merge_targets``）与题目接口的来源（``load_provenance``）。
+- 审核视图的「入库后合并」提示（``find_merge_targets``）与题目接口的来源（``load_provenance``）；
+- 三个公开的 SQL 谓词（docs/rebuild/11 Task 7，R18）：``card_condition``（卡片 = 不在组里的题 + 各组主版本）、
+  ``in_group_with_document``（「来源」筛选按组成员命中）、``in_bank_condition``（题库里的题）——``listQuestions``、
+  题库检索与文件夹计数共用这一份，不再各写一遍；
+- ``main_question_id_for``（docs/rebuild/11 Task 9，R20）：变式生成把组内非主版本的 id 换成主版本。
+
+**变式题永不合并**（docs/rebuild/11 R21）：变式题（``is_variation_question`` 的四个来历字段任一非空）与
+变式采用时合成的文档（``mime_type = GENERATED_DOCUMENT_MIME``）里的题不存指纹、不进组——它们是新题，不该与
+任何原卷题合并，也不能被后来入库的题挑去当伙伴或主版本。守卫在 ``enter_bank``（两条入口「完成审核并入库」/
+``backfill-merge`` 与单题改回 ``approved`` 都经过它），``document_fingerprints`` 也不给它们算指纹（不参与
+「同文档撞指纹」的判定），合成文档整份跳过。
 
 **题库里的题**＝``status = approved`` 且所属文档 ``status = complete``；**所有者**＝文档上传者
 ``documents.created_by``
@@ -28,8 +38,10 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.orm.util import AliasedClass
 
 from jianti_adapters.db.enums import AssetRole, DocumentStatus, QuestionStatus, TagSource
 from jianti_adapters.db.models.bank import (
@@ -41,6 +53,7 @@ from jianti_adapters.db.models.bank import (
 )
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_core.errors import ConflictError
+from jianti_domains.bank.provenance import is_variation_question
 from jianti_domains.bank.question_groups import (
     MemberFacts,
     ambiguous_fingerprints,
@@ -52,12 +65,105 @@ from jianti_domains.bank.question_groups import (
     question_fingerprint,
     should_switch_main_on_join,
 )
+from jianti_domains.bank.variations import GENERATED_DOCUMENT_MIME
 
 
 class LeaveReason(StrEnum):
     OPT_OUT = "opt_out"
     UNAPPROVED = "unapproved"
     DOCUMENT_DELETED = "document_deleted"
+
+
+# ── 卡片谓词（docs/rebuild/11 Task 7，R18）─────────────────────────────────────
+
+#: 谓词作用在哪个 ``questions`` 实体上：表本身，或调用方的 ``aliased(Question)``。
+QuestionEntity = type[Question] | AliasedClass[Question]
+DocumentEntity = type[Document] | AliasedClass[Document]
+
+
+def card_condition(question: QuestionEntity = Question) -> ColumnElement[bool]:
+    """卡片：不在合并组里的题，或它所在组的主版本（10f §4.3——同一道题在题库里只出现一次）。"""
+    return or_(
+        question.merge_group_id.is_(None),
+        exists(
+            select(QuestionMergeGroup.id).where(
+                QuestionMergeGroup.id == question.merge_group_id,
+                QuestionMergeGroup.main_question_id == question.id,
+            )
+        ),
+    )
+
+
+def in_group_with_document(document_id: UUID, question: QuestionEntity = Question) -> ColumnElement[bool]:
+    """「来源」筛选（10f §4.5）：题目自己属于这份文档，或它所在的合并组里有这份文档的题。"""
+    member = aliased(Question)
+    return or_(
+        question.document_id == document_id,
+        and_(
+            question.merge_group_id.is_not(None),
+            exists(
+                select(member.id).where(
+                    member.merge_group_id == question.merge_group_id,
+                    member.document_id == document_id,
+                )
+            ),
+        ),
+    )
+
+
+def in_bank_condition(
+    question: QuestionEntity = Question, document: DocumentEntity = Document
+) -> ColumnElement[bool]:
+    """题库里的题（10f §4.3，R25）：``status = approved`` 且所属文档 ``status = complete``。
+
+    调用方负责把 ``document`` join 到 ``question.document_id`` 上——这里只给条件，不替调用方决定 FROM。
+    """
+    return and_(question.status == QuestionStatus.APPROVED, document.status == DocumentStatus.COMPLETE)
+
+
+async def main_question_id_for(session: AsyncSession, *, tenant_id: UUID, question_id: UUID) -> UUID | None:
+    """这道题所在卡片的主版本 id（docs/rebuild/11 Task 9，R20：变式从主版本生成）。
+
+    题不存在（或不属于本租户）→ ``None``；不在组里 → 它自己；在组里 → 组的 ``main_question_id``。一条查询。
+    """
+    row = (
+        await session.execute(
+            select(Question.id, QuestionMergeGroup.main_question_id)
+            .outerjoin(
+                QuestionMergeGroup,
+                and_(
+                    QuestionMergeGroup.id == Question.merge_group_id,
+                    QuestionMergeGroup.tenant_id == tenant_id,
+                ),
+            )
+            .where(Question.tenant_id == tenant_id, Question.id == question_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    own_id: UUID = row[0]
+    main_id: UUID | None = row[1]
+    return main_id if main_id is not None else own_id
+
+
+def _is_variation(question: Question) -> bool:
+    return is_variation_question(
+        parent_question_id=question.parent_question_id,
+        parent_external_id=question.parent_external_id,
+        variation_kind=question.variation_kind,
+        variation_review=question.variation_review,
+    )
+
+
+async def _never_merges(session: AsyncSession, question: Question) -> bool:
+    """R21：变式题、合成文档里的题永不合并。
+
+    文档用 ``session.get``：两个调用方都已经取过它，命中 identity map，不多发查询。
+    """
+    if _is_variation(question):
+        return True
+    document = await session.get(Document, question.document_id)
+    return document is not None and document.mime_type == GENERATED_DOCUMENT_MIME
 
 
 def _facts(question: Question) -> MemberFacts:
@@ -73,12 +179,23 @@ def _facts(question: Question) -> MemberFacts:
 async def document_fingerprints(
     session: AsyncSession, *, tenant_id: UUID, document_id: UUID
 ) -> dict[UUID, str | None]:
-    """按**当前内容**算本文档每道题的指纹；本文档里撞指纹的几道记为 ``None``（都不参与合并）。三条查询。"""
+    """按**当前内容**算本文档每道题的指纹；本文档里撞指纹的几道记为 ``None``（都不参与合并）。三条查询。
+
+    变式题不在结果里（R21）：它们不存指纹，也不该让同文档里内容相同的普通题被判成「撞指纹」。
+    """
     rows = (
         await session.execute(
-            select(Question.id, Question.type, Question.stem, Question.options, Question.material_id).where(
-                Question.tenant_id == tenant_id, Question.document_id == document_id
-            )
+            select(
+                Question.id,
+                Question.type,
+                Question.stem,
+                Question.options,
+                Question.material_id,
+                Question.parent_question_id,
+                Question.parent_external_id,
+                Question.variation_kind,
+                Question.variation_review,
+            ).where(Question.tenant_id == tenant_id, Question.document_id == document_id)
         )
     ).all()
     materials: dict[UUID, str] = {
@@ -107,7 +224,15 @@ async def document_fingerprints(
         ).all()
     }
     raw: dict[UUID, str | None] = {}
-    for question_id, question_type, stem, options, material_id in rows:
+    for question_id, question_type, stem, options, material_id, *provenance in rows:
+        parent_question_id, parent_external_id, variation_kind, variation_review = provenance
+        if is_variation_question(
+            parent_question_id=parent_question_id,
+            parent_external_id=parent_external_id,
+            variation_kind=variation_kind,
+            variation_review=variation_review,
+        ):
+            continue
         raw[question_id] = question_fingerprint(
             type=str(question_type),
             stem=stem,
@@ -219,8 +344,11 @@ async def enter_bank(
 ) -> EnterOutcome:
     """一道刚进入题库的题：存下指纹，能合并就合并（§4.3）。
 
-    ``fingerprint`` 由 ``document_fingerprints`` 给出。
+    ``fingerprint`` 由 ``document_fingerprints`` 给出。变式题 / 合成文档里的题（R21）原样返回 ``single``：
+    指纹与 ``merge_group_id`` 都不碰。
     """
+    if await _never_merges(session, question):
+        return "single"
     if question.merge_group_id is not None:
         return "already"
     question.fingerprint = fingerprint
@@ -279,7 +407,12 @@ async def enter_bank(
 async def enter_bank_for_document(
     session: AsyncSession, *, tenant_id: UUID, document: Document
 ) -> Counter[EnterOutcome]:
-    """「完成审核并入库」：本文档每道已通过的题依次进入题库。返回各结果的计数（补算命令打印用）。"""
+    """「完成审核并入库」：本文档每道已通过的题依次进入题库。返回各结果的计数（补算命令打印用）。
+
+    变式采用时合成的文档整份跳过（R21，``backfill-merge`` 会遍历到它）：一道题都不算、不计数。
+    """
+    if document.mime_type == GENERATED_DOCUMENT_MIME:
+        return Counter()
     fingerprints = await document_fingerprints(session, tenant_id=tenant_id, document_id=document.id)
     questions = (
         await session.execute(
@@ -309,7 +442,12 @@ async def enter_bank_for_document(
 async def enter_bank_for_question(session: AsyncSession, *, tenant_id: UUID, question: Question) -> None:
     """文档已入库后才单独通过的一道题（``PATCH`` / ``batch-update`` 把状态改成 ``approved``）。"""
     document = await session.get(Document, question.document_id)
-    if document is None or document.tenant_id != tenant_id or document.status is not DocumentStatus.COMPLETE:
+    if (
+        document is None
+        or document.tenant_id != tenant_id
+        or document.status is not DocumentStatus.COMPLETE
+        or document.mime_type == GENERATED_DOCUMENT_MIME
+    ):
         return
     fingerprints = await document_fingerprints(session, tenant_id=tenant_id, document_id=document.id)
     await enter_bank(

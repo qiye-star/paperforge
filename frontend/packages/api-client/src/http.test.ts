@@ -159,4 +159,16 @@ describe("apiFetch", () => {
     const result = await apiFetchJson<{ teacherMode: string }>("/tenant/settings");
     expect(result).toEqual({ teacherMode: "personal" });
   });
+
+  it("带 AbortController 的 GET 在 fetch 抛 AbortError 时立即 reject，fetch 只被调用一次（不等退避）", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(async () => {
+      throw new DOMException("aborted", "AbortError");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const promise = apiFetch("/questions", { signal: controller.signal });
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

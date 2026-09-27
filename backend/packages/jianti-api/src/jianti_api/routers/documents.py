@@ -115,6 +115,7 @@ from jianti_core.errors import (
 )
 from jianti_core.time import now
 from jianti_core.types import TenantContext
+from jianti_domains.bank.variations import GENERATED_DOCUMENT_MIME
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.document_dedup import (
     DocumentDedupDecision,
@@ -386,6 +387,10 @@ async def list_documents(
 
     不为一个新列表端点另立一套读权限；分页/排序/超限 422 全部复用 ``PageParams`` 与
     ``parse_sort``，与 ``GET /questions`` 逐字一致（超限一律 422，不静默截断）。
+
+    docs/rebuild/11 R14：变式生成采用后写的合成文档（``mime_type = GENERATED_DOCUMENT_MIME``，
+    ``docs/rebuild/11 §4.3``）排除在外——它不是教师上传的原卷，不该出现在上传工作台的队列
+    列表里，也不能进审核台（题卡上不给「编辑」，那部分校验在题目/审核端点，与本端点无关）。
     """
     sort_keys = parse_sort(
         params.sort,
@@ -393,7 +398,7 @@ async def list_documents(
         default=(SortKey(field="createdAt", descending=True),),
     )
 
-    filters = [Document.tenant_id == ctx.tenant_id]
+    filters = [Document.tenant_id == ctx.tenant_id, Document.mime_type != GENERATED_DOCUMENT_MIME]
     if params.status is not None:
         filters.append(Document.status == params.status)
     if params.subject is not None:
