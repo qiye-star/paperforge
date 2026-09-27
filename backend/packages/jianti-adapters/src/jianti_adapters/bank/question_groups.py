@@ -9,7 +9,8 @@
 - 审核视图的「入库后合并」提示（``find_merge_targets``）与题目接口的来源（``load_provenance``）；
 - 三个公开的 SQL 谓词（docs/rebuild/11 Task 7，R18）：``card_condition``（卡片 = 不在组里的题 + 各组主版本）、
   ``in_group_with_document``（「来源」筛选按组成员命中）、``in_bank_condition``（题库里的题）——``listQuestions``、
-  题库检索与文件夹计数共用这一份，不再各写一遍。
+  题库检索与文件夹计数共用这一份，不再各写一遍；
+- ``main_question_id_for``（docs/rebuild/11 Task 9，R20）：变式生成把组内非主版本的 id 换成主版本。
 
 **题库里的题**＝``status = approved`` 且所属文档 ``status = complete``；**所有者**＝文档上传者
 ``documents.created_by``
@@ -110,6 +111,31 @@ def in_bank_condition(
     调用方负责把 ``document`` join 到 ``question.document_id`` 上——这里只给条件，不替调用方决定 FROM。
     """
     return and_(question.status == QuestionStatus.APPROVED, document.status == DocumentStatus.COMPLETE)
+
+
+async def main_question_id_for(session: AsyncSession, *, tenant_id: UUID, question_id: UUID) -> UUID | None:
+    """这道题所在卡片的主版本 id（docs/rebuild/11 Task 9，R20：变式从主版本生成）。
+
+    题不存在（或不属于本租户）→ ``None``；不在组里 → 它自己；在组里 → 组的 ``main_question_id``。一条查询。
+    """
+    row = (
+        await session.execute(
+            select(Question.id, QuestionMergeGroup.main_question_id)
+            .outerjoin(
+                QuestionMergeGroup,
+                and_(
+                    QuestionMergeGroup.id == Question.merge_group_id,
+                    QuestionMergeGroup.tenant_id == tenant_id,
+                ),
+            )
+            .where(Question.tenant_id == tenant_id, Question.id == question_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    own_id: UUID = row[0]
+    main_id: UUID | None = row[1]
+    return main_id if main_id is not None else own_id
 
 
 def _facts(question: Question) -> MemberFacts:

@@ -1636,7 +1636,7 @@ export interface paths {
          *        不合法时一个 ``tags`` 行都不创建。
          *     3. **get-or-create**：``(tenant_id, name)`` 已存在就复用，否则插入。并发同时插入同一个
          *        新名由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方回查复用赢家的行，两个
-         *        请求都成功（见 ``_insert_tag``）。
+         *        请求都成功（见 ``jianti_adapters.bank.tags.insert_tag``）。
          *     4. **整集替换**该题的 ``question_tags``：补缺、摘多；空数组 = 清空。**绝不删 ``tags``
          *        表里不再被任何题引用的行**——标签是租户级词表（见 ``_replace_question_tags``）。
          *     5. **回执用 ``load_question_tags`` 重读一次**，返回落定后的 ``list[TagOut]``（按 name 排序，
@@ -1654,6 +1654,30 @@ export interface paths {
          */
         put: operations["setQuestionTags"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/{question_id}/variations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 基于一道题库原题生成变式候选（同步：命题 → 规则层 → 审校）
+         * @description 新建 201；同键且那批还在等教师处理 → 200 ``cached: true``（不再调用模型、不重复计费）。
+         *
+         *     错误见 §4.3：同键其余状态 409 ``idempotency_conflict``（``runId``/``status``）、原题不存在 404、
+         *     不适合生成 409 ``variation_source_ineligible``（``reason``）、规则层 / 审校拒绝 422
+         *     ``variation_rejected``、生成期间原题变了 409 ``source_changed``、模型错误沿用 07 的既有码。
+         */
+        post: operations["generateQuestionVariations"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1867,6 +1891,46 @@ export interface paths {
          *     ``jianti_domains.billing.usage_summary``。
          */
         get: operations["getUsageSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/variation-runs/by-key/{idempotency_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按幂等键读取一次变式生成（POST 期间轮询阶段用）
+         * @description 还没有这个键的运行（POST 还没走到插入那一步，或键不属于本租户）→ 404。
+         *
+         *     路径参数不校验键的格式：不合格式的键本来就不可能有运行，轮询方拿到的是同一个 404
+         *     （前端 ``fetchVariationRunByKey`` 把 404 当「还没有」）。
+         */
+        get: operations["getVariationRunByKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/variation-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取一次变式生成的运行与候选 */
+        get: operations["getVariationRun"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2851,6 +2915,39 @@ export interface components {
             count: number;
             /** Value */
             value: string | null;
+        };
+        /**
+         * GenerateVariationsRequest
+         * @description 全局约束：``count`` 1~3、``focus`` ≤ 120、``instructions`` ≤ 500、三个枚举的缺省照旧。
+         *
+         *     长度按 Python ``len``（码点）——旧 ``boundedText`` 是 JS ``.length``（UTF-16 码元），只在
+         *     增补平面字符（emoji 等）上差一位，参数校验不值得为它另写一个校验器（规则层的上限才按 UTF-16 数）。
+         */
+        GenerateVariationsRequest: {
+            /** Count */
+            count: number;
+            /** @default auto */
+            diagramMode: components["schemas"]["VariationDiagramMode"];
+            /** @default similar */
+            difficulty: components["schemas"]["VariationDifficulty"];
+            /**
+             * Focus
+             * @default
+             */
+            focus: string;
+            /** Generatorprofileid */
+            generatorProfileId?: string | null;
+            /** Idempotencykey */
+            idempotencyKey: string;
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
+            /** @default reviewed */
+            qualityMode: components["schemas"]["VariationQualityMode"];
+            /** Reviewerprofileid */
+            reviewerProfileId?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -4012,8 +4109,8 @@ export interface components {
          * QuestionTagsUpdateRequest
          * @description ``PUT /questions/{id}/tags`` 的请求体。``names`` 必填，**空数组合法**（= 清空本题的标签）。
          *
-         *     名字的语义校验（strip/非空/长度/数量）在 ``_normalize_tag_names`` 里做，返回类型化的
-         *     422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按
+         *     名字的语义校验（strip/非空/长度/数量）在 ``jianti_adapters.bank.tags.normalize_tag_names``
+         *     里做，返回类型化的 422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按
          *     "strip → 去重 → 计数"的固定顺序执行，拆到模型层与端点两处会漂移。
          */
         QuestionTagsUpdateRequest: {
@@ -4594,6 +4691,77 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VariationCandidateOut */
+        VariationCandidateOut: {
+            /** Diagrampreviewurl */
+            diagramPreviewUrl: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ordinal */
+            ordinal: number;
+            question: components["schemas"]["VariationContentOut"];
+            review: components["schemas"]["VariationReviewOut"];
+            status: components["schemas"]["VariationCandidateStatus"];
+        };
+        /**
+         * VariationCandidateStatus
+         * @description app/api/variation-runs/[runId]/accept/route.ts 实测取值。docs/rebuild/11 迁入顶层。
+         * @enum {string}
+         */
+        VariationCandidateStatus: "awaiting_teacher" | "accepted" | "rejected";
+        /**
+         * VariationContentOut
+         * @description 候选题的内容（``ValidatedVariation.to_content_json()`` 落库的那份，键本来就是 camelCase）。
+         */
+        VariationContentOut: {
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            /** Changenote */
+            changeNote: string;
+            /** Diagram */
+            diagram: {
+                [key: string]: unknown;
+            } | null;
+            /** Options */
+            options: components["schemas"]["VariationOptionOut"][];
+            /** Stem */
+            stem: string;
+            /** Tags */
+            tags: string[];
+            type: components["schemas"]["QuestionType"];
+        };
+        /**
+         * VariationDiagramMode
+         * @description docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略，旧系统没有这个维度
+         *     （题图生成是本阶段新增能力）。``auto`` 由命题模型按题目是否需要配图自行决定；
+         *     ``never`` 强制本批变式一律不出题图。
+         * @enum {string}
+         */
+        VariationDiagramMode: "auto" | "never";
+        /**
+         * VariationDifficulty
+         * @description docs/rebuild/11 §2.1 / 全局约束：变式相对原题的难度调节，默认 ``similar``。
+         * @enum {string}
+         */
+        VariationDifficulty: "easier" | "similar" | "harder" | "mixed";
+        /** VariationOptionOut */
+        VariationOptionOut: {
+            /** Content */
+            content: string;
+            /** Key */
+            key: string;
+        };
+        /**
+         * VariationQualityMode
+         * @description app/api/questions/[questionId]/variations/route.ts 实测取值。docs/rebuild/11 迁入顶层。
+         * @enum {string}
+         */
+        VariationQualityMode: "quick" | "reviewed";
         /**
          * VariationReviewOut
          * @description 变式的审校记录（§4.2）。变式运行的候选题（``VariationRunOut``，Task 9）复用这一个模型。
@@ -4621,6 +4789,92 @@ export interface components {
          * @enum {string}
          */
         VariationReviewStatus: "rules_passed" | "passed" | "revised";
+        /** VariationRunOut */
+        VariationRunOut: {
+            /** Cached */
+            cached: boolean;
+            /** Candidates */
+            candidates: components["schemas"]["VariationCandidateOut"][];
+            /** Completedat */
+            completedAt: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            diagramMode: components["schemas"]["VariationDiagramMode"];
+            difficulty: components["schemas"]["VariationDifficulty"];
+            /** Error */
+            error: string | null;
+            /** Errorcode */
+            errorCode: string | null;
+            qualityMode: components["schemas"]["VariationQualityMode"];
+            /** Requestedcount */
+            requestedCount: number;
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            /** Sourcequestionid */
+            sourceQuestionId: string | null;
+            status: components["schemas"]["VariationRunStatus"];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            workflow: components["schemas"]["VariationWorkflowOut"];
+        };
+        /**
+         * VariationRunStatus
+         * @description docs/rebuild/11 §3：generating/awaiting_teacher/complete/cancelled/failed 在旧系统
+         *     实测存在（app/api/questions/[questionId]/variations/route.ts,
+         *     app/api/variation-runs/[runId]/accept/route.ts）；validating/reviewing 是新系统为双
+         *     Agent 管道拆出的中间态，供进度展示——旧系统的生成过程是进程内同步跑完，不持久化这两态。
+         *     docs/rebuild/11 迁入顶层。
+         * @enum {string}
+         */
+        VariationRunStatus: "generating" | "validating" | "reviewing" | "awaiting_teacher" | "complete" | "cancelled" | "failed";
+        /** VariationStageOut */
+        VariationStageOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            stage: components["schemas"]["VariationRunStatus"];
+        };
+        /**
+         * VariationWorkflowOut
+         * @description 可追溯信息（规格 §4.2「阶段可追溯」）：阶段、命题 / 审校模型、规则层淘汰、审校结论、教师选择。
+         */
+        VariationWorkflowOut: {
+            /** Acceptedcandidateids */
+            acceptedCandidateIds: string[];
+            /** Diagrams */
+            diagrams: number;
+            /** Generator */
+            generator: string | null;
+            /** Generatorprofileid */
+            generatorProfileId: string | null;
+            /** Passed */
+            passed: number;
+            /** Rejectedcandidatecount */
+            rejectedCandidateCount: number;
+            /** Rejectedreasons */
+            rejectedReasons: string[];
+            /** Reviewer */
+            reviewer: string | null;
+            /** Reviewerprofileid */
+            reviewerProfileId: string | null;
+            /** Revised */
+            revised: number;
+            /** Rulespassed */
+            rulesPassed: number;
+            /** Stagehistory */
+            stageHistory: components["schemas"]["VariationStageOut"][];
+        };
         /** ModelProfileListOut */
         jianti_api__routers__models__ModelProfileListOut: {
             /** Defaultprofileid */
@@ -7357,6 +7611,53 @@ export interface operations {
             };
         };
     };
+    generateQuestionVariations: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateVariationsRequest"];
+            };
+        };
+        responses: {
+            /** @description 同一幂等键的缓存结果（cached = true） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getExtractionQueue: {
         parameters: {
             query?: never;
@@ -7683,6 +7984,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getVariationRunByKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                idempotency_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getVariationRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariationRunOut"];
                 };
             };
             /** @description Validation Error */

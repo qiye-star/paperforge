@@ -2705,6 +2705,77 @@
         "title": "FacetCountOut",
         "type": "object"
       },
+      "GenerateVariationsRequest": {
+        "additionalProperties": false,
+        "description": "全局约束：``count`` 1~3、``focus`` ≤ 120、``instructions`` ≤ 500、三个枚举的缺省照旧。\n\n长度按 Python ``len``（码点）——旧 ``boundedText`` 是 JS ``.length``（UTF-16 码元），只在\n增补平面字符（emoji 等）上差一位，参数校验不值得为它另写一个校验器（规则层的上限才按 UTF-16 数）。",
+        "properties": {
+          "count": {
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "diagramMode": {
+            "$ref": "#/components/schemas/VariationDiagramMode",
+            "default": "auto"
+          },
+          "difficulty": {
+            "$ref": "#/components/schemas/VariationDifficulty",
+            "default": "similar"
+          },
+          "focus": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Focus",
+            "type": "string"
+          },
+          "generatorProfileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generatorprofileid"
+          },
+          "idempotencyKey": {
+            "pattern": "^[A-Za-z0-9_-]{16,100}$",
+            "title": "Idempotencykey",
+            "type": "string"
+          },
+          "instructions": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "qualityMode": {
+            "$ref": "#/components/schemas/VariationQualityMode",
+            "default": "reviewed"
+          },
+          "reviewerProfileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewerprofileid"
+          }
+        },
+        "required": [
+          "count",
+          "idempotencyKey"
+        ],
+        "title": "GenerateVariationsRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -5725,7 +5796,7 @@
       },
       "QuestionTagsUpdateRequest": {
         "additionalProperties": false,
-        "description": "``PUT /questions/{id}/tags`` 的请求体。``names`` 必填，**空数组合法**（= 清空本题的标签）。\n\n名字的语义校验（strip/非空/长度/数量）在 ``_normalize_tag_names`` 里做，返回类型化的\n422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按\n\"strip → 去重 → 计数\"的固定顺序执行，拆到模型层与端点两处会漂移。",
+        "description": "``PUT /questions/{id}/tags`` 的请求体。``names`` 必填，**空数组合法**（= 清空本题的标签）。\n\n名字的语义校验（strip/非空/长度/数量）在 ``jianti_adapters.bank.tags.normalize_tag_names``\n里做，返回类型化的 422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按\n\"strip → 去重 → 计数\"的固定顺序执行，拆到模型层与端点两处会漂移。",
         "properties": {
           "names": {
             "items": {
@@ -7383,6 +7454,168 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VariationCandidateOut": {
+        "properties": {
+          "diagramPreviewUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diagrampreviewurl"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "question": {
+            "$ref": "#/components/schemas/VariationContentOut"
+          },
+          "review": {
+            "$ref": "#/components/schemas/VariationReviewOut"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VariationCandidateStatus"
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "status",
+          "question",
+          "diagramPreviewUrl",
+          "review"
+        ],
+        "title": "VariationCandidateOut",
+        "type": "object"
+      },
+      "VariationCandidateStatus": {
+        "description": "app/api/variation-runs/[runId]/accept/route.ts 实测取值。docs/rebuild/11 迁入顶层。",
+        "enum": [
+          "awaiting_teacher",
+          "accepted",
+          "rejected"
+        ],
+        "title": "VariationCandidateStatus",
+        "type": "string"
+      },
+      "VariationContentOut": {
+        "description": "候选题的内容（``ValidatedVariation.to_content_json()`` 落库的那份，键本来就是 camelCase）。",
+        "properties": {
+          "analysis": {
+            "title": "Analysis",
+            "type": "string"
+          },
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "changeNote": {
+            "title": "Changenote",
+            "type": "string"
+          },
+          "diagram": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diagram"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/VariationOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "type",
+          "stem",
+          "options",
+          "answer",
+          "analysis",
+          "tags",
+          "changeNote",
+          "diagram"
+        ],
+        "title": "VariationContentOut",
+        "type": "object"
+      },
+      "VariationDiagramMode": {
+        "description": "docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略，旧系统没有这个维度\n（题图生成是本阶段新增能力）。``auto`` 由命题模型按题目是否需要配图自行决定；\n``never`` 强制本批变式一律不出题图。",
+        "enum": [
+          "auto",
+          "never"
+        ],
+        "title": "VariationDiagramMode",
+        "type": "string"
+      },
+      "VariationDifficulty": {
+        "description": "docs/rebuild/11 §2.1 / 全局约束：变式相对原题的难度调节，默认 ``similar``。",
+        "enum": [
+          "easier",
+          "similar",
+          "harder",
+          "mixed"
+        ],
+        "title": "VariationDifficulty",
+        "type": "string"
+      },
+      "VariationOptionOut": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "content"
+        ],
+        "title": "VariationOptionOut",
+        "type": "object"
+      },
+      "VariationQualityMode": {
+        "description": "app/api/questions/[questionId]/variations/route.ts 实测取值。docs/rebuild/11 迁入顶层。",
+        "enum": [
+          "quick",
+          "reviewed"
+        ],
+        "title": "VariationQualityMode",
+        "type": "string"
+      },
       "VariationReviewOut": {
         "description": "变式的审校记录（§4.2）。变式运行的候选题（``VariationRunOut``，Task 9）复用这一个模型。",
         "properties": {
@@ -7446,6 +7679,261 @@
         ],
         "title": "VariationReviewStatus",
         "type": "string"
+      },
+      "VariationRunOut": {
+        "properties": {
+          "cached": {
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/VariationCandidateOut"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "diagramMode": {
+            "$ref": "#/components/schemas/VariationDiagramMode"
+          },
+          "difficulty": {
+            "$ref": "#/components/schemas/VariationDifficulty"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errorcode"
+          },
+          "qualityMode": {
+            "$ref": "#/components/schemas/VariationQualityMode"
+          },
+          "requestedCount": {
+            "title": "Requestedcount",
+            "type": "integer"
+          },
+          "runId": {
+            "format": "uuid",
+            "title": "Runid",
+            "type": "string"
+          },
+          "sourceQuestionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcequestionid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VariationRunStatus"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/VariationWorkflowOut"
+          }
+        },
+        "required": [
+          "runId",
+          "status",
+          "cached",
+          "qualityMode",
+          "diagramMode",
+          "difficulty",
+          "requestedCount",
+          "sourceQuestionId",
+          "error",
+          "errorCode",
+          "createdAt",
+          "updatedAt",
+          "completedAt",
+          "workflow",
+          "candidates"
+        ],
+        "title": "VariationRunOut",
+        "type": "object"
+      },
+      "VariationRunStatus": {
+        "description": "docs/rebuild/11 §3：generating/awaiting_teacher/complete/cancelled/failed 在旧系统\n实测存在（app/api/questions/[questionId]/variations/route.ts,\napp/api/variation-runs/[runId]/accept/route.ts）；validating/reviewing 是新系统为双\nAgent 管道拆出的中间态，供进度展示——旧系统的生成过程是进程内同步跑完，不持久化这两态。\ndocs/rebuild/11 迁入顶层。",
+        "enum": [
+          "generating",
+          "validating",
+          "reviewing",
+          "awaiting_teacher",
+          "complete",
+          "cancelled",
+          "failed"
+        ],
+        "title": "VariationRunStatus",
+        "type": "string"
+      },
+      "VariationStageOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/VariationRunStatus"
+          }
+        },
+        "required": [
+          "stage",
+          "at"
+        ],
+        "title": "VariationStageOut",
+        "type": "object"
+      },
+      "VariationWorkflowOut": {
+        "description": "可追溯信息（规格 §4.2「阶段可追溯」）：阶段、命题 / 审校模型、规则层淘汰、审校结论、教师选择。",
+        "properties": {
+          "acceptedCandidateIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Acceptedcandidateids",
+            "type": "array"
+          },
+          "diagrams": {
+            "title": "Diagrams",
+            "type": "integer"
+          },
+          "generator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generator"
+          },
+          "generatorProfileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generatorprofileid"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "integer"
+          },
+          "rejectedCandidateCount": {
+            "title": "Rejectedcandidatecount",
+            "type": "integer"
+          },
+          "rejectedReasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rejectedreasons",
+            "type": "array"
+          },
+          "reviewer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer"
+          },
+          "reviewerProfileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewerprofileid"
+          },
+          "revised": {
+            "title": "Revised",
+            "type": "integer"
+          },
+          "rulesPassed": {
+            "title": "Rulespassed",
+            "type": "integer"
+          },
+          "stageHistory": {
+            "items": {
+              "$ref": "#/components/schemas/VariationStageOut"
+            },
+            "title": "Stagehistory",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generator",
+          "generatorProfileId",
+          "reviewer",
+          "reviewerProfileId",
+          "rejectedCandidateCount",
+          "rejectedReasons",
+          "passed",
+          "revised",
+          "rulesPassed",
+          "diagrams",
+          "stageHistory",
+          "acceptedCandidateIds"
+        ],
+        "title": "VariationWorkflowOut",
+        "type": "object"
       },
       "jianti_api__routers__models__ModelProfileListOut": {
         "properties": {
@@ -13557,7 +14045,7 @@
     },
     "/questions/{question_id}/tags": {
       "put": {
-        "description": "把题目上的标签**整集替换**成 ``names`` 对应的标签（按名 get-or-create）。\n\n这是规格验收 28「标签只能从该学段学科的目录中选」的落地点：客户端从\n``presetTags(subject, stage)`` 拿到目录里的名字，直接按名提交；本端点负责把这些名字变成\n本租户的 ``tags`` 行并挂到题上，**不需要客户端先创建标签、也拿不到标签 id**。\n\n语义与顺序：\n\n1. **题目必须属于本租户 → 404**（跨租户与不存在同响应），在任何写入之前。\n2. **名字规范化 → 422**：``strip`` 后非空、去重（保首现顺序）、单项 ≤50、去重后 ≤20。\n   不合法时一个 ``tags`` 行都不创建。\n3. **get-or-create**：``(tenant_id, name)`` 已存在就复用，否则插入。并发同时插入同一个\n   新名由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方回查复用赢家的行，两个\n   请求都成功（见 ``_insert_tag``）。\n4. **整集替换**该题的 ``question_tags``：补缺、摘多；空数组 = 清空。**绝不删 ``tags``\n   表里不再被任何题引用的行**——标签是租户级词表（见 ``_replace_question_tags``）。\n5. **回执用 ``load_question_tags`` 重读一次**，返回落定后的 ``list[TagOut]``（按 name 排序，\n   与读路径同形同序），前端可直接替换本地状态。\n\n**幂等**：同一个 ``names`` 重复提交不新增 ``tags`` 行、不改变 ``question_tags`` 结果。\n\n**没有 approved 保护**：本题是 `approved` 也不拒绝——标签是审核工作台的正常编辑面\n（教师一边审一边归类），与 `answer` 那种\"已定稿就不能改\"的字段不是一回事。**不要**把\n答案的保护逻辑照搬到这里；如果将来产品要求冻结已审题目的标签，那是一条独立的决策，\n不该由本端点的实现顺带做出。\n\n顺序：题目 404 → 名字规范化（纯计算）→ get-or-create → 替换 → 重读回执。失败全部是既有\n的类型化错误（404/422），除成功路径外不写任何行。",
+        "description": "把题目上的标签**整集替换**成 ``names`` 对应的标签（按名 get-or-create）。\n\n这是规格验收 28「标签只能从该学段学科的目录中选」的落地点：客户端从\n``presetTags(subject, stage)`` 拿到目录里的名字，直接按名提交；本端点负责把这些名字变成\n本租户的 ``tags`` 行并挂到题上，**不需要客户端先创建标签、也拿不到标签 id**。\n\n语义与顺序：\n\n1. **题目必须属于本租户 → 404**（跨租户与不存在同响应），在任何写入之前。\n2. **名字规范化 → 422**：``strip`` 后非空、去重（保首现顺序）、单项 ≤50、去重后 ≤20。\n   不合法时一个 ``tags`` 行都不创建。\n3. **get-or-create**：``(tenant_id, name)`` 已存在就复用，否则插入。并发同时插入同一个\n   新名由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方回查复用赢家的行，两个\n   请求都成功（见 ``jianti_adapters.bank.tags.insert_tag``）。\n4. **整集替换**该题的 ``question_tags``：补缺、摘多；空数组 = 清空。**绝不删 ``tags``\n   表里不再被任何题引用的行**——标签是租户级词表（见 ``_replace_question_tags``）。\n5. **回执用 ``load_question_tags`` 重读一次**，返回落定后的 ``list[TagOut]``（按 name 排序，\n   与读路径同形同序），前端可直接替换本地状态。\n\n**幂等**：同一个 ``names`` 重复提交不新增 ``tags`` 行、不改变 ``question_tags`` 结果。\n\n**没有 approved 保护**：本题是 `approved` 也不拒绝——标签是审核工作台的正常编辑面\n（教师一边审一边归类），与 `answer` 那种\"已定稿就不能改\"的字段不是一回事。**不要**把\n答案的保护逻辑照搬到这里；如果将来产品要求冻结已审题目的标签，那是一条独立的决策，\n不该由本端点的实现顺带做出。\n\n顺序：题目 404 → 名字规范化（纯计算）→ get-or-create → 替换 → 重读回执。失败全部是既有\n的类型化错误（404/422），除成功路径外不写任何行。",
         "operationId": "setQuestionTags",
         "parameters": [
           {
@@ -13643,6 +14131,103 @@
         "summary": "按名整集替换题目标签（get-or-create）",
         "tags": [
           "tags"
+        ]
+      }
+    },
+    "/questions/{question_id}/variations": {
+      "post": {
+        "description": "新建 201；同键且那批还在等教师处理 → 200 ``cached: true``（不再调用模型、不重复计费）。\n\n错误见 §4.3：同键其余状态 409 ``idempotency_conflict``（``runId``/``status``）、原题不存在 404、\n不适合生成 409 ``variation_source_ineligible``（``reason``）、规则层 / 审校拒绝 422\n``variation_rejected``、生成期间原题变了 409 ``source_changed``、模型错误沿用 07 的既有码。",
+        "operationId": "generateQuestionVariations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateVariationsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariationRunOut"
+                }
+              }
+            },
+            "description": "同一幂等键的缓存结果（cached = true）"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariationRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "基于一道题库原题生成变式候选（同步：命题 → 规则层 → 审校）",
+        "tags": [
+          "variations"
         ]
       }
     },
@@ -14450,6 +15035,158 @@
         "summary": "按模型的月度用量汇总",
         "tags": [
           "usage"
+        ]
+      }
+    },
+    "/variation-runs/by-key/{idempotency_key}": {
+      "get": {
+        "description": "还没有这个键的运行（POST 还没走到插入那一步，或键不属于本租户）→ 404。\n\n路径参数不校验键的格式：不合格式的键本来就不可能有运行，轮询方拿到的是同一个 404\n（前端 ``fetchVariationRunByKey`` 把 404 当「还没有」）。",
+        "operationId": "getVariationRunByKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idempotency_key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariationRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "按幂等键读取一次变式生成（POST 期间轮询阶段用）",
+        "tags": [
+          "variations"
+        ]
+      }
+    },
+    "/variation-runs/{run_id}": {
+      "get": {
+        "operationId": "getVariationRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariationRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "读取一次变式生成的运行与候选",
+        "tags": [
+          "variations"
         ]
       }
     }

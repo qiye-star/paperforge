@@ -28,6 +28,12 @@
 
 ``PATCH /questions/{id}`` 的 ``tagIds``（按 id 的整集替换）保持原样，作为按 id 的调用路径；
 本模块服务的是"按名"的 UI 路径。两者最终都落到同一张 ``question_tags``。
+
+## 按名 get-or-create 在适配层
+
+名字规范化与 get-or-create（``normalize_tag_names`` / ``get_or_create_tags``）在
+``jianti_adapters.bank.tags``（docs/rebuild/11 Task 9 从这里挪过去公开）——变式采用也按名挂标签，
+同一条规则不该在路由里写一份、在变式服务里再写一份。本模块只留「整集替换」与建议的采纳 / 忽略。
 """
 
 from __future__ import annotations
@@ -42,26 +48,18 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.tags import get_or_create_tags, normalize_tag_names
 from jianti_adapters.db.enums import TagSource
 from jianti_adapters.db.models.bank import Question, QuestionTag, QuestionTagSuggestion, Tag
 from jianti_adapters.db.repository import TenantRepository
 from jianti_api.deps import get_session, require
 from jianti_api.routers.questions import TagOut, load_question_tags
 from jianti_api.schemas import CamelModel
-from jianti_core.errors import NotFoundError, ValidationError
+from jianti_core.errors import NotFoundError
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 
 router = APIRouter(tags=["tags"])
-
-#: 单个标签名的长度上限。标签是给人一眼扫过的短词，不是句子——50 与旧系统标签输入框、
-#: ``tag_catalog.name`` 的量级一致。
-_MAX_TAG_NAME_LENGTH: Final[int] = 50
-
-#: 一次请求最多提交多少个标签名（**去重后**计数，见 ``_normalize_tag_names``）。超过是
-#: 422、**不截断**（同 ``listQuestions`` 对越界 ``pageSize``、``PUT /questions/{id}/regions``
-#: 对超量 region 的取舍）。
-_MAX_TAG_NAMES: Final[int] = 20
 
 #: ``_replace_question_tags`` 最多重做几轮。预检失手（并发）导致 ``IntegrityError`` 时，那轮
 #: 的 SAVEPOINT 回滚会把这一轮的 INSERT 与 DELETE **一起**撤掉；回查若发现目标状态没达成，就
@@ -83,101 +81,13 @@ class _QuestionRepository(TenantRepository[Question]):
 class QuestionTagsUpdateRequest(CamelModel):
     """``PUT /questions/{id}/tags`` 的请求体。``names`` 必填，**空数组合法**（= 清空本题的标签）。
 
-    名字的语义校验（strip/非空/长度/数量）在 ``_normalize_tag_names`` 里做，返回类型化的
-    422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按
+    名字的语义校验（strip/非空/长度/数量）在 ``jianti_adapters.bank.tags.normalize_tag_names``
+    里做，返回类型化的 422（``validation_failed``）——不用 Pydantic 约束，是因为那几条规则要按
     "strip → 去重 → 计数"的固定顺序执行，拆到模型层与端点两处会漂移。
     """
 
     model_config = ConfigDict(extra="forbid")
     names: list[str]
-
-
-def _normalize_tag_names(names: Sequence[str]) -> list[str]:
-    """``strip`` → 非空/长度校验 → 保序去重 → 数量上限；任何一项不合法都抛类型化 422。
-
-    顺序刻意如此：**去重发生在数量上限之前**——``names`` 里重复的名字不该把客户端判成超限，
-    "数量上限"约束的是这道题最终会挂上的标签个数（与"重复名只挂一次"``PUT []`` 清空是同一条
-    语义）。逐项 ``strip()`` 在校验之前，所以 ``" 标签A "`` 与 ``"标签A"`` 是同一个名字
-    （去重据此生效），strip 后为空即 422。
-    """
-    normalized: list[str] = []
-    seen: set[str] = set()
-    for raw in names:
-        name = raw.strip()
-        if not name:
-            raise ValidationError("标签名不能为空或纯空白")
-        if len(name) > _MAX_TAG_NAME_LENGTH:
-            raise ValidationError(f"单个标签名不能超过 {_MAX_TAG_NAME_LENGTH} 个字符", name=name)
-        if name in seen:
-            continue
-        seen.add(name)
-        normalized.append(name)
-    if len(normalized) > _MAX_TAG_NAMES:
-        raise ValidationError(f"一次最多提交 {_MAX_TAG_NAMES} 个标签", count=len(normalized))
-    return normalized
-
-
-async def _load_existing_tags(
-    session: AsyncSession, *, tenant_id: UUID, names: Sequence[str]
-) -> dict[str, Tag]:
-    """把 ``names`` 里本租户**已有**的标签一次取回（``name -> Tag``）。
-
-    一条 ``IN`` 查询取回整批，而不是逐名查询——一次 PUT 最多 20 个名字，逐个查会变成 20 条
-    SQL。抽成具名函数还有一个作用：并发测试要把它换成"撒谎的预检"来强制走到
-    ``_insert_tag`` 的 ``IntegrityError`` 分支（同 ``question_number_taken`` 的用法）。
-    """
-    if not names:
-        return {}
-    rows = (
-        (await session.execute(select(Tag).where(Tag.tenant_id == tenant_id, Tag.name.in_(list(names)))))
-        .scalars()
-        .all()
-    )
-    return {tag.name: tag for tag in rows}
-
-
-async def _insert_tag(session: AsyncSession, *, tenant_id: UUID, name: str) -> Tag:
-    """插入一个租户级标签；并发撞 ``UniqueConstraint(tenant_id, name)`` 时回查取既有行。
-
-    SAVEPOINT 在 ``add`` **之前**开好：``begin_nested()`` 会先把当前 pending 状态 flush
-    一次，若等到 add 之后再开，那次隐式 flush 就落在 try 之外，``IntegrityError`` 会冒成
-    500（同 ``patch_question``/``create_question_asset`` 的说明）。
-
-    回查为空说明撞的不是这条唯一约束——原样抛出，不冒认。
-    """
-    nested = await session.begin_nested()
-    tag = Tag(tenant_id=tenant_id, name=name)
-    session.add(tag)
-    try:
-        await session.flush()
-    except IntegrityError:
-        await nested.rollback()
-        existing = (
-            await session.execute(select(Tag).where(Tag.tenant_id == tenant_id, Tag.name == name))
-        ).scalar_one_or_none()
-        if existing is None:
-            raise
-        return existing
-    await nested.commit()
-    return tag
-
-
-async def _get_or_create_tags(session: AsyncSession, *, tenant_id: UUID, names: Sequence[str]) -> list[Tag]:
-    """按 ``(tenant_id, name)`` get-or-create，返回 ``names`` 顺序的 ``Tag`` 行。
-
-    只对 ``_load_existing_tags`` 没找到的名字插入；插入走 ``_insert_tag`` 的 SAVEPOINT 路径，
-    并发同时决定插入同一个新名时由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方
-    回查拿到赢家写的那一行——两个请求都成功，``tags`` 只多一行。
-    """
-    existing = await _load_existing_tags(session, tenant_id=tenant_id, names=names)
-    resolved: list[Tag] = []
-    for name in names:
-        tag = existing.get(name)
-        if tag is None:
-            tag = await _insert_tag(session, tenant_id=tenant_id, name=name)
-            existing[name] = tag
-        resolved.append(tag)
-    return resolved
 
 
 async def _load_question_tag_links(
@@ -218,7 +128,7 @@ async def _replace_question_tags(
     引用它的题目（``question_tags.tag_id`` 是 ON DELETE CASCADE，配对会跟着一起消失）。
 
     替换在一轮里做完：先补上缺的配对，再摘掉不在最终集合里的配对；整轮包在一个 SAVEPOINT 里。
-    ``tag_ids`` 由 ``_get_or_create_tags`` 按名去重，所以正常情况下这里的 INSERT 不会撞
+    ``tag_ids`` 由 ``get_or_create_tags`` 按名去重，所以正常情况下这里的 INSERT 不会撞
     ``question_tags`` 的复合主键 ``(question_id, tag_id)``；只有并发下另一个请求刚插了同一对
     时才可能撞。撞了之后**不能只看"要的都在"就收工**：SAVEPOINT 回滚把这一轮的 DELETE 也一起
     撤了，所以要的都在、不要的却还在，是没达成目标状态——必须当前集合**逐项等于** ``wanted``
@@ -315,7 +225,7 @@ async def set_question_tags(
        不合法时一个 ``tags`` 行都不创建。
     3. **get-or-create**：``(tenant_id, name)`` 已存在就复用，否则插入。并发同时插入同一个
        新名由 ``UniqueConstraint(tenant_id, name)`` 兜住，抢输的一方回查复用赢家的行，两个
-       请求都成功（见 ``_insert_tag``）。
+       请求都成功（见 ``jianti_adapters.bank.tags.insert_tag``）。
     4. **整集替换**该题的 ``question_tags``：补缺、摘多；空数组 = 清空。**绝不删 ``tags``
        表里不再被任何题引用的行**——标签是租户级词表（见 ``_replace_question_tags``）。
     5. **回执用 ``load_question_tags`` 重读一次**，返回落定后的 ``list[TagOut]``（按 name 排序，
@@ -335,8 +245,8 @@ async def set_question_tags(
     if question is None:
         raise NotFoundError()
 
-    names = _normalize_tag_names(payload.names)
-    tags = await _get_or_create_tags(session, tenant_id=ctx.tenant_id, names=names)
+    names = normalize_tag_names(payload.names)
+    tags = await get_or_create_tags(session, tenant_id=ctx.tenant_id, names=names)
     # 先取出 id 再交给替换逻辑：替换内部的 SAVEPOINT 一旦回滚会 expire 掉这些 Tag 对象，
     # 回滚之后再去读 ``tag.id`` 会触发 async session 里的一次隐式刷新（MissingGreenlet，
     # 一个 500）——同 ``_apply_question_update`` 里对 ``question.document_id`` 的处置。
@@ -391,7 +301,7 @@ async def accept_question_tag_suggestion(
         session, ctx, question_id=question_id, suggestion_id=suggestion_id
     )
     name = suggestion.name
-    (tag,) = await _get_or_create_tags(session, tenant_id=ctx.tenant_id, names=[name])
+    (tag,) = await get_or_create_tags(session, tenant_id=ctx.tenant_id, names=[name])
     tag_id = tag.id
     links = await _load_question_tag_links(session, tenant_id=ctx.tenant_id, question_id=question_id)
     linked = {link.tag_id for link in links}
