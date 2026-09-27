@@ -16,7 +16,7 @@
 .usage-rechart .recharts-surface { overflow: visible; }
 .usage-rechart .recharts-bar-rectangle path { opacity: .86; transition: opacity .15s ease; }
 .usage-rechart .recharts-bar-rectangle:hover path { opacity: 1; }
-.usage-rechart-tooltip { min-width: 178px; max-width: 260px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--primary-hover); color: var(--on-primary); box-shadow: var(--shadow-pop); font-size: 12px; }
+.usage-rechart-tooltip { min-width: 178px; max-width: 260px; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--primary-hover); color: var(--on-primary); box-shadow: var(--shadow-pop); font-size: 12px; }
 .usage-rechart-tooltip-head { color: var(--primary); font-size: 12px; }
 .usage-rechart-tooltip ul { display: grid; gap: 5px; margin: 7px 0 0; padding: 0; list-style: none; }
 .usage-rechart-tooltip li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 7px; }
@@ -35,13 +35,13 @@
 .usage-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 .usage-section-head h2 { margin: 0 0 4px; font-family: inherit; font-size: 19px; }
 .usage-section-head p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
-.usage-section-head select { height: 36px; min-width: 120px; border: 1px solid var(--line); border-radius: 9px; padding: 0 28px 0 11px; background: var(--surface); color: var(--text-2); font-size: 12px; outline: none; }
+.usage-section-head select { height: 36px; min-width: 120px; border: 1px solid var(--line); border-radius: var(--radius-card); padding: 0 28px 0 11px; background: var(--surface); color: var(--text-2); font-size: 12px; outline: none; }
 .usage-quota-unavailable { margin: 16px 2px 0; font-size: 12px; }
 
-.quota-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: 9px; background: var(--notice-soft); color: var(--notice); font-size: 12px; font-weight: 700; }
+.quota-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: var(--radius-card); background: var(--notice-soft); color: var(--notice); font-size: 12px; font-weight: 600; }
 .quota-banner.blocking { border-color: var(--notice-line); background: var(--notice-soft); color: var(--attention-text); }
 .quota-period-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.quota-period { display: grid; gap: 11px; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.quota-period { display: grid; gap: 11px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
 .quota-period > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .quota-period > header strong { font-size: 12px; }
 .quota-period > header small { margin-left: auto; color: var(--muted); font-size: 12px; }
@@ -53,15 +53,15 @@
 .quota-row.over.blocking .progress > span { background: var(--attention); }
 
 .usage-records-loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 120px; color: var(--muted); font-size: 12px; }
-.usage-records-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; transition: opacity .15s ease; }
+.usage-records-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-card); transition: opacity .15s ease; }
 .usage-records-scroll.is-stale { opacity: .55; }
 .usage-records-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 12px; }
-.usage-records-table th { padding: 9px 11px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--text-3); font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; }
+.usage-records-table th { padding: 9px 11px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--text-3); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
 .usage-records-table td { padding: 9px 11px; border-bottom: 1px solid var(--line-2); color: var(--text-2); vertical-align: top; }
 .usage-records-table tbody tr:last-child td { border-bottom: 0; }
 .usage-records-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-records-table td small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; }
-.usage-record-profile { font-weight: 700; }
+.usage-record-profile { font-weight: 600; }
 
 @media (max-width: 1080px) {
   .usage-metrics.usage-metrics-five { grid-template-columns: repeat(3, minmax(0, 1fr)); }

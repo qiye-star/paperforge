@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, KeyRound, LoaderCircle, RefreshCw } from "lucide-react";
+import { KeyRound, LoaderCircle, RefreshCw } from "lucide-react";
 
 import {
   ApiError,
@@ -55,7 +55,7 @@ function SummaryError({ error, onRetry }: { error: unknown; onRetry: () => void 
   );
 }
 
-/** 模型用量页（`/settings/usage`，docs/rebuild/10c §3.2）。 */
+/** 用量与费用页（`/settings/usage`，docs/rebuild/10c §3.2；外观见 docs/rebuild/09b，画布 `J-Usage`）。 */
 export function ModelUsagePage() {
   const [maxMonth] = useState(() => beijingMonth());
   const [month, setMonth] = useState(maxMonth);
@@ -86,10 +86,8 @@ export function ModelUsagePage() {
     <div className="page-shell model-settings-page usage-page">
       <header className="page-header model-settings-header">
         <div>
-          <span className="eyebrow">
-            <ChartColumn size={14} /> 模型成本与调用
-          </span>
-          <h1>模型用量</h1>
+          <span className="eyebrow">设置 / 用量与费用</span>
+          <h1>用量与费用</h1>
           <p>
             按月份和模型查看 Token、处理页数与估算费用；
             {isSchoolAdmin ? "统计全校教师的调用。" : "仅统计你本人的调用。"}

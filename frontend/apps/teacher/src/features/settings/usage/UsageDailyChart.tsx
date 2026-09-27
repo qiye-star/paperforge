@@ -4,7 +4,8 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { axisMoney, axisNumber, dayLabel, money, monthLabel, tokenText } from "./format";
 import { seriesValue, showDayTick, type ChartModel, type ChartRow, type ChartSeries, type UsageMetric } from "./usageSeries";
 
-const AXIS_TICK = { fill: "#85908b", fontSize: 9 };
+// 与 tokens.css 的 --text-3 / --line / --line-strong / --primary-ring 对齐（Recharts 的 SVG 属性不认 CSS 变量）。
+const AXIS_TICK = { fill: "#646A73", fontSize: 12 };
 
 function valueText(metric: UsageMetric, value: number): string {
   return metric === "tokens" ? tokenText(value) : money(value);
@@ -65,12 +66,12 @@ export function UsageDailyChart({ chart, metric, month }: UsageDailyChartProps) 
         >
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chart.rows} margin={{ top: 18, right: 18, bottom: 6, left: 4 }}>
-              <CartesianGrid vertical={false} stroke="#e7ebe8" />
+              <CartesianGrid vertical={false} stroke="#E3E5E8" />
               <XAxis
                 dataKey="day"
                 interval={0}
                 tickLine={false}
-                axisLine={{ stroke: "#e1e6e3" }}
+                axisLine={{ stroke: "#C9CDD4" }}
                 tick={AXIS_TICK}
                 tickFormatter={(day: number) => (showDayTick(day, dayCount) ? String(day) : "")}
               />
@@ -86,7 +87,7 @@ export function UsageDailyChart({ chart, metric, month }: UsageDailyChartProps) 
                 }
               />
               <Tooltip
-                cursor={{ fill: "rgba(31, 122, 90, 0.06)" }}
+                cursor={{ fill: "rgba(30, 79, 145, 0.06)" }}
                 isAnimationActive={false}
                 content={({ label }) => (
                   <UsageTooltipContent

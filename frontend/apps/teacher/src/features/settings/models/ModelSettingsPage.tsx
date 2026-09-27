@@ -6,7 +6,7 @@
  * 权限的权威判断在服务端，越权照样按错误码提示。
  */
 import { useCallback, useMemo, useState } from "react";
-import { BarChart3, CheckCircle2, KeyRound, LoaderCircle, Plus, Wifi } from "lucide-react";
+import { BarChart3, CheckCircle2, LoaderCircle, Plus, Wifi } from "lucide-react";
 import { Link } from "react-router";
 
 import {
@@ -175,9 +175,7 @@ export function ModelSettingsPage() {
     <div className="page-shell model-settings-page">
       <header className="page-header model-settings-header">
         <div>
-          <span className="eyebrow">
-            <KeyRound size={14} /> 模型连接与安全
-          </span>
+          <span className="eyebrow">设置 / 模型配置</span>
           <h1>模型配置</h1>
           <p>
             从主流服务商模板添加识题模型：填 API Key、一键获取模型列表、选中即可使用。API Key 加密保存，接口只回传掩码；
@@ -304,7 +302,7 @@ export function ModelSettingsPage() {
         open={pendingDelete !== null}
         title="删除这个模型配置？"
         description={pendingDelete ? <p>「{pendingDelete.displayName}」删除后不能恢复，已保存的 API Key 也会一并删除。</p> : null}
-        note="历史用量会保留，仍可在「模型用量」里查看。"
+        note="历史用量会保留，仍可在「用量与费用」里查看。"
         confirmLabel="删除"
         tone="danger"
         pending={busy?.action === "delete"}

@@ -13,7 +13,11 @@ export type UsageMetric = "tokens" | "cost";
 
 export const ALL_PROFILES = "all";
 
-export const CHART_COLORS = ["#18845d", "#5c6fc5", "#d18342", "#9263bb", "#3194a6", "#b85f75"] as const;
+/**
+ * 按模型堆叠的配色（docs/rebuild/09b §1.1）：藏青深 / 浅、琥珀深 / 浅、墨灰深 / 浅——相邻两色明度也拉开，
+ * 不只靠色相区分。Recharts 的 SVG 属性不认 CSS 变量，所以这里写十六进制值，取值与 tokens.css 对齐。
+ */
+export const CHART_COLORS = ["#1E4F91", "#9DB5D9", "#A15C07", "#E3C08A", "#4E5561", "#B8BEC7"] as const;
 
 const DELETED_PREFIX = "deleted:";
 
