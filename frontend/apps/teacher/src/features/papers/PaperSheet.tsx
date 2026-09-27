@@ -5,7 +5,7 @@
  * `paper-sheet.css`）。与旧版的差别：
  * - `<style>` 用 `printPageRule`（R14：`@page` 留边 + 页码），**不印页脚**（旧品牌文字，决策 43）、**不印来源**；
  * - 板块标题与分值说明、题号都由模型生成（R5/R6）；
- * - 图片选项走 `.paper-option-images` 网格（R13），共用材料块只印一次（学生卷正文 + 材料图，解析卷只有标题，D2）；
+ * - 图片选项走 `.paper-option-images` 网格（R13），共用材料块只印一次（学生卷只印正文 + 材料图、不印标题；解析卷只印标题，D2）；
  * - 学生卷的答案由模型剥掉（R12 第二道闸），这里只画模型给的 `answer`；
  * - 可选 `selection`（R24）：组卷预览里点选题块、选中时块内渲染浮动工具条（`no-print`）；打印页与缩略图不传。
  */
@@ -89,10 +89,21 @@ function OptionList({ options }: { options: SheetOptions }) {
   );
 }
 
-function MaterialBlock({ heading, content, assets }: { heading: string; content: string | null; assets: SheetMaterialInput["assets"] }) {
+/** 学生卷只印正文 + 材料图；解析卷只印标题「阅读材料（第 x～y 题）」（D2，模型已把正文与图置空）。 */
+function MaterialBlock({
+  variant,
+  heading,
+  content,
+  assets,
+}: {
+  variant: PaperSheetModel["variant"];
+  heading: string;
+  content: string | null;
+  assets: SheetMaterialInput["assets"];
+}) {
   return (
     <section className="paper-material">
-      <div className="paper-material-heading">{heading}</div>
+      {variant === "answers" && <div className="paper-material-heading">{heading}</div>}
       {content ? <MathText text={content} /> : null}
       {assets.map((asset) => (
         <Figure key={asset.id} asset={asset} caption={asset.label || "材料图"} />
@@ -169,16 +180,18 @@ function QuestionBlock({
 }
 
 function Block({
+  variant,
   block,
   scoreStyle,
   selection,
 }: {
+  variant: PaperSheetModel["variant"];
   block: SheetBlock;
   scoreStyle: PaperSheetModel["style"]["scoreStyle"];
   selection?: PaperSheetSelection;
 }) {
   if (block.kind === "material") {
-    return <MaterialBlock heading={block.heading} content={block.content} assets={block.assets} />;
+    return <MaterialBlock variant={variant} heading={block.heading} content={block.content} assets={block.assets} />;
   }
   return <QuestionBlock question={block.question} scoreStyle={scoreStyle} selection={selection} />;
 }
@@ -228,6 +241,7 @@ export function PaperSheet({ model, selection }: PaperSheetProps) {
               {section.blocks.map((block) => (
                 <Block
                   key={block.kind === "material" ? `material-${block.materialId}` : block.question.questionId}
+                  variant={model.variant}
                   block={block}
                   scoreStyle={style.scoreStyle}
                   selection={selection}

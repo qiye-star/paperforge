@@ -282,16 +282,21 @@ describe("PaperSheet 共用材料", () => {
     });
   }
 
-  it("学生卷：材料正文与材料图只印一次，在组内第一题之前，不占题号", async () => {
+  it("学生卷：材料正文与材料图只印一次，在组内第一题之前，不印材料标题，不占题号", async () => {
     await mounted.render(<PaperSheet model={modelFrom(materialData("student"))} />);
     const text = mounted.container.textContent!;
     expect(text.split("春眠不觉晓的阅读材料")).toHaveLength(2);
+    expect(text).not.toContain("阅读材料（第");
 
     const materials = mounted.container.querySelectorAll(".paper-material");
     expect(materials).toHaveLength(1);
     const material = materials[0]!;
-    expect(material.querySelector(".paper-material-heading")!.textContent).toBe("阅读材料（第 2～3 题）");
-    expect(material.querySelector("img")!.getAttribute("src")).toBe("https://files.example/material.png");
+    expect(mounted.container.querySelector(".paper-material-heading")).toBeNull();
+    const materialImages = [...mounted.container.querySelectorAll("img")].filter(
+      (img) => img.getAttribute("src") === "https://files.example/material.png",
+    );
+    expect(materialImages).toHaveLength(1);
+    expect(material.contains(materialImages[0]!)).toBe(true);
 
     const children = [...mounted.container.querySelector(".paper-section")!.children];
     const materialIndex = children.indexOf(material);
