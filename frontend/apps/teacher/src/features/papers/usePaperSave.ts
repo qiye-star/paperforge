@@ -29,6 +29,11 @@ export interface PaperSaveController {
    * 闪一下 `dirty`）——`hydrate` 拿到的数据本身就是服务端已保存的版本，不是教师做出的改动。
    */
   markSaved: (fingerprint: string) => void;
+  /**
+   * 当前的「已保存基线」指纹（从没保存过的新卷为 `null`）。组卷页据此判断「草稿与已保存版本不同」来拦离开——
+   * 不能只看 `status === "dirty"`：保存失败时 `status` 是 `error`，但改动同样没落库。
+   */
+  savedFingerprint: string | null;
 }
 
 export function usePaperSave(draft: PaperDraft): PaperSaveController {
@@ -66,5 +71,5 @@ export function usePaperSave(draft: PaperDraft): PaperSaveController {
     failed,
   });
 
-  return { status, saving, save, markSaved: setSavedFingerprint };
+  return { status, saving, save, markSaved: setSavedFingerprint, savedFingerprint };
 }

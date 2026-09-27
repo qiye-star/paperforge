@@ -1,11 +1,11 @@
 import { RequireAuth } from "@jianti/api-client";
-import { LoginTransition, PlaceholderPage } from "@jianti/ui";
+import { EducationScopeProvider, LoginTransition, PlaceholderPage } from "@jianti/ui";
 import "@jianti/ui/styles/globals.css";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
 import { BankPage } from "./features/bank";
-import { PaperLibraryPage, PrintPage } from "./features/papers";
+import { PaperBuilderPage, PaperLibraryPage, PrintPage } from "./features/papers";
 import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
 import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
 import { UploadPage } from "./features/upload/UploadPage";
@@ -32,6 +32,28 @@ const router = createBrowserRouter([
       </RequireAuth>
     ),
   },
+  // docs/rebuild/12 R19：组卷工作台是壳外全屏路由（照 J-Builder），声明在壳路由之前；壳外没有 AppShell 提供
+  // 教学范围，自己包 `EducationScopeProvider`（新卷的学科 / 学段取它）。
+  {
+    path: "/papers/new",
+    element: (
+      <RequireAuth app="teacher" fallback={<LoginTransition />}>
+        <EducationScopeProvider>
+          <PaperBuilderPage />
+        </EducationScopeProvider>
+      </RequireAuth>
+    ),
+  },
+  {
+    path: "/papers/:paperId",
+    element: (
+      <RequireAuth app="teacher" fallback={<LoginTransition />}>
+        <EducationScopeProvider>
+          <PaperBuilderPage />
+        </EducationScopeProvider>
+      </RequireAuth>
+    ),
+  },
   {
     // 没有 path：纯布局路由，子路由匹配到什么，这一层就渲染什么——这也是 12 阶段真正的
     // 打印页要遵循的模式：注册成这棵树之外的兄弟路由，不是靠 AppShell 内部判断 pathname。
@@ -46,7 +68,6 @@ const router = createBrowserRouter([
       { index: true, element: <UploadPage /> },
       // docs/rebuild/11：题库（检索状态在 URL 里，`/bank?q=…&type=…&folderId=…&page=…`）。
       { path: "bank", element: <BankPage /> },
-      { path: "papers/new", element: <PlaceholderPage title="制卷" /> },
       // docs/rebuild/12 Task 14：试卷库（文件夹 / 检索 / 排序 / 视图 / 选中都在 URL 里）。
       { path: "papers", element: <PaperLibraryPage /> },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },
