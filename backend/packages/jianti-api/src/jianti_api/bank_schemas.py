@@ -64,12 +64,18 @@ class BankQuestionAssetOut(CamelModel):
     label: str
     #: 现场签发、不落库（预签名 URL 会过期）；``cropKey``/``sourceKey`` 都空时为 ``null``。
     image_url: str | None
+    #: 原始像素宽高（``native_width``/``native_height``），组卷/打印排版要用；无值时为 ``null``
+    #: （docs/plan/12 §4.2，Task 6）。
+    width: int | None = None
+    height: int | None = None
 
 
 class BankMaterialAssetOut(CamelModel):
     id: UUID
     label: str
     image_url: str | None
+    width: int | None = None
+    height: int | None = None
 
 
 class BankMaterialOut(CamelModel):
@@ -208,6 +214,8 @@ async def build_bank_questions(
                             kind=asset.kind,
                             label=asset.label,
                             image_url=urls.get(_asset_key(asset.crop_key, asset.source_key) or ""),
+                            width=asset.native_width,
+                            height=asset.native_height,
                         )
                         for asset in details.assets.get(question.id, [])
                     ],
@@ -218,7 +226,11 @@ async def build_bank_questions(
                         content=material.content,
                         assets=[
                             BankMaterialAssetOut(
-                                id=asset.id, label=MATERIAL_ASSET_LABEL, image_url=urls.get(asset.storage_key)
+                                id=asset.id,
+                                label=MATERIAL_ASSET_LABEL,
+                                image_url=urls.get(asset.storage_key),
+                                width=asset.native_width,
+                                height=asset.native_height,
                             )
                             for asset in material.assets
                         ],

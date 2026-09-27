@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jianti_adapters.bank.search_repository import cards_for_ids
 from jianti_adapters.db.models.bank import Question
 from jianti_adapters.db.models.papers import PaperFolder
+from jianti_adapters.papers.print_repository import load_print_rows
 from jianti_adapters.papers.repository import (
     LibrarySummary,
     PaperRecord,
@@ -43,14 +44,17 @@ from jianti_adapters.papers.repository import (
 )
 from jianti_adapters.papers.smart_fill_repository import load_fill_candidates
 from jianti_api.bank_schemas import BankQuestionOut, build_bank_questions
+from jianti_api.files_acl import sign_document_download_urls
 from jianti_api.paper_folder_schemas import PaperFolderOut
 from jianti_api.schemas import CamelModel
-from jianti_domains.enums import QuestionType
+from jianti_domains.enums import AnswerStatus, AssetRole, QuestionType
 from jianti_domains.papers.items import MAX_ITEMS, ItemSpec
 from jianti_domains.papers.presets import PaperPreset
+from jianti_domains.papers.print_view import PrintAsset, PrintVariant, strip_for_variant
 from jianti_domains.papers.settings import PaperSettings, SectionSettings, resolve_section, settings_to_stored
 from jianti_domains.papers.smart_fill import FillSection, plan_smart_fill
 from jianti_domains.ports import StoragePort
+from jianti_domains.storage_keys import PRINT_PRESIGN_TTL_SECONDS
 from jianti_domains.taxonomy import EducationStage
 
 
@@ -428,6 +432,149 @@ async def build_smart_fill_out(
     )
 
 
+# ── 打印数据（R12，Task 6）────────────────────────────────────────────────────
+
+
+class PrintOptionOut(CamelModel):
+    key: str
+    content: str
+
+
+class PrintAssetOut(CamelModel):
+    id: UUID
+    role: AssetRole
+    option_key: str | None
+    label: str
+    #: 现场签发、600 秒有效期（``PRINT_PRESIGN_TTL_SECONDS``）；学生卷不会给答案图签名——
+    #: 剥完变体之后才收集 key，答案图在剥的那一步就已经不在列表里了，不是「签了但不给」。
+    url: str | None
+    width: int | None
+    height: int | None
+
+
+class PrintItemOut(CamelModel):
+    question_id: UUID
+    section_id: str
+    score: float
+    type: QuestionType
+    stem: str
+    options: list[PrintOptionOut]
+    answer: str | None
+    analysis: str | None
+    answer_status: AnswerStatus
+    material_id: UUID | None
+    #: ``position, created_at, id`` 序（``print_repository.load_print_rows``）。
+    assets: list[PrintAssetOut]
+
+
+class PrintMaterialAssetOut(CamelModel):
+    id: UUID
+    label: str
+    url: str | None
+    width: int | None
+    height: int | None
+
+
+class PrintMaterialOut(CamelModel):
+    #: 解析卷（``answers``）``content`` 为 ``null``、``assets`` 为空——前端按材料分组打印
+    #: 「阅读材料（第 x～y 题）」标题，不印正文与材料图（D2）。
+    id: UUID
+    content: str | None
+    assets: list[PrintMaterialAssetOut]
+
+
+class PaperPrintDataOut(CamelModel):
+    id: UUID
+    variant: PrintVariant
+    title: str
+    subtitle: str
+    settings: PaperSettingsIO
+    #: 卷面顺序（``paper_items.position`` 升序）。
+    items: list[PrintItemOut]
+    #: 按材料在卷面上第一次出现的顺序。
+    materials: list[PrintMaterialOut]
+
+
+def _print_asset_out(asset: PrintAsset, url_by_key: dict[str, str | None]) -> PrintAssetOut:
+    return PrintAssetOut(
+        id=asset.id,
+        role=asset.role,
+        option_key=asset.option_key,
+        label=asset.label,
+        url=url_by_key.get(asset.storage_key),
+        width=asset.width,
+        height=asset.height,
+    )
+
+
+def _print_material_asset_out(asset: PrintAsset, url_by_key: dict[str, str | None]) -> PrintMaterialAssetOut:
+    return PrintMaterialAssetOut(
+        id=asset.id,
+        label=asset.label,
+        url=url_by_key.get(asset.storage_key),
+        width=asset.width,
+        height=asset.height,
+    )
+
+
+async def build_print_data(
+    session: AsyncSession,
+    storage: StoragePort,
+    *,
+    tenant_id: UUID,
+    paper_id: UUID,
+    variant: PrintVariant,
+) -> PaperPrintDataOut:
+    """``load_print_rows`` → ``strip_for_variant`` → **剥完之后**才收集 key 并签名（学生卷因此不会给
+    答案图签出一条能用的 URL，不只是前端不显示）→ 组装 §4.2 的模型（``settings`` 经
+    ``settings_from_stored``——已经由 ``load_print_rows``/``load_paper`` 读出的 ``PaperRecord`` 走
+    ``paper_settings()``；条目 ``sectionId`` 经 ``resolve_section``）。不存在 / 跨租户 →
+    ``NotFoundError``（``load_paper``）。
+    """
+    record, items, materials = await load_print_rows(session, tenant_id=tenant_id, paper_id=paper_id)
+    stripped_items, stripped_materials = strip_for_variant(items, materials, variant)
+    settings = paper_settings(record.paper)
+
+    keys: list[str | None] = [asset.storage_key for item in stripped_items for asset in item.assets]
+    keys.extend(asset.storage_key for material in stripped_materials for asset in material.assets)
+    urls = await sign_document_download_urls(
+        session, storage, tenant_id=tenant_id, keys=keys, expires=PRINT_PRESIGN_TTL_SECONDS
+    )
+    url_by_key = {key: url for key, url in zip(keys, urls, strict=True) if key is not None}
+
+    return PaperPrintDataOut(
+        id=record.paper.id,
+        variant=variant,
+        title=record.paper.title,
+        subtitle=record.paper.subtitle or "",
+        settings=settings_to_io(settings),
+        items=[
+            PrintItemOut(
+                question_id=item.question_id,
+                section_id=resolve_section(item.section_id, settings),
+                score=float(item.score),
+                type=item.type,
+                stem=item.stem,
+                options=[PrintOptionOut(key=key, content=content) for key, content in item.options],
+                answer=item.answer,
+                analysis=item.analysis,
+                answer_status=item.answer_status,
+                material_id=item.material_id,
+                assets=[_print_asset_out(asset, url_by_key) for asset in item.assets],
+            )
+            for item in stripped_items
+        ],
+        materials=[
+            PrintMaterialOut(
+                id=material.id,
+                content=material.content,
+                assets=[_print_material_asset_out(asset, url_by_key) for asset in material.assets],
+            )
+            for material in stripped_materials
+        ],
+    )
+
+
 __all__ = [
     "PaperCreateIn",
     "PaperFolderOut",
@@ -436,16 +583,23 @@ __all__ = [
     "PaperLibraryOut",
     "PaperMetaIn",
     "PaperOut",
+    "PaperPrintDataOut",
     "PaperSectionIO",
     "PaperSettingsIO",
     "PaperSummaryOut",
     "PaperWriteIn",
+    "PrintAssetOut",
+    "PrintItemOut",
+    "PrintMaterialAssetOut",
+    "PrintMaterialOut",
+    "PrintOptionOut",
     "Score",
     "SmartFillAdditionOut",
     "SmartFillIn",
     "SmartFillOut",
     "SmartFillSectionIn",
     "build_paper_out",
+    "build_print_data",
     "build_smart_fill_out",
     "folder_out",
     "settings_from_io",

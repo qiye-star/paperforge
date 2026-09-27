@@ -24,7 +24,15 @@ from jianti_adapters.db.models.teaching import Student, Submission
 from jianti_core.errors import NotFoundError, ResourceNotWritableError
 from jianti_core.types import Role, TenantContext
 from jianti_domains.ports import StoragePort
-from jianti_domains.storage_keys import Bucket, DocumentKey, StorageKey, SubmissionKey, bucket_for, parse_key
+from jianti_domains.storage_keys import (
+    PRESIGN_GET_TTL_SECONDS,
+    Bucket,
+    DocumentKey,
+    StorageKey,
+    SubmissionKey,
+    bucket_for,
+    parse_key,
+)
 
 #: 提交处于这两个状态时学生还能继续上传答题卡照片；批改完成（GRADED）之后不能再写。
 _SUBMISSION_WRITABLE_STATUSES = frozenset({SubmissionStatus.ASSIGNED, SubmissionStatus.SUBMITTED})
@@ -110,10 +118,16 @@ async def _authorize_document_reads(
 
 
 async def _presign(
-    store: StoragePort, keys: Sequence[str | None], buckets: Mapping[str, Bucket]
+    store: StoragePort,
+    keys: Sequence[str | None],
+    buckets: Mapping[str, Bucket],
+    *,
+    expires: int = PRESIGN_GET_TTL_SECONDS,
 ) -> list[str | None]:
     unique_keys = list(buckets)
-    signed = await asyncio.gather(*(store.presigned_get(key, bucket=buckets[key]) for key in unique_keys))
+    signed = await asyncio.gather(
+        *(store.presigned_get(key, bucket=buckets[key], expires=expires) for key in unique_keys)
+    )
     urls_by_key = dict(zip(unique_keys, signed, strict=True))
     return [None if key is None else urls_by_key[key] for key in keys]
 
@@ -161,12 +175,15 @@ async def sign_document_download_urls(
     *,
     tenant_id: UUID,
     keys: Sequence[str | None],
+    expires: int = PRESIGN_GET_TTL_SECONDS,
 ) -> list[str | None]:
     """只签**文档对象**（``documents/{id}/…``：页图、题图、材料图、合成题图）的 ``sign_download_urls``。
 
     给只拿得到 ``tenant_id``、没有完整 ``TenantContext`` 的组装函数用（``bank_schemas.build_bank_questions``
-    ——变式采用在服务函数里调它）。文档对象的读授权只看租户，与 ``sign_download_urls`` 走同一个
-    ``_authorize_document_reads``；混进来一个提交对象的 key（题目资产上不该出现，脏数据）一律 404。
+    ——变式采用在服务函数里调它；``paper_schemas.build_print_data`` 打印题图要 ``expires=
+    PRINT_PRESIGN_TTL_SECONDS`` 600 秒，其余调用方原样用默认的 300 秒，不用改调用点）。文档对象的读授权
+    只看租户，与 ``sign_download_urls`` 走同一个 ``_authorize_document_reads``；混进来一个提交对象的 key
+    （题目资产上不该出现，脏数据）一律 404。
     """
     parsed: dict[str, DocumentKey] = {}
     for key in dict.fromkeys(keys):
@@ -177,4 +194,4 @@ async def sign_document_download_urls(
             raise NotFoundError()
         parsed[key] = value
     buckets = await _authorize_document_reads(session, tenant_id=tenant_id, parsed=parsed)
-    return await _presign(store, keys, buckets)
+    return await _presign(store, keys, buckets, expires=expires)

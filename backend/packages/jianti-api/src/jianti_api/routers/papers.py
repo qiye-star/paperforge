@@ -38,23 +38,23 @@ from jianti_api.paper_schemas import (
     PaperLibraryOut,
     PaperMetaIn,
     PaperOut,
-    PaperSettingsIO,
+    PaperPrintDataOut,
     PaperSummaryOut,
     PaperWriteIn,
     SmartFillIn,
     SmartFillOut,
     build_paper_out,
+    build_print_data,
     build_smart_fill_out,
     folder_out,
     settings_from_io,
     summary_out,
 )
-from jianti_api.schemas import CamelModel
-from jianti_core.errors import NotImplementedYetError
 from jianti_core.time import now
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.papers.items import ItemSpec, check_items
+from jianti_domains.papers.print_view import PrintVariant
 from jianti_domains.papers.settings import settings_to_stored
 from jianti_domains.ports import StoragePort
 
@@ -259,24 +259,23 @@ async def copy_paper_endpoint(
     return summary_out(await summarize(session, tenant_id=ctx.tenant_id, paper=paper))
 
 
-class PaperPrintDataOut(CamelModel):
-    """打印数据（契约占位）。Task 6 把真正的模型（``PrintItemOut``/``PrintMaterialOut``…）放进
-    ``jianti_api.paper_schemas`` 并替换这里。"""
-
-    id: UUID
-    title: str
-    subtitle: str
-    settings: PaperSettingsIO
-
-
 @router.get(
     "/papers/{paper_id}/print-data",
     response_model=PaperPrintDataOut,
     operation_id="getPaperPrintData",
-    summary="打印数据，题图为预签名 URL（契约占位，实现见 12）",
+    summary="打印数据：按学生卷 / 解析卷裁剪（R12），题图为 600 秒预签名 URL 并带宽高",
 )
 async def get_paper_print_data(
     paper_id: UUID,
     ctx: Annotated[TenantContext, Depends(require(Action.PAPER_PRINT))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+    variant: PrintVariant = PrintVariant.STUDENT,
 ) -> PaperPrintDataOut:
-    raise NotImplementedYetError(stage="12")
+    """``student``（默认）：每题 ``answer``/``analysis`` 为 ``null``、去掉 ``role = answer`` 的题图；
+    材料给正文 + 材料图。``answers``：全部题图；材料 ``content`` 为 ``null``、不给材料图（D2）。
+    打印不过滤题库状态——卷里存的题原样打印，哪怕后来改回待复核。不存在 / 跨租户 → 404。
+    """
+    return await build_print_data(
+        session, store, tenant_id=ctx.tenant_id, paper_id=paper_id, variant=variant
+    )

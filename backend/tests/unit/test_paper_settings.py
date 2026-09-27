@@ -137,6 +137,58 @@ def test_out_of_range_section_score_falls_back() -> None:
     assert restored.sections == FALLBACK_SECTIONS
 
 
+# ── 宽容读取的边界须与 PaperSettingsIO 一致（控制方 review，R2） ────────────────
+
+
+def test_subject_over_20_chars_falls_back() -> None:
+    stored = settings_to_stored(_settings())
+    stored["subject"] = "数" * 21
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.sections == FALLBACK_SECTIONS
+
+
+def test_notice_over_1000_chars_falls_back() -> None:
+    stored = settings_to_stored(_settings())
+    stored["notice"] = "写" * 1001
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.sections == FALLBACK_SECTIONS
+
+
+def test_score_sequence_over_200_entries_falls_back() -> None:
+    stored = settings_to_stored(_settings())
+    stored["sections"][0]["scoreSequence"] = [1.0] * 201  # type: ignore[index]
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.sections == FALLBACK_SECTIONS
+
+
+def test_section_title_blank_after_trim_falls_back() -> None:
+    stored = settings_to_stored(_settings())
+    stored["sections"][0]["title"] = "   "  # type: ignore[index]
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.sections == FALLBACK_SECTIONS
+
+
+def test_section_title_is_trimmed() -> None:
+    stored = settings_to_stored(_settings())
+    stored["sections"][0]["title"] = "  选择题  "  # type: ignore[index]
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.sections[0].title == "选择题"
+
+
+def test_score_string_nan_falls_back_instead_of_raising() -> None:
+    stored = settings_to_stored(_settings())
+    stored["sections"][0]["defaultScore"] = "NaN"  # type: ignore[index]
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.sections == FALLBACK_SECTIONS
+
+
+def test_score_string_infinity_falls_back_instead_of_raising() -> None:
+    stored = settings_to_stored(_settings())
+    stored["sections"][0]["defaultScore"] = "Infinity"  # type: ignore[index]
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.sections == FALLBACK_SECTIONS
+
+
 # ── resolve_section ──────────────────────────────────────────────────
 
 

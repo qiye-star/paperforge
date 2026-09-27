@@ -74,7 +74,10 @@ class InMemoryStorage:
         download_name: str | None = None,
         content_type: str | None = None,
     ) -> str:
-        params: dict[str, str] = {"key": key}
+        # ``expires`` 进查询串（真实 MinIO 会把它编进 SigV4 签名的 ``X-Amz-Expires``，这里没有
+        # 真实签名可编——但调用方（docs/plan/12 Task 6）需要能断言"这批题图确实是按 600 秒签的、
+        # 不是默认的 300"，签出的 URL 里必须能看到这个数字）。
+        params: dict[str, str] = {"key": key, "expires": str(expires)}
         if download_name is not None:
             params["download"] = download_name
         if content_type is not None:

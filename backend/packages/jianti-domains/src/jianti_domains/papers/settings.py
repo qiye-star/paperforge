@@ -69,6 +69,15 @@ class _StoredSettingsError(Exception):
     """
 
 
+#: 与 ``PaperSettingsIO``/``PaperSectionIO``（``jianti_api/paper_schemas.py``）逐字段对齐的
+#: 上限——宽容读取不能比入参校验更宽松，否则合法写入之外还能读出一份「教师从没保存过、
+#: 校验也通不过」的设置（控制方 review：subject > 20 字、notice > 1000 字、scoreSequence
+#: > 200 条、板块标题 trim 之后为空，都必须在这里同样被拒绝、整体回落，见 R2）。
+_SUBJECT_MAX_LENGTH: Final = 20
+_NOTICE_MAX_LENGTH: Final = 1000
+_SCORE_SEQUENCE_MAX_LENGTH: Final = 200
+
+
 def _parse_score(raw: object) -> Decimal:
     if isinstance(raw, bool) or not isinstance(raw, int | float | str):
         raise _StoredSettingsError
@@ -76,6 +85,12 @@ def _parse_score(raw: object) -> Decimal:
         value = Decimal(str(raw))
     except InvalidOperation as exc:
         raise _StoredSettingsError from exc
+    # ``Decimal("NaN")``/``Decimal("Infinity")`` 都不会触发上面的 InvalidOperation（它们是
+    # 合法的 Decimal 字面量），但参与比较（``<=``）会——必须先判「有限」再比大小，否则一条
+    # 存储态里的 ``"NaN"``/``"Infinity"`` 字符串会让这里直接抛出未捕获的 InvalidOperation（500），
+    # 而不是按 R2 整体回落。
+    if not value.is_finite():
+        raise _StoredSettingsError
     if not (Decimal("0") <= value <= Decimal("100")):
         raise _StoredSettingsError
     doubled = value * 2
@@ -90,8 +105,14 @@ def _parse_section(raw: object) -> SectionSettings:
     section_id = raw.get("id")
     if not isinstance(section_id, str) or not _SECTION_ID_RE.fullmatch(section_id):
         raise _StoredSettingsError
-    title = raw.get("title")
-    if not isinstance(title, str) or not (1 <= len(title) <= 40):
+    title_raw = raw.get("title")
+    if not isinstance(title_raw, str):
+        raise _StoredSettingsError
+    # ``PaperSectionIO.title`` 是 ``StringConstraints(strip_whitespace=True, min_length=1,
+    # max_length=40)``——校验的是 trim 之后的长度，一个纯空白标题（trim 前长度合法）在入参
+    # 侧会被 Pydantic 拒绝；宽容读取必须复现同一条边界，否则能读出一份教师从未能保存过的设置。
+    title = title_raw.strip()
+    if not (1 <= len(title) <= 40):
         raise _StoredSettingsError
     accepted_raw = raw.get("acceptedTypes")
     if not isinstance(accepted_raw, list) or not (1 <= len(accepted_raw) <= 4):
@@ -108,7 +129,7 @@ def _parse_section(raw: object) -> SectionSettings:
         raise _StoredSettingsError
     default_score = _parse_score(raw.get("defaultScore"))
     sequence_raw = raw.get("scoreSequence", [])
-    if not isinstance(sequence_raw, list):
+    if not isinstance(sequence_raw, list) or len(sequence_raw) > _SCORE_SEQUENCE_MAX_LENGTH:
         raise _StoredSettingsError
     sequence = tuple(_parse_score(item) for item in sequence_raw)
     return SectionSettings(
@@ -152,7 +173,7 @@ def settings_from_stored(
         except ValueError as exc:
             raise _StoredSettingsError from exc
         subject = raw.get("subject")
-        if not isinstance(subject, str) or len(subject) < 1:
+        if not isinstance(subject, str) or not (1 <= len(subject) <= _SUBJECT_MAX_LENGTH):
             raise _StoredSettingsError
         stage_raw = raw.get("stage")
         if not isinstance(stage_raw, str) or stage_raw not in EDUCATION_STAGES:
@@ -170,7 +191,7 @@ def settings_from_stored(
         if not isinstance(show_candidate_info, bool):
             raise _StoredSettingsError
         notice = raw.get("notice", "")
-        if not isinstance(notice, str):
+        if not isinstance(notice, str) or len(notice) > _NOTICE_MAX_LENGTH:
             raise _StoredSettingsError
         sections_raw = raw.get("sections")
         if not isinstance(sections_raw, list) or not (1 <= len(sections_raw) <= 12):

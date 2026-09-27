@@ -97,9 +97,6 @@ LIMITS: Final[dict[Purpose, UploadLimits]] = {
 }
 
 PRESIGN_GET_TTL_SECONDS: Final[int] = 300
-#: 打印页要一次性签发一整份试卷的裁剪图 URL，300 秒的默认值对渲染耗时较长的场景偏紧
-#: （docs/rebuild/12 §3.4）。
-PRESIGN_GET_PRINT_TTL_SECONDS: Final[int] = 600
 #: 打印预览页教师会停留较久（逐题核对、调整版式），600 秒——其余端点仍是默认的 300 秒
 #: （docs/plan/12 全局约束「打印题图预签名有效期」；docs/rebuild/12 §3.4）。
 PRINT_PRESIGN_TTL_SECONDS: Final[int] = 600
