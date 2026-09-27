@@ -5,3 +5,4 @@
 export { PaperSheet, type PaperSheetProps, type PaperSheetSelection } from "./PaperSheet";
 export { fromDraft, fromPrintData, type SheetInputs } from "./sheetInputs";
 export { describePaperError } from "./paperErrors";
+export { settingsFromIO } from "./settingsIO";
