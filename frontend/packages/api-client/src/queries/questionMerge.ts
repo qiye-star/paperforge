@@ -19,12 +19,16 @@
  * **本卷**审核组合（`mergeTarget`/`merge`，活跃，立即重取）和**同组其他来源所在文档**的审核组合（多半不活跃，只标旧，
  * 从「另见」点过去时重取）一起变；题库卡片数与各题详情同理。调用方先拿回执把本地状态改对，重取只是兜底。
  *
+ * **docs/rebuild/11**：题库卡片上也挂了这两个操作（拆开 / 设为主版本），卡片数与分面会变，追加失效 `["bank"]`
+ * （`bank.ts` 的 `invalidateBank`）——只追加，不动上面这段 10f 就定下的失效行为。
+ *
  * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import type { components } from "../generated/schema";
 import { apiFetchJson } from "../http";
+import { invalidateBank } from "./bank";
 import { qk } from "./keys";
 
 export type QuestionOut = components["schemas"]["QuestionOut"];
@@ -55,6 +59,7 @@ function useInvalidateQuestionMerge() {
   return () => {
     void queryClient.invalidateQueries({ queryKey: qk.documents() });
     void queryClient.invalidateQueries({ queryKey: qk.questions() });
+    invalidateBank(queryClient);
   };
 }
 
