@@ -348,13 +348,16 @@ export function QuestionCard({
   onSetMain,
   onOptOut,
 }: QuestionCardProps) {
+  // 变式题住在合成文档里：文档名「AI 变式 · 2021答案.pdf」与题号（合成文档里的序号）都不是原题的，出处交给底部来源行
+  // （「由《2021答案》数学部分第 11 题生成」）；年份 / 地区 / 教材 / 学校 / 考试类型是从原卷继承的，照常显示。
+  const generated = question.document.origin === "generated";
   const sourceLabel = [
     question.document.year,
     question.document.region,
     question.document.textbook,
     question.document.school,
     question.document.examType,
-    question.document.documentName,
+    generated ? null : question.document.documentName,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -381,10 +384,10 @@ export function QuestionCard({
           <span>
             {question.document.grade} · {question.document.subject}
           </span>
-          <span className="source-label" title={question.document.documentName}>
+          <span className="source-label" title={generated ? undefined : question.document.documentName}>
             {sourceLabel}
           </span>
-          <span className="source-question-number">· 原题号 {question.number}</span>
+          {generated ? null : <span className="source-question-number">· 原题号 {question.number}</span>}
           <VariationBadges question={question} />
           {question.answerStatus === "missing" ? (
             <span className="pill gray" data-answer-missing>

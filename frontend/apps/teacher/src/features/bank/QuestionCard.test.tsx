@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * `QuestionCard`（docs/rebuild/11 Task 14）的展示契约。覆盖 brief 列出的每一项：
- * 徽标（变式/审校三种/无答案/含图/AI 标签角标）、来源行（单来源/另见 N 份/答案不一致/链接带
+ * 徽标（变式/审校三种/无答案/含图/AI 标签角标）、顶部元信息行（变式题不写合成文档名与「原题号」）、来源行（单来源/另见 N 份/答案不一致/链接带
  * `?question=`/合成文档无链接/主版本与其余来源各自的设为主版本与拆开回调）、答案图只在解析里
  * （不在题面）、选项图按 `optionKey` 归位、材料折叠与「选中整组」回调、四种置灰原因的文案与
  * 补录答案链接、编辑链接的出现条件。
@@ -247,6 +247,27 @@ describe("QuestionCard 徽标", () => {
     expect(tagEls.map((el) => el.textContent)).toEqual(["#函数", "#导数AI", "#极限", "+1"]);
     expect(tagEls[1]!.querySelector("sup")!.textContent).toBe("AI");
     expect(tagEls[0]!.querySelector("sup")).toBeNull();
+  });
+});
+
+describe("QuestionCard 顶部元信息行", () => {
+  it("原卷题：来源标签带文档名（悬停也是它），后跟「· 原题号 N」", async () => {
+    await render(props());
+    const label = mounted.container.querySelector(".question-meta .source-label")!;
+    expect(label.textContent).toBe("2021 · 华东 · 人教版 · 一中 · 期中 · 2021答案.pdf");
+    expect(label.getAttribute("title")).toBe("2021答案.pdf");
+    expect(mounted.container.querySelector(".question-meta")!.textContent).toContain("· 原题号 5");
+  });
+
+  it("变式题：不写合成文档名、不写「原题号」（那是合成文档里的序号），「AI 变式」只剩徽标一处", async () => {
+    await render(props({ question: generatedQuestion() }));
+    const meta = mounted.container.querySelector(".question-meta")!;
+    const label = meta.querySelector(".source-label")!;
+    expect(label.textContent).toBe("2021 · 华东 · 人教版 · 一中 · 期中");
+    expect(label.getAttribute("title")).toBeNull();
+    expect(meta.querySelector(".source-question-number")).toBeNull();
+    expect(meta.textContent).not.toContain("原题号");
+    expect(meta.textContent!.split("AI 变式")).toHaveLength(2);
   });
 });
 
