@@ -355,10 +355,10 @@ export function UploadPage() {
     <div className="page-shell upload-workbench">
       <header className="page-header">
         <div>
-          <span className="eyebrow">导入</span>
-          <h1>上传试卷</h1>
+          <span className="eyebrow">工作台 / 导入试卷</span>
+          <h1>导入试卷</h1>
           <p>
-            拖入 PDF，在浏览器本地渲染成页面图后上传；原卷与页面图先落盘，模型没配好也不会丢。
+            上传 PDF 后自动识别题目，逐题审核通过后进入题库；原卷与页面图先存盘，模型没配好也不会丢。
           </p>
         </div>
       </header>
