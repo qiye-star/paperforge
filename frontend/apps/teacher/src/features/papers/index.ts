@@ -1,0 +1,7 @@
+/**
+ * `features/papers` 的公开入口（docs/rebuild/12）：卷面纯组件 `PaperSheet`（Task 10，组卷预览 / 打印页 / 缩略图共用）、
+ * 两种数据 → 卷面模型输入的适配（`fromPrintData` / `fromDraft`）、组卷与卷库的错误文案（`describePaperError`）。
+ */
+export { PaperSheet, type PaperSheetProps, type PaperSheetSelection } from "./PaperSheet";
+export { fromDraft, fromPrintData, type SheetInputs } from "./sheetInputs";
+export { describePaperError } from "./paperErrors";
