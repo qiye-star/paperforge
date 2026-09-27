@@ -3,7 +3,7 @@
  * 选题篮（`SelectionBasket`，docs/rebuild/11 Task 15 brief）的展示契约：
  *
  * 1. 空选择时什么都不渲染；有选择时默认收起为右下角触发器，点开是抽屉；
- * 2. 抽屉内按选入顺序列出题目（类型/原题号/题干/来源文档名），上移/下移在边界处禁用，
+ * 2. 抽屉内按选入顺序列出题目（类型/原题号/题干/来源文档名；变式题不写原题号与合成文档名，改写出处），上移/下移在边界处禁用，
  *    点击时把 `(index, offset)` 原样交给 `onMove`（调用方用 `moveOrderedItem` 应用）；
  * 3. 「移除」「取消选择」直接调用对应回调；
  * 4. 「永久删除」需要 `window.confirm`（与 `BulkActions` 共用同一份确认文案，含合并卡片的 M/K 那一句），
@@ -87,6 +87,39 @@ describe("SelectionBasket", () => {
     expect(rows[0]!.textContent).toContain("2021答案.pdf");
     expect(rows[1]!.textContent).toContain("填空题");
     expect(rows[1]!.textContent).toContain("原题号 7");
+  });
+
+  it("变式题：不写「原题号」（合成文档里的序号）与合成文档名，出处写成「AI 变式 · 由《…》…第 N 题生成」", async () => {
+    const variation = makeQuestion({
+      id: "q-v",
+      number: "1",
+      stem: "变式题干",
+      isVariation: true,
+      document: { ...makeQuestion().document, documentName: "AI 变式 · 2021答案.pdf", origin: "generated", sourceRemoved: true },
+      sources: [
+        {
+          questionId: "q-v",
+          documentId: "doc-generated",
+          documentName: "AI 变式 · 2021答案.pdf",
+          sectionLabel: "AI 变式",
+          number: "1",
+          uploadedAt: "2026-09-27T15:48:00Z",
+          sourceRemoved: true,
+          origin: "generated",
+          generatedFrom: { documentName: "2021答案.pdf", sectionLabel: "数学部分", number: "11" },
+          hasAnswer: true,
+        },
+      ],
+    });
+    await render({ items: [variation], ...handlers() });
+    await click(trigger());
+
+    const row = drawer()!.querySelector("ol > li")!;
+    expect(row.textContent).toContain("单选题");
+    expect(row.textContent).toContain("变式题干");
+    expect(row.textContent).not.toContain("原题号");
+    expect(row.textContent).not.toContain("2021答案.pdf");
+    expect(row.querySelector("small")!.textContent).toBe("AI 变式 · 由《2021答案》数学部分第 11 题生成");
   });
 
   it("边界处的上移/下移禁用；点击把 (index, offset) 交给 onMove", async () => {
