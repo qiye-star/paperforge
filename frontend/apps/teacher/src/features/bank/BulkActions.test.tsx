@@ -8,29 +8,24 @@
  * 4. `pending` 时移动/删除一律禁用；`error` 按 prop 原样展示（文案由调用方翻译，这里不做分支）；
  * 5. 列表/平铺切换按 `view` 高亮，点击回传对应值；
  * 6. 计数（选中数量、文件夹路径）全部来自 props，组件自己不做任何本地加减。
+ *
+ * DOM 挂载/点击/下拉选择走全局约束里的 `createRoot + act + domTestUtils`（settings 页测试已建立
+ * 的写法），不再本地重实现——`window.confirm` 打桩是 `domTestUtils` 没有覆盖的那一小块，单独 `vi.spyOn`。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 
+import { buttonByText, chooseOption, click, createMount, type Mounted } from "../settings/shared/domTestUtils";
 import { BulkActions, buildDeleteConfirmMessage, type BulkActionsProps, type QuestionFolderOut } from "./BulkActions";
 import { makeFolder, makeQuestion } from "./bankFixtures";
 
-let container: HTMLDivElement;
-let root: Root;
+let mounted: Mounted;
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  mounted = createMount();
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  container.remove();
+  await mounted.unmount();
   vi.restoreAllMocks();
 });
 
@@ -50,42 +45,22 @@ function baseProps(over: Partial<BulkActionsProps> = {}): BulkActionsProps {
 }
 
 async function render(props: BulkActionsProps): Promise<void> {
-  await act(async () => {
-    root.render(<BulkActions {...props} />);
-  });
-}
-
-async function click(element: Element | null | undefined): Promise<void> {
-  if (!element) throw new Error("click: 元素不存在");
-  await act(async () => {
-    (element as HTMLElement).click();
-  });
-}
-
-const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-
-async function chooseOption(select: HTMLSelectElement | null, value: string): Promise<void> {
-  if (!select) throw new Error("chooseOption: 找不到 select");
-  await act(async () => {
-    selectValueSetter.call(select, value);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await mounted.render(<BulkActions {...props} />);
 }
 
 function moveSelect(): HTMLSelectElement | null {
-  return container.querySelector(".move-selected select");
+  return mounted.container.querySelector(".move-selected select");
 }
 
 function deleteButton(): HTMLButtonElement | null {
-  return container.querySelector(".bank-delete-selected");
+  return mounted.container.querySelector(".bank-delete-selected");
 }
 
 describe("BulkActions", () => {
   it("新建文件夹始终可点，调用 onCreateFolder", async () => {
     const props = baseProps();
     await render(props);
-    const btn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("新建文件夹"))!;
-    await click(btn);
+    await click(buttonByText(mounted.container, "新建文件夹"));
     expect(props.onCreateFolder).toHaveBeenCalledOnce();
   });
 
@@ -102,7 +77,7 @@ describe("BulkActions", () => {
     const props = baseProps({ selected: [makeQuestion({ id: "q-1" }), makeQuestion({ id: "q-2" })], folders: [grandparent, parent, child] });
     await render(props);
 
-    expect(container.querySelector(".move-selected span")!.textContent).toBe("移动 2 题到");
+    expect(mounted.container.querySelector(".move-selected span")!.textContent).toBe("移动 2 题到");
     const options = Array.from(moveSelect()!.querySelectorAll("option")).map((o) => ({
       value: o.getAttribute("value"),
       text: o.textContent,
@@ -178,16 +153,16 @@ describe("BulkActions", () => {
 
   it("error 有值时展示；为 null/undefined 时不展示", async () => {
     await render(baseProps({ error: "有题目已被组卷或作业引用，不能删除" }));
-    expect(container.querySelector('[role="alert"]')!.textContent).toBe("有题目已被组卷或作业引用，不能删除");
+    expect(mounted.container.querySelector('[role="alert"]')!.textContent).toBe("有题目已被组卷或作业引用，不能删除");
 
     await render(baseProps({ error: null }));
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(mounted.container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("视图切换：active 类跟随 view，点击回传对应值", async () => {
     const props = baseProps({ view: "list" });
     await render(props);
-    const [listBtn, tilesBtn] = Array.from(container.querySelectorAll(".view-switch button"));
+    const [listBtn, tilesBtn] = Array.from(mounted.container.querySelectorAll(".view-switch button"));
     expect(listBtn!.className).toBe("active");
     expect(tilesBtn!.className).toBe("");
 
@@ -195,7 +170,7 @@ describe("BulkActions", () => {
     expect(props.onViewChange).toHaveBeenCalledWith("tiles");
 
     await render(baseProps({ view: "tiles" }));
-    const buttons = Array.from(container.querySelectorAll(".view-switch button"));
+    const buttons = Array.from(mounted.container.querySelectorAll(".view-switch button"));
     expect(buttons[0]!.className).toBe("");
     expect(buttons[1]!.className).toBe("active");
   });

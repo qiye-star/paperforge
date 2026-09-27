@@ -9,30 +9,25 @@
  * 4. 「永久删除」需要 `window.confirm`（与 `BulkActions` 共用同一份确认文案，含合并卡片的 M/K 那一句），
  *    取消则不调用 `onDelete`；
  * 5. 「去组卷」链接的 `ids` 按当前顺序逗号拼接。
+ *
+ * DOM 挂载/点击走全局约束里的 `createRoot + act + domTestUtils`（settings 页测试已建立的写法），
+ * 不再本地重实现——`window.confirm` 打桩是 `domTestUtils` 没有覆盖的那一小块，单独 `vi.spyOn`。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 
+import { click, createMount, type Mounted } from "../settings/shared/domTestUtils";
 import { SelectionBasket, type SelectionBasketProps } from "./SelectionBasket";
 import { makeQuestion } from "./bankFixtures";
 
-let container: HTMLDivElement;
-let root: Root;
+let mounted: Mounted;
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  mounted = createMount();
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  container.remove();
+  await mounted.unmount();
   vi.restoreAllMocks();
 });
 
@@ -41,34 +36,25 @@ function handlers() {
 }
 
 async function render(props: SelectionBasketProps): Promise<void> {
-  await act(async () => {
-    root.render(
-      <MemoryRouter>
-        <SelectionBasket {...props} />
-      </MemoryRouter>,
-    );
-  });
-}
-
-async function click(element: Element | null | undefined): Promise<void> {
-  if (!element) throw new Error("click: 元素不存在");
-  await act(async () => {
-    (element as HTMLElement).click();
-  });
+  await mounted.render(
+    <MemoryRouter>
+      <SelectionBasket {...props} />
+    </MemoryRouter>,
+  );
 }
 
 function trigger(): HTMLButtonElement | null {
-  return container.querySelector(".question-basket-trigger");
+  return mounted.container.querySelector(".question-basket-trigger");
 }
 
 function drawer(): HTMLElement | null {
-  return container.querySelector(".question-basket");
+  return mounted.container.querySelector(".question-basket");
 }
 
 describe("SelectionBasket", () => {
   it("没有已选题目时什么都不渲染", async () => {
     await render({ items: [], ...handlers() });
-    expect(container.innerHTML).toBe("");
+    expect(mounted.container.innerHTML).toBe("");
   });
 
   it("默认收起为触发器：显示数量、aria-expanded=false；点击展开抽屉", async () => {
@@ -190,7 +176,7 @@ describe("SelectionBasket", () => {
     expect(trigger()).not.toBeNull();
 
     await click(trigger());
-    await click(container.querySelector(".question-basket-backdrop"));
+    await click(mounted.container.querySelector(".question-basket-backdrop"));
     expect(drawer()).toBeNull();
   });
 });
