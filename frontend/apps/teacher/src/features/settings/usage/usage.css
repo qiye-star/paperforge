@@ -7,8 +7,8 @@
 
 .usage-metrics.usage-metrics-five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 
-.usage-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 0; font-size: 11px; }
-.usage-error .btn { min-height: 30px; padding: 5px 12px; font-size: 11px; }
+.usage-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 0; font-size: 12px; }
+.usage-error .btn { min-height: 30px; padding: 5px 12px; font-size: 12px; }
 .usage-summary-loading { margin-top: 22px; }
 
 /* Recharts 图表：外层 .usage-chart-scroll 负责窄屏横向滚动，这里保持与旧 SVG 图同样的最小宽度与高度。 */
@@ -16,51 +16,51 @@
 .usage-rechart .recharts-surface { overflow: visible; }
 .usage-rechart .recharts-bar-rectangle path { opacity: .86; transition: opacity .15s ease; }
 .usage-rechart .recharts-bar-rectangle:hover path { opacity: 1; }
-.usage-rechart-tooltip { min-width: 178px; max-width: 260px; padding: 11px 12px; border: 1px solid rgba(35,73,59,.16); border-radius: 10px; background: rgba(22,43,36,.96); color: white; box-shadow: 0 10px 30px rgba(18,42,34,.2); font-size: 10px; }
-.usage-rechart-tooltip-head { color: #c8d7d0; font-size: 9px; }
+.usage-rechart-tooltip { min-width: 178px; max-width: 260px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--primary-hover); color: var(--on-primary); box-shadow: var(--shadow-pop); font-size: 12px; }
+.usage-rechart-tooltip-head { color: var(--primary); font-size: 12px; }
 .usage-rechart-tooltip ul { display: grid; gap: 5px; margin: 7px 0 0; padding: 0; list-style: none; }
 .usage-rechart-tooltip li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 7px; }
 .usage-rechart-tooltip li i { width: 8px; height: 8px; border-radius: 3px; }
 .usage-rechart-tooltip li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-rechart-tooltip li b { font-family: Georgia, serif; font-size: 12px; }
-.usage-rechart-tooltip-empty { margin: 7px 0 0; color: #c8d7d0; }
-.usage-rechart-tooltip > small { display: block; margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(255,255,255,.12); color: #c8d7d0; font-size: 9px; }
-.usage-legend .usage-legend-note { color: #9b541f; }
+.usage-rechart-tooltip li b { font-family: inherit; font-size: 12px; }
+.usage-rechart-tooltip-empty { margin: 7px 0 0; color: var(--primary); }
+.usage-rechart-tooltip > small { display: block; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line-2); color: var(--primary); font-size: 12px; }
+.usage-legend .usage-legend-note { color: var(--notice); }
 
-.usage-model-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; color: #7a8781; font-size: 9px; }
+.usage-model-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; color: var(--text-3); font-size: 12px; }
 
 /* 配额与明细两块卡片 */
 .usage-section.usage-quota-panel,
-.usage-section.usage-records-panel { padding: 22px 25px; box-shadow: 0 18px 50px rgba(26,55,47,.055); }
+.usage-section.usage-records-panel { padding: 22px 25px; box-shadow: var(--shadow-pop); }
 .usage-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.usage-section-head h2 { margin: 0 0 4px; font-family: Georgia, "Songti SC", serif; font-size: 19px; }
-.usage-section-head p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
-.usage-section-head select { height: 36px; min-width: 120px; border: 1px solid var(--line); border-radius: 9px; padding: 0 28px 0 11px; background: #fbfcfb; color: #43514b; font-size: 11px; outline: none; }
-.usage-quota-unavailable { margin: 16px 2px 0; font-size: 11px; }
+.usage-section-head h2 { margin: 0 0 4px; font-family: inherit; font-size: 19px; }
+.usage-section-head p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.usage-section-head select { height: 36px; min-width: 120px; border: 1px solid var(--line); border-radius: 9px; padding: 0 28px 0 11px; background: var(--surface); color: var(--text-2); font-size: 12px; outline: none; }
+.usage-quota-unavailable { margin: 16px 2px 0; font-size: 12px; }
 
-.quota-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid #efd4b7; border-radius: 9px; background: #fff7ed; color: #8b4c20; font-size: 11px; font-weight: 700; }
-.quota-banner.blocking { border-color: #edc7b5; background: #fff1ea; color: #9d3f22; }
+.quota-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: 9px; background: var(--notice-soft); color: var(--notice); font-size: 12px; font-weight: 700; }
+.quota-banner.blocking { border-color: var(--notice-line); background: var(--notice-soft); color: var(--attention-text); }
 .quota-period-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.quota-period { display: grid; gap: 11px; padding: 14px; border: 1px solid #e1e6e3; border-radius: 11px; background: #fbfcfb; }
+.quota-period { display: grid; gap: 11px; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .quota-period > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .quota-period > header strong { font-size: 12px; }
-.quota-period > header small { margin-left: auto; color: var(--muted); font-size: 9px; }
-.quota-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 5px; color: #5f6c66; font-size: 10px; }
-.quota-row-head b { color: var(--ink); font-size: 11px; }
-.quota-row.over .quota-row-head b { color: #9b541f; }
+.quota-period > header small { margin-left: auto; color: var(--muted); font-size: 12px; }
+.quota-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 5px; color: var(--text-3); font-size: 12px; }
+.quota-row-head b { color: var(--ink); font-size: 12px; }
+.quota-row.over .quota-row-head b { color: var(--notice); }
 .quota-row.over .progress > span { background: var(--orange); }
-.quota-row.over.blocking .quota-row-head b { color: #a3402a; }
-.quota-row.over.blocking .progress > span { background: #b8472c; }
+.quota-row.over.blocking .quota-row-head b { color: var(--attention-text); }
+.quota-row.over.blocking .progress > span { background: var(--attention); }
 
-.usage-records-loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 120px; color: var(--muted); font-size: 11px; }
-.usage-records-scroll { overflow-x: auto; border: 1px solid #e3e8e5; border-radius: 10px; transition: opacity .15s ease; }
+.usage-records-loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 120px; color: var(--muted); font-size: 12px; }
+.usage-records-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; transition: opacity .15s ease; }
 .usage-records-scroll.is-stale { opacity: .55; }
-.usage-records-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 11px; }
-.usage-records-table th { padding: 9px 11px; border-bottom: 1px solid #e3e8e5; background: #f6f8f7; color: #68756f; font-size: 10px; font-weight: 700; text-align: left; white-space: nowrap; }
-.usage-records-table td { padding: 9px 11px; border-bottom: 1px solid #edf0ee; color: #34443e; vertical-align: top; }
+.usage-records-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 12px; }
+.usage-records-table th { padding: 9px 11px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--text-3); font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; }
+.usage-records-table td { padding: 9px 11px; border-bottom: 1px solid var(--line-2); color: var(--text-2); vertical-align: top; }
 .usage-records-table tbody tr:last-child td { border-bottom: 0; }
 .usage-records-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.usage-records-table td small { display: block; margin-top: 2px; color: #8b9691; font-size: 9px; }
+.usage-records-table td small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; }
 .usage-record-profile { font-weight: 700; }
 
 @media (max-width: 1080px) {
