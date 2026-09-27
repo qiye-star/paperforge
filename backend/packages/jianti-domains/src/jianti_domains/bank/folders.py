@@ -61,18 +61,27 @@ def folder_depth(folder_id: UUID, parents: Mapping[UUID, UUID | None]) -> int:
 
 
 def subtree_depth(folder_id: UUID, parents: Mapping[UUID, UUID | None]) -> int:
-    """以 ``folder_id`` 为根的子树里最深一支有多少层（自身算 1）。"""
+    """以 ``folder_id`` 为根的子树里最深一支有多少层（自身算 1）。
+
+    与 ``folder_depth``「撞环就抛异常」不同：正常数据里每个 id 在 ``children`` 表里只会作为
+    唯一父节点的孩子出现一次，若撞到已经下探过的节点说明数据里出现了环——这里的处置是
+    停止继续下探、把该分支记 1 层收尾，而不是抛异常（``check_move`` 在写入路径之外没有机会
+    先校验数据是否有环，畸形数据不该让整个请求跟着递归爆栈崩掉）。
+    """
     children: dict[UUID | None, list[UUID]] = {}
     for child_id, parent_id in parents.items():
         children.setdefault(parent_id, []).append(child_id)
 
-    def _depth(node: UUID) -> int:
+    def _depth(node: UUID, seen: set[UUID]) -> int:
+        if node in seen:
+            return 1  # 数据不应出现环，兜底避免递归爆栈
+        seen.add(node)
         kids = children.get(node, ())
         if not kids:
             return 1
-        return 1 + max(_depth(kid) for kid in kids)
+        return 1 + max(_depth(kid, seen) for kid in kids)
 
-    return _depth(folder_id)
+    return _depth(folder_id, set())
 
 
 def _is_descendant(candidate: UUID, ancestor: UUID, parents: Mapping[UUID, UUID | None]) -> bool:

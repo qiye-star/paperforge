@@ -127,11 +127,15 @@ function folderLevels(folders: QuestionFolderOut[]): Map<string, number> {
   return result;
 }
 
-/** 子树高度：自身记 1，往下每多一层 +1。 */
-function subtreeHeight(children: Map<string, QuestionFolderOut[]>, folderId: string): number {
+/** 子树高度：自身记 1，往下每多一层 +1。与 `folderLevels` 同样的环保护：正常数据里每个 id
+ * 在 `children` map 里只会作为唯一父节点的孩子出现一次，`seen` 命中就说明出现了环，
+ * 停止继续下探（不抛异常），避免递归爆栈拖垮整棵渲染树。 */
+function subtreeHeight(children: Map<string, QuestionFolderOut[]>, folderId: string, seen: Set<string> = new Set()): number {
+  if (seen.has(folderId)) return 1; // 数据不应出现环，兜底避免递归爆栈
+  seen.add(folderId);
   const kids = children.get(folderId) ?? [];
   if (kids.length === 0) return 1;
-  return 1 + Math.max(...kids.map((kid) => subtreeHeight(children, kid.id)));
+  return 1 + Math.max(...kids.map((kid) => subtreeHeight(children, kid.id, seen)));
 }
 
 function descendantIds(children: Map<string, QuestionFolderOut[]>, folderId: string): Set<string> {

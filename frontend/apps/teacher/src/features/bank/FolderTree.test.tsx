@@ -288,6 +288,19 @@ describe("validMoveTargets（纯函数）", () => {
     const targets = validMoveTargets(chain, "s1");
     expect(targets).toEqual([]);
   });
+
+  it("父子互相指向对方（环）时不会栈溢出——subtreeHeight 与 folderLevels 同款环保护", () => {
+    // 畸形数据：a 的 parentId 是 b、b 的 parentId 又是 a。没有环保护时 subtreeHeight 会在
+    // a → b → a → b → … 之间无限递归，最终 RangeError: Maximum call stack size exceeded，
+    // 直接打断整棵渲染树（Task 13 复审 Important 发现）。
+    const folders: WireFolder[] = [
+      folder({ id: "a", name: "A", parentId: "b" }),
+      folder({ id: "b", name: "B", parentId: "a" }),
+    ];
+    expect(() => validMoveTargets(folders, "a")).not.toThrow();
+    // 环上的两个节点都在「自身与子孙」的排除集合里，只剩根目录这一个合法目标。
+    expect(validMoveTargets(folders, "a")).toEqual([{ id: null, label: "根目录（顶层）" }]);
+  });
 });
 
 describe("智能目录", () => {

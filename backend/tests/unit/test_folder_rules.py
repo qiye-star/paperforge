@@ -111,6 +111,17 @@ def test_subtree_depth_counts_deepest_branch() -> None:
     assert subtree_depth(ids[2], parents) == 1
 
 
+def test_subtree_depth_cycle_does_not_raise_or_overflow() -> None:
+    # 畸形数据：a 与 b 互为父子，闭环。与 folder_depth 的「撞环就抛异常」不同，
+    # subtree_depth 撞到已下探过的节点时就地停止，返回一个有限值，而不是递归爆栈
+    # （RecursionError）或抛异常——Task 13 复审 Important 发现在前端 subtreeHeight
+    # 的同一条规则，这里是后端镜像。
+    a, b = uuid4(), uuid4()
+    parents = {a: b, b: a}
+    assert subtree_depth(a, parents) == 3
+    assert subtree_depth(b, parents) == 3
+
+
 # ── check_create ─────────────────────────────────────────────────────────────
 
 
