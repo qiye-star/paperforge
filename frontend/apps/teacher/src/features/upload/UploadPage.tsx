@@ -60,7 +60,7 @@ import { mergeProgress, mergeResults, resetTasksForRun } from "./lib/queueTasks"
 import type { DocumentMetadataInput } from "./lib/runFilePipeline";
 
 export function UploadPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const scope = useEducationScope();
 
@@ -290,6 +290,25 @@ export function UploadPage() {
     return ids;
   }, [serverDocuments, tasks]);
   const resumedDocumentId = resolveResumedDocumentId(resumeId, visibleDocumentIds);
+
+  // `?answerImport=:documentId`（Task F0 / docs/plan/16 §2.6，答案补录深链入口）：id 出现在
+  // 可见文档里才打开弹窗——服务端列表是异步到达的，`visibleDocumentIds` 还没包含它时这个 effect
+  // 会在下一次它变化时再试一次；不在里面就一直忽略，不报错。打开后立刻把参数摘掉（`replace`，
+  // 保留 `resume` 等其他参数），避免刷新/前进后退时反复重开同一个弹窗。
+  const answerImportParam = searchParams.get("answerImport");
+  useEffect(() => {
+    if (!answerImportParam) return;
+    if (!visibleDocumentIds.has(answerImportParam)) return;
+    setAnswerTargetId(answerImportParam);
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete("answerImport");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [answerImportParam, visibleDocumentIds, setSearchParams]);
 
   const answerTargetName = answerTargetId
     ? (serverDocuments.find((document) => document.id === answerTargetId)?.name ?? null)
