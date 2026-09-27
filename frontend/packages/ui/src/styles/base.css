@@ -137,3 +137,7 @@ h1, h2, h3, h4 { font-weight: 600; }
   body { background: var(--surface); }
   .page-shell { max-width: none; padding: 0; }
 }
+
+/* 危险操作按钮（确认框里的「删除」等）：红圈规则的危险操作例外（09b 规格 §5.2 末条），文字用朱红 */
+.btn-danger-soft { border-color: var(--attention-line); background: var(--surface); color: var(--attention-text); }
+.btn-danger-soft:hover { border-color: var(--attention); color: var(--attention); }

@@ -1,5 +1,4 @@
 /* 09b §2：现役 TSX 用不到的旧规则，原样保留（含全部打印规则）。对应页面在 11~13 落地时再迁出。 */
-.btn-danger-soft { border-color: #e8c3ad; background: #fff8f4; color: #a95332; }
 .bulk-notice { max-width: 320px; color: #527968; font-size: 10px; line-height: 1.35; text-align: right; }
 .empty-note { text-align: center; color: var(--muted); padding: 28px; }
 
@@ -53,7 +52,7 @@
 .unapproved-summary button.warning { border-color: #e1b594; background: #fff7ef; color: #b35f2b; }
 .question-rail .add-question { display: flex; justify-content: center; gap: 5px; border: 1px dashed #c7d0cb; margin-top: 12px; color: var(--muted); font-size: 10px; }
 .source-toolbar { height: 47px; flex: 0 0 47px; padding: 0 14px; display: flex; justify-content: space-between; align-items: center; background: #f1f3f0; border-bottom: 1px solid #d6dcd8; }.source-toolbar > div { min-width: 0; display: flex; align-items: center; gap: 10px; }.source-model-pill { max-width: 190px; overflow: hidden; background: #e8f1ff; color: #365b86; text-overflow: ellipsis; white-space: nowrap; }.source-model-pill svg { flex: 0 0 auto; }
-.source-actions { display: flex; align-items: center; gap: 8px; }.add-current-region { display: flex; align-items: center; gap: 4px; border: 1px solid #8dbda8; border-radius: 7px; background: #f5fbf7; color: var(--green); padding: 6px 8px; font-size: 9px; font-weight: 700; cursor: pointer; }.exam-page-wrap .exam-page.current { box-shadow: 0 0 0 2px rgba(31,122,90,.45), 0 16px 38px rgba(26,40,36,.2); }
+.source-actions { display: flex; align-items: center; gap: 8px; }.add-current-region { display: flex; align-items: center; gap: 4px; border: 1px solid #8dbda8; border-radius: 7px; background: #f5fbf7; color: var(--green); padding: 6px 8px; font-size: 9px; font-weight: 700; cursor: pointer; }
 .crop-card { margin-top: 14px; padding: 11px; border: 1px solid #efc8a8; background: #fffaf5; border-radius: 10px; }.missing-region-card { display: grid; grid-template-columns: 22px minmax(0,1fr) auto; gap: 8px; align-items: center; margin-top: 10px; padding: 10px; border: 1px dashed #c5d4cc; border-radius: 8px; background: #fafcfb; color: #668076; }.missing-region-card strong { display: block; color: #3f564d; font-size: 10px; }.missing-region-card p { margin: 2px 0 0; font-size: 8px; line-height: 1.45; }.missing-region-card button { display: flex; align-items: center; gap: 3px; border: 1px solid #9ec5b3; border-radius: 6px; background: white; color: var(--green); padding: 6px 8px; font-size: 9px; font-weight: 700; cursor: pointer; }
 .box-mode-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); gap: 5px; margin-bottom: 9px; }.box-mode-tabs button { border: 1px solid #d2ddd7; border-radius: 7px; background: white; color: #66736d; padding: 6px; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 9px; cursor: pointer; }.box-mode-tabs button.active { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); font-weight: 700; }.box-mode-tabs button.add-asset { border-style: dashed; border-color: var(--green); color: var(--green-dark); }.box-mode-tabs button.remove-asset { color: #aa6038; border-color: #e8c3ad; }.asset-gallery-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin-top: 8px; }.asset-gallery-grid > button { min-width: 0; padding: 6px; border: 1px solid #d8e1dc; border-radius: 7px; background: white; color: #53635c; text-align: left; cursor: pointer; }.asset-gallery-grid > button:hover,
 .asset-gallery-grid > button.active { border-color: #6ba187; box-shadow: 0 0 0 2px rgba(31,122,90,.08); }.asset-gallery-grid .crop-preview-canvas { height: 88px; margin: 0; border: 0; object-fit: contain; }.asset-gallery-grid span { display: block; margin-top: 5px; }.asset-gallery-grid b,
@@ -66,7 +65,7 @@
 @media (max-width: 760px) { .extraction-empty { grid-template-columns: 1fr; }.empty-page-preview { max-height: 42vh; } }
 
 .disabled-link { opacity: .5; pointer-events: none; }
-.bank-header-actions { display: flex; align-items: center; gap: 7px; }.export-menu { position: relative; }.export-menu summary { list-style: none; }.export-menu summary::-webkit-details-marker { display: none; }.export-menu[open] summary { border-color: #aabbb3; }.export-menu > div { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; width: 190px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: var(--shadow); }.export-menu > div a { display: block; padding: 8px 9px; border-radius: 6px; font-size: 11px; }.export-menu > div a:hover { background: #f0f4f1; }.export-menu > div small { display: block; border-top: 1px solid #edf0ee; margin-top: 3px; padding: 7px 9px 3px; color: var(--muted); font-size: 8px; }.question-cards.loading { opacity: .58; }.question-card.expanded { padding-top: 13px; padding-bottom: 14px; background: #fbfdfc; }.expanded .question-stem-text { display: inline; overflow: visible; }.expanded .expand-action svg { transform: rotate(180deg); }.question-actions .source-removed { color: #a36b4d; font-size: 8px; font-weight: 700; }
+.bank-header-actions { display: flex; align-items: center; gap: 7px; }.export-menu { position: relative; }.export-menu summary { list-style: none; }.export-menu summary::-webkit-details-marker { display: none; }.export-menu[open] summary { border-color: #aabbb3; }.export-menu > div { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; width: 190px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: var(--shadow); }.export-menu > div a { display: block; padding: 8px 9px; border-radius: 6px; font-size: 11px; }.export-menu > div a:hover { background: #f0f4f1; }.export-menu > div small { display: block; border-top: 1px solid #edf0ee; margin-top: 3px; padding: 7px 9px 3px; color: var(--muted); font-size: 8px; }.question-actions .source-removed { color: #a36b4d; font-size: 8px; font-weight: 700; }
 
 .paper-builder { height: 100vh; display: flex; flex-direction: column; background: #dfe2de; overflow: hidden; }
 .paper-topbar { height: 62px; flex: 0 0 62px; background: white; border-bottom: 1px solid var(--line); padding: 0 18px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 15px; }.paper-topbar > div:first-child { display: flex; align-items: center; gap: 10px; }.paper-topbar strong,
@@ -666,17 +665,8 @@
 
 /* ---- Dot Grid Backdrop：canvas 点阵背景 ---- */
 .dot-grid-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.cross-page-regions .region-chip.primary { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); font-weight: 800; }
-.diff-panel.collapsed .diff-panel-head { margin-bottom: 0; }
 .loose-candidates { list-style: none; display: grid; gap: 4px; margin: 7px 0 0; padding: 0; }
 .loose-candidates button { width: 100%; min-width: 0; display: flex; align-items: baseline; gap: 6px; padding: 7px 9px; border: 1px solid #e3e9e5; border-radius: 7px; background: #fbfcfb; color: var(--ink); font-size: 10px; text-align: left; cursor: pointer; }
 .loose-candidates button:hover:not(:disabled) { border-color: var(--green); background: var(--green-soft); }
 .loose-candidates button:disabled { opacity: .5; cursor: not-allowed; }
 .loose-candidates small { color: #8a9590; font-size: 8px; white-space: nowrap; }
-
-/* ---- 从待绑定图片绑过来的图：点了回到绑定面板（改绑）；面板开着时加粗 ---- */
-.asset-box-passive.from-loose { border-color: rgba(47,111,181,.7); background: rgba(47,111,181,.05); }
-.asset-box-passive.from-loose:hover { background: rgba(47,111,181,.12); }
-.asset-box-passive.from-loose > span { background: #2f6fb5; }
-.asset-box-passive.from-loose.active,
-.material-asset-box.from-loose.active { z-index: 4; border-width: 2.5px; border-style: solid; border-color: #245a96; box-shadow: 0 0 0 2px rgba(255,255,255,.8), 0 4px 14px rgba(22,37,34,.14); }

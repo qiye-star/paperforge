@@ -136,3 +136,9 @@
   .bank-explorer-page { padding-left: 8px; padding-right: 8px; }.bank-page-header { align-items: flex-start; }.bank-summary { display: none; }.explorer-commandbar { gap: 1px; }.explorer-commandbar > button { padding: 0 7px; font-size: 12px; }.move-selected { width: 100%; order: 5; border-left: 0; padding: 4px 0 0; }.move-selected select { max-width: none; flex: 1; }.explorer-addressbar { margin-left: 7px; margin-right: 7px; }.bank-toolbar.explorer-toolbar { margin-left: 7px; margin-right: 7px; }.explorer-content { padding-left: 7px; padding-right: 7px; }.question-cards.tiles { display: flex; }.variation-dialog-backdrop { align-items: end; padding: 0; }.variation-dialog,
 .variation-dialog.reviewing { width: 100%; max-height: 92vh; border-radius: var(--radius-card) var(--radius-card) 0 0; }.variation-form { grid-template-columns: 1fr; }.variation-form .wide { grid-column: auto; }.variation-quality { grid-template-columns: 1fr; }.variation-dialog > footer { align-items: stretch; flex-direction: column; }.variation-dialog footer > div { justify-content: flex-end; }.variation-workflow-loading > ol { align-items: stretch; flex-direction: column; }.variation-workflow-loading li::after { display: none; }.variation-workflow-summary { align-items: flex-start; flex-direction: column; }.candidate-options { grid-template-columns: 1fr; }
 }
+
+/* 只以条件类名出现在模板表达式里的规则（09b 拆分时漏扫，原在 legacy.css）。放在文件末尾，与旧 globals.css 里的次序一致 */
+.question-cards.loading { opacity: .58; }
+.question-card.expanded { padding-top: 13px; padding-bottom: 14px; background: var(--surface); }
+.expanded .question-stem-text { display: inline; overflow: visible; }
+.expanded .expand-action svg { transform: rotate(180deg); }
