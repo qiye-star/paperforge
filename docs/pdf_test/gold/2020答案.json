@@ -1,0 +1,571 @@
+{
+ "document": "2020答案.pdf",
+ "grade": null,
+ "annotator": "draft: path A (10d final) + manual review; pending teacher spot-check",
+ "notes": "",
+ "sections": [
+  {
+   "ordinal": 1,
+   "label": "英语部分",
+   "subject": "英语"
+  },
+  {
+   "ordinal": 2,
+   "label": "第2节（结构推断）",
+   "subject": "语文"
+  },
+  {
+   "ordinal": 3,
+   "label": "数学部分",
+   "subject": "数学"
+  }
+ ],
+ "questions": [
+  {
+   "section": 1,
+   "number": "1",
+   "answer": "B",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "词汇",
+    "阅读理解"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "2",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "3",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "4",
+   "answer": "A.A",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "5",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "6",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "7",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "8",
+   "answer": "C",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "词汇",
+    "阅读理解"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "9",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "10",
+   "answer": "B.B┋E.E",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "11",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "12",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "13",
+   "answer": "C.C",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "14",
+   "answer": "A",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "听力",
+    "词汇"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "15",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "16",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "17",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "18",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "19",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "20",
+   "answer": "C.C",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "21",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "22",
+   "answer": "C",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "词汇"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "23",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "24",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "25",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "26",
+   "answer": "D.D",
+   "score": 3,
+   "choice": false
+  },
+  {
+   "section": 2,
+   "number": "1",
+   "answer": "C",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "字词基础"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "2",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "3",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "4",
+   "answer": "D",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "语言运用"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "5",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "6",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "7",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "8",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "9",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "10",
+   "answer": "BCD",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "11",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "12",
+   "answer": "B",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "语言运用",
+    "字词基础",
+    "现代文阅读"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "13",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "14",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "15",
+   "answer": "BC",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "16",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "17",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "18",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "19",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "20",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "21",
+   "answer": "B.B",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 2,
+   "number": "22",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "23",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "24",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "1",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "2",
+   "answer": "B",
+   "score": 4,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "3",
+   "answer": "D",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "几何",
+    "四边形",
+    "综合应用"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "4",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "5",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "6",
+   "answer": "A",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "7",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "8",
+   "answer": "AD",
+   "score": 4,
+   "choice": true,
+   "tags": [
+    "综合应用",
+    "数与式",
+    "方程与不等式",
+    "一次方程与不等式"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "9",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "10",
+   "answer": "D",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "11",
+   "answer": "C",
+   "score": 4,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "12",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "13",
+   "answer": "A.A",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 3,
+   "number": "14",
+   "answer": "B",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "综合应用",
+    "数与式"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "15",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "16",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "17",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "18",
+   "answer": "C.C",
+   "score": 2,
+   "choice": false
+  }
+ ],
+ "materials": [
+  {
+   "section": 2,
+   "members": [
+    "20",
+    "21",
+    "22"
+   ],
+   "origin": "between",
+   "contentPrefix": "先主一见马超，以为平西将军，封都"
+  },
+  {
+   "section": 2,
+   "members": [
+    "23",
+    "24"
+   ],
+   "origin": "between",
+   "contentPrefix": "夏天里的成长（节选）生物从小到大"
+  }
+ ],
+ "tagStage": "middle",
+ "looseImages": [
+  {
+   "page": 5,
+   "y": 11.9,
+   "note": "英语#14 的配图或下一题图，位置不确定"
+  }
+ ]
+}

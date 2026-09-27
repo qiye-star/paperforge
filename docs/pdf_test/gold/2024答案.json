@@ -1,0 +1,406 @@
+{
+ "document": "2024答案.pdf",
+ "grade": null,
+ "annotator": "draft: path A (10d final) + manual review; pending teacher spot-check",
+ "notes": "2024答案 是考后回忆整理的「考情汇总」文档：英语（模拟 1~2、正式 1~29）与数学（1~16）有题号；语文 18~20 题用【题型】小标题、没有题号，按题号比对的覆盖率无法评估，未列入；数学第 7 题原卷误印为「3.」，按题号无法定位，未列入；原卷无分值。 英语答案来自解析开头的字母（「答案解析：B。」），已逐题核对。 标签抽样 10 题（英语正式 2/3/8/9/10、数学 3/5/7/11/16），按词表盲标，未参考模型输出。",
+ "sections": [
+  {
+   "ordinal": 4,
+   "label": "模拟题目",
+   "subject": "英语"
+  },
+  {
+   "ordinal": 5,
+   "label": "正式题目",
+   "subject": "英语"
+  },
+  {
+   "ordinal": 7,
+   "label": "数学部分",
+   "subject": "数学"
+  }
+ ],
+ "questions": [
+  {
+   "section": 4,
+   "number": "1",
+   "answer": "B",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 4,
+   "number": "2",
+   "answer": "AD",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 5,
+   "number": "1",
+   "answer": "D",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 5,
+   "number": "2",
+   "answer": "C",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "词汇"
+   ]
+  },
+  {
+   "section": 5,
+   "number": "3",
+   "answer": "B",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "词汇"
+   ]
+  },
+  {
+   "section": 5,
+   "number": "4",
+   "answer": "A",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 5,
+   "number": "5",
+   "answer": "D",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 5,
+   "number": "6",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "7",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "8",
+   "answer": "C",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "阅读理解"
+   ]
+  },
+  {
+   "section": 5,
+   "number": "9",
+   "answer": "C",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "阅读理解"
+   ]
+  },
+  {
+   "section": 5,
+   "number": "10",
+   "answer": "A",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "阅读理解"
+   ]
+  },
+  {
+   "section": 5,
+   "number": "11",
+   "answer": "A",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "12",
+   "answer": "C",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "13",
+   "answer": "D",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "14",
+   "answer": "C",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 5,
+   "number": "15",
+   "answer": "A",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "16",
+   "answer": "A",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "17",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "18",
+   "answer": "D",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "19",
+   "answer": "AC",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "20",
+   "answer": "D",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "21",
+   "answer": "B",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 5,
+   "number": "22",
+   "answer": "CD",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "23",
+   "answer": "A",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "24",
+   "answer": "D",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 5,
+   "number": "25",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "26",
+   "answer": "D",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "27",
+   "answer": "D",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "28",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 5,
+   "number": "29",
+   "answer": "C",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 7,
+   "number": "1",
+   "answer": "A",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "2",
+   "answer": "C",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "3",
+   "answer": "C",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "数与式"
+   ]
+  },
+  {
+   "section": 7,
+   "number": "4",
+   "answer": "A",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "5",
+   "answer": "A",
+   "score": null,
+   "choice": false,
+   "tags": [
+    "统计与概率",
+    "概率"
+   ]
+  },
+  {
+   "section": 7,
+   "number": "6",
+   "answer": "C",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "7",
+   "answer": "D",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "几何",
+    "三角形"
+   ]
+  },
+  {
+   "section": 7,
+   "number": "8",
+   "answer": "DE",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "9",
+   "answer": "C",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "10",
+   "answer": "A",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 7,
+   "number": "11",
+   "answer": "C",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "几何",
+    "四边形"
+   ]
+  },
+  {
+   "section": 7,
+   "number": "12",
+   "answer": "C",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "13",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "14",
+   "answer": "C",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "15",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 7,
+   "number": "16",
+   "answer": "C",
+   "score": null,
+   "choice": true,
+   "tags": [
+    "几何",
+    "函数"
+   ]
+  }
+ ],
+ "materials": [],
+ "looseImages": [
+  {
+   "page": 16,
+   "y": 36.4,
+   "note": "英语正式部分与语文部分之间的图"
+  },
+  {
+   "page": 23,
+   "y": 55.5,
+   "note": "数学第 6 题之后的图"
+  },
+  {
+   "page": 23,
+   "y": 64.5,
+   "note": "数学误印「3.」之后、第 7 题「如图」之前的图"
+  }
+ ]
+}

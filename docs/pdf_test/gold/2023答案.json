@@ -1,0 +1,644 @@
+{
+ "document": "2023答案.pdf",
+ "grade": null,
+ "annotator": "draft: path A (10d final) + manual review; pending teacher spot-check",
+ "notes": "",
+ "sections": [
+  {
+   "ordinal": 1,
+   "label": "英语部分",
+   "subject": "英语"
+  },
+  {
+   "ordinal": 2,
+   "label": "第2节（结构推断）",
+   "subject": "语文"
+  },
+  {
+   "ordinal": 3,
+   "label": "数学部分",
+   "subject": "数学"
+  }
+ ],
+ "questions": [
+  {
+   "section": 1,
+   "number": "1",
+   "answer": "D",
+   "score": 0.5,
+   "choice": false,
+   "tags": [
+    "阅读理解",
+    "词汇"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "2",
+   "answer": "D",
+   "score": 0.5,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "3",
+   "answer": "B",
+   "score": 0.5,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "4",
+   "answer": "A",
+   "score": 0.5,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "5",
+   "answer": "C",
+   "score": 0.5,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "6",
+   "answer": "B",
+   "score": 0.5,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "7",
+   "answer": "A┋D",
+   "score": 0.5,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "8",
+   "answer": "D",
+   "score": 0.5,
+   "choice": true,
+   "tags": [
+    "词汇"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "9",
+   "answer": "D",
+   "score": 0.5,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "10",
+   "answer": "B",
+   "score": 0.5,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "11",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "12",
+   "answer": "C",
+   "score": null,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "13",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "14",
+   "answer": "AE",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "阅读理解",
+    "词汇"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "15",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "16",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "17",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "18",
+   "answer": "D",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "19",
+   "answer": "A",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "20",
+   "answer": "B",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "21",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "22",
+   "answer": "B",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "阅读理解",
+    "任务型阅读"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "23",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "24",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "25",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "26",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "27",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "28",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "29",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "30",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "1",
+   "answer": "A",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "文言文阅读",
+    "古诗文",
+    "字词基础"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "2",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "3",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "4",
+   "answer": "A",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "字词基础",
+    "综合性学习"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "5",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "6",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "7",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "8",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "9",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "10",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "11",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "12",
+   "answer": "A",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "写作",
+    "记叙文写作"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "13",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "14",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "15",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "16",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "17",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "18",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "19",
+   "answer": "A",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 2,
+   "number": "20",
+   "answer": "D",
+   "score": 2,
+   "choice": false
+  },
+  {
+   "section": 2,
+   "number": "21",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "22",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "23",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "1",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "2",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "3",
+   "answer": "D",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "几何"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "4",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "5",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "6",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "7",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "8",
+   "answer": "B",
+   "score": 2,
+   "choice": false,
+   "tags": [
+    "数与式",
+    "实数"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "9",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "10",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "11",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "12",
+   "answer": "BC",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "13",
+   "answer": "D",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "14",
+   "answer": "B",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "数与式",
+    "综合应用"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "15",
+   "answer": "A",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "16",
+   "answer": "A",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "17",
+   "answer": "D",
+   "score": 4,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "18",
+   "answer": "E",
+   "score": 4,
+   "choice": true
+  }
+ ],
+ "materials": [
+  {
+   "section": 1,
+   "members": [
+    "22"
+   ],
+   "origin": "instruction",
+   "contentPrefix": "South Africa Duc"
+  },
+  {
+   "section": 1,
+   "members": [
+    "23"
+   ],
+   "origin": "instruction",
+   "contentPrefix": "An upcycled tall"
+  },
+  {
+   "section": 1,
+   "members": [
+    "24"
+   ],
+   "origin": "instruction",
+   "contentPrefix": "A tiny house wit"
+  },
+  {
+   "section": 1,
+   "members": [
+    "25",
+    "26",
+    "27"
+   ],
+   "origin": "instruction",
+   "contentPrefix": "This Sunday is y"
+  },
+  {
+   "section": 1,
+   "members": [
+    "28",
+    "29",
+    "30"
+   ],
+   "origin": "instruction",
+   "contentPrefix": "When gum gets st"
+  },
+  {
+   "section": 2,
+   "members": [
+    "1",
+    "2",
+    "3"
+   ],
+   "origin": "leading",
+   "contentPrefix": "王子猷居山阴，夜大雪眠觉开室命酌"
+  },
+  {
+   "section": 2,
+   "members": [
+    "6",
+    "7",
+    "8"
+   ],
+   "origin": "between",
+   "contentPrefix": "小王子对那里的玫瑰说：“你们长得"
+  },
+  {
+   "section": 2,
+   "members": [
+    "22",
+    "23"
+   ],
+   "origin": "between",
+   "contentPrefix": "意境经过洗练，用词经过推敲，才能"
+  }
+ ],
+ "tagStage": "middle",
+ "looseImages": [
+  {
+   "page": 1,
+   "y": 41.5,
+   "note": "英语第 1 / 2 题之间的横幅图"
+  }
+ ]
+}

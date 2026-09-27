@@ -1,0 +1,626 @@
+{
+ "document": "2022答案.pdf",
+ "grade": null,
+ "annotator": "draft: path A (10d final) + manual review; pending teacher spot-check",
+ "notes": "",
+ "sections": [
+  {
+   "ordinal": 1,
+   "label": "英语部分",
+   "subject": "英语"
+  },
+  {
+   "ordinal": 2,
+   "label": "第2节（结构推断）",
+   "subject": "语文"
+  },
+  {
+   "ordinal": 3,
+   "label": "数学部分",
+   "subject": "数学"
+  }
+ ],
+ "questions": [
+  {
+   "section": 1,
+   "number": "1",
+   "answer": "B",
+   "score": 1,
+   "choice": true,
+   "tags": [
+    "阅读理解",
+    "词汇"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "2",
+   "answer": "C",
+   "score": 1,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "3",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "4",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "5",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "6",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "7",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "8",
+   "answer": "D",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "阅读理解",
+    "词汇"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "9",
+   "answer": "C.",
+   "score": 1,
+   "choice": false
+  },
+  {
+   "section": 1,
+   "number": "10",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "11",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "12",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "13",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "14",
+   "answer": "B",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "阅读理解"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "15",
+   "answer": "AC",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "16",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "17",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "18",
+   "answer": "AC",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "19",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "20",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "21",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "22",
+   "answer": "B",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "阅读理解"
+   ]
+  },
+  {
+   "section": 1,
+   "number": "23",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "24",
+   "answer": "C",
+   "score": 1,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "25",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "26",
+   "answer": "E",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "27",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 1,
+   "number": "28",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "1",
+   "answer": "B",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "语言运用",
+    "古诗文"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "2",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "3",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "4",
+   "answer": "B",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "语言运用",
+    "综合性学习"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "5",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "6",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "7",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "8",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "9",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "10",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "11",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "12",
+   "answer": "A",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "古诗文",
+    "古诗词鉴赏"
+   ]
+  },
+  {
+   "section": 2,
+   "number": "13",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "14",
+   "answer": "A",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "15",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "16",
+   "answer": "D",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "17",
+   "answer": "D",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "18",
+   "answer": "C",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 2,
+   "number": "19",
+   "answer": "A",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "1",
+   "answer": "C",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "2",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "3",
+   "answer": "C",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "数与式"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "4",
+   "answer": "A",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "5",
+   "answer": "BD",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "6",
+   "answer": "D",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "7",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "8",
+   "answer": "A",
+   "score": 2,
+   "choice": true,
+   "tags": [
+    "综合应用",
+    "方程与不等式",
+    "一次方程与不等式"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "9",
+   "answer": "B",
+   "score": 2,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "10",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "11",
+   "answer": "D",
+   "score": null,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "12",
+   "answer": "A",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "13",
+   "answer": "B",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "14",
+   "answer": "D",
+   "score": 3,
+   "choice": true,
+   "tags": [
+    "综合应用",
+    "方程与不等式",
+    "一次方程与不等式"
+   ]
+  },
+  {
+   "section": 3,
+   "number": "15",
+   "answer": "AD",
+   "score": 3,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "16",
+   "answer": "D",
+   "score": 4,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "17",
+   "answer": "D",
+   "score": 4,
+   "choice": true
+  },
+  {
+   "section": 3,
+   "number": "18",
+   "answer": "B",
+   "score": null,
+   "choice": true
+  }
+ ],
+ "materials": [
+  {
+   "section": 1,
+   "members": [
+    "11",
+    "12",
+    "13",
+    "14",
+    "15"
+   ],
+   "origin": "instruction",
+   "contentPrefix": ""
+  },
+  {
+   "section": 1,
+   "members": [
+    "16",
+    "17",
+    "18",
+    "19",
+    "20"
+   ],
+   "origin": "instruction",
+   "contentPrefix": ""
+  },
+  {
+   "section": 1,
+   "members": [
+    "25",
+    "26",
+    "27",
+    "28"
+   ],
+   "origin": "between",
+   "contentPrefix": "Read the followi"
+  },
+  {
+   "section": 2,
+   "members": [
+    "2",
+    "3"
+   ],
+   "origin": "between",
+   "contentPrefix": "又行不多时，只听得滔滔浪响。八戒"
+  },
+  {
+   "section": 2,
+   "members": [
+    "5",
+    "6",
+    "7"
+   ],
+   "origin": "between",
+   "contentPrefix": "孔子至齐郭门之外，遇一婴儿挈一壶"
+  },
+  {
+   "section": 2,
+   "members": [
+    "9"
+   ],
+   "origin": "between",
+   "contentPrefix": "如果单从操作的麻烦程度上看，煮花"
+  },
+  {
+   "section": 2,
+   "members": [
+    "10"
+   ],
+   "origin": "between",
+   "contentPrefix": "那年夏天，母亲让我帮她剥葱，而葱"
+  },
+  {
+   "section": 2,
+   "members": [
+    "15"
+   ],
+   "origin": "between",
+   "contentPrefix": "①公园中央，生长着许许多多的树，"
+  },
+  {
+   "section": 2,
+   "members": [
+    "18",
+    "19"
+   ],
+   "origin": "between",
+   "contentPrefix": "我在迎客松后边的山崖上仰望一处绝"
+  }
+ ],
+ "tagStage": "middle",
+ "looseImages": [
+  {
+   "page": 20,
+   "y": 3.4,
+   "note": "第 17 题的漫画《过沟》"
+  },
+  {
+   "page": 25,
+   "y": 17.4,
+   "note": "数学第 9 / 10 题之间的图"
+  },
+  {
+   "page": 28,
+   "y": 76.8,
+   "note": "数学第 17 / 18 题之间的图"
+  }
+ ]
+}

@@ -139,6 +139,8 @@ class ReviewNotReadyError(ConflictError): code = "review_not_ready"
 | `PdfExportBusyError` 429 | `export_busy` | 429 |
 | 变式源题已变更 409 | `source_changed` | 409 |
 | 变式幂等键冲突 409 | `idempotency_conflict` | 409 |
+| （新增，`10f`）同名文档已上传 | `duplicate_document_name` | 409 |
+| （新增，`10f`）内容与已有文档相同 | `duplicate_document_content` | 409 |
 
 ---
 
