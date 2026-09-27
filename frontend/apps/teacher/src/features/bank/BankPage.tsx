@@ -19,7 +19,10 @@
  * - 删除确认在 `BulkActions`/`SelectionBasket` 里各自做过（共用 `buildDeleteConfirmMessage`），这里不再确认；
  *   写操作的错误一律经 `describeBankError` 按 `code` 翻译：批量移动/删除给 `BulkActions` 的 `error`，
  *   教学画像给弹窗的 `error`，其余（文件夹、合并、选中整组）走页面级 `.bank-notice.error`。
- * - 「生成变式」只记下 `variationSource`（Task 16 在它上面挂 `VariationDialog`）。
+ * - 「生成变式」记下 `variationSource`（点击时那张卡片的快照），在它上面挂 `VariationDialog`（Task 16，按来源 id 换 key：
+ *   每次打开都是新状态机、新幂等键）。关闭、采用成功、放弃成功都清掉它；来源题从当前数据里消失（被删了）时也清掉——
+ *   对话框随之卸载，不在一张已经不存在的卡片上继续。采用成功的提示走页面级 `.bank-notice`，计数照旧只来自
+ *   `useAcceptVariationCandidates` 失效后重新请求的总览。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -62,6 +65,8 @@ import {
   type SmartDimension,
 } from "./bankFilters";
 import { useDebouncedValue } from "./useDebouncedValue";
+import { VariationDialog } from "./variations/VariationDialog";
+import { VARIATION_DISCARDED_NOTICE, variationAcceptedNotice } from "./variations/variationNotices";
 
 /** 检索防抖（规格 §1.3、全局约束）。 */
 const SEARCH_DEBOUNCE_MS = 220;
@@ -171,8 +176,10 @@ export function BankPage() {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [notice, setNotice] = useState<PageNotice | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
-  /** 「生成变式」的原题；Task 16 在它上面挂 `VariationDialog`。 */
+  /** 「生成变式」的原题（点击时的卡片快照）；非空时挂 `VariationDialog`。 */
   const [variationSource, setVariationSource] = useState<BankQuestion | null>(null);
+  // 来源题从当前数据里消失（被删了，或别处的改动让它离开了这一页）→ 清掉来源，对话框随之卸载。
+  if (variationSource && !items.some((item) => item.id === variationSource.id)) setVariationSource(null);
 
   // ---- 写操作（都已在 api-client 里失效 ["bank"]，这里不碰任何计数） ---------------------------
   const createFolder = useCreateQuestionFolder();
@@ -422,7 +429,7 @@ export function BankPage() {
   const trail = currentFolderId ? folderTrail(data.folders, currentFolderId) : [];
 
   return (
-    <div className="page-shell bank-page bank-explorer-page" data-variation-source={variationSource?.id}>
+    <div className="page-shell bank-page bank-explorer-page">
       <PageHeader stats={data.stats} />
 
       {queryErrorNotice}
@@ -546,6 +553,22 @@ export function BankPage() {
           onRemove={(questionId) => setSelected((current) => current.filter((item) => item.id !== questionId))}
           onClear={() => setSelected([])}
           onDelete={handleDeleteQuestions}
+        />
+      ) : null}
+
+      {variationSource ? (
+        <VariationDialog
+          key={variationSource.id}
+          question={variationSource}
+          onClose={() => setVariationSource(null)}
+          onAccepted={(accepted, qualityMode) => {
+            setVariationSource(null);
+            setNotice({ kind: "success", text: variationAcceptedNotice(accepted, qualityMode) });
+          }}
+          onDiscarded={() => {
+            setVariationSource(null);
+            setNotice({ kind: "success", text: VARIATION_DISCARDED_NOTICE });
+          }}
         />
       ) : null}
 

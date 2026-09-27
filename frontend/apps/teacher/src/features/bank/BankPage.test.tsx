@@ -13,7 +13,8 @@
  * 6. 批量删除成功后头部统计在重新请求回来之前**不变**（没有本地减法），回来后是服务端的新数字；
  *    `question_referenced` 显示映射后的文案；
  * 7. 「选中整组」把不在本页的成员经 `/questions/approved?ids=…` 取回、按材料顺序进选题篮；选择跨页保留；
- * 8. 合并卡片的「拆开」打 opt-out 端点并重新请求总览；「生成变式」记下变式来源；教学画像保存后关弹窗、给提示；
+ * 8. 合并卡片的「拆开」打 opt-out 端点并重新请求总览；「生成变式」为那张卡片打开变式对话框（Task 16），采用成功后
+ *    给页面提示并重新请求总览、关闭 / 放弃后清掉来源，来源题从数据里消失时对话框随之卸载；教学画像保存后关弹窗、给提示；
  * 9. 选择清空后选题篮抽屉收起（下次选题只出现右下角触发器）；换筛选后请求失败时保留上次的结果、给出
  *    「重试」「回到全部题目」，后者回到不带参数的 `/bank`；**换教学范围后失败不拿旧范围的结果顶上**（整页错误态）。
  */
@@ -65,6 +66,11 @@ function on(method: string, path: string, reply: Reply): void {
   routes.push({ method, path, reply });
 }
 
+/** 路径以 `*` 结尾时按前缀匹配（按幂等键轮询的地址里有随机键）。 */
+function pathMatches(pattern: string, pathname: string): boolean {
+  return pattern.endsWith("*") ? pathname.startsWith(pattern.slice(0, -1)) : pattern === pathname;
+}
+
 function installFetch(): void {
   calls = [];
   routes = [];
@@ -74,7 +80,7 @@ function installFetch(): void {
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
     const call: FetchCall = { method, url, body, signal: init.signal ?? undefined };
     calls.push(call);
-    const route = [...routes].reverse().find((candidate) => candidate.method === method && candidate.path === url.pathname);
+    const route = [...routes].reverse().find((candidate) => candidate.method === method && pathMatches(candidate.path, url.pathname));
     if (!route) return Promise.reject(new Error(`用例没打桩这个请求：${method} ${url.pathname}${url.search}`));
     return Promise.resolve(route.reply(call));
   });
@@ -669,10 +675,157 @@ describe("BankPage——选择篮与批量操作", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 合并、变式入口、教学画像
+// 变式对话框（Task 16）
 // ---------------------------------------------------------------------------
 
-describe("BankPage——合并卡片、变式入口与教学画像", () => {
+function variationRun(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const candidate = (ordinal: number) => ({
+    id: `cand-${ordinal}`,
+    ordinal,
+    status: "awaiting_teacher",
+    diagramPreviewUrl: null,
+    question: { type: "single", stem: `候选 ${ordinal} 题干`, options: [], answer: "A", analysis: "解析", tags: [], changeNote: "改了数值", diagram: null },
+    review: { mode: "multi_agent", status: "passed", score: 90, issues: [], reviewer: "审校模型" },
+  });
+  return {
+    runId: "run-1",
+    status: "awaiting_teacher",
+    cached: false,
+    qualityMode: "reviewed",
+    diagramMode: "auto",
+    difficulty: "similar",
+    requestedCount: 2,
+    sourceQuestionId: "q-1",
+    error: null,
+    errorCode: null,
+    createdAt: "2026-09-27T08:00:00Z",
+    updatedAt: "2026-09-27T08:01:00Z",
+    completedAt: null,
+    workflow: {
+      generator: "命题模型",
+      generatorProfileId: null,
+      reviewer: "审校模型",
+      reviewerProfileId: null,
+      rejectedCandidateCount: 0,
+      rejectedReasons: [],
+      passed: 2,
+      revised: 0,
+      rulesPassed: 2,
+      diagrams: 0,
+      stageHistory: [],
+      acceptedCandidateIds: [],
+    },
+    candidates: [candidate(1), candidate(2)],
+    ...over,
+  };
+}
+
+function twoCards(): BankOverview {
+  return overview({
+    items: [makeQuestion({ id: "q-1", stem: "第一题" }), makeQuestion({ id: "q-2", stem: "第二题" })],
+  });
+}
+
+/** 对话框自己要的两个 GET：命题 / 审校模型下拉的配置列表，与生成期间按幂等键的轮询（运行还没建好 → 404）。 */
+function stubVariationEndpoints(): void {
+  on("GET", "/api/models", () => jsonResponse({ items: [], defaultProfileId: null }));
+  on("GET", "/api/variation-runs/by-key/*", () => problem(404, "not_found"));
+}
+
+function variationDialog(): HTMLElement | null {
+  return query(".variation-dialog");
+}
+
+async function openVariationFor(questionId: string): Promise<void> {
+  await click(buttonByText(query(`[data-question-card="${questionId}"]`)!, "生成变式"));
+  await waitFor(() => variationDialog() !== null, "变式对话框打开");
+}
+
+describe("BankPage——变式对话框", () => {
+  it("「生成变式」为那张卡片打开对话框；关闭后清掉来源，再点另一张打开的是另一张的", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoCards()));
+    stubVariationEndpoints();
+    await renderPage("/bank");
+    expect(variationDialog()).toBeNull();
+
+    await openVariationFor("q-2");
+    expect(query(".variation-source")?.textContent).toContain("第二题");
+    expect(query("[data-variation-source]")).toBeNull();
+
+    await click(buttonByText(query(".variation-dialog > footer")!, "取消"));
+    expect(variationDialog()).toBeNull();
+
+    await openVariationFor("q-1");
+    expect(query(".variation-source")?.textContent).toContain("第一题");
+    expect(query(".variation-source")?.textContent).not.toContain("第二题");
+  });
+
+  it("采用成功：页面提示「已采用 N 道…审校记录已随题保存」，关闭对话框并重新请求总览", async () => {
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => jsonResponse(variationRun(), 201));
+    on("POST", "/api/variation-runs/run-1/accept", () => jsonResponse({ runId: "run-1", accepted: 2, questions: [] }));
+    await renderPage("/bank");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-candidate-list") !== null, "进入候选审阅");
+    const postBody = callsTo("POST", "/api/questions/q-1/variations")[0]!.body as Record<string, unknown>;
+    expect(postBody.idempotencyKey).toMatch(/^[A-Za-z0-9_-]{16,100}$/);
+
+    const before = overviewCalls().length;
+    await click(buttonByText(query(".variation-dialog > footer")!, "采用已选 (2)"));
+    await waitFor(() => variationDialog() === null, "采用后关闭对话框");
+    await waitFor(() => overviewCalls().length > before, "采用后重新请求总览");
+
+    expect(callsTo("POST", "/api/variation-runs/run-1/accept")[0]!.body).toEqual({ candidateIds: ["cand-1", "cand-2"] });
+    expect(query(".bank-notice")?.textContent).toContain("已采用 2 道变式题并加入原题文件夹，审校记录已随题保存");
+  });
+
+  it("有候选时关闭 = 放弃本批：打 discard，成功后关闭并提示「本批候选题已放弃…」", async () => {
+    stubVariationEndpoints();
+    on("POST", "/api/questions/q-1/variations", () => jsonResponse(variationRun(), 201));
+    on("POST", "/api/variation-runs/run-1/discard", () => jsonResponse(variationRun({ status: "cancelled" })));
+    await renderPage("/bank");
+
+    await openVariationFor("q-1");
+    await click(buttonByText(query(".variation-dialog > footer")!, "开始生成"));
+    await waitFor(() => query(".variation-candidate-list") !== null, "进入候选审阅");
+
+    await click(query('.variation-dialog header button[aria-label="关闭"]'));
+    await waitFor(() => variationDialog() === null, "放弃后关闭对话框");
+
+    expect(callsTo("POST", "/api/variation-runs/run-1/discard")).toHaveLength(1);
+    expect(query(".bank-notice")?.textContent).toContain("本批候选题已放弃，正式题库没有发生变化");
+  });
+
+  it("来源题从数据里消失（被删了）→ 对话框随之卸载、来源清空；它再回来也不会自己弹回", async () => {
+    let items = twoCards().items;
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items })));
+    stubVariationEndpoints();
+    await renderPage("/bank");
+    await openVariationFor("q-1");
+
+    items = items.filter((item) => item.id !== "q-1");
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["bank"] });
+    });
+    await waitFor(() => query('[data-question-card="q-1"]') === null, "重新请求后 q-1 不见了");
+    expect(variationDialog()).toBeNull();
+
+    items = twoCards().items;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["bank"] });
+    });
+    await waitFor(() => query('[data-question-card="q-1"]') !== null, "q-1 回来了");
+    expect(variationDialog()).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 合并卡片与教学画像
+// ---------------------------------------------------------------------------
+
+describe("BankPage——合并卡片与教学画像", () => {
   it("合并卡片「拆开」：确认后打 opt-out 端点，成功后重新请求总览", async () => {
     on("GET", "/api/bank/overview", () =>
       jsonResponse(
@@ -696,15 +849,6 @@ describe("BankPage——合并卡片、变式入口与教学画像", () => {
     await waitFor(() => overviewCalls().length > before, "拆开后重新请求");
 
     expect(callsTo("POST", "/api/questions/q-a/merge/opt-out")).toHaveLength(1);
-  });
-
-  it("「生成变式」把这道题记为变式来源（Task 16 在它上面挂对话框）", async () => {
-    await renderPage("/bank");
-    expect(query("[data-variation-source]")).toBeNull();
-
-    await click(buttonByText(query('[data-question-card="q-1"]')!, "生成变式"));
-
-    expect(query('[data-variation-source="q-1"]')).not.toBeNull();
   });
 
   it("教学画像：保存发 PUT /bank/profile，成功后关弹窗、给提示并重新请求总览", async () => {
