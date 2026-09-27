@@ -15,7 +15,7 @@ HTTP、数据库或存储——喂图片（``sourceImages`` 的裁剪/读取/体
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, Final
 from uuid import UUID
@@ -156,7 +156,16 @@ async def run_variation_workflow(
     （全局约束）；两次调用的 ``images`` 原样传入、``meter.page_count`` 恒为 0（变式生成不是
     按页计费的识题调用，全局约束没有给它一个页数概念）。``quick`` 模式只跑命题 + 规则层，
     审校记录用 ``rules_passed_review()`` 补齐，不发起第二次模型调用。
+
+    ``rules.allow_diagrams`` 在这里按 ``params.diagram_mode`` 强制覆盖成
+    ``diagram_mode is AUTO``——旧 ``runVariationWorkflow`` 对两次解析调用都是当场用
+    ``input.diagramMode === "auto"`` 现算 ``allowDiagrams``，从不接受调用方传别的值；
+    调用方传进来的 ``rules`` 若带着不一致的 ``allow_diagrams``（比如 ``never`` 模式却给了
+    ``True``/``None``），规则层会在 ``never`` 模式下放行本该被拒绝的题图，这里不信任调用方
+    已经算对，在工作流入口重新派生一次，保证 ``never`` 恒拒题图、``auto`` 恒放行合法题图。
     """
+    rules = replace(rules, allow_diagrams=params.diagram_mode is VariationDiagramMode.AUTO)
+
     await on_stage(VariationRunStatus.GENERATING)
     generation = await model.complete(
         ModelCallRequest(
@@ -248,12 +257,19 @@ def summarize_outcome(outcome: VariationOutcome) -> dict[str, Any]:
     ``rejected_reasons`` 是完整列表（不截断）——截断到前两条只发生在
     ``VariationRejectedError.extra["rejected"]``（失败路径的错误响应），这里是成功路径
     展示给教师的完整记录。
+
+    ``generator_profile_id``/``reviewer_profile_id`` 转成 ``str``（``None`` 时保持 ``None``）——
+    这个字典要整个塞进 ``variation_runs.result_json``（``sa.JSON`` 列，序列化器是
+    ``json.dumps(..., ensure_ascii=False, separators=...)``，没有 ``default=``），裸 ``UUID``
+    会在落库那一步炸 ``TypeError``。领域层不认识 SQLAlchemy，但"这个字典最终要能被
+    ``json.dumps`` 一次性序列化"是调用方（``jianti_adapters``）对这个纯函数唯一能提的形状
+    要求，这里满足它不算破坏纯逻辑边界。
     """
     return {
         "generator": outcome.generator_name,
-        "generator_profile_id": outcome.generator_profile_id,
+        "generator_profile_id": str(outcome.generator_profile_id),
         "reviewer": outcome.reviewer_name,
-        "reviewer_profile_id": outcome.reviewer_profile_id,
+        "reviewer_profile_id": str(outcome.reviewer_profile_id) if outcome.reviewer_profile_id else None,
         "rejected_candidate_count": len(outcome.rejected),
         "rejected_reasons": list(outcome.rejected),
         "passed": sum(1 for review in outcome.reviews if review.status == "passed"),

@@ -100,8 +100,10 @@ def _params(**overrides: object) -> VariationParams:
     return VariationParams(**base)  # type: ignore[arg-type]
 
 
-def _variation_payload(stem: str, *, type_: str = "single") -> dict[str, object]:
-    return {
+def _variation_payload(
+    stem: str, *, type_: str = "single", diagram: dict[str, object] | None = None
+) -> dict[str, object]:
+    payload: dict[str, object] = {
         "stem": stem,
         "type": type_,
         "options": [{"key": "A", "content": "2"}, {"key": "B", "content": "3"}],
@@ -109,6 +111,18 @@ def _variation_payload(stem: str, *, type_: str = "single") -> dict[str, object]
         "analysis": "代入计算。",
         "tags": ["函数"],
         "changeNote": "改变数值",
+    }
+    if diagram is not None:
+        payload["diagram"] = diagram
+    return payload
+
+
+def _valid_diagram() -> dict[str, object]:
+    return {
+        "version": 1,
+        "kind": "geometry",
+        "altText": "示意图",
+        "elements": [{"type": "point", "at": [100, 100], "label": "A"}],
     }
 
 
@@ -342,6 +356,78 @@ async def test_insufficient_candidate_pool_raises_with_first_two_rejected_reason
     assert all("候选" in reason for reason in rejected)
 
 
+# ── 题图模式：allow_diagrams 由 params.diagram_mode 派生，不信任调用方传入的 rules ──────
+
+
+async def test_never_mode_rejects_diagram_even_when_rule_context_allows_it() -> None:
+    """旧 ``runVariationWorkflow`` 对两次解析调用都是当场用 ``diagramMode === "auto"``
+
+    现算 ``allowDiagrams``。调用方（``rules`` 夹具）这里故意传 ``allow_diagrams=True``，
+    模拟"没算对"或"复用了别处的 RuleContext"——``never`` 模式必须仍然拒绝题图，不能信任
+    调用方传入的 ``rules.allow_diagrams``。
+    """
+    generator = _profile("命题模型")
+    model = ScriptedModel(
+        results=[
+            _generation_result(
+                [
+                    _variation_payload(_STEM_1, diagram=_valid_diagram()),
+                    _variation_payload(_STEM_2),
+                ]
+            )
+        ]
+    )
+    _, on_stage = _stage_recorder()
+
+    outcome = await run_variation_workflow(
+        model=model,
+        source=_source(),
+        params=_params(quality_mode=VariationQualityMode.QUICK, diagram_mode=VariationDiagramMode.NEVER),
+        rules=_rules(allow_diagrams=True),
+        images=(),
+        generator=generator,
+        reviewer=None,
+        document_id=None,
+        on_stage=on_stage,
+    )
+
+    assert len(outcome.variations) == 1
+    assert outcome.variations[0].stem == _STEM_2
+    assert outcome.variations[0].diagram is None
+    assert any("diagram" in reason or "题图" in reason for reason in outcome.rejected)
+
+
+async def test_auto_mode_still_accepts_valid_diagram() -> None:
+    generator = _profile("命题模型")
+    model = ScriptedModel(
+        results=[
+            _generation_result(
+                [
+                    _variation_payload(_STEM_1, diagram=_valid_diagram()),
+                    _variation_payload(_STEM_2),
+                ]
+            )
+        ]
+    )
+    _, on_stage = _stage_recorder()
+
+    outcome = await run_variation_workflow(
+        model=model,
+        source=_source(),
+        params=_params(quality_mode=VariationQualityMode.QUICK, diagram_mode=VariationDiagramMode.AUTO),
+        rules=_rules(allow_diagrams=False),
+        images=(),
+        generator=generator,
+        reviewer=None,
+        document_id=None,
+        on_stage=on_stage,
+    )
+
+    assert len(outcome.variations) == 1
+    assert outcome.variations[0].stem == _STEM_1
+    assert outcome.variations[0].diagram == _valid_diagram()
+
+
 # ── ⑥ summarize_outcome 的键 ─────────────────────────────────────────────
 
 
@@ -389,6 +475,42 @@ def test_summarize_outcome_keys_match_workflow_shape() -> None:
     assert summary["revised"] == 0
     assert summary["rules_passed"] == 0
     assert summary["diagrams"] == 1
+
+
+def test_summarize_outcome_round_trips_through_json_dumps() -> None:
+    """``variation_runs.result_json`` 是 ``sa.JSON`` 列，序列化器不带 ``default=``——裸
+
+    ``UUID`` 会让 ``json.dumps`` 炸 ``TypeError``。这里直接复刻那个序列化器的调用方式
+    （紧凑分隔、中文不转义，R3 的既定约定），确认 ``summarize_outcome`` 的产出能整个塞进去，
+    且 ``generator_profile_id``/``reviewer_profile_id`` 落地后仍是可读的字符串。
+    """
+    variation = ValidatedVariation(
+        type="single",
+        stem="变式",
+        options=(),
+        answer="B",
+        analysis="代入。",
+        tags=("函数",),
+        change_note="改变数值",
+        diagram=None,
+    )
+    generator_id = uuid4()
+    outcome = VariationOutcome(
+        variations=(variation,),
+        reviews=(ReviewRecord(mode="rules", status="rules_passed", score=None, issues=(), reviewer=None),),
+        generator_name="命题模型",
+        generator_profile_id=generator_id,
+        reviewer_name=None,
+        reviewer_profile_id=None,
+        rejected=(),
+    )
+
+    summary = summarize_outcome(outcome)
+    dumped = json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
+    reloaded = json.loads(dumped)
+
+    assert reloaded["generator_profile_id"] == str(generator_id)
+    assert reloaded["reviewer_profile_id"] is None
 
 
 # ── ⑦ ineligibility_reason ──────────────────────────────────────────────
