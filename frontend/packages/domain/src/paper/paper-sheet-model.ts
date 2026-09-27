@@ -83,33 +83,77 @@ function questionStemHasAnswerBlank(stem: string): boolean {
   return /_{2,}|＿{2,}|—{3,}|\.{5,}|…{2,}|\\(?:underline|blank)\s*(?:\{|\b)|[（(]\s{2,}[）)]/.test(stem);
 }
 
-/** R13：选项图排版。有任一 `role = option` 且带 `optionKey` 的图 → 图片模式，否则文字模式（无选项 → none）。 */
+/** 能排进 A..最大字母网格的选项键：大写化之后恰好一个 A–Z 字母。 */
+const LETTER_OPTION_KEY = /^[A-Z]$/;
+
+/**
+ * R13：选项图排版。有任一 `role = option` 且带 `optionKey` 的图 → 图片模式，否则文字模式（无选项 → none）。
+ *
+ * 图片模式先铺「A..出现过的最大字母」的网格（字母键大写化后只认 `^[A-Z]$`，所以网格最多 26 格），缺图的字母留空格。
+ * 非字母键（空串、"1"、"①"、"(3)"……）不参与网格计算（M-1：以前按 `charCodeAt` 算区间，空串得 NaN → 零格、图全丢；
+ * 低于 "A" 的键零格；"①" 会铺出九千多格），而是**按原顺序追加成额外格、标签就是原样的键**：
+ *
+ * 1. 没进网格的选项图（非字母键 / 没有键 / 同一字母的第二张图），按 `assets` 里的顺序——一张图都不丢；
+ *    非字母键的图带上同键文字选项的内容作 caption；
+ * 2. 再是既不是字母键、也没有同键图片的文字选项（asset 为空、caption 是文字）——文字也不丢。
+ *
+ * 所以格数上界是 26 + 选项图数 + 选项数。
+ */
 export function buildOptionGrid(
   options: SheetItemInput["options"],
   assets: SheetAsset[],
   columns: PaperStyle["optionColumns"],
 ): SheetOptions {
-  const optionImages = assets.filter((asset) => asset.role === "option" && asset.optionKey);
-  if (optionImages.length === 0) {
+  const allOptionImages = assets.filter((asset) => asset.role === "option");
+  if (!allOptionImages.some((asset) => asset.optionKey)) {
     return options.length === 0 ? { mode: "none" } : { mode: "text", options };
   }
 
-  const normalizeKey = (key: string) => key.toLocaleUpperCase();
-  const keyCodes = new Set<number>();
-  for (const option of options) keyCodes.add(normalizeKey(option.key).charCodeAt(0));
-  for (const image of optionImages) keyCodes.add(normalizeKey(image.optionKey!).charCodeAt(0));
-  const maxCode = Math.max(...keyCodes);
+  const normalizeKey = (key: string | null) => (key ?? "").toLocaleUpperCase();
+  const isLetter = (key: string) => LETTER_OPTION_KEY.test(key);
 
-  const captionByKey = new Map(options.map((option) => [normalizeKey(option.key), option.content]));
-  const imageByKey = new Map(optionImages.map((image) => [normalizeKey(image.optionKey!), image]));
+  const captionByKey = new Map<string, string>();
+  for (const option of options) {
+    const key = normalizeKey(option.key);
+    if (!captionByKey.has(key)) captionByKey.set(key, option.content);
+  }
+
+  const gridImageByKey = new Map<string, SheetAsset>();
+  const extraImages: SheetAsset[] = [];
+  for (const image of allOptionImages) {
+    const key = normalizeKey(image.optionKey);
+    if (isLetter(key) && !gridImageByKey.has(key)) gridImageByKey.set(key, image);
+    else extraImages.push(image);
+  }
+
+  let maxCode = -1;
+  for (const key of [...options.map((option) => normalizeKey(option.key)), ...gridImageByKey.keys()]) {
+    if (isLetter(key)) maxCode = Math.max(maxCode, key.charCodeAt(0));
+  }
 
   const cells: { key: string; asset: SheetAsset | null; caption: string }[] = [];
   for (let code = "A".charCodeAt(0); code <= maxCode; code++) {
     const key = String.fromCharCode(code);
-    cells.push({ key, asset: imageByKey.get(key) ?? null, caption: captionByKey.get(key) ?? "" });
+    cells.push({ key, asset: gridImageByKey.get(key) ?? null, caption: captionByKey.get(key) ?? "" });
   }
 
-  const dimensionedRatios = optionImages
+  const captionedKeys = new Set<string>();
+  for (const image of extraImages) {
+    const key = normalizeKey(image.optionKey);
+    // 同一字母的第二张图：caption 已经在网格那格上了，这里不重复。
+    const caption = !isLetter(key) && !captionedKeys.has(key) ? captionByKey.get(key) ?? "" : "";
+    if (!isLetter(key)) captionedKeys.add(key);
+    cells.push({ key: image.optionKey ?? "", asset: image, caption });
+  }
+  const seenTextKeys = new Set<string>();
+  for (const option of options) {
+    const key = normalizeKey(option.key);
+    if (isLetter(key) || captionedKeys.has(key) || seenTextKeys.has(key)) continue;
+    seenTextKeys.add(key);
+    cells.push({ key: option.key, asset: null, caption: option.content });
+  }
+
+  const dimensionedRatios = allOptionImages
     .filter((image) => image.width && image.height)
     .map((image) => image.height! / image.width!);
   const aspect = dimensionedRatios.length > 0 ? Math.max(...dimensionedRatios) : 0.75;

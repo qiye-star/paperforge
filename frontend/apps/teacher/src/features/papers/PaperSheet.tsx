@@ -71,11 +71,14 @@ function OptionList({ options }: { options: SheetOptions }) {
   } as CSSProperties;
   return (
     <div className="paper-option-images" style={gridStyle}>
-      {options.cells.map((cell) => (
-        <div className="paper-option-image" key={cell.key}>
-          <div className="frame">{cell.asset?.url ? <img src={cell.asset.url} alt={`选项 ${cell.key}`} /> : null}</div>
+      {/* 非字母键的额外格（`buildOptionGrid` M-1）可能重复或为空串——React key 用位置，空键不画「.」标签。 */}
+      {options.cells.map((cell, index) => (
+        <div className="paper-option-image" key={`${index}:${cell.key}`}>
+          <div className="frame">
+            {cell.asset?.url ? <img src={cell.asset.url} alt={cell.key ? `选项 ${cell.key}` : "选项图"} /> : null}
+          </div>
           <span className="caption">
-            <b>{cell.key}.</b>
+            {cell.key ? <b>{cell.key}.</b> : null}
             {cell.caption ? (
               <>
                 {" "}

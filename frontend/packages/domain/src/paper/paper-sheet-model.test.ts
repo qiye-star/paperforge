@@ -290,4 +290,60 @@ describe("buildOptionGrid", () => {
     expect(grid.cells.map((c) => c.key)).toEqual(["A", "B"]);
     expect(grid.cells.find((c) => c.key === "A")!.caption).toBe("甲");
   });
+
+  // M-1（终审）：非字母 key 不能把网格弄坏——空 key 曾经让 Math.max 得到 NaN（零格、图全丢），
+  // 低于 "A" 的 key 零格，"①" 这类 key 会铺出九千多格。
+  function assetIds(grid: ReturnType<typeof buildOptionGrid>): (string | null)[] {
+    if (grid.mode !== "image") throw new Error("expected image mode");
+    return grid.cells.map((c) => c.asset?.id ?? null);
+  }
+
+  it("文字选项 key 为空串：字母图照常成格，不因 NaN 变成零格", () => {
+    const assets = [asset({ id: "a", role: "option", optionKey: "A" }), asset({ id: "b", role: "option", optionKey: "B" })];
+    const grid = buildOptionGrid([{ key: "", content: "无键" }, { key: "A", content: "甲" }], assets, 4);
+    if (grid.mode !== "image") throw new Error("expected image mode");
+    expect(assetIds(grid)).toEqual(["a", "b", null]);
+    expect(grid.cells.map((c) => c.key)).toEqual(["A", "B", ""]);
+    expect(grid.cells[2]!.caption).toBe("无键");
+  });
+
+  it("选项图 key 为 \"1\"：图不丢，追加为原样 key 的额外格", () => {
+    const assets = [asset({ id: "one", role: "option", optionKey: "1" }), asset({ id: "two", role: "option", optionKey: "2" })];
+    const grid = buildOptionGrid([{ key: "1", content: "一" }], assets, 4);
+    if (grid.mode !== "image") throw new Error("expected image mode");
+    expect(grid.cells.map((c) => c.key)).toEqual(["1", "2"]);
+    expect(assetIds(grid)).toEqual(["one", "two"]);
+    expect(grid.cells[0]!.caption).toBe("一");
+  });
+
+  it("选项图 key 为 \"①\"：格数有界（不铺到 U+2460），图照样上卷", () => {
+    const assets = [asset({ id: "c1", role: "option", optionKey: "①" }), asset({ id: "c2", role: "option", optionKey: "②" })];
+    const grid = buildOptionGrid([], assets, 4);
+    if (grid.mode !== "image") throw new Error("expected image mode");
+    expect(grid.cells.length).toBe(2);
+    expect(grid.cells.map((c) => c.key)).toEqual(["①", "②"]);
+    expect(assetIds(grid)).toEqual(["c1", "c2"]);
+  });
+
+  it("混合：字母格 A..最大字母在前，非字母图 / 重复字母图 / 无键图按原顺序追加，一张不丢", () => {
+    const assets = [
+      asset({ id: "x", role: "option", optionKey: "①" }),
+      asset({ id: "a", role: "option", optionKey: "A" }),
+      asset({ id: "c", role: "option", optionKey: "c" }),
+      asset({ id: "a2", role: "option", optionKey: "A" }),
+      asset({ id: "n", role: "option", optionKey: null }),
+      asset({ id: "s", role: "question" }),
+    ];
+    const options = [
+      { key: "A", content: "甲" },
+      { key: "①", content: "圈一" },
+      { key: "(3)", content: "只有文字" },
+    ];
+    const grid = buildOptionGrid(options, assets, 4);
+    if (grid.mode !== "image") throw new Error("expected image mode");
+    expect(grid.cells.map((c) => c.key)).toEqual(["A", "B", "C", "①", "A", "", "(3)"]);
+    expect(assetIds(grid)).toEqual(["a", null, "c", "x", "a2", "n", null]);
+    expect(grid.cells.map((c) => c.caption)).toEqual(["甲", "", "", "圈一", "", "", "只有文字"]);
+    expect(grid.cells.length).toBeLessThanOrEqual(26 + assets.length + options.length);
+  });
 });
