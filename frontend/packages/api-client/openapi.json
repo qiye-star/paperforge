@@ -420,6 +420,17 @@
       },
       "BankMaterialAssetOut": {
         "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -439,6 +450,17 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
           }
         },
         "required": [
@@ -598,6 +620,17 @@
       "BankQuestionAssetOut": {
         "description": "题卡上的一张题图。``role = answer`` 的图也在这里（标对 role，前端只在解析里显示）。",
         "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -634,6 +667,17 @@
           },
           "role": {
             "$ref": "#/components/schemas/AssetRole"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
           }
         },
         "required": [
@@ -4216,13 +4260,57 @@
         "title": "Pagination",
         "type": "object"
       },
-      "PaperFolderOut": {
+      "PaperCreateIn": {
+        "additionalProperties": false,
         "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaperItemIn"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/PaperSettingsIO"
+          },
+          "subtitle": {
+            "maxLength": 300,
+            "title": "Subtitle",
             "type": "string"
           },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "subtitle",
+          "settings",
+          "items"
+        ],
+        "title": "PaperCreateIn",
+        "type": "object"
+      },
+      "PaperFolderCreateIn": {
+        "additionalProperties": false,
+        "properties": {
           "name": {
             "title": "Name",
             "type": "string"
@@ -4241,11 +4329,138 @@
           }
         },
         "required": [
-          "id",
-          "parentId",
           "name"
         ],
+        "title": "PaperFolderCreateIn",
+        "type": "object"
+      },
+      "PaperFolderOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paperCount": {
+            "title": "Papercount",
+            "type": "integer"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          }
+        },
+        "required": [
+          "id",
+          "parentId",
+          "name",
+          "paperCount"
+        ],
         "title": "PaperFolderOut",
+        "type": "object"
+      },
+      "PaperFolderUpdateIn": {
+        "additionalProperties": false,
+        "description": "``name``/``parent_id`` 都可选——只传其中一个就只改那一项。区分「``parentId`` 缺省」与\n\n「显式 ``null``」靠端点里读 ``model_fields_set``，不能只看这个字段的值（两种情况这里都是\n``None``），与 ``jianti_api.routers.question_folders.QuestionFolderUpdateRequest`` 同一个理由。",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          }
+        },
+        "title": "PaperFolderUpdateIn",
+        "type": "object"
+      },
+      "PaperItemIn": {
+        "additionalProperties": false,
+        "properties": {
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "score": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "sectionId",
+          "score"
+        ],
+        "title": "PaperItemIn",
+        "type": "object"
+      },
+      "PaperItemOut": {
+        "properties": {
+          "inBank": {
+            "title": "Inbank",
+            "type": "boolean"
+          },
+          "question": {
+            "$ref": "#/components/schemas/BankQuestionOut"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "sectionId",
+          "score",
+          "inBank",
+          "question"
+        ],
+        "title": "PaperItemOut",
         "type": "object"
       },
       "PaperLibraryOut": {
@@ -4272,84 +4487,46 @@
         "title": "PaperLibraryOut",
         "type": "object"
       },
+      "PaperMetaIn": {
+        "additionalProperties": false,
+        "description": "改名 / 移动。两项都可选；``folderId`` 显式 ``null`` = 移到根，缺省 = 不动\n\n（端点读 ``model_fields_set``）。",
+        "properties": {
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "PaperMetaIn",
+        "type": "object"
+      },
       "PaperOut": {
         "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
             "type": "string"
           },
-          "questions": {
-            "items": {
-              "$ref": "#/components/schemas/QuestionOut"
-            },
-            "title": "Questions",
-            "type": "array"
-          },
-          "settings": {
-            "additionalProperties": true,
-            "title": "Settings",
-            "type": "object"
-          },
-          "subtitle": {
-            "title": "Subtitle",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "subtitle",
-          "settings",
-          "questions"
-        ],
-        "title": "PaperOut",
-        "type": "object"
-      },
-      "PaperPrintDataOut": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "questions": {
-            "items": {
-              "$ref": "#/components/schemas/PrintQuestionOut"
-            },
-            "title": "Questions",
-            "type": "array"
-          },
-          "settings": {
-            "additionalProperties": true,
-            "title": "Settings",
-            "type": "object"
-          },
-          "subtitle": {
-            "title": "Subtitle",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "subtitle",
-          "settings",
-          "questions"
-        ],
-        "title": "PaperPrintDataOut",
-        "type": "object"
-      },
-      "PaperSummaryOut": {
-        "properties": {
           "folderId": {
             "anyOf": [
               {
@@ -4367,11 +4544,273 @@
             "title": "Id",
             "type": "string"
           },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaperItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/PaperSettingsIO"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "totalScore": {
+            "title": "Totalscore",
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "folderId",
+          "title",
+          "subtitle",
+          "settings",
+          "items",
+          "totalScore",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "PaperOut",
+        "type": "object"
+      },
+      "PaperPreset": {
+        "enum": [
+          "zhongkao_math",
+          "gaokao_math",
+          "daily_homework",
+          "classroom_quiz"
+        ],
+        "title": "PaperPreset",
+        "type": "string"
+      },
+      "PaperPrintDataOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PrintItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "materials": {
+            "items": {
+              "$ref": "#/components/schemas/PrintMaterialOut"
+            },
+            "title": "Materials",
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/PaperSettingsIO"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/PrintVariant"
+          }
+        },
+        "required": [
+          "id",
+          "variant",
+          "title",
+          "subtitle",
+          "settings",
+          "items",
+          "materials"
+        ],
+        "title": "PaperPrintDataOut",
+        "type": "object"
+      },
+      "PaperSectionIO": {
+        "additionalProperties": false,
+        "description": "一个板块。``title`` 不含序号（序号由卷面按非空板块的顺序生成，R5）。",
+        "properties": {
+          "acceptedTypes": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionType"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Acceptedtypes",
+            "type": "array"
+          },
+          "defaultScore": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Defaultscore",
+            "type": "number"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "scoreSequence": {
+            "items": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 200,
+            "title": "Scoresequence",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "acceptedTypes",
+          "defaultScore"
+        ],
+        "title": "PaperSectionIO",
+        "type": "object"
+      },
+      "PaperSettingsIO": {
+        "additionalProperties": false,
+        "description": "试卷设置 v1（R2，存 ``papers.settings``）。题目顺序、分值、所属板块只在条目里。",
+        "properties": {
+          "columns": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Columns",
+            "type": "integer"
+          },
+          "notice": {
+            "maxLength": 1000,
+            "title": "Notice",
+            "type": "string"
+          },
+          "presetKey": {
+            "$ref": "#/components/schemas/PaperPreset"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/PaperSectionIO"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Sections",
+            "type": "array"
+          },
+          "showCandidateInfo": {
+            "title": "Showcandidateinfo",
+            "type": "boolean"
+          },
+          "stage": {
+            "enum": [
+              "primary",
+              "middle",
+              "high"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "presetKey",
+          "subject",
+          "stage",
+          "columns",
+          "showCandidateInfo",
+          "notice",
+          "sections"
+        ],
+        "title": "PaperSettingsIO",
+        "type": "object"
+      },
+      "PaperSummaryOut": {
+        "description": "试卷库的一行。``subject``/``stage``/``presetKey``/``columns`` 取自设置（不合 v1 时为回落值）。",
+        "properties": {
+          "assignmentCount": {
+            "title": "Assignmentcount",
+            "type": "integer"
+          },
+          "columns": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Columns",
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "presetKey": {
+            "$ref": "#/components/schemas/PaperPreset"
+          },
           "questionCount": {
             "title": "Questioncount",
             "type": "integer"
           },
           "stage": {
+            "enum": [
+              "primary",
+              "middle",
+              "high"
+            ],
             "title": "Stage",
             "type": "string"
           },
@@ -4386,6 +4825,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "totalScore": {
+            "title": "Totalscore",
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
           }
         },
         "required": [
@@ -4393,11 +4841,182 @@
           "folderId",
           "title",
           "subtitle",
-          "questionCount",
           "subject",
-          "stage"
+          "stage",
+          "presetKey",
+          "columns",
+          "questionCount",
+          "totalScore",
+          "assignmentCount",
+          "createdAt",
+          "updatedAt"
         ],
         "title": "PaperSummaryOut",
+        "type": "object"
+      },
+      "PaperTemplateAdjustablesIO": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Columns",
+            "type": "integer"
+          },
+          "notice": {
+            "default": "",
+            "title": "Notice",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateSectionIO"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "showCandidateInfo": {
+            "title": "Showcandidateinfo",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "columns",
+          "showCandidateInfo",
+          "sections"
+        ],
+        "title": "PaperTemplateAdjustablesIO",
+        "type": "object"
+      },
+      "PaperTemplateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "adjustables": {
+            "$ref": "#/components/schemas/PaperTemplateAdjustablesIO"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "presetKey": {
+            "$ref": "#/components/schemas/PaperPreset"
+          },
+          "stage": {
+            "enum": [
+              "primary",
+              "middle",
+              "high"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "subject",
+          "stage",
+          "presetKey",
+          "adjustables"
+        ],
+        "title": "PaperTemplateIn",
+        "type": "object"
+      },
+      "PaperTemplateOut": {
+        "additionalProperties": false,
+        "properties": {
+          "adjustables": {
+            "$ref": "#/components/schemas/PaperTemplateAdjustablesIO"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "presetKey": {
+            "$ref": "#/components/schemas/PaperPreset"
+          },
+          "stage": {
+            "enum": [
+              "primary",
+              "middle",
+              "high"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "subject",
+          "stage",
+          "presetKey",
+          "adjustables",
+          "id",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "PaperTemplateOut",
+        "type": "object"
+      },
+      "PaperWriteIn": {
+        "additionalProperties": false,
+        "description": "保存（``PUT``，整体替换）与新建的共同部分。``items`` 的顺序就是卷面顺序。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaperItemIn"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/PaperSettingsIO"
+          },
+          "subtitle": {
+            "maxLength": 300,
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "subtitle",
+          "settings",
+          "items"
+        ],
+        "title": "PaperWriteIn",
         "type": "object"
       },
       "PauseQueueRequest": {
@@ -4534,6 +5153,178 @@
       },
       "PrintAssetOut": {
         "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "optionKey",
+          "label",
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "PrintAssetOut",
+        "type": "object"
+      },
+      "PrintItemOut": {
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answerStatus": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/PrintAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "materialId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materialid"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/PrintOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "questionId",
+          "sectionId",
+          "score",
+          "type",
+          "stem",
+          "options",
+          "answer",
+          "analysis",
+          "answerStatus",
+          "materialId",
+          "assets"
+        ],
+        "title": "PrintItemOut",
+        "type": "object"
+      },
+      "PrintMaterialAssetOut": {
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -4553,47 +5344,88 @@
               }
             ],
             "title": "Url"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
           }
         },
         "required": [
           "id",
+          "label",
           "url",
-          "label"
+          "width",
+          "height"
         ],
-        "title": "PrintAssetOut",
+        "title": "PrintMaterialAssetOut",
         "type": "object"
       },
-      "PrintQuestionOut": {
+      "PrintMaterialOut": {
         "properties": {
           "assets": {
             "items": {
-              "$ref": "#/components/schemas/PrintAssetOut"
+              "$ref": "#/components/schemas/PrintMaterialAssetOut"
             },
             "title": "Assets",
             "type": "array"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
           },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
-          },
-          "number": {
-            "title": "Number",
-            "type": "string"
-          },
-          "stem": {
-            "title": "Stem",
-            "type": "string"
           }
         },
         "required": [
           "id",
-          "number",
-          "stem",
+          "content",
           "assets"
         ],
-        "title": "PrintQuestionOut",
+        "title": "PrintMaterialOut",
         "type": "object"
+      },
+      "PrintOptionOut": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "content"
+        ],
+        "title": "PrintOptionOut",
+        "type": "object"
+      },
+      "PrintVariant": {
+        "enum": [
+          "student",
+          "answers"
+        ],
+        "title": "PrintVariant",
+        "type": "string"
       },
       "Purpose": {
         "description": "上传/存储的用途，决定大小上限、允许的内容类型、以及 key 归属哪个模板。",
@@ -6512,6 +7344,154 @@
         "title": "SetDefaultModelProfileRequest",
         "type": "object"
       },
+      "SmartFillAdditionOut": {
+        "properties": {
+          "question": {
+            "$ref": "#/components/schemas/BankQuestionOut"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sectionId",
+          "score",
+          "question"
+        ],
+        "title": "SmartFillAdditionOut",
+        "type": "object"
+      },
+      "SmartFillIn": {
+        "additionalProperties": false,
+        "description": "无状态：收当前草稿（学科 / 学段 / 板块状态 / 已选条目），算出建议补进的题（R16）。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaperItemIn"
+            },
+            "maxItems": 500,
+            "title": "Items",
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SmartFillSectionIn"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Sections",
+            "type": "array"
+          },
+          "stage": {
+            "enum": [
+              "primary",
+              "middle",
+              "high"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          },
+          "targetTotal": {
+            "default": 100,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Targettotal",
+            "type": "number"
+          }
+        },
+        "required": [
+          "subject",
+          "stage",
+          "sections"
+        ],
+        "title": "SmartFillIn",
+        "type": "object"
+      },
+      "SmartFillOut": {
+        "properties": {
+          "additions": {
+            "items": {
+              "$ref": "#/components/schemas/SmartFillAdditionOut"
+            },
+            "title": "Additions",
+            "type": "array"
+          },
+          "shortfall": {
+            "title": "Shortfall",
+            "type": "number"
+          },
+          "targetTotal": {
+            "title": "Targettotal",
+            "type": "number"
+          },
+          "total": {
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "additions",
+          "total",
+          "targetTotal",
+          "shortfall"
+        ],
+        "title": "SmartFillOut",
+        "type": "object"
+      },
+      "SmartFillSectionIn": {
+        "additionalProperties": false,
+        "description": "请求里携带的板块状态——与 ``PaperSectionIO`` 同形状，缺 ``title``（算法用不到）。",
+        "properties": {
+          "acceptedTypes": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionType"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Acceptedtypes",
+            "type": "array"
+          },
+          "defaultScore": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Defaultscore",
+            "type": "number"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "scoreSequence": {
+            "items": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 200,
+            "title": "Scoresequence",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "acceptedTypes",
+          "defaultScore"
+        ],
+        "title": "SmartFillSectionIn",
+        "type": "object"
+      },
       "TagOut": {
         "description": "题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），\n\n与这里的 ``tags`` 不是同一张表——本文件只读 ``tags``/``question_tags``，从不写\n``tag_catalog``。",
         "properties": {
@@ -6573,6 +7553,46 @@
           "reason"
         ],
         "title": "TagSuggestionOut",
+        "type": "object"
+      },
+      "TemplateSectionIO": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptedTypes": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionType"
+            },
+            "title": "Acceptedtypes",
+            "type": "array"
+          },
+          "defaultScore": {
+            "title": "Defaultscore",
+            "type": "number"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "scoreSequence": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Scoresequence",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "acceptedTypes",
+          "defaultScore"
+        ],
+        "title": "TemplateSectionIO",
         "type": "object"
       },
       "TenantListResponse": {
@@ -11653,6 +12673,236 @@
         ]
       }
     },
+    "/paper-folders": {
+      "post": {
+        "description": "顺序：名称规范化（纯计算）→ 并发锁 → 深度/父存在校验 → 同级重名校验 → 落库。\n\n任何一步失败都不写任何行——与 ``question_folders.create_question_folder`` 同一套顺序。",
+        "operationId": "createPaperFolder",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperFolderCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperFolderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新建卷库文件夹",
+        "tags": [
+          "paper-folders"
+        ]
+      }
+    },
+    "/paper-folders/{folder_id}": {
+      "delete": {
+        "operationId": "deletePaperFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除卷库文件夹（须为空：无子文件夹、无试卷）",
+        "tags": [
+          "paper-folders"
+        ]
+      },
+      "patch": {
+        "operationId": "updatePaperFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperFolderUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperFolderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改名 / 移动卷库文件夹",
+        "tags": [
+          "paper-folders"
+        ]
+      }
+    },
     "/paper-library": {
       "get": {
         "operationId": "getPaperLibrary",
@@ -11713,14 +12963,567 @@
             "description": "Validation Error"
           }
         },
-        "summary": "组卷库：文件夹树 + 试卷列表（契约占位，实现见 12）",
+        "summary": "试卷库：文件夹树（直属试卷数）+ 全部试卷摘要（按更新时间降序）",
+        "tags": [
+          "papers"
+        ]
+      }
+    },
+    "/paper-templates": {
+      "get": {
+        "operationId": "listPaperTemplates",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PaperTemplateOut"
+                  },
+                  "title": "Response Listpapertemplates",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "我的模板列表，按学科/学段过滤，按更新时间降序",
+        "tags": [
+          "paper-templates"
+        ]
+      },
+      "post": {
+        "description": "顺序：查一次同名（``ensure_name_available``）→ 建行 → ``save()``（内部 flush，\n\n``IntegrityError`` 兜底翻译成同一个 ``DuplicateNameError``，兜真实并发竞态）。",
+        "operationId": "createPaperTemplate",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperTemplateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperTemplateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新建我的模板",
+        "tags": [
+          "paper-templates"
+        ]
+      }
+    },
+    "/paper-templates/{template_id}": {
+      "delete": {
+        "operationId": "deletePaperTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Template Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除我的模板",
+        "tags": [
+          "paper-templates"
+        ]
+      },
+      "put": {
+        "operationId": "replacePaperTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Template Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperTemplateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperTemplateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "整体覆盖我的模板",
+        "tags": [
+          "paper-templates"
+        ]
+      }
+    },
+    "/papers": {
+      "post": {
+        "description": "条目必须都是题库卡片（否则 422 ``paper_question_unavailable``，``extra.questionIds``）；\n同一材料的小题须相邻且同板块（否则 422 ``validation_failed``，\n``extra.reason = material_not_contiguous``）；``folderId`` 必须是\n本租户的试卷文件夹（否则 404）。",
+        "operationId": "createPaper",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新建试卷（保存到卷库）",
+        "tags": [
+          "papers"
+        ]
+      }
+    },
+    "/papers/smart-fill": {
+      "post": {
+        "description": "候选池 = 题库卡片、学科严格等于、年级非空且属于试卷学段、不带材料、排除已选题及其合并组成员\n（R16）。分配：先给没有题的板块，再按板块顺序轮转，每轮每板块补一道接受题型的题，分值按 R4，\n超过剩余差额的跳过；一整轮都补不进就停，``shortfall`` 报剩余差额。",
+        "operationId": "smartFillPaper",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmartFillIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmartFillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "智能补齐到目标分值（无状态：收当前草稿，返回建议补进的题与差额）",
         "tags": [
           "papers"
         ]
       }
     },
     "/papers/{paper_id}": {
+      "delete": {
+        "description": "被作业引用 → 409 ``paper_assigned``（R10）。条目随试卷级联删除，题目不受影响。",
+        "operationId": "deletePaper",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "paper_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Paper Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除试卷（已布置为作业的不能删）",
+        "tags": [
+          "papers"
+        ]
+      },
       "get": {
+        "description": "设置不合 v1（旧数据）时回落课堂测试的默认设置，不在板块里的条目归入第一个板块（R2）。",
         "operationId": "getPaper",
         "parameters": [
           {
@@ -11789,7 +13592,254 @@
             "description": "Validation Error"
           }
         },
-        "summary": "试卷详情，含组卷设置（契约占位，实现见 12）",
+        "summary": "打开试卷：设置 + 条目（题卡、分值、板块、是否仍在题库）",
+        "tags": [
+          "papers"
+        ]
+      },
+      "patch": {
+        "description": "``title``/``folderId`` 缺省 = 不动；``folderId`` 显式 ``null`` = 移到根——两种请求体里\n``folder_id`` 都是 ``None``，靠 ``model_fields_set`` 区分（照 ``question_folders.py`` 的 PATCH）。\n目标文件夹必须是本租户的（否则 404）。",
+        "operationId": "updatePaperMeta",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "paper_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Paper Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperMetaIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改名 / 移动试卷（folderId 显式 null = 移到根目录）",
+        "tags": [
+          "papers"
+        ]
+      },
+      "put": {
+        "description": "本卷已保存的条目即使后来离开题库（改回待复核、换了主版本）也可原样保留；新加的条目必须是卡片（R8）。\n同一份卷两处同时保存 = 后写覆盖（不做乐观锁，R20）。",
+        "operationId": "savePaper",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "paper_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Paper Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "保存试卷（整体替换标题、设置与全部条目）",
+        "tags": [
+          "papers"
+        ]
+      }
+    },
+    "/papers/{paper_id}/copy": {
+      "post": {
+        "description": "设置与条目原样复制，条目不做题库可用性校验——复制的是快照（R23）。标题超过 120 字时先截原标题。",
+        "operationId": "copyPaper",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "paper_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Paper Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "复制一份试卷（标题加「（副本）」，同文件夹）",
         "tags": [
           "papers"
         ]
@@ -11797,6 +13847,7 @@
     },
     "/papers/{paper_id}/print-data": {
       "get": {
+        "description": "``student``（默认）：每题 ``answer``/``analysis`` 为 ``null``、去掉 ``role = answer`` 的题图；\n材料给正文 + 材料图。``answers``：全部题图；材料 ``content`` 为 ``null``、不给材料图（D2）。\n打印不过滤题库状态——卷里存的题原样打印，哪怕后来改回待复核。不存在 / 跨租户 → 404。",
         "operationId": "getPaperPrintData",
         "parameters": [
           {
@@ -11807,6 +13858,15 @@
               "format": "uuid",
               "title": "Paper Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "variant",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PrintVariant",
+              "default": "student"
             }
           },
           {
@@ -11865,7 +13925,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "打印数据，题图为预签名 URL（契约占位，实现见 12）",
+        "summary": "打印数据：按学生卷 / 解析卷裁剪（R12），题图为 600 秒预签名 URL 并带宽高",
         "tags": [
           "papers"
         ]

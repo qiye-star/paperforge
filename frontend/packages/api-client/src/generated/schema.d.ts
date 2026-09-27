@@ -938,6 +938,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/paper-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 新建卷库文件夹
+         * @description 顺序：名称规范化（纯计算）→ 并发锁 → 深度/父存在校验 → 同级重名校验 → 落库。
+         *
+         *     任何一步失败都不写任何行——与 ``question_folders.create_question_folder`` 同一套顺序。
+         */
+        post: operations["createPaperFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/paper-folders/{folder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除卷库文件夹（须为空：无子文件夹、无试卷） */
+        delete: operations["deletePaperFolder"];
+        options?: never;
+        head?: never;
+        /** 改名 / 移动卷库文件夹 */
+        patch: operations["updatePaperFolder"];
+        trace?: never;
+    };
     "/paper-library": {
         parameters: {
             query?: never;
@@ -945,10 +985,96 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 组卷库：文件夹树 + 试卷列表（契约占位，实现见 12） */
+        /** 试卷库：文件夹树（直属试卷数）+ 全部试卷摘要（按更新时间降序） */
         get: operations["getPaperLibrary"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/paper-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的模板列表，按学科/学段过滤，按更新时间降序 */
+        get: operations["listPaperTemplates"];
+        put?: never;
+        /**
+         * 新建我的模板
+         * @description 顺序：查一次同名（``ensure_name_available``）→ 建行 → ``save()``（内部 flush，
+         *
+         *     ``IntegrityError`` 兜底翻译成同一个 ``DuplicateNameError``，兜真实并发竞态）。
+         */
+        post: operations["createPaperTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/paper-templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 整体覆盖我的模板 */
+        put: operations["replacePaperTemplate"];
+        post?: never;
+        /** 删除我的模板 */
+        delete: operations["deletePaperTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/papers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 新建试卷（保存到卷库）
+         * @description 条目必须都是题库卡片（否则 422 ``paper_question_unavailable``，``extra.questionIds``）；
+         *     同一材料的小题须相邻且同板块（否则 422 ``validation_failed``，
+         *     ``extra.reason = material_not_contiguous``）；``folderId`` 必须是
+         *     本租户的试卷文件夹（否则 404）。
+         */
+        post: operations["createPaper"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/papers/smart-fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 智能补齐到目标分值（无状态：收当前草稿，返回建议补进的题与差额）
+         * @description 候选池 = 题库卡片、学科严格等于、年级非空且属于试卷学段、不带材料、排除已选题及其合并组成员
+         *     （R16）。分配：先给没有题的板块，再按板块顺序轮转，每轮每板块补一道接受题型的题，分值按 R4，
+         *     超过剩余差额的跳过；一整轮都补不进就停，``shortfall`` 报剩余差额。
+         */
+        post: operations["smartFillPaper"];
         delete?: never;
         options?: never;
         head?: never;
@@ -962,10 +1088,48 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 试卷详情，含组卷设置（契约占位，实现见 12） */
+        /**
+         * 打开试卷：设置 + 条目（题卡、分值、板块、是否仍在题库）
+         * @description 设置不合 v1（旧数据）时回落课堂测试的默认设置，不在板块里的条目归入第一个板块（R2）。
+         */
         get: operations["getPaper"];
-        put?: never;
+        /**
+         * 保存试卷（整体替换标题、设置与全部条目）
+         * @description 本卷已保存的条目即使后来离开题库（改回待复核、换了主版本）也可原样保留；新加的条目必须是卡片（R8）。
+         *     同一份卷两处同时保存 = 后写覆盖（不做乐观锁，R20）。
+         */
+        put: operations["savePaper"];
         post?: never;
+        /**
+         * 删除试卷（已布置为作业的不能删）
+         * @description 被作业引用 → 409 ``paper_assigned``（R10）。条目随试卷级联删除，题目不受影响。
+         */
+        delete: operations["deletePaper"];
+        options?: never;
+        head?: never;
+        /**
+         * 改名 / 移动试卷（folderId 显式 null = 移到根目录）
+         * @description ``title``/``folderId`` 缺省 = 不动；``folderId`` 显式 ``null`` = 移到根——两种请求体里
+         *     ``folder_id`` 都是 ``None``，靠 ``model_fields_set`` 区分（照 ``question_folders.py`` 的 PATCH）。
+         *     目标文件夹必须是本租户的（否则 404）。
+         */
+        patch: operations["updatePaperMeta"];
+        trace?: never;
+    };
+    "/papers/{paper_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 复制一份试卷（标题加「（副本）」，同文件夹）
+         * @description 设置与条目原样复制，条目不做题库可用性校验——复制的是快照（R23）。标题超过 120 字时先截原标题。
+         */
+        post: operations["copyPaper"];
         delete?: never;
         options?: never;
         head?: never;
@@ -979,7 +1143,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 打印数据，题图为预签名 URL（契约占位，实现见 12） */
+        /**
+         * 打印数据：按学生卷 / 解析卷裁剪（R12），题图为 600 秒预签名 URL 并带宽高
+         * @description ``student``（默认）：每题 ``answer``/``analysis`` 为 ``null``、去掉 ``role = answer`` 的题图；
+         *     材料给正文 + 材料图。``answers``：全部题图；材料 ``content`` 为 ``null``、不给材料图（D2）。
+         *     打印不过滤题库状态——卷里存的题原样打印，哪怕后来改回待复核。不存在 / 跨租户 → 404。
+         */
         get: operations["getPaperPrintData"];
         put?: never;
         post?: never;
@@ -2207,6 +2376,8 @@ export interface components {
         };
         /** BankMaterialAssetOut */
         BankMaterialAssetOut: {
+            /** Height */
+            height?: number | null;
             /**
              * Id
              * Format: uuid
@@ -2216,6 +2387,8 @@ export interface components {
             imageUrl: string | null;
             /** Label */
             label: string;
+            /** Width */
+            width?: number | null;
         };
         /**
          * BankMaterialOut
@@ -2272,6 +2445,8 @@ export interface components {
          * @description 题卡上的一张题图。``role = answer`` 的图也在这里（标对 role，前端只在解析里显示）。
          */
         BankQuestionAssetOut: {
+            /** Height */
+            height?: number | null;
             /**
              * Id
              * Format: uuid
@@ -2285,6 +2460,8 @@ export interface components {
             /** Optionkey */
             optionKey: string | null;
             role: components["schemas"]["AssetRole"];
+            /** Width */
+            width?: number | null;
         };
         /**
          * BankQuestionDocumentOut
@@ -3554,6 +3731,25 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** PaperCreateIn */
+        PaperCreateIn: {
+            /** Folderid */
+            folderId?: string | null;
+            /** Items */
+            items: components["schemas"]["PaperItemIn"][];
+            settings: components["schemas"]["PaperSettingsIO"];
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+        };
+        /** PaperFolderCreateIn */
+        PaperFolderCreateIn: {
+            /** Name */
+            name: string;
+            /** Parentid */
+            parentId?: string | null;
+        };
         /** PaperFolderOut */
         PaperFolderOut: {
             /**
@@ -3563,8 +3759,50 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Papercount */
+            paperCount: number;
             /** Parentid */
             parentId: string | null;
+        };
+        /**
+         * PaperFolderUpdateIn
+         * @description ``name``/``parent_id`` 都可选——只传其中一个就只改那一项。区分「``parentId`` 缺省」与
+         *
+         *     「显式 ``null``」靠端点里读 ``model_fields_set``，不能只看这个字段的值（两种情况这里都是
+         *     ``None``），与 ``jianti_api.routers.question_folders.QuestionFolderUpdateRequest`` 同一个理由。
+         */
+        PaperFolderUpdateIn: {
+            /** Name */
+            name?: string | null;
+            /** Parentid */
+            parentId?: string | null;
+        };
+        /** PaperItemIn */
+        PaperItemIn: {
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Score */
+            score: number;
+            /** Sectionid */
+            sectionId: string;
+        };
+        /** PaperItemOut */
+        PaperItemOut: {
+            /** Inbank */
+            inBank: boolean;
+            question: components["schemas"]["BankQuestionOut"];
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Score */
+            score: number;
+            /** Sectionid */
+            sectionId: string;
         };
         /** PaperLibraryOut */
         PaperLibraryOut: {
@@ -3573,44 +3811,25 @@ export interface components {
             /** Papers */
             papers: components["schemas"]["PaperSummaryOut"][];
         };
+        /**
+         * PaperMetaIn
+         * @description 改名 / 移动。两项都可选；``folderId`` 显式 ``null`` = 移到根，缺省 = 不动
+         *
+         *     （端点读 ``model_fields_set``）。
+         */
+        PaperMetaIn: {
+            /** Folderid */
+            folderId?: string | null;
+            /** Title */
+            title?: string | null;
+        };
         /** PaperOut */
         PaperOut: {
             /**
-             * Id
-             * Format: uuid
+             * Createdat
+             * Format: date-time
              */
-            id: string;
-            /** Questions */
-            questions: components["schemas"]["QuestionOut"][];
-            /** Settings */
-            settings: {
-                [key: string]: unknown;
-            };
-            /** Subtitle */
-            subtitle: string;
-            /** Title */
-            title: string;
-        };
-        /** PaperPrintDataOut */
-        PaperPrintDataOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Questions */
-            questions: components["schemas"]["PrintQuestionOut"][];
-            /** Settings */
-            settings: {
-                [key: string]: unknown;
-            };
-            /** Subtitle */
-            subtitle: string;
-            /** Title */
-            title: string;
-        };
-        /** PaperSummaryOut */
-        PaperSummaryOut: {
+            createdAt: string;
             /** Folderid */
             folderId: string | null;
             /**
@@ -3618,12 +3837,204 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Questioncount */
-            questionCount: number;
-            /** Stage */
-            stage: string;
+            /** Items */
+            items: components["schemas"]["PaperItemOut"][];
+            settings: components["schemas"]["PaperSettingsIO"];
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+            /** Totalscore */
+            totalScore: number;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /**
+         * PaperPreset
+         * @enum {string}
+         */
+        PaperPreset: "zhongkao_math" | "gaokao_math" | "daily_homework" | "classroom_quiz";
+        /** PaperPrintDataOut */
+        PaperPrintDataOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["PrintItemOut"][];
+            /** Materials */
+            materials: components["schemas"]["PrintMaterialOut"][];
+            settings: components["schemas"]["PaperSettingsIO"];
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+            variant: components["schemas"]["PrintVariant"];
+        };
+        /**
+         * PaperSectionIO
+         * @description 一个板块。``title`` 不含序号（序号由卷面按非空板块的顺序生成，R5）。
+         */
+        PaperSectionIO: {
+            /** Acceptedtypes */
+            acceptedTypes: components["schemas"]["QuestionType"][];
+            /** Defaultscore */
+            defaultScore: number;
+            /** Id */
+            id: string;
+            /** Scoresequence */
+            scoreSequence?: number[];
+            /** Title */
+            title: string;
+        };
+        /**
+         * PaperSettingsIO
+         * @description 试卷设置 v1（R2，存 ``papers.settings``）。题目顺序、分值、所属板块只在条目里。
+         */
+        PaperSettingsIO: {
+            /**
+             * Columns
+             * @enum {integer}
+             */
+            columns: 1 | 2;
+            /** Notice */
+            notice: string;
+            presetKey: components["schemas"]["PaperPreset"];
+            /** Sections */
+            sections: components["schemas"]["PaperSectionIO"][];
+            /** Showcandidateinfo */
+            showCandidateInfo: boolean;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "middle" | "high";
             /** Subject */
             subject: string;
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+        };
+        /**
+         * PaperSummaryOut
+         * @description 试卷库的一行。``subject``/``stage``/``presetKey``/``columns`` 取自设置（不合 v1 时为回落值）。
+         */
+        PaperSummaryOut: {
+            /** Assignmentcount */
+            assignmentCount: number;
+            /**
+             * Columns
+             * @enum {integer}
+             */
+            columns: 1 | 2;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Folderid */
+            folderId: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            presetKey: components["schemas"]["PaperPreset"];
+            /** Questioncount */
+            questionCount: number;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "middle" | "high";
+            /** Subject */
+            subject: string;
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+            /** Totalscore */
+            totalScore: number;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /** PaperTemplateAdjustablesIO */
+        PaperTemplateAdjustablesIO: {
+            /**
+             * Columns
+             * @enum {integer}
+             */
+            columns: 1 | 2;
+            /**
+             * Notice
+             * @default
+             */
+            notice: string;
+            /** Sections */
+            sections: components["schemas"]["TemplateSectionIO"][];
+            /** Showcandidateinfo */
+            showCandidateInfo: boolean;
+        };
+        /** PaperTemplateIn */
+        PaperTemplateIn: {
+            adjustables: components["schemas"]["PaperTemplateAdjustablesIO"];
+            /** Name */
+            name: string;
+            presetKey: components["schemas"]["PaperPreset"];
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "middle" | "high";
+            /** Subject */
+            subject: string;
+        };
+        /** PaperTemplateOut */
+        PaperTemplateOut: {
+            adjustables: components["schemas"]["PaperTemplateAdjustablesIO"];
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            presetKey: components["schemas"]["PaperPreset"];
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "middle" | "high";
+            /** Subject */
+            subject: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /**
+         * PaperWriteIn
+         * @description 保存（``PUT``，整体替换）与新建的共同部分。``items`` 的顺序就是卷面顺序。
+         */
+        PaperWriteIn: {
+            /** Items */
+            items: components["schemas"]["PaperItemIn"][];
+            settings: components["schemas"]["PaperSettingsIO"];
             /** Subtitle */
             subtitle: string;
             /** Title */
@@ -3679,6 +4090,53 @@ export interface components {
         };
         /** PrintAssetOut */
         PrintAssetOut: {
+            /** Height */
+            height: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label */
+            label: string;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+            /** Url */
+            url: string | null;
+            /** Width */
+            width: number | null;
+        };
+        /** PrintItemOut */
+        PrintItemOut: {
+            /** Analysis */
+            analysis: string | null;
+            /** Answer */
+            answer: string | null;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets: components["schemas"]["PrintAssetOut"][];
+            /** Materialid */
+            materialId: string | null;
+            /** Options */
+            options: components["schemas"]["PrintOptionOut"][];
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Score */
+            score: number;
+            /** Sectionid */
+            sectionId: string;
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
+        };
+        /** PrintMaterialAssetOut */
+        PrintMaterialAssetOut: {
+            /** Height */
+            height: number | null;
             /**
              * Id
              * Format: uuid
@@ -3688,21 +4146,33 @@ export interface components {
             label: string;
             /** Url */
             url: string | null;
+            /** Width */
+            width: number | null;
         };
-        /** PrintQuestionOut */
-        PrintQuestionOut: {
+        /** PrintMaterialOut */
+        PrintMaterialOut: {
             /** Assets */
-            assets: components["schemas"]["PrintAssetOut"][];
+            assets: components["schemas"]["PrintMaterialAssetOut"][];
+            /** Content */
+            content: string | null;
             /**
              * Id
              * Format: uuid
              */
             id: string;
-            /** Number */
-            number: string;
-            /** Stem */
-            stem: string;
         };
+        /** PrintOptionOut */
+        PrintOptionOut: {
+            /** Content */
+            content: string;
+            /** Key */
+            key: string;
+        };
+        /**
+         * PrintVariant
+         * @enum {string}
+         */
+        PrintVariant: "student" | "answers";
         /**
          * Purpose
          * @description 上传/存储的用途，决定大小上限、允许的内容类型、以及 key 归属哪个模板。
@@ -4448,6 +4918,61 @@ export interface components {
             /** Profileid */
             profileId: string | null;
         };
+        /** SmartFillAdditionOut */
+        SmartFillAdditionOut: {
+            question: components["schemas"]["BankQuestionOut"];
+            /** Score */
+            score: number;
+            /** Sectionid */
+            sectionId: string;
+        };
+        /**
+         * SmartFillIn
+         * @description 无状态：收当前草稿（学科 / 学段 / 板块状态 / 已选条目），算出建议补进的题（R16）。
+         */
+        SmartFillIn: {
+            /** Items */
+            items?: components["schemas"]["PaperItemIn"][];
+            /** Sections */
+            sections: components["schemas"]["SmartFillSectionIn"][];
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "middle" | "high";
+            /** Subject */
+            subject: string;
+            /**
+             * Targettotal
+             * @default 100
+             */
+            targetTotal: number;
+        };
+        /** SmartFillOut */
+        SmartFillOut: {
+            /** Additions */
+            additions: components["schemas"]["SmartFillAdditionOut"][];
+            /** Shortfall */
+            shortfall: number;
+            /** Targettotal */
+            targetTotal: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * SmartFillSectionIn
+         * @description 请求里携带的板块状态——与 ``PaperSectionIO`` 同形状，缺 ``title``（算法用不到）。
+         */
+        SmartFillSectionIn: {
+            /** Acceptedtypes */
+            acceptedTypes: components["schemas"]["QuestionType"][];
+            /** Defaultscore */
+            defaultScore: number;
+            /** Id */
+            id: string;
+            /** Scoresequence */
+            scoreSequence?: number[];
+        };
         /**
          * TagOut
          * @description 题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），
@@ -4491,6 +5016,19 @@ export interface components {
             name: string;
             /** Reason */
             reason: string;
+        };
+        /** TemplateSectionIO */
+        TemplateSectionIO: {
+            /** Acceptedtypes */
+            acceptedTypes: components["schemas"]["QuestionType"][];
+            /** Defaultscore */
+            defaultScore: number;
+            /** Id */
+            id: string;
+            /** Scoresequence */
+            scoreSequence?: number[];
+            /** Title */
+            title: string;
         };
         /** TenantListResponse */
         TenantListResponse: {
@@ -6527,6 +7065,112 @@ export interface operations {
             };
         };
     };
+    createPaperFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperFolderCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperFolderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletePaperFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updatePaperFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperFolderUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperFolderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getPaperLibrary: {
         parameters: {
             query?: never;
@@ -6546,6 +7190,219 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaperLibraryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPaperTemplates: {
+        parameters: {
+            query?: {
+                subject?: string | null;
+                stage?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperTemplateOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createPaperTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperTemplateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperTemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replacePaperTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperTemplateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperTemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletePaperTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createPaper: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    smartFillPaper: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmartFillIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmartFillOut"];
                 };
             };
             /** @description Validation Error */
@@ -6593,9 +7450,153 @@ export interface operations {
             };
         };
     };
-    getPaperPrintData: {
+    savePaper: {
         parameters: {
             query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                paper_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperWriteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletePaper: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                paper_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updatePaperMeta: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                paper_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperMetaIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    copyPaper: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                paper_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPaperPrintData: {
+        parameters: {
+            query?: {
+                variant?: components["schemas"]["PrintVariant"];
+            };
             header?: {
                 "X-Tenant-Id"?: string | null;
                 authorization?: string | null;
