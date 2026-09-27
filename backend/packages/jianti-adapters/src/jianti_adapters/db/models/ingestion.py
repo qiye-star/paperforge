@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, text
+from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -26,6 +27,20 @@ from jianti_adapters.db.enums import (
 from jianti_adapters.db.mixins import CreatedByMixin, TenantScoped, TimestampMixin, UUIDPrimaryKey
 from jianti_adapters.db.types import enum_col
 from jianti_core.time import now
+from jianti_domains.ingestion.document_dedup import document_name_key
+
+
+def _name_key_from_name(context: DefaultExecutionContext) -> str:
+    """``documents.name_key`` 的 INSERT 默认值：由同一行的 ``name`` 算出
+    （``document_dedup.document_name_key``）。
+
+    放在列默认值里而不是每个建文档的地方各算一次：``POST /documents``、测试种子、以后 11 阶段的合成文档
+    都经过这里，
+    名字和键不会有一处忘了同步。显式传了 ``name_key`` 的插入不走这里。
+    """
+    # SQLAlchemy 没给 ``get_current_parameters`` 标类型（2.0 仍是 untyped）。
+    params: dict[str, Any] = context.get_current_parameters()  # type: ignore[no-untyped-call]
+    return document_name_key(str(params["name"]))
 
 
 class Document(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Base):
@@ -61,9 +76,17 @@ class Document(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
     #: 为 NULL 时管道恒走 vision_single，行为与 08 阶段现状完全一致，这是 08b「回退
     #: 方案」的字面实现：停止在前端填充这个字段即可整体退回纯视觉，不需要改任何代码。
     text_parse_result: Mapped[dict[str, Any] | None]
+    #: 10f 同名拦截（决策 40）：``document_dedup.document_name_key(name)``。文档没有改名接口，只在插入时写。
+    name_key: Mapped[str] = mapped_column(default=_name_key_from_name)
+    #: 10f 整卷内容查重（决策 41）：第一次入队时按页码顺序算好的逐页文字指纹
+    #: （``document_dedup.page_fingerprint``，
+    #: 没有可比文字的页为 ``null``）；为空表示还没入过队（或是 10f 之前的文档、还没补算）。
+    page_fingerprints: Mapped[list[Any] | None]
 
     __table_args__ = (
         Index("ix_documents_tenant_id_created_at", "tenant_id", "created_at"),
+        # 迁移 0012：同名查询 ``tenant_id + name_key``。**不唯一**——教师点「仍然上传」后同名文档可以并存。
+        Index("ix_documents_tenant_id_name_key", "tenant_id", "name_key"),
         # 迁移 0007：``POST /documents`` 的去重查询谓词就是 ``tenant_id + checksum``
         # （``jianti_domains.ingestion.document_dedup``），没有这条索引就是一次全表扫描。
         # **部分唯一**（``WHERE status <> 'failed'``）——查询侧的谓词有三个条件，唯一性

@@ -26,6 +26,12 @@
 > 按 part、`persist_question` 不删教师绑上去的题图、`finish_run`/`replace_materials` 把绑在被删对象上的图退回 `pending`
 > （`UNDECIDED_LOOSE_IMAGE`）、`load_integrity` 带待绑定图片；`admin/gc_objects.py` 引用集加 `material_assets.storage_key`、
 > 诱饵集加 `document_images.image_key`。
+>
+> 10f（`docs/rebuild/10f`）：模型 `Document.name_key`（插入默认值由 `name` 算出）/`page_fingerprints`、`QuestionMergeGroup`（bank）与
+> `Question.fingerprint`/`merge_opt_out`/`merge_group_id`（迁移 `0012`~`0014`）；新包 `bank/question_groups.py`（题目合并的全部读写：
+> `document_fingerprints`、`enter_bank*`、`leave_group`/`leave_groups_for_document`、`opt_out`/`set_main`、`find_merge_targets`、
+> `load_provenance`/`load_source_rows`）；`ingestion/fingerprints.py`（逐页文字指纹取数）；`admin/backfill_fingerprints.py`、
+> `admin/backfill_merge.py`；`gc_objects` 诱饵集加 `documents.name_key`。
 
 ## 结构
 

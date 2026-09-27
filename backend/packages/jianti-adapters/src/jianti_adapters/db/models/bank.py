@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint, text
+from sqlalchemy import ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -95,6 +95,18 @@ class Question(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
     material_id: Mapped[UUID | None] = mapped_column(ForeignKey("question_materials.id", ondelete="SET NULL"))
     #: 在材料内的顺序（0 起），``material_id`` 为空时也为空。
     material_order: Mapped[int | None]
+    #: docs/rebuild/10f §4.2（决策 42）：**进入题库时**按当时内容算好的题目指纹
+    #: （``jianti_domains.bank.question_groups.question_fingerprint``），之后改题不重算——它记的是
+    #: 「原卷上这道题长什么样」，同一份卷以后再导入仍能认回这一组。为空：还没进过题库，或不参与合并
+    #: （题干太短、同文档撞指纹）。
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    #: 教师点过「不是同一道题 / 拆开」：以后不再自动合并。
+    merge_opt_out: Mapped[bool] = mapped_column(default=False)
+    #: 所在的合并组（同一道题的几份）；不在组里为空。组被解散时回到空。``use_alter``：与
+    #: ``question_merge_groups.main_question_id`` 互相引用，建表时这条外键要晚一步加。
+    merge_group_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("question_merge_groups.id", ondelete="SET NULL", use_alter=True)
+    )
 
     __table_args__ = (
         UniqueConstraint("document_id", "section_id", "number"),
@@ -104,6 +116,30 @@ class Question(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
         Index("ix_questions_parent_question_id", "parent_question_id"),
         Index("ix_questions_tenant_id_visibility", "tenant_id", "visibility"),
         Index("ix_questions_material_id", "material_id"),
+        Index("ix_questions_tenant_id_fingerprint", "tenant_id", "fingerprint"),
+        Index("ix_questions_merge_group_id", "merge_group_id"),
+    )
+
+
+class QuestionMergeGroup(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """同一道题的几份（docs/rebuild/10f §4.2，决策 42）：题库里只显示主版本一张卡，卡上列出全部来源。
+
+    成员是普通题目（``questions.merge_group_id`` 指过来），每份文档至多一道。``owner_id`` 是这几份题所在文档的
+    上传者——只在同一位老师自己的题里合并。``main_question_id`` 对 ``questions`` 是 **RESTRICT**：主版本所在的
+    文档被删之前，应用必须先换好主版本（``jianti_adapters.bank.question_groups.leave_group``），数据库兜底。
+    """
+
+    __tablename__ = "question_merge_groups"
+
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    main_question_id: Mapped[UUID] = mapped_column(ForeignKey("questions.id", ondelete="RESTRICT"))
+    #: 教师点过「设为主版本」：之后新来的一份即使有答案也不自动换。
+    main_pinned: Mapped[bool] = mapped_column(default=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "owner_id", "fingerprint"),
+        Index("ix_question_merge_groups_main_question_id", "main_question_id"),
     )
 
 

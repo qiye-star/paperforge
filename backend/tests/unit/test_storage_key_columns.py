@@ -71,5 +71,6 @@ def test_non_storage_key_columns_are_the_known_decoys() -> None:
         "submission_answers.choice_keys",
         "paper_templates.preset_key",
         "document_images.image_key",
+        "documents.name_key",
     }
     assert NON_STORAGE_KEY_COLUMNS == expected

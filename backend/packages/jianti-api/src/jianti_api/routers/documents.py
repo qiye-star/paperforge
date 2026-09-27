@@ -19,6 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sse_starlette import EventSourceResponse
 
+from jianti_adapters.bank.question_groups import (
+    MergeTarget,
+    enter_bank_for_document,
+    find_merge_targets,
+    leave_groups_for_document,
+    load_provenance,
+    load_source_rows,
+)
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
@@ -57,6 +65,7 @@ from jianti_adapters.db.models.ingestion import (
 )
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.db.session import session_scope
+from jianti_adapters.ingestion.fingerprints import load_page_fingerprints
 from jianti_adapters.ingestion.repository import UNDECIDED_LOOSE_IMAGE, enqueue_document_extraction
 from jianti_adapters.queue.events import ProgressSnapshot
 from jianti_adapters.queue.progress import ProgressBus, load_snapshot
@@ -78,18 +87,24 @@ from jianti_api.routers.questions import (
     # （``PUT /questions/{id}/regions``）与审核复合视图必须是同一个 schema，两个同名模型
     # 会被 FastAPI 一起改写成长名。方向不变——documents 本来就 import questions 的模型。
     QuestionRegionOut,
+    QuestionSourceOut,
     TagOut,
     build_cropped_question_asset,
+    build_question_out,
     crop_page_image,
     cropper,
     load_document_section,
     load_question_tags,
+    provenance_update,
     question_number_taken,
+    source_out,
 )
 from jianti_api.schemas import CamelModel
 from jianti_api.sse import iter_progress_events, parse_last_event_id
 from jianti_core.errors import (
     DocumentHasReferencedQuestionsError,
+    DuplicateDocumentContentError,
+    DuplicateDocumentNameError,
     DuplicateQuestionNumberError,
     InvalidStorageKeyError,
     LooseImageStatusConflictError,
@@ -101,7 +116,12 @@ from jianti_core.errors import (
 from jianti_core.time import now
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
-from jianti_domains.ingestion.document_dedup import DocumentDedupDecision, decide_document_dedup
+from jianti_domains.ingestion.document_dedup import (
+    DocumentDedupDecision,
+    decide_document_dedup,
+    document_name_key,
+    match_document_content,
+)
 from jianti_domains.ingestion.integrity import (
     DocumentIntegrity,
     IntegrityCode,
@@ -183,6 +203,9 @@ class DocumentCreateRequest(CamelModel):
     source_region: str | None = None
     source_textbook: str | None = None
     source_school: str | None = None
+    #: 10f 同名拦截（决策 40）：教师在「该文档已上传」上点了「仍然上传」。为假时同名就 409
+    #: ``duplicate_document_name``。
+    allow_duplicate_name: bool = False
 
 
 class DocumentCreateResult(CamelModel):
@@ -215,21 +238,55 @@ async def _find_non_failed_by_checksum(
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+async def _raise_if_same_name(session: AsyncSession, tenant_id: UUID, name: str) -> None:
+    """10f §2.2：同租户里已有同名（``name_key`` 相同）、不是 ``failed`` 的文档就 409，``extra`` 给最近一份。
+
+    ``failed`` 不算：那是一次坏掉的尝试，与 checksum 查重同一条谓词（``document_dedup`` 模块文档）。
+    """
+    key = document_name_key(name)
+    same_name = (
+        Document.tenant_id == tenant_id,
+        Document.name_key == key,
+        Document.status != DocumentStatus.FAILED,
+    )
+    latest = (
+        await session.execute(
+            select(Document)
+            .where(*same_name)
+            .order_by(Document.created_at.desc(), Document.id.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if latest is None:
+        return
+    count = (await session.execute(select(func.count()).select_from(Document).where(*same_name))).scalar_one()
+    raise DuplicateDocumentNameError(
+        existing_document_id=str(latest.id),
+        existing_name=latest.name,
+        existing_status=latest.status.value,
+        existing_created_at=latest.created_at.isoformat(),
+        same_name_count=count,
+    )
+
+
 @router.post(
     "",
     response_model=DocumentCreateResult,
     status_code=200,
     operation_id="createDocument",
-    summary="注册原卷（按租户 + checksum 去重）",
+    summary="注册原卷（按租户 + checksum 复用；同名 409，除非 allowDuplicateName）",
 )
 async def create_document(
     payload: DocumentCreateRequest,
     ctx: Annotated[TenantContext, Depends(require(Action.DOCUMENT_UPLOAD))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DocumentCreateResult:
+    """先按 checksum 复用（同一个文件，现状）；没命中再按文件名拦（10f §2.2），拦下时**不建行**。"""
     existing = await _find_non_failed_by_checksum(session, ctx.tenant_id, payload.checksum)
     if existing is not None and decide_document_dedup(existing.status) is DocumentDedupDecision.REUSE:
         return DocumentCreateResult(document_id=existing.id, dedup=True, status=existing.status)
+    if not payload.allow_duplicate_name:
+        await _raise_if_same_name(session, ctx.tenant_id, payload.name)
 
     document = Document(
         tenant_id=ctx.tenant_id,
@@ -1597,8 +1654,8 @@ async def create_document_question(
         raise
     await nested.commit()
 
-    # 新插入的题没有任何标签，``QuestionOut`` 的默认空列表即是正确形状。
-    return QuestionOut.model_validate(question)
+    # 新插入的题没有任何标签；来源（10f §4.5）与其余 ``QuestionOut`` 路径同一处组装。
+    return await build_question_out(session, ctx, question)
 
 
 class ConfirmOriginalUploadRequest(CamelModel):
@@ -1744,6 +1801,52 @@ class QueueDocumentRequest(CamelModel):
     #: 字面实现：前端不填这个字段，系统就整体退回纯视觉。
     #: 具体 JSON 形状见 `jianti_domains.ingestion.parse_result_json`。
     text_parse_result: dict[str, Any] | None = None
+    #: 10f 整卷内容查重（决策 41）：教师点了「仍然识别」（或在同名拦截处点过「仍然上传」）。为假时，第一次入队
+    #: 与一份已入队的文档逐页 ≥ 90% 一致就 409 ``duplicate_document_content``。
+    allow_duplicate_content: bool = False
+
+
+#: 内容查重的候选：已经入过队的文档（``uploading`` 的还没传完或没入队，``failed`` 是坏掉的尝试）。
+_CONTENT_DEDUP_CANDIDATE_STATUSES: Final = (
+    DocumentStatus.EXTRACTING,
+    DocumentStatus.REVIEWING,
+    DocumentStatus.COMPLETE,
+)
+
+
+async def _raise_if_same_content(
+    session: AsyncSession, ctx: TenantContext, document: Document, fingerprints: Sequence[str | None]
+) -> None:
+    """10f §3.2：同租户、同页数、已入过队的文档里，按上传时间正序找第一份逐页 ≥ 90% 一致的，找到就 409。"""
+    candidates = (
+        await session.execute(
+            select(Document)
+            .where(
+                Document.tenant_id == ctx.tenant_id,
+                Document.id != document.id,
+                Document.page_count == document.page_count,
+                Document.status.in_(_CONTENT_DEDUP_CANDIDATE_STATUSES),
+                Document.page_fingerprints.is_not(None),
+            )
+            .order_by(Document.created_at.asc(), Document.id.asc())
+        )
+    ).scalars()
+    for candidate in candidates:
+        stored = candidate.page_fingerprints
+        if not isinstance(stored, list):
+            continue
+        existing = [item if isinstance(item, str) else None for item in stored]
+        match = match_document_content(fingerprints, existing)
+        if match is None:
+            continue
+        raise DuplicateDocumentContentError(
+            existing_document_id=str(candidate.id),
+            existing_name=candidate.name,
+            existing_status=candidate.status.value,
+            existing_created_at=candidate.created_at.isoformat(),
+            matched_pages=match.matched_pages,
+            compared_pages=match.compared_pages,
+        )
 
 
 class QueueDocumentResult(CamelModel):
@@ -1758,7 +1861,7 @@ class QueueDocumentResult(CamelModel):
     response_model=QueueDocumentResult,
     status_code=202,
     operation_id="queueDocumentExtraction",
-    summary="提交识题任务入队",
+    summary="提交识题任务入队（第一次入队时按逐页文字查内容相同的文档，除非 allowDuplicateContent）",
 )
 async def queue_document_extraction(
     document_id: UUID,
@@ -1768,6 +1871,15 @@ async def queue_document_extraction(
     queue: Annotated[TaskQueuePort, Depends(task_queue)],
 ) -> QueueDocumentResult:
     document = await _get_document_or_404(session, ctx, document_id)
+    # 10f §3.2：只在第一次入队（还是 ``uploading``）时算逐页指纹并查内容相同的文档——重新识别、失败后重试不查。
+    # 放行的也写指纹，后来的副本才对得上它；409 时整个请求回滚，指纹下次入队再算。
+    if document.status is DocumentStatus.UPLOADING:
+        fingerprints = await load_page_fingerprints(
+            session, tenant_id=ctx.tenant_id, document_id=document.id, page_count=document.page_count
+        )
+        if not payload.allow_duplicate_content:
+            await _raise_if_same_content(session, ctx, document, fingerprints)
+        document.page_fingerprints = list(fingerprints)
     # ORM 对象已经 attach 在这个事务的 session 上——直接赋值即可，不需要单独一条
     # UPDATE 语句，SQLAlchemy 的 unit-of-work 会在下面的 commit() 里一并写出。
     document.text_parse_result = payload.text_parse_result
@@ -2122,6 +2234,16 @@ class TagSuggestionOut(CamelModel):
     reason: str
 
 
+class MergeTargetOut(CamelModel):
+    """10f §4.5 / §六：审核台上的「入库后合并」——会合并过去的那道题（组的主版本或那道单题）。"""
+
+    question_id: UUID
+    source: QuestionSourceOut
+    has_answer: bool
+    #: 入库后卡片显示哪一份：``existing`` = 题库里已有的那份，``this`` = 这一份（它有答案而那份没有）。
+    display_after_merge: Literal["existing", "this"]
+
+
 class QuestionReviewOut(QuestionOut):
     """审核台里的一题：``QuestionOut`` + 双路一致性事实 + 图资产 + 分段框选。
 
@@ -2140,6 +2262,8 @@ class QuestionReviewOut(QuestionOut):
     #: 10d §三：共用材料的 id 与在材料内的顺序；不属于任何材料时为 null。
     material_id: UUID | None = None
     material_order: int | None = None
+    #: 10f §4.5：还没进题库、入库后会与题库里同一道题合并时给出；已在合并组里的题看 ``merge``。
+    merge_target: MergeTargetOut | None = None
 
 
 class DocumentSectionReviewOut(CamelModel):
@@ -2544,6 +2668,28 @@ def _finite_y(bbox: object) -> float | None:
     return float(value)
 
 
+async def _merge_targets_out(
+    session: AsyncSession, ctx: TenantContext, document: Document, questions: Sequence[Question]
+) -> dict[UUID, MergeTargetOut]:
+    """10f §4.5：本文档还没进题库的题里，入库后会合并的那些（带目标题的来源）。"""
+    targets: dict[UUID, MergeTarget] = await find_merge_targets(
+        session, tenant_id=ctx.tenant_id, document=document, questions=questions
+    )
+    rows = await load_source_rows(
+        session, tenant_id=ctx.tenant_id, question_ids=[target.question_id for target in targets.values()]
+    )
+    return {
+        question_id: MergeTargetOut(
+            question_id=target.question_id,
+            source=source_out(rows[target.question_id]),
+            has_answer=target.has_answer,
+            display_after_merge=target.display_after_merge,
+        )
+        for question_id, target in targets.items()
+        if target.question_id in rows
+    }
+
+
 def _question_review_out(
     question: Question,
     *,
@@ -2553,6 +2699,8 @@ def _question_review_out(
     regions: list[QuestionRegionOut],
     answer_regions: list[AnswerRegionOut],
     tag_suggestions: list[TagSuggestionOut],
+    provenance_fields: dict[str, Any],
+    merge_target: MergeTargetOut | None,
 ) -> QuestionReviewOut:
     """``QuestionReviewOut.model_validate`` + 注入标签/双路事实/资产/框选。
 
@@ -2573,6 +2721,8 @@ def _question_review_out(
             "tag_suggestions": tag_suggestions,
             "material_id": question.material_id,
             "material_order": question.material_order,
+            **provenance_fields,
+            "merge_target": merge_target,
         }
     )
 
@@ -2654,6 +2804,8 @@ async def get_document_review(
         session, ctx, question_ids, [region for region in all_regions if region.part is RegionPart.ANSWER]
     )
     suggestions_by_question = await _load_tag_suggestions(session, ctx, question_ids)
+    provenance_by_question = await load_provenance(session, tenant_id=ctx.tenant_id, questions=questions)
+    merge_targets_by_question = await _merge_targets_out(session, ctx, document, questions)
     material_assets = await _load_material_assets(session, ctx, document_id=document_id)
     loose_images = list(
         (
@@ -2752,6 +2904,10 @@ async def get_document_review(
                         regions=regions_by_question.get(question.id, []),
                         answer_regions=answer_regions_by_question.get(question.id, []),
                         tag_suggestions=suggestions_by_question.get(question.id, []),
+                        provenance_fields=provenance_update(
+                            question, provenance_by_question.get(question.id)
+                        ),
+                        merge_target=merge_targets_by_question.get(question.id),
                     )
                     for question in rows
                 ],
@@ -3030,6 +3186,8 @@ async def approve_document(
 
     document.status = DocumentStatus.COMPLETE
     await session.flush()
+    # 10f §4.3：同一事务里，本文档每道已通过的题进入题库——与题库里同一道题合并显示。
+    await enter_bank_for_document(session, tenant_id=ctx.tenant_id, document=document)
     return ApproveDocumentResult(document_id=document.id, status=document.status)
 
 
@@ -3175,9 +3333,14 @@ async def delete_document(
     # ``InFailedSqlTransactionError``——捕获异常本身不够，必须让这次失败待在能单独回滚的
     # SAVEPOINT 里，session 剩下的部分才可用（也是这个模式能在 tests/api 的内存 SQLite 上
     # 原样编译、原样工作的原因）。回滚之后**没有任何行被删掉**——不存在"删了一半"的中间态。
+    #
+    # 10f §4.3：本文档里在合并组里的题先离组——主版本换人，并把老师在题库里看到的内容抄给接任的那份；
+    # 放在同一个 SAVEPOINT 里，题目被组卷引用、删不掉时这些改动一并撤销。
+    document_key = document.id
     nested = await session.begin_nested()
-    await session.delete(document)
     try:
+        await leave_groups_for_document(session, tenant_id=ctx.tenant_id, document_id=document_key)
+        await session.delete(document)
         await session.flush()
     except IntegrityError:
         await nested.rollback()

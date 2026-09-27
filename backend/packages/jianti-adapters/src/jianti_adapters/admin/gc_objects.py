@@ -71,6 +71,7 @@ NON_STORAGE_KEY_COLUMNS: frozenset[str] = frozenset(
         "submission_answers.choice_keys",  # 学生勾选的选项字母，不是存储 key
         "paper_templates.preset_key",  # 排版预设名
         "document_images.image_key",  # 10e：路径 A 的页内图片 id（pdf.js 对象名），不是存储 key
+        "documents.name_key",  # 10f：同名拦截用的文件名比对键
     }
 )
 

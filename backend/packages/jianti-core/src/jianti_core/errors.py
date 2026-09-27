@@ -401,6 +401,30 @@ class LooseImageStatusConflictError(ConflictError):
     default_message = "这张图片的处理状态已经变了，请刷新后重试"
 
 
+class DuplicateDocumentNameError(ConflictError):
+    """docs/rebuild/10f §二（决策 40）：同租户里已有同名（``name_key`` 相同）、状态不是 ``failed`` 的文档。
+
+    注册时抛出，**不建行**——原卷与页图都还没传。``extra`` 带最近一份同名文档的 ``existing_document_id`` /
+    ``existing_name`` / ``existing_status`` / ``existing_created_at`` 与 ``same_name_count``；客户端带
+    ``allowDuplicateName: true`` 重发即放行（教师点了「仍然上传」）。
+    """
+
+    code = "duplicate_document_name"
+    default_message = "该文档已上传"
+
+
+class DuplicateDocumentContentError(ConflictError):
+    """docs/rebuild/10f §三（决策 41）：第一次入队时，逐页文字指纹与同租户一份已入队的文档 ≥ 90% 一致。
+
+    文档保持 ``uploading``、不建任务、不调模型。``extra`` 带那份文档的 ``existing_*`` 四项与
+    ``matched_pages`` / ``compared_pages``；客户端带 ``allowDuplicateContent: true`` 重新入队即放行
+    （「仍然识别」）。
+    """
+
+    code = "duplicate_document_content"
+    default_message = "内容与已有文档相同"
+
+
 class AssignmentClosedError(ConflictError):
     """作业已结束，需要先重新开放才能修改成绩（旧系统 ``AssignmentClosedError``）。"""
 

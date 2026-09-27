@@ -28,6 +28,14 @@
 > 同一文档同一节，否则 422）；新端点 `rebindLooseImage`（须 `bound`，否则 409；同一事务里删原图 → 清理变空的材料 →
 > 按新落点绑定，落点不变原样返回）。`_plan_bind`/`_bind_to`/`_release_loose_image` 由 bind/rebind/unbind 共用，
 > `_create_manual_material`/`_dissolve_material` 与 `createDocumentMaterial`/`deleteDocumentMaterial` 共用。
+>
+> 10f（`docs/rebuild/10f`）：`createDocument` 在 checksum 复用之后查同名（`_raise_if_same_name`，409 `duplicate_document_name`，
+> 不建行；请求体 `allowDuplicateName`）；`queueDocumentExtraction` 在文档还是 `uploading` 时写 `page_fingerprints` 并查同内容
+> （`_raise_if_same_content`，409 `duplicate_document_content`；`allowDuplicateContent`）。`QuestionOut` 加 `sources`/`merge`/
+> `mergeOptOut`，所有回执经 `_question_out`/`build_question_out`（含手动补题与审核视图的 `provenance_update`）；
+> `QuestionReviewOut.mergeTarget`；`approveDocument` 同一事务里 `enter_bank_for_document`，`_apply_question_update` 在状态变化时
+> 进出题库，`deleteDocument(with_questions)` 在同一个 SAVEPOINT 里先 `leave_groups_for_document` 再删；新端点
+> `optOutQuestionMerge`/`setQuestionMergeMain`；`listQuestions` 只返回卡片（不在组里 + 各组主版本）、加 `documentId`。
 
 ## 结构
 

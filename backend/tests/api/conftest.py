@@ -44,6 +44,7 @@ from jianti_adapters.db.models.bank import (
     QuestionAsset,
     QuestionExtractionVariant,
     QuestionMaterial,
+    QuestionMergeGroup,
     QuestionRegion,
     QuestionTag,
     QuestionTagSuggestion,
@@ -281,6 +282,8 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # ``document_images``，所以建它是所有 api 测试的前提，不只是 10e 的那几条。
     document_images_table = cast(Table, DocumentImage.__table__)
     material_assets_table = cast(Table, MaterialAsset.__table__)
+    # 10f §4.2：``questions.merge_group_id`` 指向它，``listQuestions`` 的「只返回卡片」谓词也要查它。
+    question_merge_groups_table = cast(Table, QuestionMergeGroup.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -327,6 +330,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     question_materials_table,
                     document_images_table,
                     material_assets_table,
+                    question_merge_groups_table,
                 ],
             )
         yield engine

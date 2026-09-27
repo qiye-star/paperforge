@@ -33,6 +33,11 @@
 > §8.1 的 `plan_bind_target`——一图多题的落点，决策 37——与 `is_bare_material` 空壳材料判定）；
 > 新 `ingestion/regions.py`（按 part 替换自动框、主框只跟题面框）；`integrity.py` 第六档 `PENDING_IMAGES`（优先级最低）；
 > `review_view` 的 `pending_image` 诊断；`ports.py` 的 `LooseImageDraft`/`RegionDraft.part`/`replace_loose_images`。
+>
+> 10f（`docs/rebuild/10f`）：顶层 `text_compare.py`（`normalize_text` 从 `crossvalidate` 移来，`bank` 与 `ingestion` 共用，
+> `crossvalidate` 重新导出）；`ingestion/document_dedup.py` 加 `document_name_key`（同名）、`page_fingerprint`/`match_document_content`
+> （整卷内容，≥ 3 页可比、≥ 90% 一致）；`bank/question_groups.py`（题目指纹、同文档撞指纹、主版本排序、加入换主版本、离组计划、
+> 答案不一致判定——与 `bank/dedupe.py` 的崩溃修复无关）。
 
 ## 结构
 

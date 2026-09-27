@@ -21,11 +21,22 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
+from jianti_adapters.bank.question_groups import (
+    LeaveReason,
+    Provenance,
+    SourceRow,
+    enter_bank_for_question,
+    leave_group,
+    load_provenance,
+    opt_out,
+    set_main,
+)
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
@@ -46,6 +57,7 @@ from jianti_adapters.db.models.bank import (
     Question,
     QuestionAsset,
     QuestionExtractionVariant,
+    QuestionMergeGroup,
     QuestionRegion,
     QuestionTag,
     Tag,
@@ -151,6 +163,39 @@ class TagOut(CamelModel):
     source: TagSource = TagSource.MANUAL
 
 
+class QuestionSourceOut(CamelModel):
+    """10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
+
+    副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
+    的 ``formatQuestionSource``）。
+    """
+
+    question_id: UUID
+    document_id: UUID
+    document_name: str
+    section_label: str
+    number: str
+    uploaded_at: datetime
+    #: 原卷 PDF 已被「只移除原卷」删掉（题目还在）。
+    source_removed: bool
+    has_answer: bool
+
+
+class QuestionMergeOut(CamelModel):
+    """10f §4.5（决策 42）：这道题所在的合并组（同一道题的几份）。
+
+    不在组里时 ``QuestionOut.merge`` 为 ``null``。
+    """
+
+    group_id: UUID
+    main_question_id: UUID
+    is_main: bool
+    #: 教师点过「设为主版本」——之后新来的一份即使有答案也不自动换。
+    pinned: bool
+    #: 组内有答案的几份，答案不全相同——卡片上标「各来源答案不一致」。
+    answers_disagree: bool
+
+
 class QuestionOut(CamelModel):
     id: UUID
     document_id: UUID
@@ -179,6 +224,11 @@ class QuestionOut(CamelModel):
     #: relationship（本阶段不允许改模型），所以不存在能直接 ``model_validate`` 出来的
     #: ``tags`` 属性；读取路径由 ``_question_out()`` 显式补上（见下方标签加载一节）。
     tags: list[TagOut] = Field(default_factory=list)
+    #: 10f §4.5：不在组里只有自己；在组里是全组，主版本在前。由 ``_question_out()`` 显式补上。
+    sources: list[QuestionSourceOut] = Field(default_factory=list)
+    merge: QuestionMergeOut | None = None
+    #: 教师点过「不是同一道题 / 拆开」：以后不再自动合并。
+    merge_opt_out: bool = False
 
     @field_validator("bbox", mode="before")
     @classmethod
@@ -224,12 +274,52 @@ async def load_question_tags(
     return grouped
 
 
-def _question_out(question: Question, tags: list[TagOut]) -> QuestionOut:
-    """``QuestionOut.model_validate`` + 注入标签——``model_copy(update=...)`` 不重跑校验，
+def source_out(row: SourceRow) -> QuestionSourceOut:
+    return QuestionSourceOut(
+        question_id=row.question_id,
+        document_id=row.document_id,
+        document_name=row.document_name,
+        section_label=row.section_label,
+        number=row.number,
+        uploaded_at=row.uploaded_at,
+        source_removed=row.source_removed,
+        has_answer=row.has_answer,
+    )
 
-    传进去的已经是 ``TagOut`` 实例，与 ``tags`` 字段的声明类型一致。
+
+def provenance_update(question: Question, provenance: Provenance | None) -> dict[str, Any]:
+    """``QuestionOut`` 的 ``sources``/``merge`` 两项（``model_copy(update=...)`` 用），审核视图也复用。"""
+    if provenance is None:
+        return {"sources": [], "merge": None}
+    merge = (
+        QuestionMergeOut(
+            group_id=provenance.group_id,
+            main_question_id=provenance.main_question_id,
+            is_main=provenance.main_question_id == question.id,
+            pinned=provenance.pinned,
+            answers_disagree=provenance.answers_disagree,
+        )
+        if provenance.group_id is not None and provenance.main_question_id is not None
+        else None
+    )
+    return {"sources": [source_out(row) for row in provenance.sources], "merge": merge}
+
+
+def _question_out(question: Question, tags: list[TagOut], provenance: Provenance | None) -> QuestionOut:
+    """``QuestionOut.model_validate`` + 注入标签与来源——``model_copy(update=...)`` 不重跑校验，
+
+    传进去的已经是 ``TagOut`` / ``QuestionSourceOut`` 实例，与字段的声明类型一致。
     """
-    return QuestionOut.model_validate(question).model_copy(update={"tags": tags})
+    return QuestionOut.model_validate(question).model_copy(
+        update={"tags": tags, **provenance_update(question, provenance)}
+    )
+
+
+async def build_question_out(session: AsyncSession, ctx: TenantContext, question: Question) -> QuestionOut:
+    """单题的完整 ``QuestionOut``（标签 + 来源）——详情、编辑回执、手动补题、合并操作的回执共用。"""
+    tags = (await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)).get(question.id, [])
+    provenance = await load_provenance(session, tenant_id=ctx.tenant_id, questions=[question])
+    return _question_out(question, tags, provenance.get(question.id))
 
 
 class _QuestionRepository(TenantRepository[Question]):
@@ -247,6 +337,8 @@ _SORT_ALLOWED = frozenset(_SORT_COLUMNS) - {"id"}  # id 由 parse_sort 自动追
 
 class QuestionListParams(PageParams):
     status: QuestionStatus | None = None
+    #: 10f §4.5：按来源文档筛——题目自己属于这份文档，或它所在的合并组里有这份文档的题。
+    document_id: UUID | None = None
 
 
 @router.get("", response_model=Page[QuestionOut], operation_id="listQuestions", summary="检索题库")
@@ -266,9 +358,37 @@ async def list_questions(
         default=(SortKey(field="updatedAt", descending=True),),
     )
 
-    filters = [Question.tenant_id == ctx.tenant_id]
+    filters = [
+        Question.tenant_id == ctx.tenant_id,
+        # 10f §4.5：只返回卡片——不在合并组里的题 + 各组的主版本（同一道题在题库里只出现一次）。
+        or_(
+            Question.merge_group_id.is_(None),
+            exists(
+                select(QuestionMergeGroup.id).where(
+                    QuestionMergeGroup.id == Question.merge_group_id,
+                    QuestionMergeGroup.main_question_id == Question.id,
+                )
+            ),
+        ),
+    ]
     if params.status is not None:
         filters.append(Question.status == params.status)
+    if params.document_id is not None:
+        member = aliased(Question)
+        filters.append(
+            or_(
+                Question.document_id == params.document_id,
+                and_(
+                    Question.merge_group_id.is_not(None),
+                    exists(
+                        select(member.id).where(
+                            member.merge_group_id == Question.merge_group_id,
+                            member.document_id == params.document_id,
+                        )
+                    ),
+                ),
+            )
+        )
 
     count_stmt = select(func.count()).select_from(Question).where(*filters)
     total = (await session.execute(count_stmt)).scalar_one()
@@ -283,8 +403,11 @@ async def list_questions(
     tags_by_question = await load_question_tags(
         session, [row.id for row in rows], tenant_id=ctx.tenant_id
     )
+    provenance = await load_provenance(session, tenant_id=ctx.tenant_id, questions=rows)
     return Page[QuestionOut](
-        items=[_question_out(row, tags_by_question.get(row.id, [])) for row in rows],
+        items=[
+            _question_out(row, tags_by_question.get(row.id, []), provenance.get(row.id)) for row in rows
+        ],
         pagination=Pagination.build(params, total=total),
     )
 
@@ -312,10 +435,7 @@ async def get_question(
     question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
     if question is None:
         raise NotFoundError()
-    tags = (
-        await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)
-    ).get(question.id, [])
-    return _question_out(question, tags)
+    return await build_question_out(session, ctx, question)
 
 
 async def load_document_section(
@@ -459,6 +579,7 @@ async def _apply_question_update(
     # 结果是 ``MissingGreenlet``（一个 500），而不是我们想抛的 409。实测踩到过。
     question_id_value = question.id
     document_id = question.document_id
+    status_before = question.status
 
     new_section_id = question.section_id
     if "section_id" in updates:
@@ -574,6 +695,57 @@ async def _apply_question_update(
         raise
     await nested.commit()
 
+    # 10f §4.3：状态改成 ``approved`` 的题若所属文档已入库，就在这一刻进入题库（能合并就合并）；
+    # 从 ``approved`` 改走的题离开它的合并组。放在 SAVEPOINT 之后：题号冲突的 409 不该留下半截合并。
+    if question.status is not status_before:
+        if question.status is QuestionStatus.APPROVED:
+            await enter_bank_for_question(session, tenant_id=ctx.tenant_id, question=question)
+        elif status_before is QuestionStatus.APPROVED:
+            await leave_group(
+                session, tenant_id=ctx.tenant_id, question=question, reason=LeaveReason.UNAPPROVED
+            )
+
+
+@router.post(
+    "/{question_id}/merge/opt-out",
+    response_model=QuestionOut,
+    operation_id="optOutQuestionMerge",
+    summary="不是同一道题 / 拆开：以后不再自动合并，在合并组里就离组（幂等）",
+)
+async def opt_out_question_merge(
+    question_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> QuestionOut:
+    """10f §4.5：审核台的「不是同一道题」与题库的「拆开」共用。
+
+    拆开的是主版本时，剩下的几份按规则选出新主版本。
+    """
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    await opt_out(session, tenant_id=ctx.tenant_id, question=question)
+    return await build_question_out(session, ctx, question)
+
+
+@router.post(
+    "/{question_id}/merge/main",
+    response_model=QuestionOut,
+    operation_id="setQuestionMergeMain",
+    summary="设为主版本（之后新来的一份不再自动换）；不在合并组里 409",
+)
+async def set_question_merge_main(
+    question_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> QuestionOut:
+    """10f §4.4：题库卡片、组卷、变式都改用这一份；原主版本的文件夹与教师标签转过来。"""
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    await set_main(session, tenant_id=ctx.tenant_id, question=question)
+    return await build_question_out(session, ctx, question)
+
 
 @router.patch(
     "/{question_id}",
@@ -598,11 +770,7 @@ async def patch_question(
         raise NotFoundError()
 
     await _apply_question_update(session, ctx, question, payload)
-
-    tags = (
-        await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)
-    ).get(question.id, [])
-    return _question_out(question, tags)
+    return await build_question_out(session, ctx, question)
 
 
 class BatchQuestionUpdateItem(QuestionPatchRequest):

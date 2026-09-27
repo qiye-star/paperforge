@@ -82,6 +82,15 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 10e §8.1（一图多题，决策 37）：`bind` 收 `questionIds`（1 题 = 题图；≥ 2 题 = 共用材料的图——都在同一则材料里就挂过去，
 > 否则新建人工材料，移空的空壳材料删掉；规则在 `ingestion/loose_images.plan_bind_target`）；新端点 `rebindLooseImage`
 > （原子改绑，落点不变原样返回）；`unbind`/`rebind` 拆掉只剩空壳（正文空、无框、无图）的材料。
+>
+> 10f（导入查重与题目合并，决策 40~43，`docs/rebuild/10f`）：迁移 `0012`~`0014`（`documents.name_key`、
+> `documents.page_fingerprints`、`question_merge_groups` + `questions.fingerprint`/`merge_opt_out`/`merge_group_id`）；
+> `POST /documents` 同名 409 `duplicate_document_name`（不建行，`allowDuplicateName` 放行）、第一次入队按逐页文字指纹
+> 409 `duplicate_document_content`（`allowDuplicateContent` 放行）；同一道题随多份文档入库、题库里只显示主版本一张卡
+> （规则在 `jianti_domains/bank/question_groups.py`，读写在 `jianti_adapters/bank/question_groups.py`：入库 / 单题通过时进入题库、
+> 改回待复核 / 拆开 / 删文档前离组）；`QuestionOut.sources`/`merge`/`mergeOptOut`、审核视图 `mergeTarget`、
+> 端点 `optOutQuestionMerge`/`setQuestionMergeMain`、`listQuestions` 只返回卡片 + `documentId` 筛选；`normalize_text` 移到顶层
+> `jianti_domains/text_compare.py`（`crossvalidate` 重新导出）。
 
 ## 依赖方向（由工具强制，不靠自觉）
 
@@ -123,6 +132,8 @@ uv run jianti-admin repair --list            # 运维修复命令（docs/rebuild
 uv run jianti-admin gc-objects --dry-run     # 对象回收，mark-sweep（docs/rebuild/06 §4.6）
 uv run jianti-admin reprice --profile-id <id> --dry-run   # 历史用量重算（docs/rebuild/07 §4.4）
 uv run jianti-admin backfill-creator --tenant-id <id> --user-id <id>   # 补记漏掉的上传者（docs/rebuild/10c 执行后修复）
+uv run jianti-admin backfill-fingerprints --tenant-id <id>             # 补逐页文字指纹（docs/rebuild/10f §三，默认 dry-run）
+uv run jianti-admin backfill-merge --tenant-id <id>                    # 补题目指纹、建合并组（docs/rebuild/10f §四，默认演练）
 uv run uvicorn jianti_api.main:app --reload --port 8000
 uv run arq jianti_worker.settings.WorkerSettings
 ```
@@ -171,6 +182,8 @@ uv run alembic upgrade head
 - **错误**：用类型化异常（`jianti_core.errors`），**禁止用错误消息文案做正则匹配来决定状态码**——旧系统就是那么干的，是明确要消灭的技术债。
 - **租户**：每张业务表都有 `tenant_id`（NOT NULL，没有例外——平台公共数据挂在 `kind='platform'` 的租户下，不是 `tenant_id IS NULL`，见 `docs/rebuild/04` 决策 1）；跨租户访问一律返回 **404 不是 403**。`tests/unit/test_tenant_coverage.py` 强制覆盖。
 - **出入参**：camelCase（`alias_generator=to_camel`），前端不做转换。
+- **测试分目录跑**：`tests/integration` 与 `tests/unit` 放进同一次 pytest 时，`test_log_redaction` 等 4 条靠 `caplog` 的单测会失败
+  （集成侧触发的 `configure_logging` 把 `jianti` 日志器设成 `propagate=False`，10f 之前就如此，与业务代码无关）——按目录分别跑。
 
 ## 相关文档
 

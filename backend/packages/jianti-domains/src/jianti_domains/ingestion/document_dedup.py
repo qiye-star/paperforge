@@ -20,13 +20,27 @@ PDF 再传一次必须落回原文档，否则同一份卷子会在题库里长�
 
 纯函数，零 IO，不 import SQLAlchemy——``DocumentStatus | None`` 由调用方从查出来的 ORM 行
 翻译而来（``None`` 表示该租户下没有同 checksum 的非 failed 行）。
+
+## 10f：同名与同内容（决策 40/41，``docs/rebuild/10f`` §二、§三）
+
+checksum 只认「同一个文件」。另存一次、改了 PDF 属性的副本字节不同，要靠另外两道：
+
+- ``document_name_key``：注册时按文件名拦（原卷与页图都还没传）；
+- ``page_fingerprint`` + ``match_document_content``：第一次入队时按逐页文字层拦（还没调模型）。
 """
 
 from __future__ import annotations
 
+import hashlib
+import re
+import unicodedata
+from collections.abc import Sequence
+from dataclasses import dataclass
 from enum import StrEnum
+from typing import Final
 
 from jianti_domains.enums import DocumentStatus
+from jianti_domains.text_compare import normalize_text
 
 
 class DocumentDedupDecision(StrEnum):
@@ -48,3 +62,60 @@ def decide_document_dedup(existing_status: DocumentStatus | None) -> DocumentDed
     if existing_status is None or existing_status is DocumentStatus.FAILED:
         return DocumentDedupDecision.CREATE
     return DocumentDedupDecision.REUSE
+
+
+_PDF_SUFFIX: Final = re.compile(r"\.pdf$", re.IGNORECASE)
+_SPACES: Final = re.compile(r"\s+")
+
+
+def document_name_key(name: str) -> str:
+    """同名比对用的键（决策 40）：NFKC → 去首尾空白与末尾 ``.pdf``（不分大小写）→ 空白压成一个
+    → ``casefold``。
+
+    「(1)」「- 副本」这类后缀**不去**：「模拟卷(2).pdf」可能是真正的第二套卷，改过名的副本交给内容查重。
+    迁移 ``0012`` 里有一份冻结副本给存量行回填，改这里的规则要同时想清楚存量行怎么办。
+    """
+    folded = unicodedata.normalize("NFKC", name).strip()
+    folded = _PDF_SUFFIX.sub("", folded).strip()
+    return _SPACES.sub(" ", folded).casefold()
+
+
+#: 一页归一化后少于这么多字，就当这一页没有可比的文字（封面、纯图页、扫描件）。
+PAGE_TEXT_MIN_CHARS: Final = 20
+#: 至少要有这么多页两边都有文字，才下「同一份卷」的判断——两三页的短文档不值得冒误判的险。
+MIN_COMPARED_PAGES: Final = 3
+#: 可比页里一致的比例达到这个值就算同一份卷（改过一两页的重导出版也拦得住，教师可以「仍然识别」）。
+CONTENT_MATCH_RATIO: Final = 0.9
+
+
+def page_fingerprint(text: str) -> str | None:
+    """一页文字层（``pages.text_layer.text``）的指纹：``normalize_text`` 后不足 20 字返回 ``None``。"""
+    folded = normalize_text(text)
+    if len(folded) < PAGE_TEXT_MIN_CHARS:
+        return None
+    return hashlib.sha256(folded.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class ContentMatch:
+    matched_pages: int
+    compared_pages: int
+
+
+def match_document_content(
+    new: Sequence[str | None], existing: Sequence[str | None]
+) -> ContentMatch | None:
+    """两份文档的逐页指纹是否说明它们是同一份卷（决策 41）。
+
+    页数不同 → 不是（试卷卷与答案卷页数不同，本来就是两份文档）；两边都有文字的页不足 3 页 → 不下判断；
+    其中一致的不足 90% → 不是。
+    """
+    if len(new) != len(existing):
+        return None
+    compared = [(a, b) for a, b in zip(new, existing, strict=True) if a is not None and b is not None]
+    if len(compared) < MIN_COMPARED_PAGES:
+        return None
+    matched = sum(1 for a, b in compared if a == b)
+    if matched / len(compared) < CONTENT_MATCH_RATIO:
+        return None
+    return ContentMatch(matched_pages=matched, compared_pages=len(compared))

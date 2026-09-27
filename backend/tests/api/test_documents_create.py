@@ -40,15 +40,21 @@ async def _create_document(
     client: AsyncClient,
     token: str,
     *,
-    name: str = "示例试卷",
+    name: str | None = None,
     checksum: str = "a" * 64,
     page_count: int = 1,
     **metadata: object,
 ) -> dict[str, Any]:
+    # 10f 起同名会被拦（``duplicate_document_name``）：默认名跟着 checksum 走，不同的文件不同名。
     response = await client.post(
         "/documents",
         headers=_auth_headers(token),
-        json={"name": name, "pageCount": page_count, "checksum": checksum, **metadata},
+        json={
+            "name": name or f"示例试卷-{checksum[:8]}",
+            "pageCount": page_count,
+            "checksum": checksum,
+            **metadata,
+        },
     )
     assert response.status_code == 200, response.text
     return cast("dict[str, Any]", response.json())

@@ -86,7 +86,6 @@ function comparableStem(value: string) {
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
@@ -94,6 +93,10 @@ from typing import Any, Final
 
 from jianti_domains.enums import AnswerSource, ContentKind, ExtractionAgreement, QuestionType
 from jianti_domains.ingestion.schema import ParsedImage, ParsedQuestion
+
+# 10f：``normalize_text`` 移到顶层 ``text_compare``（``bank`` 的题目指纹也要用，领域之间不能互相 import）；
+# 这里重新导出，原有的 ``crossvalidate.normalize_text`` 引用不变。
+from jianti_domains.text_compare import normalize_text as normalize_text
 
 #: 相似度阈值——08b 文档 §6.2：「相似度阈值 0.95 而非 0.8；答案字段用精确比较」。
 SIMILARITY_THRESHOLD: Final = 0.95
@@ -103,12 +106,6 @@ SIMILARITY_THRESHOLD: Final = 0.95
 SUSPICIOUS_SIMILARITY: Final = 0.6
 
 _DIGITS_RE: Final = re.compile(r"\d+(?:\.\d+)?")
-
-#: comparableStem 的标点/空白字符集合，逐字符对齐 lib/question-variations.ts:16-18
-#: 的正则——中英文标点、直/弯引号、中英文括号全部覆盖，见模块 docstring。
-_PUNCT_AND_SPACE: Final = re.compile(
-    r"""[\s，。！？；：、,.!?;:'"“”‘’（）()【】\[\]]+"""
-)
 
 #: 答案字母集合比较只认 A-H（旧提示词/新提示词的选项字母上限，见 prompts.py），
 #: 大小写不敏感——比较前统一转大写。
@@ -132,15 +129,6 @@ def answer_letters(answer: str) -> frozenset[str]:
 #: 判定为单侧独有。取值比 0 宽松、比"必须完全重合"严格得多，因为路径 A 是精确坐标、
 #: 路径 B 是模型估算坐标，两者对同一张图的读数不会逐像素相同。
 _IMAGE_OVERLAP_THRESHOLD: Final = 0.3
-
-
-def normalize_text(value: str) -> str:
-    """NFKC 归一化 + 小写折叠 + 去除空白与标点，供相似度/精确比较使用。
-
-    不用于任何落库字段——纯粹的比较态。
-    """
-    folded = unicodedata.normalize("NFKC", value).lower()
-    return _PUNCT_AND_SPACE.sub("", folded)
 
 
 def _similarity(a: str, b: str) -> float:
