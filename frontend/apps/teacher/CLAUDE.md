@@ -51,8 +51,10 @@
 > `bankErrors.ts`（`describeBankError`，只按 `error.code` 分支）。`features/upload/UploadPage.tsx` 新支持
 > `?answerImport={documentId}` 深链，供题库/审核台跳转打开答案补录弹窗。变式生成对话框
 > `features/bank/variations/`（`VariationDialog.tsx`/`CandidateReview.tsx`/`useVariationRun.ts`/`variationRunMachine.ts`，
-> 纯 reducer 驱动的状态机：幂等键、409/僵尸/网络中断三类失败的换键规则、采用/放弃）执行记录见 `docs/rebuild/11` 文末——
-> 落笔时仍在评审修复轮次，尚未并入分支头。
+> 纯 reducer 驱动的状态机：幂等键、409/僵尸/网络中断三类失败的换键规则、采用/放弃）已并入分支头：「网络中断」按时间判定
+> （30 秒未见运行才下结论，计时器被节流/冻结/休眠打断过就从当前时刻重新起算，不误判仍在正常进行的运行）；关闭时若还留着
+> 待重放的旧键，先按键查一次（`checkReplayBeforeClose`，5 秒超时兜底）——查到候选已就绪就直接进审阅、还在跑就留在运行中，
+> 只有查不到或已终态才真的关闭。执行记录见 `docs/rebuild/11` 文末。
 
 ## 登录壳
 
