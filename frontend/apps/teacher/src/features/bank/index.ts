@@ -1,6 +1,7 @@
 /**
- * `features/bank` 的公开入口：左栏两件（文件夹树 + 教学画像弹窗，Task 13）、选题篮与批量操作栏（Task 15）
- * 与 F0 落地的检索纯函数；`BankPage` 与检索结果区由 11 阶段的其余任务补齐。
+ * `features/bank` 的公开入口：左栏两件（文件夹树 + 教学画像弹窗，Task 13）、检索栏与题卡列表（Task 14，
+ * 纯 props-in / callbacks-out，无 api-client hook）、选题篮与批量操作栏（Task 15）与 F0 落地的检索纯函数；
+ * `BankPage` 由 11 阶段的其余任务补齐。
  */
 
 export {
@@ -18,6 +19,9 @@ export {
   type TeacherProfileDialogProps,
   type TeacherProfileDraft,
 } from "./TeacherProfileDialog";
+export { SearchBar, type SearchBarProps, type BankSourceDocumentOut, type BankAnswerStatusFilter } from "./SearchBar";
+export { QuestionGrid, type QuestionGridProps, type BankQuestionOut, type Pagination } from "./QuestionGrid";
+export { QuestionCard, type QuestionCardProps } from "./QuestionCard";
 export * from "./SelectionBasket";
 export * from "./BulkActions";
 
