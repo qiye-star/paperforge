@@ -149,7 +149,7 @@ export function BulkActions({
         </div>
       </div>
       {error ? (
-        <p role="alert" data-bulk-actions-error>
+        <p className="bank-notice error" role="alert" data-bulk-actions-error>
           {error}
         </p>
       ) : null}

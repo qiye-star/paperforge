@@ -33,6 +33,8 @@ export interface QuestionGridProps {
   isFetching: boolean;
   pagination: Pagination;
   onPageChange: (page: number) => void;
+  /** 追加在 `.bank-content` 后面的类名——题库页的资源管理器布局传 `explorer-content`，弹窗里复用时不传。 */
+  className?: string;
 }
 
 export function QuestionGrid({
@@ -50,11 +52,12 @@ export function QuestionGrid({
   isFetching,
   pagination,
   onPageChange,
+  className,
 }: QuestionGridProps) {
   const allPageSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id));
 
   return (
-    <div className="bank-content">
+    <div className={className ? `bank-content ${className}` : "bank-content"}>
       <div className="bank-list-head">
         <div>
           <button

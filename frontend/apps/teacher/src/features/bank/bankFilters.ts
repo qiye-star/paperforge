@@ -8,8 +8,12 @@
  * 二选一——`patchBankUrl` 里设置任一个都会清掉另一个；`parseBankUrl` 遇到 URL 里同时写了两者
  * （比如手改地址栏、或前进/后退到一个旧状态）时，**保留 folderId、丢弃 smart**，以后写入者为准
  * （规格 §1.3 的 URL 形状示例）。
+ *
+ * `toBankFilters` 把 URL 状态 + 外壳的教学范围译成 `GET /bank/overview` 的类型化参数（R4/R5）——
+ * 它的结果直接进 `qk.bankOverview(filters)`，query key 因此由 URL 派生（规格 §1.3）。
  */
-import type { QuestionType } from "@jianti/domain";
+import type { BankFilters } from "@jianti/api-client";
+import type { EducationStage, QuestionType } from "@jianti/domain";
 
 /** 分面「未设置」桶的哨兵值——与后端 `jianti_domains/bank/search.py` 的同名常量一致。 */
 export const UNSET = "__unset__";
@@ -130,4 +134,44 @@ export function patchBankUrl(state: BankUrlState, patch: Partial<BankUrlState>):
   next.page = touchesOtherThanPageOrView ? 1 : (patch.page ?? state.page);
 
   return next;
+}
+
+/** 题库每页卡片数——后端 `pageSize` 的默认值（上限 100），显式带上让 query key 不依赖服务端缺省。 */
+export const BANK_PAGE_SIZE = 30;
+
+/** 外壳的教学范围（`useEducationScope()` 的学科 + 学段）。 */
+export interface BankScope {
+  subject: string;
+  stage: EducationStage;
+}
+
+/**
+ * URL 状态 → `GET /bank/overview` 的查询参数。
+ *
+ * - `parseBankUrl` 把空串的 `tag`/`documentId`/`folderId`（以及空的智能目录取值）也当"已设置"
+ *   原样保留（地址栏里写了 `tag=` 就是写了）；这里建请求时一律当**没设置**——空串筛不出任何东西，
+ *   只会让同一个视图多出一个缓存条目。
+ * - `q` 去掉首尾空白再进请求：输入框本身不 trim（否则打到一半的空格会被吃掉），缓存键按 trim 后的值。
+ * - `smart` 按维度落到 `grade`/`region`/`textbook` 之一；`UNSET` 哨兵原样透传给服务端。
+ * - `folderId` 原样透传（含 `UNFILED`）；与 `smart` 互斥已经由 `parseBankUrl`/`patchBankUrl` 保证。
+ * - `view` 是纯展示，不进请求。
+ */
+export function toBankFilters(state: BankUrlState, scope: BankScope): BankFilters {
+  const filters: BankFilters = {
+    subject: scope.subject,
+    stage: scope.stage,
+    page: state.page,
+    pageSize: BANK_PAGE_SIZE,
+  };
+
+  const q = state.q.trim();
+  if (q) filters.q = q;
+  if (state.type) filters.type = state.type;
+  if (state.tag) filters.tag = state.tag;
+  if (state.documentId) filters.documentId = state.documentId;
+  if (state.folderId) filters.folderId = state.folderId;
+  else if (state.smart?.value) filters[state.smart.dimension] = state.smart.value;
+  if (state.answerStatus) filters.answerStatus = state.answerStatus;
+
+  return filters;
 }

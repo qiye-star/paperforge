@@ -1,0 +1,546 @@
+/**
+ * 题库页容器（`/bank`，docs/rebuild/11 §1.2~§1.5、Task 12 brief + 控制者裁定 R-PAR2/R-PAR8/R-PAR10）。
+ *
+ * 这一层是旧 `components/QuestionBank.tsx`（45 个 `useState`）拆完之后**唯一**持有状态与写操作的地方：
+ * 子组件（`FolderTree`/`SearchBar`/`QuestionGrid`/`BulkActions`/`SelectionBasket`/`TeacherProfileDialog`）
+ * 全是 props-in / callbacks-out，这里把它们接到 URL、查询与 mutation 上。
+ *
+ * - **检索状态在 URL 里**（`bankFilters.ts`）：`parseBankUrl(searchParams)` 是唯一的真相，
+ *   `toBankFilters(state, 教学范围)` 直接成为 `qk.bankOverview(filters)` 的一部分——筛选一变就是另一个
+ *   缓存条目，React Query 在旧查询失去观察者时 abort 它的 `signal`（`useBankOverview` 把 `signal`
+ *   透传给 `fetch`，`http.ts` 不重试被取消的请求），这就是规格 §1.3 的「AbortController」。
+ * - **搜索框**是本地 state → `useDebouncedValue(…, 220)` → `setSearchParams(…, { replace: true })`：
+ *   输入过程不堆历史；其余筛选、目录、翻页都用 push，「后退」回到上一个筛选。地址栏被外部改了
+ *   （后退/前进、清除筛选）时输入框跟着 URL 走；是我们自己防抖写进去的那一次则不回写输入框，
+ *   免得吞掉防抖触发后、导航落定前多敲的字。
+ * - **服务端权威计数**（规格 §1.4）：所有写操作都走 api-client 的 mutation，它们自己失效 `["bank"]`；
+ *   这里**没有**任何对 `stats`/`questionCount`/分面的本地加减或乐观插入，数字只来自重新请求的总览。
+ *   本地即时反馈只给纯 UI 状态：选择（按选入顺序、跨页/跨筛选保留）、展开、弹窗开关、提示条。
+ * - 删除确认在 `BulkActions`/`SelectionBasket` 里各自做过（共用 `buildDeleteConfirmMessage`），这里不再确认；
+ *   写操作的错误一律经 `describeBankError` 按 `code` 翻译：批量移动/删除给 `BulkActions` 的 `error`，
+ *   教学画像给弹窗的 `error`，其余（文件夹、合并、选中整组）走页面级 `.bank-notice.error`。
+ * - 「生成变式」只记下 `variationSource`（Task 16 在它上面挂 `VariationDialog`）。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { ChevronRight, House, LoaderCircle, RotateCw, X } from "lucide-react";
+
+import {
+  fetchApprovedQuestions,
+  useBankOverview,
+  useCreateQuestionFolder,
+  useDeleteQuestionFolder,
+  useDeleteQuestions,
+  useMoveQuestions,
+  useOptOutQuestionMerge,
+  useSetQuestionMergeMain,
+  useUpdateQuestionFolder,
+  useUpdateTeacherProfile,
+  type BankQuestion,
+  type BankStats,
+  type QuestionFolder,
+} from "@jianti/api-client";
+import { moveOrderedItem, type QuestionType } from "@jianti/domain";
+import { useEducationScope } from "@jianti/ui";
+
+import { BulkActions, type BankView } from "./BulkActions";
+import { FolderTree } from "./FolderTree";
+import { QuestionGrid } from "./QuestionGrid";
+import { SearchBar, type BankAnswerStatusFilter } from "./SearchBar";
+import { SelectionBasket } from "./SelectionBasket";
+import { TeacherProfileDialog, type TeacherProfileDraft } from "./TeacherProfileDialog";
+import { describeBankError } from "./bankErrors";
+import {
+  UNFILED,
+  UNSET,
+  parseBankUrl,
+  patchBankUrl,
+  toBankFilters,
+  toSearchParams,
+  type BankUrlState,
+  type SmartDimension,
+} from "./bankFilters";
+import { useDebouncedValue } from "./useDebouncedValue";
+
+/** 检索防抖（规格 §1.3、全局约束）。 */
+const SEARCH_DEBOUNCE_MS = 220;
+
+const PROFILE_SAVED_NOTICE = "教学画像已保存，后续识题会自动使用对应地区与教材标签";
+
+const SMART_LABELS: Readonly<Record<SmartDimension, { label: string; unset: string }>> = {
+  grade: { label: "按年级", unset: "未设置年级" },
+  region: { label: "按地区", unset: "未设置地区" },
+  textbook: { label: "按教材", unset: "未设置教材" },
+};
+
+interface PageNotice {
+  kind: "success" | "error";
+  text: string;
+}
+
+/** 当前文件夹到根的路径（含自己），给地址栏用；防环 + 最多 8 层（与文件夹深度上限一致）。 */
+function folderTrail(folders: readonly QuestionFolder[], folderId: string): QuestionFolder[] {
+  const byId = new Map(folders.map((folder) => [folder.id, folder]));
+  const trail: QuestionFolder[] = [];
+  const seen = new Set<string>();
+  let current = byId.get(folderId);
+  while (current && !seen.has(current.id) && trail.length < 8) {
+    seen.add(current.id);
+    trail.unshift(current);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  return trail;
+}
+
+function PageHeader({ stats }: { stats?: BankStats }) {
+  return (
+    <header className="bank-page-header">
+      <div className="bank-title-row">
+        <h1>我的题库</h1>
+        {stats ? (
+          <div className="bank-summary" aria-label="题库概况">
+            <span>
+              <b>{stats.approved}</b> 道已入库
+            </span>
+            <i />
+            <span>{stats.withAssets} 道含图</span>
+            <i />
+            <span>{stats.papers} 份试卷</span>
+          </div>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
+export function BankPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlState = useMemo(() => parseBankUrl(searchParams), [searchParams]);
+  const { subject, stage } = useEducationScope();
+  const overview = useBankOverview(toBankFilters(urlState, { subject, stage }));
+  const data = overview.data;
+  const items = useMemo(() => data?.items ?? [], [data]);
+
+  // 最新的 URL 状态与 setter——异步回调（mutation 成功、防抖）里读它，而不是读闭包里可能过期的那份。
+  const latest = useRef({ urlState, setSearchParams });
+  useEffect(() => {
+    latest.current = { urlState, setSearchParams };
+  });
+
+  /** 按当前 URL 打补丁（`patchBankUrl`：除 page/view 外的变化把 page 重置为 1）。默认 push。 */
+  const patchUrl = useCallback((patch: Partial<BankUrlState>, replace = false) => {
+    const { urlState: current, setSearchParams: set } = latest.current;
+    set(toSearchParams(patchBankUrl(current, patch)), { replace });
+  }, []);
+
+  // ---- 搜索框：本地 state → 防抖 → URL（replace） -------------------------------------------
+  const [queryInput, setQueryInput] = useState(urlState.q);
+  const debouncedQuery = useDebouncedValue(queryInput, SEARCH_DEBOUNCE_MS);
+  /** 防抖刚写进地址栏、还没被下面的同步认领的 q——认领一次就清掉。 */
+  const [ownWriteQ, setOwnWriteQ] = useState<string | null>(null);
+  const [syncedUrlQ, setSyncedUrlQ] = useState(urlState.q);
+  if (urlState.q !== syncedUrlQ) {
+    // URL 里的 q 变了：是我们自己防抖写的就认领掉、不动输入框（导航落定前可能又多敲了字）；
+    // 否则是外部改的（后退/前进、清除筛选），输入框跟上 URL——输入框一变，防抖定时器也随之重来，
+    // 不会再把旧输入写回去。不能拿「URL 等于防抖值」来判断：快速后退时防抖值可能还停在旧值上。
+    setSyncedUrlQ(urlState.q);
+    if (ownWriteQ !== null && urlState.q === ownWriteQ) setOwnWriteQ(null);
+    else setQueryInput(urlState.q);
+  }
+  useEffect(() => {
+    if (debouncedQuery === latest.current.urlState.q) return;
+    setOwnWriteQ(debouncedQuery);
+    patchUrl({ q: debouncedQuery }, true);
+  }, [debouncedQuery, patchUrl]);
+
+  // ---- 纯 UI 状态 -----------------------------------------------------------------------------
+  const [selected, setSelected] = useState<BankQuestion[]>([]);
+  const selectedIds = useMemo(() => new Set(selected.map((question) => question.id)), [selected]);
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [notice, setNotice] = useState<PageNotice | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  /** 「生成变式」的原题；Task 16 在它上面挂 `VariationDialog`。 */
+  const [variationSource, setVariationSource] = useState<BankQuestion | null>(null);
+
+  // ---- 写操作（都已在 api-client 里失效 ["bank"]，这里不碰任何计数） ---------------------------
+  const createFolder = useCreateQuestionFolder();
+  const updateFolder = useUpdateQuestionFolder();
+  const deleteFolder = useDeleteQuestionFolder();
+  const updateProfile = useUpdateTeacherProfile();
+  const moveQuestions = useMoveQuestions();
+  const deleteQuestions = useDeleteQuestions();
+  const optOutMerge = useOptOutQuestionMerge();
+  const setMergeMain = useSetQuestionMergeMain();
+
+  const bulkPending = moveQuestions.isPending || deleteQuestions.isPending;
+  const bulkError = moveQuestions.error ?? deleteQuestions.error;
+
+  const activeFolderId = urlState.folderId || null;
+  const activeSmart = urlState.smart?.value ? urlState.smart : null;
+  /** 从当前位置新建：正浏览某个自建文件夹时建成它的子文件夹，否则建到根目录（同 `FolderTree`）。 */
+  const currentFolderId = activeFolderId && activeFolderId !== UNFILED ? activeFolderId : null;
+
+  function showError(error: unknown) {
+    setNotice({ kind: "error", text: describeBankError(error) });
+  }
+
+  // 文件夹
+  function handleCreateFolder(parentId: string | null, name: string) {
+    setNotice(null);
+    createFolder.mutate(
+      { name, parentId },
+      {
+        onSuccess: (folder) => {
+          patchUrl({ folderId: folder.id });
+          setNotice({ kind: "success", text: `已创建“${folder.name}”` });
+        },
+        onError: showError,
+      },
+    );
+  }
+
+  function promptCreateFolder() {
+    const name = window.prompt("新建文件夹名称");
+    if (!name || !name.trim()) return;
+    handleCreateFolder(currentFolderId, name);
+  }
+
+  function handleRenameFolder(folderId: string, name: string) {
+    setNotice(null);
+    updateFolder.mutate({ folderId, body: { name } }, { onError: showError });
+  }
+
+  function handleMoveFolder(folderId: string, parentId: string | null) {
+    setNotice(null);
+    updateFolder.mutate({ folderId, body: { parentId } }, { onError: showError });
+  }
+
+  function handleDeleteFolder(folderId: string) {
+    setNotice(null);
+    deleteFolder.mutate(folderId, {
+      onSuccess: () => {
+        if (latest.current.urlState.folderId === folderId) patchUrl({ folderId: undefined });
+      },
+      onError: showError,
+    });
+  }
+
+  // 选择
+  function toggleSelect(questionId: string) {
+    const card = items.find((item) => item.id === questionId);
+    setSelected((current) => {
+      if (current.some((item) => item.id === questionId)) return current.filter((item) => item.id !== questionId);
+      return card ? [...current, card] : current;
+    });
+  }
+
+  function toggleSelectPage() {
+    setSelected((current) => {
+      const have = new Set(current.map((item) => item.id));
+      const allSelected = items.length > 0 && items.every((item) => have.has(item.id));
+      if (allSelected) {
+        const onPage = new Set(items.map((item) => item.id));
+        return current.filter((item) => !onPage.has(item.id));
+      }
+      return [...current, ...items.filter((item) => !have.has(item.id))];
+    });
+  }
+
+  /**
+   * 「选中整组」：材料的成员里不在本页（也没选过）的，用 `fetchApprovedQuestions(ids)` 取回，再按材料顺序追加。
+   * 服务端会把组内非主版本换成主版本（R22）——换来的卡片 id 不在成员名单里，按服务端给的顺序接在后面。
+   */
+  async function selectGroup(memberQuestionIds: string[]) {
+    setNotice(null);
+    const known = new Map<string, BankQuestion>();
+    for (const question of [...items, ...selected]) known.set(question.id, question);
+    const missing = memberQuestionIds.filter((id) => !known.has(id));
+    let fetched: BankQuestion[] = [];
+    if (missing.length > 0) {
+      try {
+        fetched = await fetchApprovedQuestions(missing);
+      } catch (error) {
+        showError(error);
+        return;
+      }
+    }
+    for (const question of fetched) if (!known.has(question.id)) known.set(question.id, question);
+    const members = new Set(memberQuestionIds);
+    const ordered = [
+      ...memberQuestionIds.flatMap((id) => {
+        const question = known.get(id);
+        return question ? [question] : [];
+      }),
+      ...fetched.filter((question) => !members.has(question.id)),
+    ];
+    setSelected((current) => {
+      const have = new Set(current.map((item) => item.id));
+      const additions = ordered.filter((question) => {
+        if (have.has(question.id)) return false;
+        have.add(question.id);
+        return true;
+      });
+      return additions.length > 0 ? [...current, ...additions] : current;
+    });
+  }
+
+  function toggleExpand(questionId: string) {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(questionId)) next.delete(questionId);
+      else next.add(questionId);
+      return next;
+    });
+  }
+
+  // 批量移动 / 删除（确认已在 BulkActions / SelectionBasket 里做过）
+  function dropFromSelection(ids: readonly string[]) {
+    const done = new Set(ids);
+    setSelected((current) => current.filter((item) => !done.has(item.id)));
+  }
+
+  function handleMoveQuestions(folderId: string | null) {
+    if (selected.length === 0 || bulkPending) return;
+    const ids = selected.map((question) => question.id);
+    setNotice(null);
+    deleteQuestions.reset();
+    moveQuestions.mutate(
+      { ids, folderId },
+      {
+        onSuccess: (result) => {
+          dropFromSelection(ids);
+          setNotice({ kind: "success", text: `已移动 ${result.moved} 道题` });
+        },
+      },
+    );
+  }
+
+  function handleDeleteQuestions() {
+    if (selected.length === 0 || bulkPending) return;
+    const ids = selected.map((question) => question.id);
+    setNotice(null);
+    moveQuestions.reset();
+    deleteQuestions.mutate(
+      { ids },
+      {
+        onSuccess: (result) => {
+          dropFromSelection(ids);
+          setNotice({ kind: "success", text: `已永久删除 ${result.deleted} 道题` });
+        },
+      },
+    );
+  }
+
+  // 合并卡片（确认已在 QuestionCard 里做过）
+  function handleOptOut(questionId: string) {
+    setNotice(null);
+    optOutMerge.mutate(questionId, { onError: showError });
+  }
+
+  function handleSetMain(questionId: string) {
+    setNotice(null);
+    setMergeMain.mutate(questionId, { onError: showError });
+  }
+
+  // 教学画像
+  function openProfile() {
+    updateProfile.reset();
+    setProfileOpen(true);
+  }
+
+  function closeProfile() {
+    setProfileOpen(false);
+    updateProfile.reset();
+  }
+
+  function saveProfile(draft: TeacherProfileDraft) {
+    setNotice(null);
+    updateProfile.mutate(draft, {
+      onSuccess: () => {
+        setProfileOpen(false);
+        setNotice({ kind: "success", text: PROFILE_SAVED_NOTICE });
+      },
+    });
+  }
+
+  // 检索栏
+  function clearFilters() {
+    setQueryInput("");
+    patchUrl({ q: "", type: undefined, tag: undefined, documentId: undefined, answerStatus: undefined });
+  }
+
+  const activeFilterCount =
+    Number(Boolean(queryInput.trim())) +
+    Number(Boolean(urlState.type)) +
+    Number(Boolean(urlState.tag)) +
+    Number(Boolean(urlState.documentId)) +
+    Number(Boolean(urlState.answerStatus));
+
+  if (!data) {
+    return (
+      <div className="page-shell bank-page bank-explorer-page">
+        <PageHeader />
+        {overview.isError ? (
+          <div className="bank-notice error" role="alert">
+            <span>{describeBankError(overview.error)}</span>
+            <button type="button" aria-label="重试" onClick={() => void overview.refetch()}>
+              <RotateCw size={13} />
+            </button>
+          </div>
+        ) : (
+          <div className="empty-state explorer-empty" aria-live="polite">
+            <LoaderCircle size={28} className="spin" />
+            <h2>正在加载题库…</h2>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const trail = currentFolderId ? folderTrail(data.folders, currentFolderId) : [];
+
+  return (
+    <div className="page-shell bank-page bank-explorer-page" data-variation-source={variationSource?.id}>
+      <PageHeader stats={data.stats} />
+
+      {overview.isError ? (
+        <div className="bank-notice error" role="alert">
+          <span>{describeBankError(overview.error)}</span>
+          <button type="button" aria-label="重试" onClick={() => void overview.refetch()}>
+            <RotateCw size={13} />
+          </button>
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div className={`bank-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>
+          <span>{notice.text}</span>
+          <button type="button" aria-label="关闭提示" onClick={() => setNotice(null)}>
+            <X size={13} />
+          </button>
+        </div>
+      ) : null}
+
+      <div className="bank-explorer card">
+        <FolderTree
+          folders={data.folders}
+          facets={data.facets}
+          approvedTotal={data.stats.approved}
+          activeFolderId={activeFolderId}
+          activeSmart={activeSmart}
+          profile={data.profile}
+          onSelectFolder={(folderId) => patchUrl({ folderId: folderId ?? undefined })}
+          onSelectSmart={(dimension, value) => patchUrl({ smart: { dimension, value } })}
+          onCreate={handleCreateFolder}
+          onRename={handleRenameFolder}
+          onMove={handleMoveFolder}
+          onDelete={handleDeleteFolder}
+          onEditProfile={openProfile}
+        />
+
+        <main className="bank-explorer-main">
+          <BulkActions
+            folders={data.folders}
+            selected={selected}
+            view={urlState.view}
+            pending={bulkPending}
+            error={bulkError ? describeBankError(bulkError) : null}
+            onCreateFolder={promptCreateFolder}
+            onMove={handleMoveQuestions}
+            onDelete={handleDeleteQuestions}
+            onViewChange={(view: BankView) => patchUrl({ view }, true)}
+          />
+
+          <nav className="explorer-addressbar" aria-label="当前位置">
+            <button type="button" onClick={() => patchUrl({ folderId: undefined })}>
+              <House size={13} /> 题库
+            </button>
+            {trail.map((folder) => (
+              <span key={folder.id}>
+                <ChevronRight size={12} />
+                <button type="button" onClick={() => patchUrl({ folderId: folder.id })}>
+                  {folder.name}
+                </button>
+              </span>
+            ))}
+            {activeFolderId === UNFILED ? (
+              <span>
+                <ChevronRight size={12} />
+                <b>未分类</b>
+              </span>
+            ) : null}
+            {activeSmart ? (
+              <>
+                <span>
+                  <ChevronRight size={12} />
+                  <b>{SMART_LABELS[activeSmart.dimension].label}</b>
+                </span>
+                <span>
+                  <ChevronRight size={12} />
+                  <b>{activeSmart.value === UNSET ? SMART_LABELS[activeSmart.dimension].unset : activeSmart.value}</b>
+                </span>
+              </>
+            ) : null}
+          </nav>
+
+          <SearchBar
+            className="explorer-toolbar"
+            query={queryInput}
+            onQueryChange={setQueryInput}
+            type={urlState.type}
+            onTypeChange={(type: QuestionType | undefined) => patchUrl({ type })}
+            sourceId={urlState.documentId || undefined}
+            sources={data.sources}
+            onSourceChange={(documentId) => patchUrl({ documentId })}
+            answerStatus={urlState.answerStatus}
+            onAnswerStatusChange={(answerStatus: BankAnswerStatusFilter | undefined) => patchUrl({ answerStatus })}
+            tags={data.tags}
+            activeTag={urlState.tag || undefined}
+            onTagChange={(tag) => patchUrl({ tag })}
+            activeFilterCount={activeFilterCount}
+            onClear={clearFilters}
+          />
+
+          <QuestionGrid
+            className="explorer-content"
+            items={items}
+            view={urlState.view}
+            selectedIds={selectedIds}
+            expandedIds={expandedIds}
+            onToggleSelect={toggleSelect}
+            onToggleSelectPage={toggleSelectPage}
+            onToggleExpand={toggleExpand}
+            onGenerateVariation={(questionId) =>
+              setVariationSource(items.find((item) => item.id === questionId) ?? null)
+            }
+            onSelectGroup={(memberQuestionIds) => void selectGroup(memberQuestionIds)}
+            onSetMain={handleSetMain}
+            onOptOut={handleOptOut}
+            isFetching={overview.isFetching}
+            pagination={data.pagination}
+            onPageChange={(page) => patchUrl({ page })}
+          />
+        </main>
+      </div>
+
+      <SelectionBasket
+        items={selected}
+        onMove={(index, offset) => setSelected((current) => moveOrderedItem(current, index, offset))}
+        onRemove={(questionId) => setSelected((current) => current.filter((item) => item.id !== questionId))}
+        onClear={() => setSelected([])}
+        onDelete={handleDeleteQuestions}
+      />
+
+      <TeacherProfileDialog
+        profile={data.profile}
+        subject={subject}
+        stage={stage}
+        open={profileOpen}
+        pending={updateProfile.isPending}
+        error={updateProfile.error ? describeBankError(updateProfile.error) : null}
+        onSave={saveProfile}
+        onClose={closeProfile}
+      />
+    </div>
+  );
+}

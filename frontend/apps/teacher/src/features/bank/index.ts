@@ -1,8 +1,10 @@
 /**
- * `features/bank` 的公开入口：左栏两件（文件夹树 + 教学画像弹窗，Task 13）、检索栏与题卡列表（Task 14，
- * 纯 props-in / callbacks-out，无 api-client hook）、选题篮与批量操作栏（Task 15）与 F0 落地的检索纯函数；
- * `BankPage` 由 11 阶段的其余任务补齐。
+ * `features/bank` 的公开入口：题库页容器 `BankPage`（Task 12，唯一持有 URL 状态、查询与写操作的一层）、
+ * 左栏两件（文件夹树 + 教学画像弹窗，Task 13）、检索栏与题卡列表（Task 14，纯 props-in / callbacks-out，
+ * 无 api-client hook）、选题篮与批量操作栏（Task 15）与 F0 落地的检索纯函数（Task 12 补了 `toBankFilters`）。
  */
+
+export { BankPage } from "./BankPage";
 
 export {
   FolderTree,
@@ -26,11 +28,14 @@ export * from "./SelectionBasket";
 export * from "./BulkActions";
 
 export {
+  BANK_PAGE_SIZE,
   UNFILED,
   UNSET,
   parseBankUrl,
   patchBankUrl,
+  toBankFilters,
   toSearchParams,
+  type BankScope,
   type BankUrlState,
   type SmartDimension,
 } from "./bankFilters";

@@ -4,6 +4,7 @@ import "@jianti/ui/styles/globals.css";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
+import { BankPage } from "./features/bank";
 import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
 import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
 import { UploadPage } from "./features/upload/UploadPage";
@@ -28,7 +29,8 @@ const router = createBrowserRouter([
       // 原首页（"卷匠"工作台）搬到 /dashboard，**不进侧栏导航**——它的去留由 11/12 阶段
       // 拿到真实统计端点后决定，见 Home.tsx 文件头。
       { path: "dashboard", element: <Home /> },
-      { path: "bank", element: <PlaceholderPage title="题库" /> },
+      // docs/rebuild/11：题库（检索状态在 URL 里，`/bank?q=…&type=…&folderId=…&page=…`）。
+      { path: "bank", element: <BankPage /> },
       { path: "papers/new", element: <PlaceholderPage title="制卷" /> },
       { path: "papers", element: <PlaceholderPage title="卷库" /> },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },

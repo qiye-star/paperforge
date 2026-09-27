@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BANK_PAGE_SIZE,
   UNFILED,
   UNSET,
   parseBankUrl,
   patchBankUrl,
+  toBankFilters,
   toSearchParams,
   type BankUrlState,
 } from "./bankFilters";
@@ -181,5 +183,70 @@ describe("patchBankUrl", () => {
     const next = patchBankUrl(withFolder, { smart: { dimension: "region", value: "华东" } });
     expect(next.smart).toEqual({ dimension: "region", value: "华东" });
     expect(next.folderId).toBeUndefined();
+  });
+});
+
+describe("toBankFilters", () => {
+  const scope = { subject: "数学", stage: "high" } as const;
+
+  it("默认状态：只带教学范围、page 与默认 pageSize（30），其余筛选一律不出现", () => {
+    expect(BANK_PAGE_SIZE).toBe(30);
+    expect(toBankFilters({ q: "", page: 1, view: "list" }, scope)).toEqual({
+      subject: "数学",
+      stage: "high",
+      page: 1,
+      pageSize: 30,
+    });
+  });
+
+  it("q 去掉首尾空白后才进请求；纯空白等于没填", () => {
+    expect(toBankFilters({ q: "  三角函数 ", page: 1, view: "list" }, scope).q).toBe("三角函数");
+    expect(toBankFilters({ q: "   ", page: 1, view: "list" }, scope)).not.toHaveProperty("q");
+  });
+
+  it("type / tag / documentId / answerStatus / page 原样透传；view 不进请求（纯展示）", () => {
+    const state: BankUrlState = {
+      q: "函数",
+      type: "fill",
+      tag: "期中",
+      documentId: "doc-1",
+      answerStatus: "missing",
+      page: 4,
+      view: "tiles",
+    };
+    expect(toBankFilters(state, scope)).toEqual({
+      q: "函数",
+      type: "fill",
+      tag: "期中",
+      documentId: "doc-1",
+      answerStatus: "missing",
+      subject: "数学",
+      stage: "high",
+      page: 4,
+      pageSize: 30,
+    });
+  });
+
+  it("smart 按维度落到 grade / region / textbook 之一，UNSET 哨兵原样透传", () => {
+    const base: BankUrlState = { q: "", page: 1, view: "list" };
+    expect(toBankFilters({ ...base, smart: { dimension: "grade", value: "高一" } }, scope)).toMatchObject({ grade: "高一" });
+    expect(toBankFilters({ ...base, smart: { dimension: "region", value: "浙江" } }, scope)).toMatchObject({ region: "浙江" });
+    const unsetTextbook = toBankFilters({ ...base, smart: { dimension: "textbook", value: UNSET } }, scope);
+    expect(unsetTextbook).toMatchObject({ textbook: UNSET });
+    expect(unsetTextbook).not.toHaveProperty("grade");
+    expect(unsetTextbook).not.toHaveProperty("region");
+  });
+
+  it("folderId 透传，含未分类哨兵 UNFILED", () => {
+    const base: BankUrlState = { q: "", page: 1, view: "list" };
+    expect(toBankFilters({ ...base, folderId: "folder-1" }, scope).folderId).toBe("folder-1");
+    expect(toBankFilters({ ...base, folderId: UNFILED }, scope).folderId).toBe("unfiled");
+  });
+
+  it("parseBankUrl 把空串 tag / documentId / folderId / smart 值当「已设置」——建请求时一律当没设置", () => {
+    const state = parseBankUrl(params("tag=&documentId=&folderId="));
+    expect(state).toMatchObject({ tag: "", documentId: "", folderId: "" });
+    expect(toBankFilters(state, scope)).toEqual({ subject: "数学", stage: "high", page: 1, pageSize: 30 });
+    expect(toBankFilters(parseBankUrl(params("grade=")), scope)).not.toHaveProperty("grade");
   });
 });

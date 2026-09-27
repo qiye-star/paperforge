@@ -35,6 +35,8 @@ export interface SearchBarProps {
   onTagChange: (value: string | undefined) => void;
   activeFilterCount: number;
   onClear: () => void;
+  /** 追加在 `.bank-toolbar` 后面的类名——题库页的资源管理器布局传 `explorer-toolbar`，弹窗里复用时不传。 */
+  className?: string;
 }
 
 const ALL_TYPE_VALUE = "__all__";
@@ -63,9 +65,10 @@ export function SearchBar({
   onTagChange,
   activeFilterCount,
   onClear,
+  className,
 }: SearchBarProps) {
   return (
-    <section className="bank-toolbar" aria-label="筛选题目">
+    <section className={className ? `bank-toolbar ${className}` : "bank-toolbar"} aria-label="筛选题目">
       <label className="search-box">
         <Search size={17} />
         <input
