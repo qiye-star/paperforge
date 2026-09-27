@@ -43,7 +43,7 @@
 .model-profile-copy .pill { padding: 2px 7px; font-size: 12px; }
 .model-card-facts { display: flex; flex-wrap: wrap; gap: 5px 13px; margin: 10px 0 0; color: var(--text-2); font-size: 12px; }
 .model-card-facts .yes { color: var(--green-dark); font-weight: 600; }
-.model-card-facts .no { color: var(--attention-text); font-weight: 600; }
+.model-card-facts .no { color: var(--notice); font-weight: 600; }
 .model-card-actions { flex-wrap: wrap; justify-content: flex-end; }
 .model-card-readonly { color: var(--text-3); font-size: 12px; }
 .model-card-feedback { margin: 9px 0 0; padding: 7px 9px; border-radius: var(--radius); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
