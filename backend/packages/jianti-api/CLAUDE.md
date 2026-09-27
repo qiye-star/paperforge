@@ -36,6 +36,19 @@
 > `QuestionReviewOut.mergeTarget`；`approveDocument` 同一事务里 `enter_bank_for_document`，`_apply_question_update` 在状态变化时
 > 进出题库，`deleteDocument(with_questions)` 在同一个 SAVEPOINT 里先 `leave_groups_for_document` 再删；新端点
 > `optOutQuestionMerge`/`setQuestionMergeMain`；`listQuestions` 只返回卡片（不在组里 + 各组主版本）、加 `documentId`。
+>
+> 11（`docs/rebuild/11`）：`QuestionOut` 家族搬到新文件 `question_schemas.py`（避免 `bank_schemas.py` 与
+> `routers/questions.py` 之间的 import 环，`routers/questions.py` 原样重导出全部名字，其余模块的 import 不用改）；
+> 新 `bank_schemas.py`（`BankQuestionOut`/`build_bank_questions`/`VariationReviewOut`，题库卡片与变式回执共用）、
+> `variation_schemas.py`（`VariationRunOut` 家族、`build_run_out`）；`routers/bank.py` 落地
+> `getBankOverview`（`BankOverviewParams` 固定筛选参数，18 条 SQL）/`updateTeacherProfile`，R24 把这里原来的占位模型
+> `QuestionSourceOut` 改名 `BankSourceDocumentOut`（消掉与 10f 来源模型的 OpenAPI 撞名，10f 那个回到短名）；
+> 新 `routers/question_folders.py`（建/改/删/移，`QUESTION_APPROVE`）；`routers/questions.py` 补齐
+> `listApprovedQuestions`/`moveQuestionsToFolder`/`batchDeleteQuestions`（按整组展开，R19）；新 `routers/variations.py`
+> （生成/`by-key` 查询/按 id 查询/采用/放弃，全部 `VARIATION_GENERATE`，`by-key/{key}` 声明在 `{run_id}` 之前）；
+> `deps.py::scoped_model`（`MeteredModel` 套短会话 `ScopedQuotaRepository`/`ScopedUsageRepository`，专供
+> 会跑几分钟模型调用的端点用，避免 `Depends(model)` 那样让请求 session 在模型调用期间挂着不提交）；
+> `files_acl.py` 新增批量的 `sign_document_download_urls`（题库总览一次性签完一页题的全部图，不再逐个查）。
 
 ## 结构
 

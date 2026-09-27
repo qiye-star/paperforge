@@ -32,6 +32,19 @@
 > `document_fingerprints`、`enter_bank*`、`leave_group`/`leave_groups_for_document`、`opt_out`/`set_main`、`find_merge_targets`、
 > `load_provenance`/`load_source_rows`）；`ingestion/fingerprints.py`（逐页文字指纹取数）；`admin/backfill_fingerprints.py`、
 > `admin/backfill_merge.py`；`gc_objects` 诱饵集加 `documents.name_key`。
+>
+> 11（`docs/rebuild/11`）：新增 `bank/diagram_raster.py`（`render_diagram_png`：`resvg-py` 把题图 SVG 栅格化成 PNG，
+> D2——本机实测中文、箭头 marker、虚线均正确；新依赖 `resvg-py>=0.5`，`deploy/api.Dockerfile` 的 `runtime` 层装
+> `fonts-wqy-microhei` 供容器内渲染中文）、`bank/folder_repository.py`（自定义文件夹的读写）、`bank/search_repository.py`
+> （`/bank/overview` 全部聚合查询：卡片列表、`stats`/`facets`/`tags`/`sources`/`folders`，固定 18 条 SQL 不随页大小或题图
+> 数量增长）、`bank/snapshots.py`（`load_variation_source` 装配变式来源快照与图片引用，`lock=True` 时 `FOR UPDATE`）、
+> `bank/tags.py`（从 `routers/tags.py` 挪出的标签读写，改为公开模块方便变式生成端点复用）、`bank/bulk.py`（批量移动/删除，
+> 按 R19 把每个 id 扩成整组）、`bank/variation_service.py`（生成/采用/放弃的全部落库编排：`_RunWriter` 只在运行仍处于
+> 进行中状态时才写、`sweep_stale_runs` 15 分钟僵尸扫描、两阶段图形清理——先写对象存储再开事务，事务失败时删已写的 key）；
+> `bank/question_groups.py`（10f 模块）新增三个公开卡片谓词（`card_condition`/`in_group_with_document`/`in_bank_condition`，
+> 消掉 `listQuestions`/文件夹计数/搜索里各自一份的卡片判定）与 `main_question_id_for`（R20：变式从组主版本生成），并在
+> `enter_bank` 顶部补了守卫——变式题或所属文档 `mime_type == GENERATED_DOCUMENT_MIME` 一律返回 `"single"`、不写
+> `fingerprint`/`merge_group_id`（R21：`backfill-merge` 与 `PATCH .../approved` 这两条既有入口也不能把变式题拉进合并组）。
 
 ## 结构
 

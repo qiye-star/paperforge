@@ -41,6 +41,18 @@
 > （入库后合并的原句 +「不是同一道题」、「已在题库合并显示，另见：」+「设为主版本」「拆开」、「已标为不是同一道题」；来源文字走
 > `@jianti/domain` 的 `formatQuestionSource`，链接站内跳转、有未保存改动先问）；reducer 加 `sources`/`merge`/`mergeTarget`/`mergeOptOut`
 > 与 `APPLY_SERVER_QUESTION_MERGE`（MERGE 对脏题也跟服务端），投影按身份比这四个字段；漏题检查条「入库后合并 N 题」只是提示、不进入库门槛。
+>
+> **11（2026-09-27，`docs/rebuild/11`）**：`/bank` 已落地，`features/bank/` 从 `PlaceholderPage` 换成完整的题库页——
+> `BankPage.tsx`（容器：`useSearchParams` 是唯一真相，`bankFilters.ts` 派生查询、220ms 防抖 + `AbortController`、按
+> 「学科|学段」隔离的检索失败回退、服务端权威计数——没有任何本地乐观加减）、`FolderTree.tsx`（自定义文件夹 + 智能目录，
+> 与后端 `folders.py` 同款环保护）、`SearchBar.tsx`、`QuestionGrid.tsx`/`QuestionCard.tsx`（合并卡片来源行、拆开/设为主版本、
+> 无答案标记、材料折叠、变式入口置灰）、`SelectionBasket.tsx`（跨页/跨筛选保留选择）、`BulkActions.tsx`（批量移动/删除，
+> 「有题目已被组卷或作业引用」的拒删文案）、`TeacherProfileDialog.tsx`；地基三件套 `bankFilters.ts`/`useDebouncedValue.ts`/
+> `bankErrors.ts`（`describeBankError`，只按 `error.code` 分支）。`features/upload/UploadPage.tsx` 新支持
+> `?answerImport={documentId}` 深链，供题库/审核台跳转打开答案补录弹窗。变式生成对话框
+> `features/bank/variations/`（`VariationDialog.tsx`/`CandidateReview.tsx`/`useVariationRun.ts`/`variationRunMachine.ts`，
+> 纯 reducer 驱动的状态机：幂等键、409/僵尸/网络中断三类失败的换键规则、采用/放弃）执行记录见 `docs/rebuild/11` 文末——
+> 落笔时仍在评审修复轮次，尚未并入分支头。
 
 ## 登录壳
 

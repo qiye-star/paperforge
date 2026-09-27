@@ -32,6 +32,19 @@
 > `setQuestionMergeMain`「设为主版本」，不在组里 409 `conflict`）。两个 mutation 都失效 `qk.documents()`（合并组跨文档：本卷与同组
 > 其他来源的审核组合）与新增的 `qk.questions()`（题目列表 / 详情的公共前缀）。生成类型里 `QuestionOut` 多了 `sources`/`merge`/`mergeOptOut`，
 > 审核组合的题另有 `mergeTarget`；来源类型别名成 `QuestionSourceOut`（生成名带路由前缀，因为题库路由另有一个同名的）。
+>
+> **11（2026-09-27，`docs/rebuild/11`）**：新增四个查询模块——`queries/bank.ts`（`fetchBankOverview`/`useBankOverview`
+> `keepPreviousData`、`fetchApprovedQuestions`、`updateTeacherProfile`，以及公开导出的纯函数 `invalidateBank(queryClient)`：
+> 失效 `["bank"]` 前缀，专为脱离 React 渲染也能单测「失效了正确的 key」而抽出，`questionFolders.ts`/`questionBulk.ts`/
+> `questionMerge.ts` 都复用它）、`queries/questionFolders.ts`（建/改/删，`PATCH` 的 `parentId` 缺省＝不动、显式 `null`＝移到根，
+> 两种情况分别有测试钉住请求体形状）、`queries/questionBulk.ts`（`moveQuestionsToFolder`/`batchDeleteQuestions`，成功后同时
+> 失效 `["bank"]` 与 `qk.questions()`，导出可独立单测的 `invalidateBankAndQuestions`）、`queries/variations.ts`（生成/`by-key`
+> 查询/采用/放弃；`generateVariations` **刻意不传 `idempotent: true`**——POST 默认不幂等，交给上层状态机自己的幂等键 +
+> 轮询兜底重放，而不是走 `http.ts` 的自动重试，故障注入过「误加上会导致 5xx 时一直重试到超时」；`fetchVariationRunByKey`
+> 对 404 返回 `null`，其余状态码原样抛出）。`queryMerge.ts` 的两个 mutation 追加失效 `["bank"]`。**摸索出的测试惯例**：本包
+> 没有 `react-dom`/`@testing-library/react`，`useXxxMutation` 这层 `useQueryClient()` → `useMutation()` 的胶水本身不单独
+> 渲染测试，只测它转发的纯函数（失效逻辑、请求形状）——`bank`/`questionFolders`/`questionBulk`/`variations` 四个模块一致
+> 遵循这条先例。
 
 ## 结构
 
@@ -106,6 +119,10 @@ if (err.message.includes("缺少")) { /* ... */ }                               
 501**，"还没实现"重试没有意义）。尊重 `Retry-After`（秒数或 HTTP-date），指数退避上限 8 秒，
 最多 5 次。**只对幂等请求自动重试**（GET/HEAD/PUT/DELETE/OPTIONS 默认幂等，POST/PATCH 需要
 显式 `idempotent: true`）。401 的刷新重试是单独一条路径，不占用这个重试预算。
+
+**被 `AbortController` 取消的请求不重试**（11 阶段补的一条，`sendWithRetry` 的 catch 分支最前面判断
+`signal?.aborted` 或 `DOMException("AbortError")`，命中就直接 `throw`，不进退避）——取消不是网络故障；
+题库检索的 220ms 防抖依赖这一条：换筛选时上一个请求被 abort，不能把它当失败重试一遍。
 
 ## 查询层
 

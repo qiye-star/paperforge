@@ -38,6 +38,17 @@
 > `crossvalidate` 重新导出）；`ingestion/document_dedup.py` 加 `document_name_key`（同名）、`page_fingerprint`/`match_document_content`
 > （整卷内容，≥ 3 页可比、≥ 90% 一致）；`bank/question_groups.py`（题目指纹、同文档撞指纹、主版本排序、加入换主版本、离组计划、
 > 答案不一致判定——与 `bank/dedupe.py` 的崩溃修复无关）。
+>
+> 11（`docs/rebuild/11`，题库与变式，执行记录见该文档文末）：顶层 `enums.py` 补 `VariationDiagramMode`/`VariationDifficulty`
+> （另四个变式枚举从 `jianti_adapters.db.enums` 移入，回导出保持身份不变）；`taxonomy.py` 补 `CHINA_REGIONS`/`GRADES_BY_STAGE`/
+> `ALL_GRADES`/`textbook_editions`/`contextual_preset_tags`（与前端 `education-taxonomy.ts` 由 `test_taxonomy_parity.py` 钉死一致）；
+> `bank/` 从骨架落成十个纯逻辑模块：`provenance.py`（`is_variation_question`）、`variation_hash.py`（内容哈希，R3 黄金测试对齐旧
+> JS 逐字节）、`text_rules.py`（`js_length`/`comparable_stem`/`balanced_math`/图形引用正则，R11 以旧代码为准）、`diagrams.py`
+> （题图 DSL 解析与 SVG 生成，逐字节对齐旧 `lib/question-diagrams.ts`）、`variation_rules.py`（§2.2 规则层：结构校验/候选池
+> 筛选/审校复验）、`variation_prompts.py`（生成/审校提示词）、`variations.py`（前置校验、`run_variation_workflow` 编排、
+> `GENERATED_DOCUMENT_MIME`、`STALE_RUN_AFTER = 15min`）、`folders.py`（自定义文件夹树，含环保护）、`search.py`（检索谓词、
+> `UNSET` 哨兵）、`profile.py`（教师档案校验）、`access.py`。变式内容哈希（`00-ROADMAP.md` 风险 R3）已有黄金测试锁定，
+> 见下文「关键数值」段。
 
 ## 结构
 
