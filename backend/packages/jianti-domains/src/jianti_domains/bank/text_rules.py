@@ -16,8 +16,14 @@ FIGURE_REFERENCE = re.compile(r"(?:如|见|根据)(?:下|右|左)?图|图中|图
 
 
 def js_length(value: str) -> int:
-    """JS ``String.length``：UTF-16 码元数（astral 字符按代理对算 2）。"""
-    return len(value.encode("utf-16-le")) // 2
+    """JS ``String.length``：UTF-16 码元数（astral 字符按代理对算 2）。
+
+    用 ``surrogatepass`` 错误处理器：模型输出经 ``json.loads`` 解码后可能带孤立代理项
+    （形如 ``json.loads('"\\ud800"')``），裸 ``value.encode("utf-16-le")`` 会在这类输入上
+    抛 ``UnicodeEncodeError``——但 JS ``String.length`` 对孤立代理项照样能数，这里用
+    ``surrogatepass`` 复刻这个更宽容的行为，而不是让 ``bounded_text``（Task 4）意外崩溃。
+    """
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def balanced_math(value: str) -> bool:
