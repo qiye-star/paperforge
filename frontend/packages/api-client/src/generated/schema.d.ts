@@ -1263,6 +1263,10 @@ export interface paths {
          *     2. 按 R19 展开成整组——每个 id 换成它所在合并组的全部成员（不在组里就是它自己）。
          *     3. 展开后每一道都要过 ``jianti_domains.bank.access.can_delete_question``（教师只能删
          *        自己创建的题、学校管理员只能删校本题库的题），否则整批 404——不静默摘掉几道就当成功。
+         *        传给它的「创建者」是**有效创建者**：``questions.created_by`` 非空就用它，否则落到
+         *        它所属 ``documents.created_by``（识题管道的 INSERT 从不写前者，10f 决策 42「自己
+         *        创建」对一道导入题就是「上传了它」）——两条外键都是 NULL（上传者账号已被删除）才
+         *        真的拒绝。
          *     4. 收集只属于这些题的对象 key（题图/变式图，在动数据库之前）；落库顺序：先删这些组的
          *        ``question_merge_groups`` 行（``main_question_id`` 对 ``questions`` 是 RESTRICT，
          *        必须先删组才轮到删题；**不调用** ``leave_group``——整组都删，没有谁需要继承内容，
@@ -1271,8 +1275,12 @@ export interface paths {
          *        ``IntegrityError`` 翻译成 ``QuestionReferencedError``（409），回滚这个 SAVEPOINT，
          *        不静默把题从试卷/作业里删掉（R8，旧系统 ``lib/question-bulk-actions.ts`` 的行为是
          *        明确要消灭的技术债）。
-         *     5. 提交之后清理本租户不再被任何题引用的孤儿 ``tags`` 行。
-         *     6. 对象删除是尽力而为的（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，
+         *     5. 这个 SAVEPOINT 提交之后，清理本租户不再被任何题引用的孤儿 ``tags`` 行，然后**真正
+         *        提交整个事务**（``session.commit()``，不是上面那次 SAVEPOINT 释放）——``get_session``
+         *        依赖的最终提交发生在响应已经发出之后，必须在这里提前提交，删对象才不会跑在一次可能
+         *        失败的 COMMIT 之前（B-Minor-1：否则失败的 COMMIT 会留下题目行，但它们的题图已经被
+         *        删掉，客户端却已经被告知 ``deleted: N``）。
+         *     6. 提交之后才尽力删除对象（同 ``deleteDocument``）：失败个数计入 ``fileCleanupFailures``，
          *        从不让这次已经成功的数据库删除变成 500。
          */
         post: operations["batchDeleteQuestions"];
@@ -4805,9 +4813,11 @@ export interface components {
         };
         /**
          * VariationDiagramMode
-         * @description docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略，旧系统没有这个维度
-         *     （题图生成是本阶段新增能力）。``auto`` 由命题模型按题目是否需要配图自行决定；
-         *     ``never`` 强制本批变式一律不出题图。
+         * @description docs/rebuild/11 §2.1：变式生成请求里题图 DSL 的生成策略。旧系统的
+         *     ``app/api/questions/[questionId]/variations/route.ts`` 已经接受 ``diagramMode``
+         *     （``auto``/``never``，缺省 ``auto``，非法值报错），这里原样移植取值，不是新增维度——
+         *     本阶段新增的是**题图本身**的落地（DSL 解析 + SVG + PNG 栅格化），不是这个参数。
+         *     ``auto`` 由命题模型按题目是否需要配图自行决定；``never`` 强制本批变式一律不出题图。
          * @enum {string}
          */
         VariationDiagramMode: "auto" | "never";
