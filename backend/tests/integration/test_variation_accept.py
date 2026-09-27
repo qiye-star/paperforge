@@ -1,7 +1,8 @@
 """变式采用（docs/rebuild/11 Task 10，§3.2③、§4.3、§4.4）——真实 PostgreSQL 上才测得出的三件事：
 
 1. **检查点 ③**：生成完成后另一个连接改了原题 → ``source_changed``，没有合成文档、没有新题、没有 PNG；
-   锁内那一次也要拦得住（预检之后、``FOR UPDATE`` 锁原题之前被改）。
+   锁内那一次也要拦得住（预检之后、``FOR UPDATE`` 锁原题之前被改）；预检之后原题被删（外键把运行的
+   ``source_question_id`` 置空）同样是 ``source_changed``，不是状态冲突。
 2. **两阶段清理**：题图 PNG 在事务之前写进存储；事务里第一条 ``INSERT INTO questions`` 失败（engine
    事件打桩）→ 异常冒出、事务回滚、存储里一张 PNG 都不剩，运行与候选原样留在 ``awaiting_teacher``。
 3. **并发采用同一批**：两个独立连接（``committed_engine``，``NullPool``）同时采用同一批，会合点放在
@@ -26,7 +27,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import event, func, select, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from jianti_adapters.bank import variation_service
@@ -335,6 +336,55 @@ async def test_failed_insert_inside_the_transaction_leaves_no_orphan_png(
     assert len(intercepted) == 1
     assert await _objects(storage) == []
     await _assert_untouched(committed_engine, seeded)
+
+
+class _DeleteSourceAfterPutStorage(InMemoryStorage):
+    """PNG 写完（预检已过、还没锁运行）就用另一个连接删掉原题——真实外键 ``SET NULL`` 置空运行的原题。"""
+
+    def __init__(self, engine: AsyncEngine, question_id: UUID) -> None:
+        super().__init__()
+        self._engine = engine
+        self._question_id = question_id
+
+    async def put_bytes(self, key: str, data: bytes, *, bucket: Bucket, content_type: str) -> ObjectStat:
+        stat = await super().put_bytes(key, data, bucket=bucket, content_type=content_type)
+        async with AsyncSession(self._engine) as other, other.begin():
+            await other.execute(delete(Question).where(Question.id == self._question_id))
+        return stat
+
+
+async def test_source_deleted_between_the_pre_check_and_the_lock_is_source_changed(
+    committed_engine: AsyncEngine, committed_tenant: CommittedTenantFactory
+) -> None:
+    tenant = await committed_tenant.tenant()
+    seeded = await _seed_run(committed_engine, tenant.id)
+    storage = _DeleteSourceAfterPutStorage(committed_engine, seeded.question_id)
+
+    async with AsyncSession(committed_engine, expire_on_commit=False) as session:
+        with pytest.raises(SourceChangedError, match="原题已不存在"):
+            await accept_variation_candidates(
+                session,
+                ctx=_ctx(tenant.id),
+                storage=storage,
+                run_id=seeded.run_id,
+                candidate_ids=seeded.candidate_ids,
+            )
+
+    assert await _objects(storage) == []
+    async with AsyncSession(committed_engine) as session:
+        run = (
+            await session.execute(select(VariationRun).where(VariationRun.id == seeded.run_id))
+        ).scalar_one()
+        generated = (
+            await session.execute(
+                select(func.count())
+                .select_from(Document)
+                .where(Document.tenant_id == tenant.id, Document.mime_type == GENERATED_DOCUMENT_MIME)
+            )
+        ).scalar_one()
+    assert run.source_question_id is None
+    assert run.status is VariationRunStatus.AWAITING_TEACHER
+    assert generated == 0
 
 
 class _RendezvousStorage(InMemoryStorage):

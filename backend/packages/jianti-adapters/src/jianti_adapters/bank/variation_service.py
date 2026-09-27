@@ -928,6 +928,9 @@ async def accept_variation_candidates(
         locked_run = await _load_run(session, tenant_id=tenant_id, run_id=run_id, lock=True)
         if locked_run is None:
             raise NotFoundError()
+        if locked_run.source_question_id is None:
+            # 预检之后原题被删：外键把运行的 ``source_question_id`` 置空——这是原题变化，不是状态冲突。
+            raise SourceChangedError("原题已不存在，无法采用本批候选题")
         if (
             locked_run.status is not VariationRunStatus.AWAITING_TEACHER
             or locked_run.source_snapshot_hash != expected_hash

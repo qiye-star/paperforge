@@ -11,8 +11,10 @@
 - 采用后题库立刻可见、``isVariation``、``variationBlockedReason == "is_variation"``、不进合并组（R21）；
   对新变式再生成 → 409 ``is_variation``；
 - 状态冲突（重复采用、放弃后采用、候选不属于本批）→ 409；参数越界 → 422；
-- 原题被换下主版本仍可采用（R20）；原题离开题库（文档改回 ``reviewing``，R25）/ 被改 / 被删 → 409
-  ``source_changed``；检查点 ③ 在锁内重算失败时写过的 PNG 被清理；
+- 原题被换下主版本仍可采用（R20）；原题离开题库（文档改回 ``reviewing``，R25）/ 被改 / 被删（含预检与
+  锁之间被删）→ 409 ``source_changed``；检查点 ③ 在锁内重算失败时写过的 PNG 被清理；
+- R21 全系统成立：补建合并组（``backfill-merge``）与把变式题改回 ``approved``（``PATCH``）都不给它指纹、
+  不让它进组，哪怕它与题库里另一道题一模一样；
 - 放弃幂等。
 
 运行都经真实的生成端点造出来（``ScriptedModel`` 覆盖 ``scoped_model`` 依赖，写法照
@@ -30,11 +32,16 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from jianti_adapters.admin.backfill_merge import run_merge_backfill
 from jianti_adapters.bank import variation_service
-from jianti_adapters.bank.question_groups import enter_bank_for_document
+from jianti_adapters.bank.question_groups import (
+    document_fingerprints,
+    enter_bank,
+    enter_bank_for_document,
+)
 from jianti_adapters.bank.snapshots import load_variation_source
 from jianti_adapters.db.enums import (
     AnswerStatus,
@@ -692,6 +699,229 @@ async def test_source_demoted_from_main_after_generation_can_still_be_accepted(
     assert row.merge_group_id is None and row.fingerprint is None
 
 
+# ── R21：变式题永不进合并组（10f 的两条入口也挡住）──────────────────────────
+
+
+async def _seed_twin(session_factory: SessionFactory, teacher: SeededTeacher, *, name: str) -> _Source:
+    """同一位老师另一份已入库文档里、与候选 2（``_V2``，无题图）内容完全相同的一道普通题。"""
+    return await _seed_source(
+        session_factory,
+        teacher,
+        document_name=name,
+        with_folder=False,
+        with_catalog_tag=False,
+        stem=_V2["stem"],
+        options=_V2["options"],
+        answer=_V2["answer"],
+        analysis=_V2["analysis"],
+    )
+
+
+async def _enter_bank(session_factory: SessionFactory, tenant_id: UUID, document_id: UUID) -> None:
+    async with session_factory() as session:
+        document = await session.get(Document, document_id)
+        assert document is not None
+        await enter_bank_for_document(session, tenant_id=tenant_id, document=document)
+        await session.commit()
+
+
+async def test_merge_backfill_never_fingerprints_or_groups_a_promoted_variation(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    scripted: dict[str, Any],
+) -> None:
+    """``jianti-admin backfill-merge`` 遍历每份已入库文档（合成文档也在内）：变式题与另一份卷上的题一模一样，
+    也不存指纹、不建组；之后再入库的同一道题只与那道普通题合并，挑不到变式题。"""
+    await _seed_profile(session_factory)
+    tenant_id = seeded_teacher.home_tenant.id
+    source = await _seed_source(session_factory, seeded_teacher, with_folder=False)
+    run = await _generated_run(client, mint_token(), source)
+    twin = await _seed_twin(session_factory, seeded_teacher, name="另一份试卷")
+    accepted = await _accept(client, mint_token(), run["runId"], [run["candidates"][1]["id"]])
+    assert accepted.status_code == 200, accepted.text
+    promoted_id = UUID(accepted.json()["questions"][0]["id"])
+    assert accepted.json()["questions"][0]["stem"] == twin.question.stem
+
+    async with session_factory() as session:
+        result = await run_merge_backfill(session, tenant_id=tenant_id)
+        await session.commit()
+
+    assert result.documents == 3
+    async with session_factory() as session:
+        promoted = await session.get(Question, promoted_id)
+        twin_row = await session.get(Question, twin.question.id)
+    assert promoted is not None and twin_row is not None
+    assert promoted.fingerprint is None and promoted.merge_group_id is None
+    # 补建真的跑过普通文档：那道普通题存下了指纹，只是没有可合并的伙伴。
+    assert twin_row.fingerprint is not None and twin_row.merge_group_id is None
+    assert await _count(session_factory, QuestionMergeGroup) == 0
+
+    later = await _seed_twin(session_factory, seeded_teacher, name="后来导入的试卷")
+    await _enter_bank(session_factory, tenant_id, later.document.id)
+
+    async with session_factory() as session:
+        group = (await session.execute(select(QuestionMergeGroup))).scalar_one()
+        members = set(
+            (await session.execute(select(Question.id).where(Question.merge_group_id == group.id))).scalars()
+        )
+        promoted = await session.get(Question, promoted_id)
+    assert members == {twin.question.id, later.question.id}
+    assert group.main_question_id != promoted_id
+    assert promoted is not None and promoted.fingerprint is None and promoted.merge_group_id is None
+
+
+@pytest.mark.parametrize(
+    ("mime_type", "provenance"),
+    [
+        ("application/pdf", {"parent_external_id": "package-q-1"}),
+        ("application/pdf", {"variation_review": {}}),
+        (GENERATED_DOCUMENT_MIME, {}),
+    ],
+    ids=["variation-in-ordinary-document", "empty-review-object", "plain-row-in-generated-document"],
+)
+async def test_enter_bank_itself_refuses_variations_and_generated_documents(
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    mime_type: str,
+    provenance: dict[str, Any],
+) -> None:
+    """守卫在 ``enter_bank`` 这个唯一的入口上：哪怕调用方直接把另一道题的指纹递进来，变式题（四个来历字段任一
+    非空，``{}`` 的审校记录也算）或合成文档里的题都原样返回 ``single``——指纹、``merge_group_id`` 都不碰。"""
+    tenant_id = seeded_teacher.home_tenant.id
+    twin = await _seed_twin(session_factory, seeded_teacher, name="另一份试卷")
+    await _enter_bank(session_factory, tenant_id, twin.document.id)
+    host = await _seed_source(
+        session_factory,
+        seeded_teacher,
+        document_name="宿主文档",
+        with_folder=False,
+        with_catalog_tag=False,
+        stem=_V2["stem"],
+        options=_V2["options"],
+        **provenance,
+    )
+    async with session_factory() as session:
+        await session.execute(
+            update(Document).where(Document.id == host.document.id).values(mime_type=mime_type)
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        twin_row = await session.get(Question, twin.question.id)
+        question = await session.get(Question, host.question.id)
+        assert twin_row is not None and twin_row.fingerprint is not None and question is not None
+        outcome = await enter_bank(
+            session,
+            tenant_id=tenant_id,
+            question=question,
+            fingerprint=twin_row.fingerprint,
+            owner_id=seeded_teacher.user.id,
+        )
+        await session.commit()
+
+    assert outcome == "single"
+    async with session_factory() as session:
+        row = await session.get(Question, host.question.id)
+    assert row is not None and row.fingerprint is None and row.merge_group_id is None
+    assert await _count(session_factory, QuestionMergeGroup) == 0
+
+
+async def test_variation_inside_an_ordinary_document_never_merges_nor_makes_its_neighbours_ambiguous(
+    session_factory: SessionFactory, seeded_teacher: SeededTeacher
+) -> None:
+    """``enter_bank`` 自己的守卫（不靠合成文档那层整份跳过）：普通文档里的一道变式题（比如将来 ``.jianti``
+    导入的、只带 ``parent_external_id``）与另一份卷上的题一模一样，也不存指纹、不进组；它也不参与本文档
+    「撞指纹」的判定——同文档里与它内容相同的普通题照常拿到指纹。"""
+    tenant_id = seeded_teacher.home_tenant.id
+    twin = await _seed_twin(session_factory, seeded_teacher, name="另一份试卷")
+    await _enter_bank(session_factory, tenant_id, twin.document.id)
+    host = await _seed_source(
+        session_factory,
+        seeded_teacher,
+        document_name="带变式的试卷",
+        with_folder=False,
+        with_catalog_tag=False,
+        stem="已知 2x = 8，求 x 的值是多少？",
+    )
+    async with session_factory() as session:
+        values = {
+            "tenant_id": tenant_id,
+            "document_id": host.document.id,
+            "section_id": host.section.id,
+            "created_by": seeded_teacher.user.id,
+            "type": QuestionType.SINGLE,
+            "options": _V2["options"],
+            "answer": _V2["answer"],
+            "analysis": _V2["analysis"],
+            "page_number": 1,
+            "bbox": _BBOX,
+            "status": QuestionStatus.APPROVED,
+            "needs_human_review": False,
+        }
+        # 与另一份卷上的普通题相同；与本文档第 1 题相同（撞指纹的判定不该把第 1 题拖下水）。
+        imported = Question(**values, number="2", stem=_V2["stem"], parent_external_id="package-q-1")
+        same_as_host = Question(**values, number="3", stem=host.question.stem, variation_kind="similar:改数")
+        session.add_all([imported, same_as_host])
+        await session.commit()
+
+    async with session_factory() as session:
+        fingerprints = await document_fingerprints(session, tenant_id=tenant_id, document_id=host.document.id)
+    assert set(fingerprints) == {host.question.id}
+    assert fingerprints[host.question.id] is not None
+
+    await _enter_bank(session_factory, tenant_id, host.document.id)
+
+    async with session_factory() as session:
+        rows = {
+            row.id: row
+            for row in (
+                await session.execute(select(Question).where(Question.document_id == host.document.id))
+            ).scalars()
+        }
+    assert rows[imported.id].fingerprint is None and rows[imported.id].merge_group_id is None
+    assert rows[same_as_host.id].fingerprint is None and rows[same_as_host.id].merge_group_id is None
+    assert rows[host.question.id].fingerprint is not None
+    assert await _count(session_factory, QuestionMergeGroup) == 0
+
+
+async def test_patching_a_promoted_variation_back_to_approved_keeps_it_out_of_merge_groups(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    scripted: dict[str, Any],
+) -> None:
+    """``PATCH /questions/{id}`` 把变式题改回 ``approved`` 会走 ``enter_bank_for_question``——同样不存指纹、
+    不进组。"""
+    await _seed_profile(session_factory)
+    tenant_id = seeded_teacher.home_tenant.id
+    source = await _seed_source(session_factory, seeded_teacher, with_folder=False)
+    run = await _generated_run(client, mint_token(), source)
+    twin = await _seed_twin(session_factory, seeded_teacher, name="另一份试卷")
+    await _enter_bank(session_factory, tenant_id, twin.document.id)
+    accepted = await _accept(client, mint_token(), run["runId"], [run["candidates"][1]["id"]])
+    assert accepted.status_code == 200, accepted.text
+    promoted_id = accepted.json()["questions"][0]["id"]
+
+    for status in ("pending", "approved"):
+        patched = await client.patch(
+            f"/questions/{promoted_id}", json={"status": status}, headers=_auth(mint_token())
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["status"] == status
+        assert patched.json()["merge"] is None
+
+    async with session_factory() as session:
+        promoted = await session.get(Question, UUID(promoted_id))
+        twin_row = await session.get(Question, twin.question.id)
+    assert promoted is not None and twin_row is not None
+    assert promoted.fingerprint is None and promoted.merge_group_id is None
+    assert twin_row.fingerprint is not None and twin_row.merge_group_id is None
+    assert await _count(session_factory, QuestionMergeGroup) == 0
+
+
 # ── 采用：原题变化（检查点 ③）──────────────────────────────────────────────
 
 
@@ -772,6 +1002,47 @@ async def test_deleted_source_is_source_changed(
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "source_changed"
     assert response.json()["detail"] == "原题已不存在，无法采用本批候选题"
+
+
+async def test_source_deleted_between_the_pre_check_and_the_lock_is_source_changed(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    memory_storage: InMemoryStorage,
+    scripted: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """预检通过、PNG 写完之后原题被删（外键把运行的 ``source_question_id`` 置空）→ 锁内看到「原题已不存在」，
+    报 ``source_changed`` 而不是状态冲突；写过的 PNG 删掉。"""
+    await _seed_profile(session_factory)
+    source = await _seed_source(session_factory, seeded_teacher)
+    run = await _generated_run(client, mint_token(), source)
+    real_put = memory_storage.put_bytes
+
+    async def _put_then_delete_source(key: str, data: bytes, *, bucket: Bucket, content_type: str) -> Any:
+        stat = await real_put(key, data, bucket=bucket, content_type=content_type)
+        async with session_factory() as other:
+            # PostgreSQL 上删原题时外键 ``SET NULL`` 置空运行的原题；SQLite 测试不开外键，两步都手写。
+            await other.execute(
+                update(VariationRun)
+                .where(VariationRun.id == UUID(run["runId"]))
+                .values(source_question_id=None)
+            )
+            await other.execute(delete(Question).where(Question.id == source.question.id))
+            await other.commit()
+        return stat
+
+    monkeypatch.setattr(memory_storage, "put_bytes", _put_then_delete_source)
+
+    response = await _accept(client, mint_token(), run["runId"], [run["candidates"][0]["id"]])
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "source_changed"
+    assert response.json()["detail"] == "原题已不存在，无法采用本批候选题"
+    assert await _generated_objects(memory_storage) == []
+    assert await _count(session_factory, Document, Document.mime_type == GENERATED_DOCUMENT_MIME) == 0
+    assert await _run_status(session_factory, run["runId"]) is VariationRunStatus.AWAITING_TEACHER
 
 
 async def test_source_changed_under_the_lock_cleans_up_the_written_diagrams(
