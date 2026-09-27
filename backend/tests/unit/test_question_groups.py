@@ -60,7 +60,8 @@ def test_answer_and_analysis_are_not_part_of_the_fingerprint() -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        {"type": "multiple"},
+        {"type": "fill"},
+        {"type": "answer"},
         {"stem": _STEM.replace("过沟", "过河")},
         {"options": [*_OPTIONS[:3], {"key": "D", "content": "行百里者半九十"}]},
         {"options": list(reversed(_OPTIONS))},
@@ -70,6 +71,23 @@ def test_answer_and_analysis_are_not_part_of_the_fingerprint() -> None:
 )
 def test_any_structural_difference_changes_the_fingerprint(change: dict[str, object]) -> None:
     assert _fp(**change) != _fp()
+
+
+def test_single_and_multiple_count_as_the_same_type() -> None:
+    """v2：纯试卷没有答案，模型判单选；答案卷的答案有几个字母，模型判多选——同一道题。
+
+    2021 试卷 × 答案卷实测：没对上的 32 道里有 26 道是这个原因。
+    """
+    assert _fp(type="single") == _fp(type="multiple")
+    assert _fp(type="single") != _fp(type="fill")
+
+
+def test_formula_delimiters_are_ignored() -> None:
+    """v2：同一个公式，识别时一份带 ``$`` 一份不带（2021 数学第 20 题）。"""
+    options = [{"key": "A", "content": "$8x+4/4t=11x-2/6t+3$"}, {"key": "B", "content": "$8x+4/4t=11x-2/6t$"}]
+    plain = [{"key": "A", "content": "8x+4/4t=11x-2/6t+3"}, {"key": "B", "content": "8x+4/4t=11x-2/6t"}]
+    stem = "设每箱橙子 $x$ 斤，列出方程"
+    assert _fp(stem=stem, options=options) == _fp(stem=stem.replace("$", ""), options=plain)
 
 
 @pytest.mark.parametrize("stem", ["___________", "＿＿＿＿＿＿", "如图", "(  )", "计算：____", ""])

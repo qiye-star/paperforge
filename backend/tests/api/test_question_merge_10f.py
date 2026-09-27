@@ -46,6 +46,7 @@ class Q:
     analysis: str = ""
     status: QuestionStatus = QuestionStatus.APPROVED
     options: list[dict[str, str]] = field(default_factory=lambda: list(_OPTIONS))
+    type: QuestionType = QuestionType.SINGLE
 
 
 _COUNTER = {"minutes": 0}
@@ -94,7 +95,7 @@ async def _seed(
                     section_id=section_id,
                     created_by=owner_id,
                     number=spec.number,
-                    type=QuestionType.SINGLE,
+                    type=spec.type,
                     stem=spec.stem,
                     options=spec.options,
                     answer=spec.answer,
@@ -254,6 +255,28 @@ async def test_answer_paper_after_question_paper_becomes_the_card_until_a_main_i
     cards = await _cards(client, token)
     assert [card["id"] for card in cards] == [str(paper["1"])]
     assert len(cards[0]["sources"]) == 3
+
+
+async def test_single_on_the_question_paper_merges_with_multiple_on_the_answer_paper(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seed: Seeder,
+) -> None:
+    """指纹 v2：纯试卷没有答案，模型判单选；答案卷答案是「AC」，模型判多选——同一道题。
+
+    合并后卡片显示答案卷那份。
+    """
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    paper = await seed("2021试卷.pdf", [Q("1", _STEM_1, answer="", type=QuestionType.SINGLE)])
+    await _approve(client, token, paper["document"])
+    answers = await seed("2021答案.pdf", [Q("1", _STEM_1, answer="AC", type=QuestionType.MULTIPLE)])
+    await _approve(client, token, answers["document"])
+
+    cards = await _cards(client, token)
+    assert [card["id"] for card in cards] == [str(answers["1"])]
+    assert cards[0]["type"] == "multiple"
+    assert len(cards[0]["sources"]) == 2
 
 
 async def test_not_the_same_question_before_approval_keeps_it_separate(

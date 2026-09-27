@@ -31,7 +31,8 @@
 > `Question.fingerprint`/`merge_opt_out`/`merge_group_id`（迁移 `0012`~`0014`）；新包 `bank/question_groups.py`（题目合并的全部读写：
 > `document_fingerprints`、`enter_bank*`、`leave_group`/`leave_groups_for_document`、`opt_out`/`set_main`、`find_merge_targets`、
 > `load_provenance`/`load_source_rows`）；`ingestion/fingerprints.py`（逐页文字指纹取数）；`admin/backfill_fingerprints.py`、
-> `admin/backfill_merge.py`；`gc_objects` 诱饵集加 `documents.name_key`。
+> `admin/backfill_merge.py`（含 `rebuild_merge_groups`：指纹版本升级后解散重建，保留拆开标记、恢复指定的主版本）；
+> `gc_objects` 诱饵集加 `documents.name_key`。
 >
 > 11（`docs/rebuild/11`）：新增 `bank/diagram_raster.py`（`render_diagram_png`：`resvg-py` 把题图 SVG 栅格化成 PNG，
 > D2——本机实测中文、箭头 marker、虚线均正确；新依赖 `resvg-py>=0.5`，`deploy/api.Dockerfile` 的 `runtime` 层装

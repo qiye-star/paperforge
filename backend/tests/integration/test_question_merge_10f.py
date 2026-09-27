@@ -11,11 +11,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import String, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from jianti_adapters.admin.backfill_merge import run_merge_backfill
-from jianti_adapters.bank.question_groups import enter_bank_for_document, leave_groups_for_document
+from jianti_adapters.admin.backfill_merge import rebuild_merge_groups, run_merge_backfill
+from jianti_adapters.bank.question_groups import enter_bank_for_document, leave_groups_for_document, set_main
 from jianti_adapters.db.models.bank import Question, QuestionMergeGroup
 from jianti_adapters.db.models.identity import Tenant, User
 from jianti_adapters.db.models.ingestion import Document
@@ -123,3 +123,73 @@ async def test_backfill_merge_groups_existing_bank_questions_once(seed: SeedFact
     again = await run_merge_backfill(seed.session, tenant_id=tenant.id)
     assert again.outcomes["created"] == 0
     assert again.outcomes["already"] == 2
+
+
+async def test_rebuild_regroups_with_current_rules_and_keeps_teacher_decisions(seed: SeedFactory) -> None:
+    """指纹版本升级后 ``backfill-merge --rebuild``：旧指纹对不上新导入的题，重建后按当前规则合并；
+
+    教师指定的主版本恢复并固定，拆开过的题照旧不参与。
+    """
+    tenant = await seed.tenant(kind="school")
+    owner = await seed.user()
+    stem_12 = "根据短文内容，作者写这篇文章的主要目的是（    ）"
+    stem_13 = "下面哪一项最能概括第三段的意思？请选出正确的一项"
+
+    async def paper(minutes: int, name: str) -> tuple[Document, Any]:
+        document = await seed.document(
+            tenant.id,
+            status="complete",
+            created_by=owner.id,
+            name=name,
+            created_at=_T0 + timedelta(minutes=minutes),
+        )
+        return document, await seed.section(document, label="英语部分")
+
+    async def add(document: Document, section: Any, number: str, minutes: int, **extra: Any) -> Question:
+        created = _T0 + timedelta(minutes=minutes)
+        fields = {"status": "approved", "created_by": owner.id, "created_at": created, **extra}
+        return await seed.question(document, section, number, **fields)
+
+    answers_doc, answers_section = await paper(5, "2021答案.pdf")
+    b11 = await add(answers_doc, answers_section, "11", 5, stem=_STEM, type="multiple", answer="AC")
+    b12 = await add(answers_doc, answers_section, "12", 5, stem=stem_12)
+    b13 = await add(answers_doc, answers_section, "13", 5, stem=stem_13, merge_opt_out=True)
+    copy_doc, copy_section = await paper(9, "2021答案(另存).pdf")
+    c11 = await add(copy_doc, copy_section, "11", 9, stem=_STEM, type="multiple", answer="AC")
+    c12 = await add(copy_doc, copy_section, "12", 9, stem=stem_12)
+    for document in (answers_doc, copy_doc):
+        await enter_bank_for_document(seed.session, tenant_id=tenant.id, document=document)
+    await set_main(seed.session, tenant_id=tenant.id, question=c12)
+
+    # 模拟「旧版本算的指纹」：已存的指纹全部换成对不上新规则的值。
+    await seed.session.execute(
+        update(Question).where(Question.tenant_id == tenant.id, Question.fingerprint.is_not(None)).values(
+            fingerprint=func.concat(func.md5(func.cast(Question.id, String)), "0" * 32)
+        )
+    )
+    await seed.session.execute(
+        update(QuestionMergeGroup)
+        .where(QuestionMergeGroup.tenant_id == tenant.id)
+        .values(fingerprint=func.concat(func.md5(func.cast(QuestionMergeGroup.id, String)), "0" * 32))
+    )
+    # 纯试卷（没有答案、判成单选）这时再入库：对不上旧指纹，只能各自成卡。
+    paper_doc, paper_section = await paper(0, "2021试卷.pdf")
+    a11 = await add(paper_doc, paper_section, "11", 0, stem=_STEM, answer="", answer_status="missing")
+    a13 = await add(paper_doc, paper_section, "13", 0, stem=stem_13, answer="", answer_status="missing")
+    await enter_bank_for_document(seed.session, tenant_id=tenant.id, document=paper_doc)
+    assert await _group_of(seed, a11) is None
+
+    result = await rebuild_merge_groups(seed.session, tenant_id=tenant.id)
+
+    assert (result.dissolved_groups, result.pinned_before, result.pinned_restored) == (2, 1, 1)
+    eleven = await _group_of(seed, a11)
+    assert eleven is not None
+    assert eleven.main_question_id == b11.id  # 有答案的那份当主版本
+    for question in (b11, c11):
+        assert (await _group_of(seed, question)) is not None
+        assert question.merge_group_id == eleven.id
+    twelve = await _group_of(seed, b12)
+    assert twelve is not None
+    assert (twelve.main_question_id, twelve.main_pinned) == (c12.id, True)  # 教师指定的主版本恢复
+    assert await _group_of(seed, b13) is None  # 拆开过的照旧不参与
+    assert await _group_of(seed, a13) is None
