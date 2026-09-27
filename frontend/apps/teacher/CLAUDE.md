@@ -42,6 +42,10 @@
 > `@jianti/domain` 的 `formatQuestionSource`，链接站内跳转、有未保存改动先问）；reducer 加 `sources`/`merge`/`mergeTarget`/`mergeOptOut`
 > 与 `APPLY_SERVER_QUESTION_MERGE`（MERGE 对脏题也跟服务端），投影按身份比这四个字段；漏题检查条「入库后合并 N 题」只是提示、不进入库门槛。
 
+> **09b（2026-09-27，`docs/rebuild/09b`）**：`Home.tsx` 与 `/dashboard` 已删除（示例数据页）；`ShellLayout` 的导航按
+> 工作台 / 备课 / 教学 / 设置 分组、只有文字（「模型用量」改名「用量与费用」）；审核台左栏题号用 `@jianti/ui` 的 `QuestionNumber`
+> （未通过红圈、选中实心），编辑器文案「识别结果」「建议标签」、自动标签角标「自动」；设置两页页眉改「设置 / …」、图表配色对齐令牌。
+
 ## 登录壳
 
 `src/auth/CallbackPage.tsx` 是 `/auth/callback` 的路由组件，`App.tsx` 用
@@ -53,8 +57,7 @@
 ## AppShell 接线
 
 `src/ShellLayout.tsx` 组合 `@jianti/ui` 的 `<AppShell>` 与 `@jianti/api-client` 的
-`useShellSession()`，只持有教师端自己的 `navItems` 数组（照抄旧 `components/AppShell.tsx`
-的 `navigation`，图标不变）。账号菜单、教学范围选择器、教师模式展示都在 `<AppShell>`
+`useShellSession()`，只持有教师端自己的 `navItems` 数组（09b 起按分组、只有文字，见 `docs/rebuild/09b` 第四节）。账号菜单、教学范围选择器、教师模式展示都在 `<AppShell>`
 内部，这里不重复实现。
 
 ## 功能区

@@ -5,13 +5,24 @@
 > **当前状态：docs/rebuild/09 已执行。** `AppShell`/`AccountMenu`/`MathText`/
 > `useEducationScope`/`PlaceholderPage` 均已落地；按钮/卡片/pill/进度条等直接复用
 > `globals.css` 里已有的 `.btn`/`.card`/`.pill`/`.progress` 类，没有另建组件包一层。
+>
+> **09b（2026-09-27，`docs/rebuild/09b`，决策 44~47）**：视觉改版与品牌「卷匠」。`styles/globals.css` 只剩 `@import`，
+> 拆成 `tokens`（令牌 + 旧变量映射）→ `legacy`（现役 TSX 用不到的旧规则与全部打印规则，原样）→ `base` → `shell` →
+> `settings` → `upload` → `review`；除 `legacy.css` 外**不写死颜色、只引用 `tokens.css`**，字号 ≥ 12px、字重 ≤ 600、
+> 无渐变 / 磨砂。新组件 `Brand.tsx`（`BrandMark` 圈题标志、`BrandLockup` 标志 + 字标，字标是思源宋体两字轮廓的 SVG 路径）、
+> `QuestionNumber`（红圈题号：朱红圈只表示「需要老师处理」）；`AppShell` 改为顶栏（标志、教学范围、教学模式、账号菜单）
+> + 白色分组侧栏（`NavItem.group`，纯文字，`icon` 可选），管理端 / 学生端传 `teacherContext={false}`。
+> ClickSpark / GlareHover / BentoCard / DotGridBackdrop 已删除。设计稿是设计画布「卷匠」页。
 
 ## 结构
 
 ```
 src/
-├─ styles/globals.css   从旧系统 app/globals.css 原样搬运，另加账号菜单一节新样式
-├─ AppShell.tsx         侧栏布局，渲染 <AccountMenu> + 教学范围选择器 + 导航（navItems prop）
+├─ styles/             globals.css（只有 @import）+ tokens / legacy / base / shell / settings / upload / review（09b §2）
+├─ AppShell.tsx         顶栏 + 分组侧栏，渲染 <BrandLockup> + 教学范围选择器 + <AccountMenu> + 导航（navItems prop）
+├─ Brand.tsx            BrandMark（圈题）/ BrandLockup（标志 + 字标），09b §3
+├─ QuestionNumber.tsx   红圈题号，09b §5.1
+├─ teacherMode.ts       教学模式中文名
 ├─ AccountMenu.tsx      账号菜单（新增，旧系统没有账号体系），纯展示，数据由 app 层注入
 ├─ MathText.tsx         KaTeX 渲染（加了 useMemo，避免每次按键重渲染）
 ├─ NavItem.types.ts     <AppShell> 的导航项类型
