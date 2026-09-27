@@ -7,20 +7,19 @@
  * docs/rebuild/09 第六节落地：MathText（加了 useMemo）、AppShell（路由 API 换成 React Router，
  * 打印页改布局路由，新增账号菜单）、AccountMenu、useEducationScope、PlaceholderPage。
  *
- * "卷匠"改版落地：ClickSpark/GlareHover/BentoCard/DotGridBackdrop/LoginTransition——参考
- * React Bits 交互手感手写实现，零新增 npm 依赖。
+ * docs/rebuild/09b（视觉改版与品牌）：BrandMark / BrandLockup（标志「圈题」与字标）、QuestionNumber（红圈题号）；
+ * AppShell 改为顶栏 + 分组侧栏；删掉 ClickSpark / GlareHover / BentoCard / DotGridBackdrop 四个特效组件。
  */
 
 export const JIANTI_UI_PACKAGE_READY = true;
 
 export * from "./AppShell";
 export * from "./AccountMenu";
-export * from "./BentoCard";
-export * from "./ClickSpark";
-export * from "./DotGridBackdrop";
-export * from "./GlareHover";
+export * from "./Brand";
 export * from "./LoginTransition";
 export * from "./MathText";
 export * from "./NavItem.types";
 export * from "./PlaceholderPage";
+export * from "./QuestionNumber";
+export * from "./teacherMode";
 export * from "./useEducationScope";

@@ -11,7 +11,7 @@ function Home() {
   const ready = JIANTI_UI_PACKAGE_READY && JIANTI_API_CLIENT_PACKAGE_READY && JIANTI_DOMAIN_PACKAGE_READY;
   return (
     <div className="page-shell">
-      <h1>拣题 · 学生端</h1>
+      <h1>卷匠 · 学生端</h1>
       <p className="muted">骨架阶段（docs/rebuild/09）。共享包接线状态：{ready ? "OK" : "异常"}</p>
     </div>
   );

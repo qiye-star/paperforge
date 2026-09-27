@@ -1,36 +1,32 @@
 import { educationStages, subjects, type EducationStage } from "@jianti/domain";
-import { BookOpen, Check, ChevronDown, Settings2, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 
 import { AccountMenu, type AccountMenuProps } from "./AccountMenu";
+import { BrandLockup } from "./Brand";
+import { TEACHER_MODE_LABEL } from "./teacherMode";
 import { EducationScopeProvider, useEducationScope } from "./useEducationScope";
 import type { NavItem } from "./NavItem.types";
 
 /**
- * 侧栏布局壳，移植自旧 `components/AppShell.tsx`（docs/rebuild/09 第五节）。三处实质性改动：
+ * 布局壳（docs/rebuild/09 第五节 → docs/rebuild/09b 第四节）：顶栏 + 白色分组侧栏。
  *
- * 1. `usePathname`/`useRouter`/`next/link` → React Router 的 `useLocation`/`Link`。
- * 2. **不再搬旧版打印页的正则自我绕开**（`/^\/papers\/[^/]+\/print$/` 之类的早退）——
- *    print/answer-sheet 这类裸页面改用布局路由：路由配置层面把它们注册成
- *    `<Route element={<AppShell/>}>` 之外的兄弟路由，AppShell 自己不再关心当前路径是不是
- *    打印页。本阶段没有真实打印页（12 阶段的范围），`/auth/callback`（及 admin 的 `/login`）
- *    就是这个"裸路由不带侧栏"模式的落地证明。
- * 3. 新增账号菜单（`<AccountMenu>`，旧系统完全没有账号体系）。
+ * - 顶栏左侧：标志 + 字标（链到首页）、教学范围切换、只读的教学模式标签；右侧：账号菜单。
+ * - 侧栏：纯文字导航，按 `NavItem.group` 分组（组里的项全被 `schoolOnly` 滤掉时组标题也不显示）；
+ *   当前项用藏青浅底，不用左边框色条。
+ * - 打印页、审核台这类整屏页面照旧注册成布局路由之外的兄弟路由，AppShell 不判断当前路径。
  *
- * `navItems` 从旧版硬编码的 `navigation` 数组变成 prop——三个 app 各传各的列表，
- * `ui` 不预设任何具体业务导航（旧文件里那份教师专属的工作台/题库/组卷/…数组现在活在
- * `apps/teacher/src/ShellLayout.tsx` 里）。
- *
- * `teacherMode` 是只读 prop：契约里没有 PATCH `/tenant/settings`，个人/学校模式切换本阶段
- * 没有对应的后端可调用，旧版两个切换按钮没有搬，只保留只读展示（侧栏footnote 文案 + 账号
- * 菜单里的状态 pill）——10 阶段补 PATCH 时在这里重新引入切换控件。
+ * `navItems` 是 prop——三个 app 各传各的列表，`ui` 不预设业务导航。`teacherMode` 只读：契约里没有
+ * 切换端点（见 docs/rebuild/09 范围决策 3）。
  */
 export interface AppShellProps {
   children: ReactNode;
   navItems: NavItem[];
   teacherMode: string;
   accountMenu: AccountMenuProps;
+  /** 管理端、学生端传 `false`：不显示教学范围切换与教学模式标签（它们只对教师有意义）。默认 `true`。 */
+  teacherContext?: boolean;
 }
 
 export function AppShell(props: AppShellProps) {
@@ -41,9 +37,72 @@ export function AppShell(props: AppShellProps) {
   );
 }
 
-function AppShellChrome({ children, navItems, teacherMode, accountMenu }: AppShellProps) {
-  const location = useLocation();
-  const pathname = location.pathname;
+interface NavGroup {
+  label: string | null;
+  items: NavItem[];
+}
+
+function groupNavItems(items: NavItem[]): NavGroup[] {
+  const groups: NavGroup[] = [];
+  for (const item of items) {
+    const label = item.group ?? null;
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.items.push(item);
+    else groups.push({ label, items: [item] });
+  }
+  return groups;
+}
+
+function AppShellChrome({ children, navItems, teacherMode, accountMenu, teacherContext = true }: AppShellProps) {
+  const { pathname } = useLocation();
+  const visible = navItems.filter((item) => !item.schoolOnly || teacherMode === "school");
+  const groups = groupNavItems(visible);
+  const isActive = (to: string) => {
+    if (to === "/") return pathname === "/";
+    // 「/papers」不能把「/papers/new」也点亮：更长的同前缀导航项优先
+    if (!(pathname === to || pathname.startsWith(`${to}/`))) return false;
+    return !visible.some((other) => other.to !== to && other.to.startsWith(`${to}/`) && (pathname === other.to || pathname.startsWith(`${other.to}/`)));
+  };
+
+  return (
+    <div className="app-frame">
+      <header className="app-header">
+        <Link to="/" className="brand" aria-label="卷匠 · 首页">
+          <BrandLockup markSize={28} />
+        </Link>
+        <span className="app-header-divider" aria-hidden="true" />
+        {teacherContext && <EducationScopeSwitcher />}
+        {teacherContext && TEACHER_MODE_LABEL[teacherMode] && <span className="app-header-mode">{TEACHER_MODE_LABEL[teacherMode]}</span>}
+        <div className="app-header-end">
+          <AccountMenu {...accountMenu} teacherMode={teacherMode} />
+        </div>
+      </header>
+      <div className="app-body">
+        <aside className="sidebar">
+          <nav className="side-nav" aria-label="主导航">
+            {groups.map((group, index) => (
+              <Fragment key={group.label ?? `ungrouped-${index}`}>
+                {group.label && <span className="nav-group-label">{group.label}</span>}
+                {group.items.map(({ to, label }) => {
+                  const active = isActive(to);
+                  return (
+                    <Link key={to} to={to} className={active ? "active" : ""} aria-current={active ? "page" : undefined}>
+                      {label}
+                    </Link>
+                  );
+                })}
+              </Fragment>
+            ))}
+          </nav>
+        </aside>
+        <main className="app-main">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+/** 顶栏里的「学段 · 学科」切换：功能与原侧栏版一致，面板改为向下展开。 */
+function EducationScopeSwitcher() {
   const scope = useEducationScope();
   const [scopeOpen, setScopeOpen] = useState(false);
   const [subjectOpen, setSubjectOpen] = useState(false);
@@ -70,93 +129,63 @@ function AppShellChrome({ children, navItems, teacherMode, accountMenu }: AppShe
     };
   }, [scopeOpen, subjectOpen]);
 
+  const stageLabel = educationStages.find((item) => item.value === scope.stage)?.label;
+
   return (
-    <div className="app-frame">
-      <aside className="sidebar">
-        <Link to="/" className="brand">
-          <span className="brand-mark"><BookOpen size={21} strokeWidth={2.2} /></span>
-          <span><strong>卷匠</strong><small>教师出题工坊</small></span>
-        </Link>
-
-        <AccountMenu {...accountMenu} teacherMode={teacherMode} />
-
-        <div ref={switcherRef} className={`education-switcher${scopeOpen ? " open" : ""}`} aria-label="教学范围">
-          <button
-            type="button"
-            className="scope-trigger"
-            aria-expanded={scopeOpen}
-            aria-controls="education-scope-settings"
-            onClick={() => { setScopeOpen((value) => !value); setSubjectOpen(false); }}
-          >
-            <span><small>教学范围</small><strong>{educationStages.find((item) => item.value === scope.stage)?.label} · {scope.subject}</strong></span>
-            <i><Settings2 size={15} aria-hidden="true" /></i>
-          </button>
-          {scopeOpen && (
-            <div id="education-scope-settings" className="scope-settings">
-              <div className="scope-field-heading"><span>学段</span><small>影响题库、导入与组卷范围</small></div>
-              <div className="stage-switch" role="group" aria-label="学段">
-                {educationStages.map((item) => (
+    <div ref={switcherRef} className={`education-switcher${scopeOpen ? " open" : ""}`}>
+      <button
+        type="button"
+        className="scope-trigger"
+        aria-expanded={scopeOpen}
+        aria-controls="education-scope-settings"
+        aria-label={`教学范围：${stageLabel} · ${scope.subject}`}
+        onClick={() => { setScopeOpen((value) => !value); setSubjectOpen(false); }}
+      >
+        <span>{stageLabel} · {scope.subject}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {scopeOpen && (
+        <div id="education-scope-settings" className="scope-settings">
+          <div className="scope-field-heading"><span>学段</span><small>影响题库、导入与组卷范围</small></div>
+          <div className="stage-switch" role="group" aria-label="学段">
+            {educationStages.map((item) => (
+              <button
+                type="button"
+                key={item.value}
+                className={scope.stage === item.value ? "active" : ""}
+                aria-pressed={scope.stage === item.value}
+                onClick={() => scope.setStage(item.value as EducationStage)}
+              >{item.label}</button>
+            ))}
+          </div>
+          <div className={`subject-picker${subjectOpen ? " open" : ""}`}>
+            <span id="subject-picker-label">学科</span>
+            <button
+              type="button"
+              className="subject-trigger"
+              aria-haspopup="listbox"
+              aria-expanded={subjectOpen}
+              aria-labelledby="subject-picker-label subject-current-value"
+              onClick={() => setSubjectOpen((value) => !value)}
+            >
+              <strong id="subject-current-value">{scope.subject}</strong><ChevronDown size={14} aria-hidden="true" />
+            </button>
+            {subjectOpen && (
+              <div className="subject-menu" role="listbox" aria-labelledby="subject-picker-label">
+                {subjects.map((item) => (
                   <button
                     type="button"
-                    key={item.value}
-                    className={scope.stage === item.value ? "active" : ""}
-                    aria-pressed={scope.stage === item.value}
-                    onClick={() => scope.setStage(item.value as EducationStage)}
-                  >{item.label}</button>
+                    role="option"
+                    aria-selected={scope.subject === item}
+                    key={item}
+                    onClick={() => { scope.setSubject(item); setSubjectOpen(false); }}
+                  ><span>{item}</span>{scope.subject === item && <Check size={13} aria-hidden="true" />}</button>
                 ))}
               </div>
-              <div className={`subject-picker${subjectOpen ? " open" : ""}`}>
-                <span id="subject-picker-label">学科</span>
-                <button
-                  type="button"
-                  className="subject-trigger"
-                  aria-haspopup="listbox"
-                  aria-expanded={subjectOpen}
-                  aria-labelledby="subject-picker-label subject-current-value"
-                  onClick={() => setSubjectOpen((value) => !value)}
-                >
-                  <strong id="subject-current-value">{scope.subject}</strong><ChevronDown size={14} aria-hidden="true" />
-                </button>
-                {subjectOpen && (
-                  <div className="subject-menu" role="listbox" aria-labelledby="subject-picker-label">
-                    {subjects.map((item) => (
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={scope.subject === item}
-                        key={item}
-                        onClick={() => { scope.setSubject(item); setSubjectOpen(false); }}
-                      ><span>{item}</span>{scope.subject === item && <Check size={13} aria-hidden="true" />}</button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <span className="nav-kicker">工作空间</span>
-        <nav className="side-nav" aria-label="主导航">
-          {navItems
-            .filter((item) => !item.schoolOnly || teacherMode === "school")
-            .map(({ to, label, icon: Icon }) => {
-              const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
-              return (
-                <Link key={to} to={to} className={active ? "active" : ""}>
-                  <i><Icon size={18} /></i><span>{label}</span>
-                </Link>
-              );
-            })}
-        </nav>
-        <div className="sidebar-footnote">
-          <span><Sparkles size={15} /></span>
-          <div>
-            <strong>{teacherMode === "school" ? "教学闭环" : "从原卷到成卷"}</strong>
-            <small>{teacherMode === "school" ? "出题、布置、批改、分析、补练" : "识别、审核、入库、组卷，一处完成"}</small>
+            )}
           </div>
         </div>
-      </aside>
-      <main className="app-main">{children}</main>
+      )}
     </div>
   );
 }

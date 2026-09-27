@@ -1,12 +1,17 @@
 /**
- * "骨架阶段"占位页——三个 app 的每个导航项本阶段都还没有真实页面（10~14 阶段各自落地），
- * 先给一个统一、可点击、样式一致的占位，而不是让侧栏链接指向不存在的空白页。
+ * 还没有落地的页面的统一占位（docs/rebuild/09b 第四节）：页标题 + 一张空状态卡片。
+ * 各页面在 11~14 阶段落地后替换掉，视觉规格见设计画布「卷匠」页。
  */
 export function PlaceholderPage({ title, note }: { title: string; note?: string }) {
   return (
-    <div className="page-shell">
-      <h1>{title}</h1>
-      <p className="muted">{note ?? "骨架阶段（docs/rebuild/09）。业务页面见对应阶段文档。"}</p>
+    <div className="page-shell placeholder-page">
+      <div className="page-header">
+        <h1>{title}</h1>
+      </div>
+      <section className="card placeholder-card">
+        <strong>本页在后续阶段上线</strong>
+        <p>{note ?? "功能开发中，届时会出现在这里。"}</p>
+      </section>
     </div>
   );
 }

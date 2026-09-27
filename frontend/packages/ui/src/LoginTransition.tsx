@@ -1,18 +1,16 @@
-import { DotGridBackdrop } from "./DotGridBackdrop";
+import { BrandLockup } from "./Brand";
 
 /**
- * `<RequireAuth>` 未登录时的品牌化过渡页（`fallback` prop），替代默认的空白页。
- * `guard.tsx` 本身不知道、也不需要知道这个组件的存在——它只是调用方传进去的 `fallback`。
+ * `RequireAuth` 未登录时的过渡页（docs/rebuild/09b 第四节）：`--bg` 底上一张居中卡片，
+ * 标志 + 字标 + 一句说明 + 三个依次变淡的点。不用点阵背景、渐变与特效。
  */
 export function LoginTransition() {
   return (
     <div className="login-transition">
-      <DotGridBackdrop className="login-transition-backdrop" />
-      <div className="login-transition-content">
-        <div className="login-transition-mark">卷</div>
-        <strong>正在为你连接登录</strong>
-        <p>卷匠正在跳转到学校账号中心，请稍候…</p>
-        <div className="login-transition-dots">
+      <div className="login-transition-card" role="status" aria-live="polite">
+        <BrandLockup markSize={56} />
+        <p>正在前往学校账号中心…</p>
+        <div className="login-transition-dots" aria-hidden="true">
           <i />
           <i />
           <i />

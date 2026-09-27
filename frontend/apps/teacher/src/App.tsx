@@ -7,7 +7,6 @@ import { CallbackPage } from "./auth/CallbackPage";
 import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
 import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
 import { UploadPage } from "./features/upload/UploadPage";
-import { Home } from "./Home";
 import { ShellLayout } from "./ShellLayout";
 
 const router = createBrowserRouter([
@@ -25,9 +24,6 @@ const router = createBrowserRouter([
       // 上传工作台就是首页（docs/plan/10 §2.2、契约裁定 #10：`/` → 上传工作台，
       // `/documents/:documentId/review` → 审核工作台）。
       { index: true, element: <UploadPage /> },
-      // 原首页（"卷匠"工作台）搬到 /dashboard，**不进侧栏导航**——它的去留由 11/12 阶段
-      // 拿到真实统计端点后决定，见 Home.tsx 文件头。
-      { path: "dashboard", element: <Home /> },
       { path: "bank", element: <PlaceholderPage title="题库" /> },
       { path: "papers/new", element: <PlaceholderPage title="制卷" /> },
       { path: "papers", element: <PlaceholderPage title="卷库" /> },

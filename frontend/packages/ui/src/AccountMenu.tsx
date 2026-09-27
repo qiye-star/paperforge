@@ -1,12 +1,13 @@
-import { LogOut } from "lucide-react";
+import { ChevronDown, LogOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { ClickSpark } from "./ClickSpark";
+import { TEACHER_MODE_LABEL } from "./teacherMode";
 
 /**
  * 账号菜单——旧系统完全没有账号体系（`ownerId` 硬编码 `"local-demo"`），这是纯新增 UI
- * （docs/rebuild/09 第五节）。纯展示：不 import `@jianti/api-client`，数据/回调全部由
- * app 层的 `useShellSession()` 注入（`packages/ui/CLAUDE.md`"不取数"硬规则）。
+ * （docs/rebuild/09 第五节）。09b 起放在顶栏右侧（docs/rebuild/09b 第四节），内容不变。
+ * 纯展示：不 import `@jianti/api-client`，数据/回调全部由 app 层的 `useShellSession()` 注入
+ * （`packages/ui/CLAUDE.md`"不取数"硬规则）。
  *
  * `tenants`/`activeTenantId` 用 ui 自己的字段名（`id`/`name`），不是 `MembershipOut` 的
  * `tenantId`/`tenantName`——那会要求这里 import api-client 的类型，违反上面那条硬规则。
@@ -27,11 +28,6 @@ export interface AccountMenuProps {
   /** 个人/学校模式，只读展示（契约里目前没有切换端点，见 docs/rebuild/09 范围决策 3）。 */
   teacherMode: string;
 }
-
-const TEACHER_MODE_LABEL: Record<string, string> = {
-  personal: "个人模式",
-  school: "校本模式",
-};
 
 export function AccountMenu({ userName, email, tenants, activeTenantId, onSwitchTenant, onLogout, teacherMode }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
@@ -56,23 +52,22 @@ export function AccountMenu({ userName, email, tenants, activeTenantId, onSwitch
 
   return (
     <div ref={rootRef} className={`account-menu${open ? " open" : ""}`}>
-      <ClickSpark>
-        <button type="button" className="account-trigger" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          <span className="account-avatar">{userName.slice(0, 1).toUpperCase()}</span>
-          <div>
-            <strong>{userName}</strong>
-            <small>{activeTenant?.name ?? "未加入任何空间"}</small>
-          </div>
-          <span className="pill gray">{TEACHER_MODE_LABEL[teacherMode] ?? teacherMode}</span>
-        </button>
-      </ClickSpark>
+      <button type="button" className="account-trigger" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((value) => !value)}>
+        <span className="account-avatar" aria-hidden="true">{userName.slice(0, 1).toUpperCase()}</span>
+        <span className="account-trigger-text">
+          <strong>{userName}</strong>
+          <small>{activeTenant?.name ?? "未加入任何空间"}</small>
+        </span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
       {open && (
         <div className="account-panel">
           <div className="account-panel-section">
             <span>我的账号</span>
             <div>
-              <strong style={{ display: "block", fontSize: 12 }}>{userName}</strong>
-              {email && <small style={{ display: "block", marginTop: 2, fontSize: 9, color: "var(--muted)" }}>{email}</small>}
+              <strong className="account-name">{userName}</strong>
+              {email && <small className="account-email">{email}</small>}
+              {TEACHER_MODE_LABEL[teacherMode] && <small className="account-email">{TEACHER_MODE_LABEL[teacherMode]}</small>}
             </div>
           </div>
           {tenants.length > 1 && (
@@ -90,7 +85,7 @@ export function AccountMenu({ userName, email, tenants, activeTenantId, onSwitch
                     }}
                   >
                     <span>{tenant.name}</span>
-                    <span className="pill gray">{tenant.role}</span>
+                    <span className="tag">{tenant.role}</span>
                   </button>
                 ))}
               </div>
