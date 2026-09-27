@@ -15,7 +15,7 @@
  * 7. 「选中整组」把不在本页的成员经 `/questions/approved?ids=…` 取回、按材料顺序进选题篮；选择跨页保留；
  * 8. 合并卡片的「拆开」打 opt-out 端点并重新请求总览；「生成变式」记下变式来源；教学画像保存后关弹窗、给提示；
  * 9. 选择清空后选题篮抽屉收起（下次选题只出现右下角触发器）；换筛选后请求失败时保留上次的结果、给出
- *    「重试」「回到全部题目」，后者回到不带参数的 `/bank`。
+ *    「重试」「回到全部题目」，后者回到不带参数的 `/bank`；**换教学范围后失败不拿旧范围的结果顶上**（整页错误态）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement } from "react";
@@ -23,6 +23,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFun
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
 import { createQueryClient, type BankOverview, type components } from "@jianti/api-client";
+import { EducationScopeProvider, useEducationScope } from "@jianti/ui";
 
 import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
 import { makeFolder, makeQuestion } from "./bankFixtures";
@@ -141,6 +142,7 @@ let mounted: Mounted;
 let client: QueryClient;
 let currentSearch = "";
 let navigateTo: NavigateFunction | null = null;
+let setScopeSubject: ((value: string) => void) | null = null;
 
 function LocationProbe(): null {
   currentSearch = useLocation().search;
@@ -148,8 +150,14 @@ function LocationProbe(): null {
   return null;
 }
 
-function Harness({ entry }: { entry: string }): ReactElement {
-  return (
+/** 外壳侧栏的教学范围切换器：AppShell 常驻、BankPage 不会因此重新挂载，只是 `useEducationScope()` 的值变了。 */
+function ScopeProbe(): null {
+  setScopeSubject = useEducationScope().setSubject;
+  return null;
+}
+
+function Harness({ entry, withScope = false }: { entry: string; withScope?: boolean }): ReactElement {
+  const page = (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[entry]}>
         <Routes>
@@ -159,6 +167,7 @@ function Harness({ entry }: { entry: string }): ReactElement {
               <>
                 <BankPage />
                 <LocationProbe />
+                {withScope ? <ScopeProbe /> : null}
               </>
             }
           />
@@ -166,6 +175,7 @@ function Harness({ entry }: { entry: string }): ReactElement {
       </MemoryRouter>
     </QueryClientProvider>
   );
+  return withScope ? <EducationScopeProvider>{page}</EducationScopeProvider> : page;
 }
 
 function query<T extends Element = HTMLElement>(selector: string): T | null {
@@ -224,6 +234,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await mounted.unmount();
+  setScopeSubject = null;
+  window.localStorage.clear(); // EducationScopeProvider 把切换过的学科写进了 localStorage
   client.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -388,6 +400,43 @@ describe("BankPage——检索状态进 URL", () => {
     const last = overviewCalls().at(-1)!.url.searchParams;
     expect(last.has("q")).toBe(false);
     expect(last.has("folderId")).toBe(false);
+  });
+
+  it("换教学范围后新范围的请求失败：不拿旧范围的结果顶上（没有旧卡片/文件夹），显示整页错误态；切回去就恢复", async () => {
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("subject") === "语文"
+        ? problem(500, "internal_error")
+        : jsonResponse(
+            overview({
+              items: [makeQuestion({ id: "q-math", stem: "数学的题" })],
+              folders: [makeFolder({ id: "f-math", name: "数学文件夹" })],
+            }),
+          ),
+    );
+    await mounted.render(<Harness entry="/bank?q=函数&page=2" withScope />);
+    await waitFor(() => query('[data-question-card="q-math"]') !== null, "数学范围加载");
+    expect(overviewCalls().at(-1)!.url.searchParams.get("subject")).toBe("数学");
+
+    await act(async () => {
+      setScopeSubject?.("语文");
+    });
+    await waitFor(() => query(".bank-notice.error") !== null, "语文范围失败");
+
+    expect(overviewCalls().at(-1)!.url.searchParams.get("subject")).toBe("语文");
+    expect(query(".bank-explorer")).toBeNull();
+    expect(query('[data-question-card="q-math"]')).toBeNull();
+    expect(query(".bank-folder-row")).toBeNull();
+    const notice = query(".bank-notice.error")!;
+    expect(notice.textContent).toContain("操作失败（internal_error）：服务端文案");
+    expect(buttonByText(notice, "重试")).toBeDefined();
+    expect(buttonByText(notice, "回到全部题目")).toBeDefined();
+
+    // 切回数学：该范围自己的结果回来（缓存里的），错误条消失。
+    await act(async () => {
+      setScopeSubject?.("数学");
+    });
+    await waitFor(() => query('[data-question-card="q-math"]') !== null, "切回数学");
+    expect(query(".bank-notice.error")).toBeNull();
   });
 
   it("首次加载就失败（没有任何上次结果）才显示整页错误态", async () => {

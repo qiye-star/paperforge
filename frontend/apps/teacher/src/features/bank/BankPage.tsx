@@ -36,6 +36,7 @@ import {
   useSetQuestionMergeMain,
   useUpdateQuestionFolder,
   useUpdateTeacherProfile,
+  type BankOverview,
   type BankQuestion,
   type BankStats,
   type QuestionFolder,
@@ -119,10 +120,17 @@ export function BankPage() {
   const { subject, stage } = useEducationScope();
   const overview = useBankOverview(toBankFilters(urlState, { subject, stage }));
   // 新筛选的请求失败时 `keepPreviousData` 给不出数据（`data === undefined`）——退回上一次成功的总览，
-  // 资源管理器（文件夹树、检索栏）不整个消失，错误条上给「重试」「回到全部题目」。只有一次都没成功过才是整页错误态。
-  const [lastGoodData, setLastGoodData] = useState(overview.data);
-  if (overview.data && overview.data !== lastGoodData) setLastGoodData(overview.data);
-  const data = overview.data ?? lastGoodData;
+  // 资源管理器（文件夹树、检索栏）不整个消失，错误条上给「重试」「回到全部题目」。
+  // 回退结果**按教学范围隔离**：教学范围切换器在常驻的外壳侧栏里，切换不会重新挂载本页；拿另一个范围的文件夹/卡片/
+  // 统计顶上会让教师以为那是当前范围的内容，按 id 的写操作还会悄悄改到另一个范围的数据。所以只在同一范围内回退
+  // （换筛选/文件夹/翻页），范围对不上又没有数据就是整页错误态。只记真正属于当前 key 的结果——`keepPreviousData`
+  // 在新 key 加载期间给的占位数据是**上一个** key 的，不能记到当前范围名下。
+  const scopeKey = `${subject}|${stage}`; // 学段只会是 primary/middle/high，不含「|」
+  const [lastGood, setLastGood] = useState<{ scopeKey: string; data: BankOverview } | null>(null);
+  if (overview.data && !overview.isPlaceholderData && (lastGood?.data !== overview.data || lastGood?.scopeKey !== scopeKey)) {
+    setLastGood({ scopeKey, data: overview.data });
+  }
+  const data = overview.data ?? (lastGood?.scopeKey === scopeKey ? lastGood.data : undefined);
   const items = useMemo(() => data?.items ?? [], [data]);
 
   // 最新的 URL 状态与 setter——异步回调（mutation 成功、防抖）里读它，而不是读闭包里可能过期的那份。
