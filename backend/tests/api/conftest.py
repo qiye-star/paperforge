@@ -50,6 +50,9 @@ from jianti_adapters.db.models.bank import (
     QuestionTag,
     QuestionTagSuggestion,
     Tag,
+    TagCatalog,
+    VariationCandidate,
+    VariationRun,
 )
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
@@ -62,6 +65,7 @@ from jianti_adapters.db.models.ingestion import (
     ExtractionRun,
     Page,
 )
+from jianti_adapters.db.models.papers import Paper, PaperFolder
 from jianti_adapters.db.models.teaching import Student, Submission, SubmissionAnswer
 from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.storage.memory import InMemoryStorage
@@ -289,6 +293,15 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # ``ix_question_folders_tenant_id_parent_id`` 是无条件的普通（非唯一）索引，不需要进
     # _SQLITE_INCOMPATIBLE_INDEXES。
     question_folders_table = cast(Table, QuestionFolder.__table__)
+    # 11 阶段 Task 7：``GET /bank/overview`` 的 ``stats.papers`` 数 ``papers``（``papers.folder_id`` 指向
+    # ``paper_folders``，建它必须连带建）；``tag_catalog`` 是变式可用标签的自定义目录（Task 9 读）；
+    # ``variation_runs``/``variation_candidates`` 让「候选题不出现在题库与组卷选题里」能插一行候选再查
+    # （Task 9 的变式端点也要它们）。四张表的约束 / 索引都是无条件的，不需要进 _SQLITE_INCOMPATIBLE_INDEXES。
+    tag_catalog_table = cast(Table, TagCatalog.__table__)
+    paper_folders_table = cast(Table, PaperFolder.__table__)
+    papers_table = cast(Table, Paper.__table__)
+    variation_runs_table = cast(Table, VariationRun.__table__)
+    variation_candidates_table = cast(Table, VariationCandidate.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -337,6 +350,11 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     material_assets_table,
                     question_merge_groups_table,
                     question_folders_table,
+                    tag_catalog_table,
+                    paper_folders_table,
+                    papers_table,
+                    variation_runs_table,
+                    variation_candidates_table,
                 ],
             )
         yield engine

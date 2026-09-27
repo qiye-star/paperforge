@@ -6,7 +6,10 @@
   已通过题，
   以及文档已入库后才单独通过的题。存下指纹，能合并就合并；
 - **离开**（``leave_group``）：拆开、题目改回待复核、所在文档被删（删之前，``leave_groups_for_document``）；
-- 审核视图的「入库后合并」提示（``find_merge_targets``）与题目接口的来源（``load_provenance``）。
+- 审核视图的「入库后合并」提示（``find_merge_targets``）与题目接口的来源（``load_provenance``）；
+- 三个公开的 SQL 谓词（docs/rebuild/11 Task 7，R18）：``card_condition``（卡片 = 不在组里的题 + 各组主版本）、
+  ``in_group_with_document``（「来源」筛选按组成员命中）、``in_bank_condition``（题库里的题）——``listQuestions``、
+  题库检索与文件夹计数共用这一份，不再各写一遍。
 
 **题库里的题**＝``status = approved`` 且所属文档 ``status = complete``；**所有者**＝文档上传者
 ``documents.created_by``
@@ -28,8 +31,10 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.orm.util import AliasedClass
 
 from jianti_adapters.db.enums import AssetRole, DocumentStatus, QuestionStatus, TagSource
 from jianti_adapters.db.models.bank import (
@@ -58,6 +63,53 @@ class LeaveReason(StrEnum):
     OPT_OUT = "opt_out"
     UNAPPROVED = "unapproved"
     DOCUMENT_DELETED = "document_deleted"
+
+
+# ── 卡片谓词（docs/rebuild/11 Task 7，R18）─────────────────────────────────────
+
+#: 谓词作用在哪个 ``questions`` 实体上：表本身，或调用方的 ``aliased(Question)``。
+QuestionEntity = type[Question] | AliasedClass[Question]
+DocumentEntity = type[Document] | AliasedClass[Document]
+
+
+def card_condition(question: QuestionEntity = Question) -> ColumnElement[bool]:
+    """卡片：不在合并组里的题，或它所在组的主版本（10f §4.3——同一道题在题库里只出现一次）。"""
+    return or_(
+        question.merge_group_id.is_(None),
+        exists(
+            select(QuestionMergeGroup.id).where(
+                QuestionMergeGroup.id == question.merge_group_id,
+                QuestionMergeGroup.main_question_id == question.id,
+            )
+        ),
+    )
+
+
+def in_group_with_document(document_id: UUID, question: QuestionEntity = Question) -> ColumnElement[bool]:
+    """「来源」筛选（10f §4.5）：题目自己属于这份文档，或它所在的合并组里有这份文档的题。"""
+    member = aliased(Question)
+    return or_(
+        question.document_id == document_id,
+        and_(
+            question.merge_group_id.is_not(None),
+            exists(
+                select(member.id).where(
+                    member.merge_group_id == question.merge_group_id,
+                    member.document_id == document_id,
+                )
+            ),
+        ),
+    )
+
+
+def in_bank_condition(
+    question: QuestionEntity = Question, document: DocumentEntity = Document
+) -> ColumnElement[bool]:
+    """题库里的题（10f §4.3，R25）：``status = approved`` 且所属文档 ``status = complete``。
+
+    调用方负责把 ``document`` join 到 ``question.document_id`` 上——这里只给条件，不替调用方决定 FROM。
+    """
+    return and_(question.status == QuestionStatus.APPROVED, document.status == DocumentStatus.COMPLETE)
 
 
 def _facts(question: Question) -> MemberFacts:

@@ -8,9 +8,8 @@
   ASCII 大小写不敏感，排除自身）。
 - ``question_count``：``QuestionFolderOut.questionCount`` 用的直属**卡片**数——「卡片」＝不在
   合并组里的题 + 各组主版本（10f §4.3），「在题库里」＝``status = approved`` 且所属文档
-  ``status = complete``（R25）。这条判定与 ``routers/questions.py:363-391`` 的
-  ``listQuestions`` 卡片谓词是同一个口径，**这里先各自维护一份私有实现**——Task 7 会把它抽成
-  两边共用的 helper（brief 明确交代不在本任务重构 ``routers/questions.py``）。
+  ``status = complete``（R25）。两条谓词用 ``jianti_adapters.bank.question_groups`` 的
+  ``card_condition``/``in_bank_condition``，与 ``listQuestions``、题库检索是同一份实现。
 - ``has_children_or_questions``：删除前置校验，数的是**任何状态**的题（不止卡片、不止在题库
   里的），因为 ``questions.folder_id`` 是 ``ON DELETE SET NULL``——数据库不会替我们拦「文件夹
   只挂着题」这种情况，必须应用层查一次。
@@ -20,11 +19,11 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import exists, func, or_, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.db.enums import DocumentStatus, QuestionStatus
-from jianti_adapters.db.models.bank import Question, QuestionFolder, QuestionMergeGroup
+from jianti_adapters.bank.question_groups import card_condition, in_bank_condition
+from jianti_adapters.db.models.bank import Question, QuestionFolder
 from jianti_adapters.db.models.ingestion import Document
 from jianti_core.errors import DuplicateNameError
 
@@ -118,11 +117,7 @@ class FolderRepository:
             raise DuplicateNameError("同一位置已有同名文件夹")
 
     async def question_count(self, folder_id: UUID) -> int:
-        """直属**卡片**数：不在合并组里的题 + 各组主版本，且「在题库里」（见模块 docstring）。
-
-        与 ``routers/questions.py::list_questions`` 的卡片谓词是同一个形状（``or_(merge_group_id
-        IS NULL, 是主版本)``），Task 7 会抽成共享 helper，这里先各自维护一份。
-        """
+        """直属**卡片**数：不在合并组里的题 + 各组主版本，且「在题库里」（见模块 docstring）。"""
         stmt = (
             select(func.count())
             .select_from(Question)
@@ -130,17 +125,8 @@ class FolderRepository:
             .where(
                 Question.tenant_id == self._tenant_id,
                 Question.folder_id == folder_id,
-                Question.status == QuestionStatus.APPROVED,
-                Document.status == DocumentStatus.COMPLETE,
-                or_(
-                    Question.merge_group_id.is_(None),
-                    exists(
-                        select(QuestionMergeGroup.id).where(
-                            QuestionMergeGroup.id == Question.merge_group_id,
-                            QuestionMergeGroup.main_question_id == Question.id,
-                        )
-                    ),
-                ),
+                in_bank_condition(),
+                card_condition(),
             )
         )
         return int((await self._session.execute(stmt)).scalar_one())

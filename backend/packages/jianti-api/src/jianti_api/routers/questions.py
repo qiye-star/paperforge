@@ -20,25 +20,25 @@ from typing import Annotated, Any, Final
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, delete, exists, func, or_, select, update
+from pydantic import ConfigDict, Field, model_validator
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
 from jianti_adapters.bank.bulk import expand_to_groups
 from jianti_adapters.bank.folder_repository import FolderRepository
 from jianti_adapters.bank.question_groups import (
     LeaveReason,
-    Provenance,
-    SourceRow,
+    card_condition,
     enter_bank_for_question,
+    in_group_with_document,
     leave_group,
     load_provenance,
     opt_out,
     set_main,
 )
+from jianti_adapters.bank.search_repository import cards_for_ids, list_cards
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
@@ -50,16 +50,13 @@ from jianti_adapters.db.enums import (
     ExtractionVariantSource,
     QuestionStatus,
     QuestionType,
-    QuestionVisibility,
     RegionPart,
     RegionSource,
-    TagSource,
 )
 from jianti_adapters.db.models.bank import (
     Question,
     QuestionAsset,
     QuestionExtractionVariant,
-    QuestionMergeGroup,
     QuestionRegion,
     QuestionTag,
     QuestionTagSuggestion,
@@ -71,9 +68,23 @@ from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.ingestion.cropper import PillowCropper
 from jianti_adapters.ingestion.repository import UNDECIDED_LOOSE_IMAGE
 from jianti_adapters.models.registry import resolve_profile
+from jianti_api.bank_schemas import BankQuestionOut, build_bank_questions
 from jianti_api.deps import get_session, model, require, storage
 from jianti_api.files_acl import sign_download_urls
 from jianti_api.pagination import Page, PageParams, Pagination, SortKey, parse_sort
+
+# ``QuestionOut`` 一族挪到了 ``jianti_api.question_schemas``（拆 ``bank_schemas`` 的 import 环，见那个
+# 模块的说明），这里原样重新导出——``documents.py``/``tags.py``/``papers.py`` 照旧从本模块 import。
+from jianti_api.question_schemas import BBox as BBox
+from jianti_api.question_schemas import QuestionOption as QuestionOption
+from jianti_api.question_schemas import QuestionOut as QuestionOut
+from jianti_api.question_schemas import QuestionSourceOut as QuestionSourceOut
+from jianti_api.question_schemas import TagOut as TagOut
+from jianti_api.question_schemas import _question_out as _question_out
+from jianti_api.question_schemas import build_question_out as build_question_out
+from jianti_api.question_schemas import load_question_tags as load_question_tags
+from jianti_api.question_schemas import provenance_update as provenance_update
+from jianti_api.question_schemas import source_out as source_out
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import (
     ConflictError,
@@ -121,18 +132,6 @@ from jianti_domains.storage_keys import (
 router = APIRouter(prefix="/questions", tags=["questions"])
 
 
-class QuestionOption(CamelModel):
-    key: str
-    content: str
-
-
-class BBox(CamelModel):
-    x: float
-    y: float
-    width: float
-    height: float
-
-
 # ``QuestionRegionOut`` 定义在本文件而不是 ``documents.py``：审核复合视图
 # （``GET /documents/{id}/review`` 的 ``QuestionReviewOut.regions``）与 ``PUT
 # /questions/{id}/regions`` 的回执必须是**同一个 schema**——"形状一致"正是"前端拿到写回执
@@ -152,179 +151,6 @@ class QuestionRegionOut(CamelModel):
     source: RegionSource
     #: 10e（决策 35）：题面框（``question``）还是答案区（``answer``）。审核组合的 ``regions`` 只有题面框。
     part: RegionPart
-
-
-class TagOut(CamelModel):
-    """题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），
-
-    与这里的 ``tags`` 不是同一张表——本文件只读 ``tags``/``question_tags``，从不写
-    ``tag_catalog``。
-    """
-
-    id: UUID
-    name: str
-    #: 10d §四：``ai`` = 识题后的标签分类直接挂上的，``manual`` = 教师挂的（含采纳的「AI 建议」）。
-    #: 词表读取（``GET /tags``）没有"谁挂的"这回事，恒为 ``manual``。
-    source: TagSource = TagSource.MANUAL
-
-
-class QuestionSourceOut(CamelModel):
-    """10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
-
-    副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
-    的 ``formatQuestionSource``）。
-    """
-
-    question_id: UUID
-    document_id: UUID
-    document_name: str
-    section_label: str
-    number: str
-    uploaded_at: datetime
-    #: 原卷 PDF 已被「只移除原卷」删掉（题目还在）。
-    source_removed: bool
-    has_answer: bool
-
-
-class QuestionMergeOut(CamelModel):
-    """10f §4.5（决策 42）：这道题所在的合并组（同一道题的几份）。
-
-    不在组里时 ``QuestionOut.merge`` 为 ``null``。
-    """
-
-    group_id: UUID
-    main_question_id: UUID
-    is_main: bool
-    #: 教师点过「设为主版本」——之后新来的一份即使有答案也不自动换。
-    pinned: bool
-    #: 组内有答案的几份，答案不全相同——卡片上标「各来源答案不一致」。
-    answers_disagree: bool
-
-
-class QuestionOut(CamelModel):
-    id: UUID
-    document_id: UUID
-    section_id: UUID
-    number: str
-    type: QuestionType
-    stem: str
-    options: list[QuestionOption] | None
-    answer: str
-    analysis: str
-    answer_status: AnswerStatus
-    page_number: int
-    #: null = 还没有整体范围。识题管道按 08 的约定不输出题目整体范围（入库存 ``{}``），
-    #: 由教师在审核台框选；审核复合视图里真正的框选在 ``regions``。
-    bbox: BBox | None
-    status: QuestionStatus
-    needs_human_review: bool | None
-    confidence: float
-    #: Question.score 是 Numeric(6,2)，ORM 层读出来是 Decimal——CamelModel 的
-    #: from_attributes 校验会把它强转成 float，schema 里因此是纯 number 而不是
-    #: `number | string`（Pydantic 序列化 Decimal 会退化成字符串，见执行记录）。
-    score: float
-    visibility: QuestionVisibility
-    folder_id: UUID | None
-    #: 默认空列表而不是必填——``Question`` 模型上没有到 ``question_tags`` 的 ORM
-    #: relationship（本阶段不允许改模型），所以不存在能直接 ``model_validate`` 出来的
-    #: ``tags`` 属性；读取路径由 ``_question_out()`` 显式补上（见下方标签加载一节）。
-    tags: list[TagOut] = Field(default_factory=list)
-    #: 10f §4.5：不在组里只有自己；在组里是全组，主版本在前。由 ``_question_out()`` 显式补上。
-    sources: list[QuestionSourceOut] = Field(default_factory=list)
-    merge: QuestionMergeOut | None = None
-    #: 教师点过「不是同一道题 / 拆开」：以后不再自动合并。
-    merge_opt_out: bool = False
-
-    @field_validator("bbox", mode="before")
-    @classmethod
-    def _empty_bbox_is_unknown(cls, value: object) -> object:
-        return None if value == {} else value
-
-
-async def load_question_tags(
-    session: AsyncSession, question_ids: Sequence[UUID], *, tenant_id: UUID
-) -> dict[UUID, list[TagOut]]:
-    """一次查询取回一批题目的标签，按 ``question_id`` 分组。
-
-    公开名（不带下划线）：``GET /documents/{id}/review`` 要按题取标签复用到同一份查询
-    ——T3 给 ``QuestionOut`` 补了 ``tags`` 字段并说明「读取路径由这里显式补上」，审核
-    复合视图里的每道题也带 ``tags``，第二处读路径不该另写一条 join。
-
-    **显式 join 而不是 ``selectinload``**：``Question`` 上没有 ``tags`` relationship
-    （加它要改 ``jianti_adapters`` 的模型，不在本任务范围内），``selectinload`` 无从下手。
-    这里用一条 ``question_tags ⋈ tags`` 的 join 把整页题目的标签一次拉回、在 Python 里
-    按题目分组——``GET /questions`` 因此是 2 条 SQL（题目页 + 这一条），不是 N+1。
-    ``GET /questions/{id}`` 传单元素列表，同样是 1 条额外查询。
-
-    ``tenant_id`` 谓词是**深度防御**：``question_ids`` 的调用方都已经按租户取过题目，
-    这条查询严格来说是多余的。但这条查询的根表是 ``question_tags``（它自己就带
-    ``tenant_id``），一个未来的调用方若把未过滤的 id 列表传进来，没有这个谓词就会把
-    别的租户的标签名读出来——让查询**在它自己的条件上**就是租户作用域的，不依赖调用方
-    记得先过滤。
-    """
-    if not question_ids:
-        return {}
-    stmt = (
-        select(QuestionTag.question_id, Tag.id, Tag.name, QuestionTag.source)
-        .join(Tag, Tag.id == QuestionTag.tag_id)
-        .where(
-            QuestionTag.tenant_id == tenant_id,
-            QuestionTag.question_id.in_(list(question_ids)),
-        )
-        .order_by(Tag.name, Tag.id)
-    )
-    grouped: dict[UUID, list[TagOut]] = {}
-    for question_id, tag_id, name, source in (await session.execute(stmt)).all():
-        grouped.setdefault(question_id, []).append(TagOut(id=tag_id, name=name, source=source))
-    return grouped
-
-
-def source_out(row: SourceRow) -> QuestionSourceOut:
-    return QuestionSourceOut(
-        question_id=row.question_id,
-        document_id=row.document_id,
-        document_name=row.document_name,
-        section_label=row.section_label,
-        number=row.number,
-        uploaded_at=row.uploaded_at,
-        source_removed=row.source_removed,
-        has_answer=row.has_answer,
-    )
-
-
-def provenance_update(question: Question, provenance: Provenance | None) -> dict[str, Any]:
-    """``QuestionOut`` 的 ``sources``/``merge`` 两项（``model_copy(update=...)`` 用），审核视图也复用。"""
-    if provenance is None:
-        return {"sources": [], "merge": None}
-    merge = (
-        QuestionMergeOut(
-            group_id=provenance.group_id,
-            main_question_id=provenance.main_question_id,
-            is_main=provenance.main_question_id == question.id,
-            pinned=provenance.pinned,
-            answers_disagree=provenance.answers_disagree,
-        )
-        if provenance.group_id is not None and provenance.main_question_id is not None
-        else None
-    )
-    return {"sources": [source_out(row) for row in provenance.sources], "merge": merge}
-
-
-def _question_out(question: Question, tags: list[TagOut], provenance: Provenance | None) -> QuestionOut:
-    """``QuestionOut.model_validate`` + 注入标签与来源——``model_copy(update=...)`` 不重跑校验，
-
-    传进去的已经是 ``TagOut`` / ``QuestionSourceOut`` 实例，与字段的声明类型一致。
-    """
-    return QuestionOut.model_validate(question).model_copy(
-        update={"tags": tags, **provenance_update(question, provenance)}
-    )
-
-
-async def build_question_out(session: AsyncSession, ctx: TenantContext, question: Question) -> QuestionOut:
-    """单题的完整 ``QuestionOut``（标签 + 来源）——详情、编辑回执、手动补题、合并操作的回执共用。"""
-    tags = (await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)).get(question.id, [])
-    provenance = await load_provenance(session, tenant_id=ctx.tenant_id, questions=[question])
-    return _question_out(question, tags, provenance.get(question.id))
 
 
 class _QuestionRepository(TenantRepository[Question]):
@@ -366,34 +192,12 @@ async def list_questions(
     filters = [
         Question.tenant_id == ctx.tenant_id,
         # 10f §4.5：只返回卡片——不在合并组里的题 + 各组的主版本（同一道题在题库里只出现一次）。
-        or_(
-            Question.merge_group_id.is_(None),
-            exists(
-                select(QuestionMergeGroup.id).where(
-                    QuestionMergeGroup.id == Question.merge_group_id,
-                    QuestionMergeGroup.main_question_id == Question.id,
-                )
-            ),
-        ),
+        card_condition(),
     ]
     if params.status is not None:
         filters.append(Question.status == params.status)
     if params.document_id is not None:
-        member = aliased(Question)
-        filters.append(
-            or_(
-                Question.document_id == params.document_id,
-                and_(
-                    Question.merge_group_id.is_not(None),
-                    exists(
-                        select(member.id).where(
-                            member.merge_group_id == Question.merge_group_id,
-                            member.document_id == params.document_id,
-                        )
-                    ),
-                ),
-            )
-        )
+        filters.append(in_group_with_document(params.document_id))
 
     count_stmt = select(func.count()).select_from(Question).where(*filters)
     total = (await session.execute(count_stmt)).scalar_one()
@@ -417,16 +221,38 @@ async def list_questions(
     )
 
 
+#: ``listApprovedQuestions`` 不带 ids 时最多返回的卡片数（旧 ``getApprovedQuestions`` 的 ``LIMIT 2000``）。
+APPROVED_QUESTIONS_LIMIT: Final[int] = 2000
+
+
+class ApprovedQuestionsParams(CamelModel):
+    #: 组卷已选的题（``?ids=…&ids=…``），最多 500 个；不给就是全量卡片。
+    ids: list[UUID] | None = Field(default=None, max_length=500)
+
+
 @router.get(
     "/approved",
-    response_model=list[QuestionOut],
+    response_model=list[BankQuestionOut],
     operation_id="listApprovedQuestions",
-    summary="组卷用的全量已审题目（契约占位，实现见 11）",
+    summary="组卷选题用的题库卡片（全量 ≤ 2000，或按 ids 顺序）",
 )
 async def list_approved_questions(
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_SEARCH_OWN))],
-) -> list[QuestionOut]:
-    raise NotImplementedYetError(stage="11")
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+    params: Annotated[ApprovedQuestionsParams, Query()],
+) -> list[BankQuestionOut]:
+    """只返回卡片（R22；候选题不在 ``questions`` 表里，天然不出现）。
+
+    不给 ids：全部卡片，按题库检索同一排序，最多 ``APPROVED_QUESTIONS_LIMIT`` 张。给了 ids：按 ids 顺序，
+    组内非主版本换成主版本（12 阶段「选题加入的是主版本」）、去重保留首次出现的位置，
+    跳过不存在或不在题库里的。
+    """
+    if params.ids:
+        rows = await cards_for_ids(session, tenant_id=ctx.tenant_id, ids=params.ids)
+    else:
+        rows = await list_cards(session, tenant_id=ctx.tenant_id, limit=APPROVED_QUESTIONS_LIMIT)
+    return await build_bank_questions(session, store, tenant_id=ctx.tenant_id, questions=rows)
 
 
 # ── 批量移动 / 批量删除（docs/rebuild/11 Task 8，R19：卡片＝主版本，操作按整组展开）─────

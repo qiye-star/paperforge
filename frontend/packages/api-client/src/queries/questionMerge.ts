@@ -29,10 +29,10 @@ import { qk } from "./keys";
 
 export type QuestionOut = components["schemas"]["QuestionOut"];
 /**
- * 题目的一个来源（哪份文档、哪一节、第几题、什么时候上传）。生成名带路由前缀，是因为题库路由另有一个同名的
- * `QuestionSourceOut`（题库筛选里的「来源」选项，与这里无关）。
+ * 题目的一个来源（哪份文档、哪一节、第几题、什么时候上传）。11 阶段把题库筛选里的「来源」选项改名为
+ * `BankSourceDocumentOut`（R24）之后，这个模型回到短名。
  */
-export type QuestionSourceOut = components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+export type QuestionSourceOut = components["schemas"]["QuestionSourceOut"];
 export type QuestionMergeOut = components["schemas"]["QuestionMergeOut"];
 export type MergeTargetOut = components["schemas"]["MergeTargetOut"];
 

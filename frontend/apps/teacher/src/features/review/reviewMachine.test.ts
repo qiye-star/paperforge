@@ -3116,7 +3116,7 @@ describe("采纳选项差异", () => {
 // docs/rebuild/10f §六：同一道题合并显示
 // ---------------------------------------------------------------------------
 
-type WireSource = components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+type WireSource = components["schemas"]["QuestionSourceOut"];
 
 function wireSource(questionId: string, documentId: string, over: Partial<WireSource> = {}): WireSource {
   return {

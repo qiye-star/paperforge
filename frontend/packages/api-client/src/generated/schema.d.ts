@@ -110,9 +110,36 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 题库总览（契约占位，实现见 11；一次性替代旧系统 5~6 个往返） */
+        /**
+         * 题库总览：一页卡片 + 统计 + 标签 + 来源 + 文件夹 + 分面 + 教师档案
+         * @description 列表按全部筛选；``stats`` 是全租户；标签、来源、文件夹计数、分面只按教学范围（学科 + 学段，R5）。
+         *
+         *     查询条数固定（每次防抖后的按键都会打一次）：列表 2、卡片组装 5~9、统计 1、标签 1、来源 1、文件夹 1、
+         *     分面 1、档案 1——与这一页有多少张卡片、每张卡片有多少张图无关。
+         */
         get: operations["getBankOverview"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bank/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 保存教师档案（地区 / 教材版本 / 任教年级，租户级）
+         * @description 校验（``validate_teacher_profile``，文案照旧，422 ``validation_failed``）→ get-or-create
+         *     ``tenant_settings``（``routers/models.py::_ensure_tenant_settings`` 的写法）→ 整份覆盖三列。
+         */
+        put: operations["updateTeacherProfile"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1199,7 +1226,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 组卷用的全量已审题目（契约占位，实现见 11） */
+        /**
+         * 组卷选题用的题库卡片（全量 ≤ 2000，或按 ids 顺序）
+         * @description 只返回卡片（R22；候选题不在 ``questions`` 表里，天然不出现）。
+         *
+         *     不给 ids：全部卡片，按题库检索同一排序，最多 ``APPROVED_QUESTIONS_LIMIT`` 张。给了 ids：按 ids 顺序，
+         *     组内非主版本换成主版本（12 阶段「选题加入的是主版本」）、去重保留首次出现的位置，
+         *     跳过不存在或不在题库里的。
+         */
         get: operations["listApprovedQuestions"];
         put?: never;
         post?: never;
@@ -2046,17 +2080,46 @@ export interface components {
             /** Textbooks */
             textbooks: components["schemas"]["FacetCountOut"][];
         };
+        /** BankMaterialAssetOut */
+        BankMaterialAssetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Imageurl */
+            imageUrl: string | null;
+            /** Label */
+            label: string;
+        };
+        /**
+         * BankMaterialOut
+         * @description 卡片所属的共用材料（10d §三）。材料本身不作为题库条目出现。
+         */
+        BankMaterialOut: {
+            /** Assets */
+            assets: components["schemas"]["BankMaterialAssetOut"][];
+            /** Content */
+            content: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Memberquestionids */
+            memberQuestionIds: string[];
+        };
         /** BankOverviewOut */
         BankOverviewOut: {
             facets: components["schemas"]["BankFacetsOut"];
             /** Folders */
             folders: components["schemas"]["QuestionFolderOut"][];
             /** Items */
-            items: components["schemas"]["QuestionOut"][];
+            items: components["schemas"]["BankQuestionOut"][];
             pagination: components["schemas"]["Pagination"];
             profile: components["schemas"]["BankProfileOut"];
             /** Sources */
-            sources: components["schemas"]["jianti_api__routers__bank__QuestionSourceOut"][];
+            sources: components["schemas"]["BankSourceDocumentOut"][];
             stats: components["schemas"]["BankStatsOut"];
             /** Tags */
             tags: string[];
@@ -2070,6 +2133,155 @@ export interface components {
             /** Textbook */
             textbook: string;
         };
+        /** BankProfileUpdateRequest */
+        BankProfileUpdateRequest: {
+            /** Grades */
+            grades: string[];
+            /** Region */
+            region: string;
+            /** Textbook */
+            textbook: string;
+        };
+        /**
+         * BankQuestionAssetOut
+         * @description 题卡上的一张题图。``role = answer`` 的图也在这里（标对 role，前端只在解析里显示）。
+         */
+        BankQuestionAssetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Imageurl */
+            imageUrl: string | null;
+            kind: components["schemas"]["AssetKind"];
+            /** Label */
+            label: string;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+        };
+        /**
+         * BankQuestionDocumentOut
+         * @description 卡片（主版本）**自己**的文档。``subject`` 是 ``COALESCE(节学科, 文档学科)``（多学科卷按节分开）。
+         */
+        BankQuestionDocumentOut: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Documentname */
+            documentName: string;
+            /** Examtype */
+            examType: string | null;
+            /** Grade */
+            grade: string | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "original" | "generated";
+            /** Region */
+            region: string | null;
+            /** School */
+            school: string | null;
+            /** Sourceremoved */
+            sourceRemoved: boolean;
+            /** Subject */
+            subject: string | null;
+            /** Textbook */
+            textbook: string | null;
+            /** Year */
+            year: number | null;
+        };
+        /** BankQuestionOut */
+        BankQuestionOut: {
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets: components["schemas"]["BankQuestionAssetOut"][];
+            bbox: components["schemas"]["BBox"] | null;
+            /** Confidence */
+            confidence: number;
+            document: components["schemas"]["BankQuestionDocumentOut"];
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Folderid */
+            folderId: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Isvariation */
+            isVariation: boolean;
+            material: components["schemas"]["BankMaterialOut"] | null;
+            merge?: components["schemas"]["QuestionMergeOut"] | null;
+            /**
+             * Mergeoptout
+             * @default false
+             */
+            mergeOptOut: boolean;
+            /** Needshumanreview */
+            needsHumanReview: boolean | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][] | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Score */
+            score: number;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            /** Sources */
+            sources?: components["schemas"]["QuestionSourceOut"][];
+            status: components["schemas"]["QuestionStatus"];
+            /** Stem */
+            stem: string;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            type: components["schemas"]["QuestionType"];
+            variation: components["schemas"]["BankVariationOut"] | null;
+            /** Variationblockedreason */
+            variationBlockedReason: ("not_approved" | "needs_review" | "is_variation" | "answer_missing") | null;
+            visibility: components["schemas"]["QuestionVisibility"];
+        };
+        /**
+         * BankSourceDocumentOut
+         * @description 「来源」筛选的一个选项（一份文档）。
+         *
+         *     R24：原名 ``QuestionSourceOut``，与 10f 的题目来源模型撞名（OpenAPI 被改写成两个长名），改名。
+         */
+        BankSourceDocumentOut: {
+            /** Examtype */
+            examType: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Region */
+            region: string | null;
+            /** School */
+            school: string | null;
+            /** Textbook */
+            textbook: string | null;
+            /** Year */
+            year: number | null;
+        };
         /** BankStatsOut */
         BankStatsOut: {
             /** Approved */
@@ -2080,6 +2292,18 @@ export interface components {
             total: number;
             /** Withassets */
             withAssets: number;
+        };
+        /**
+         * BankVariationOut
+         * @description 变式题的来历：``variation_kind = "{difficulty}:{changeNote}"``（第一个冒号拆开）。
+         */
+        BankVariationOut: {
+            /** Changenote */
+            changeNote: string;
+            /** Difficulty */
+            difficulty: string;
+            review: components["schemas"]["VariationReviewOut"] | null;
+            reviewStatus: components["schemas"]["VariationReviewStatus"] | null;
         };
         /** BatchDeleteQuestionsRequest */
         BatchDeleteQuestionsRequest: {
@@ -2626,7 +2850,7 @@ export interface components {
             /** Count */
             count: number;
             /** Value */
-            value: string;
+            value: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2932,7 +3156,7 @@ export interface components {
              * Format: uuid
              */
             questionId: string;
-            source: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+            source: components["schemas"]["QuestionSourceOut"];
         };
         /** ModelPresetListOut */
         ModelPresetListOut: {
@@ -3550,7 +3774,7 @@ export interface components {
              */
             sectionId: string;
             /** Sources */
-            sources?: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"][];
+            sources?: components["schemas"]["QuestionSourceOut"][];
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
@@ -3733,7 +3957,7 @@ export interface components {
              */
             sectionId: string;
             /** Sources */
-            sources?: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"][];
+            sources?: components["schemas"]["QuestionSourceOut"][];
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
@@ -3743,6 +3967,40 @@ export interface components {
             tags?: components["schemas"]["TagOut"][];
             type: components["schemas"]["QuestionType"];
             visibility: components["schemas"]["QuestionVisibility"];
+        };
+        /**
+         * QuestionSourceOut
+         * @description 10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
+         *
+         *     副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
+         *     的 ``formatQuestionSource``）。
+         */
+        QuestionSourceOut: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Documentname */
+            documentName: string;
+            /** Hasanswer */
+            hasAnswer: boolean;
+            /** Number */
+            number: string;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Sectionlabel */
+            sectionLabel: string;
+            /** Sourceremoved */
+            sourceRemoved: boolean;
+            /**
+             * Uploadedat
+             * Format: date-time
+             */
+            uploadedAt: string;
         };
         /**
          * QuestionStatus
@@ -4336,26 +4594,33 @@ export interface components {
             /** Error Type */
             type: string;
         };
-        /** QuestionSourceOut */
-        jianti_api__routers__bank__QuestionSourceOut: {
-            /** Examtype */
-            examType: string | null;
+        /**
+         * VariationReviewOut
+         * @description 变式的审校记录（§4.2）。变式运行的候选题（``VariationRunOut``，Task 9）复用这一个模型。
+         */
+        VariationReviewOut: {
+            /** Issues */
+            issues: string[];
             /**
-             * Id
-             * Format: uuid
+             * Mode
+             * @enum {string}
              */
-            id: string;
-            /** Name */
-            name: string;
-            /** Region */
-            region: string | null;
-            /** School */
-            school: string | null;
-            /** Textbook */
-            textbook: string | null;
-            /** Year */
-            year: number | null;
+            mode: "rules" | "multi_agent";
+            /** Reviewer */
+            reviewer: string | null;
+            /** Score */
+            score: number | null;
+            status: components["schemas"]["VariationReviewStatus"];
         };
+        /**
+         * VariationReviewStatus
+         * @description lib/types.ts:17，双 Agent 审校（生成器 → 规则检查 → 独立审校模型）的结论。
+         *
+         *     docs/rebuild/11：从 ``jianti_adapters.db.enums`` 移到顶层——``jianti_domains.bank``
+         *     的规则层（候选题存活判定）与变式工作流都要引用它，不再只是一个 ORM 列类型。
+         * @enum {string}
+         */
+        VariationReviewStatus: "rules_passed" | "passed" | "revised";
         /** ModelProfileListOut */
         jianti_api__routers__models__ModelProfileListOut: {
             /** Defaultprofileid */
@@ -4367,40 +4632,6 @@ export interface components {
         jianti_api__routers__platform__ModelProfileListOut: {
             /** Items */
             items: components["schemas"]["ModelProfileOut"][];
-        };
-        /**
-         * QuestionSourceOut
-         * @description 10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
-         *
-         *     副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
-         *     的 ``formatQuestionSource``）。
-         */
-        jianti_api__routers__questions__QuestionSourceOut: {
-            /**
-             * Documentid
-             * Format: uuid
-             */
-            documentId: string;
-            /** Documentname */
-            documentName: string;
-            /** Hasanswer */
-            hasAnswer: boolean;
-            /** Number */
-            number: string;
-            /**
-             * Questionid
-             * Format: uuid
-             */
-            questionId: string;
-            /** Sectionlabel */
-            sectionLabel: string;
-            /** Sourceremoved */
-            sourceRemoved: boolean;
-            /**
-             * Uploadedat
-             * Format: date-time
-             */
-            uploadedAt: string;
         };
     };
     responses: never;
@@ -4563,7 +4794,21 @@ export interface operations {
     };
     getBankOverview: {
         parameters: {
-            query?: never;
+            query?: {
+                q?: string | null;
+                type?: components["schemas"]["QuestionType"] | null;
+                tag?: string | null;
+                documentId?: string | null;
+                subject?: string | null;
+                stage?: ("primary" | "middle" | "high") | null;
+                grade?: string | null;
+                region?: string | null;
+                textbook?: string | null;
+                folderId?: string | "unfiled" | null;
+                answerStatus?: components["schemas"]["AnswerStatus"] | null;
+                page?: number;
+                pageSize?: number;
+            };
             header?: {
                 "X-Tenant-Id"?: string | null;
                 authorization?: string | null;
@@ -4580,6 +4825,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateTeacherProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankProfileUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankProfileOut"];
                 };
             };
             /** @description Validation Error */
@@ -6474,7 +6755,9 @@ export interface operations {
     };
     listApprovedQuestions: {
         parameters: {
-            query?: never;
+            query?: {
+                ids?: string[] | null;
+            };
             header?: {
                 "X-Tenant-Id"?: string | null;
                 authorization?: string | null;
@@ -6490,7 +6773,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["QuestionOut"][];
+                    "application/json": components["schemas"]["BankQuestionOut"][];
                 };
             };
             /** @description Validation Error */

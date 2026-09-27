@@ -397,6 +397,74 @@
         "title": "BankFacetsOut",
         "type": "object"
       },
+      "BankMaterialAssetOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "imageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurl"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "imageUrl"
+        ],
+        "title": "BankMaterialAssetOut",
+        "type": "object"
+      },
+      "BankMaterialOut": {
+        "description": "卡片所属的共用材料（10d §三）。材料本身不作为题库条目出现。",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/BankMaterialAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "memberQuestionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Memberquestionids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "content",
+          "assets",
+          "memberQuestionIds"
+        ],
+        "title": "BankMaterialOut",
+        "type": "object"
+      },
       "BankOverviewOut": {
         "properties": {
           "facets": {
@@ -411,7 +479,7 @@
           },
           "items": {
             "items": {
-              "$ref": "#/components/schemas/QuestionOut"
+              "$ref": "#/components/schemas/BankQuestionOut"
             },
             "title": "Items",
             "type": "array"
@@ -424,7 +492,7 @@
           },
           "sources": {
             "items": {
-              "$ref": "#/components/schemas/jianti_api__routers__bank__QuestionSourceOut"
+              "$ref": "#/components/schemas/BankSourceDocumentOut"
             },
             "title": "Sources",
             "type": "array"
@@ -479,6 +547,497 @@
         "title": "BankProfileOut",
         "type": "object"
       },
+      "BankProfileUpdateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "grades": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grades",
+            "type": "array"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "textbook": {
+            "title": "Textbook",
+            "type": "string"
+          }
+        },
+        "required": [
+          "region",
+          "textbook",
+          "grades"
+        ],
+        "title": "BankProfileUpdateRequest",
+        "type": "object"
+      },
+      "BankQuestionAssetOut": {
+        "description": "题卡上的一张题图。``role = answer`` 的图也在这里（标对 role，前端只在解析里显示）。",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "imageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurl"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AssetKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "optionKey",
+          "kind",
+          "label",
+          "imageUrl"
+        ],
+        "title": "BankQuestionAssetOut",
+        "type": "object"
+      },
+      "BankQuestionDocumentOut": {
+        "description": "卡片（主版本）**自己**的文档。``subject`` 是 ``COALESCE(节学科, 文档学科)``（多学科卷按节分开）。",
+        "properties": {
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "documentName": {
+            "title": "Documentname",
+            "type": "string"
+          },
+          "examType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Examtype"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "origin": {
+            "enum": [
+              "original",
+              "generated"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "school": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "School"
+          },
+          "sourceRemoved": {
+            "title": "Sourceremoved",
+            "type": "boolean"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "textbook": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Textbook"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "documentId",
+          "documentName",
+          "subject",
+          "grade",
+          "year",
+          "examType",
+          "region",
+          "textbook",
+          "school",
+          "origin",
+          "sourceRemoved"
+        ],
+        "title": "BankQuestionDocumentOut",
+        "type": "object"
+      },
+      "BankQuestionOut": {
+        "properties": {
+          "analysis": {
+            "title": "Analysis",
+            "type": "string"
+          },
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "answerStatus": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/BankQuestionAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "document": {
+            "$ref": "#/components/schemas/BankQuestionDocumentOut"
+          },
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "isVariation": {
+            "title": "Isvariation",
+            "type": "boolean"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionMergeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mergeOptOut": {
+            "default": false,
+            "title": "Mergeoptout",
+            "type": "boolean"
+          },
+          "needsHumanReview": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needshumanreview"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/QuestionStatus"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          },
+          "variation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankVariationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variationBlockedReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_approved",
+                  "needs_review",
+                  "is_variation",
+                  "answer_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variationblockedreason"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/QuestionVisibility"
+          }
+        },
+        "required": [
+          "id",
+          "documentId",
+          "sectionId",
+          "number",
+          "type",
+          "stem",
+          "options",
+          "answer",
+          "analysis",
+          "answerStatus",
+          "pageNumber",
+          "bbox",
+          "status",
+          "needsHumanReview",
+          "confidence",
+          "score",
+          "visibility",
+          "folderId",
+          "document",
+          "assets",
+          "material",
+          "isVariation",
+          "variation",
+          "variationBlockedReason"
+        ],
+        "title": "BankQuestionOut",
+        "type": "object"
+      },
+      "BankSourceDocumentOut": {
+        "description": "「来源」筛选的一个选项（一份文档）。\n\nR24：原名 ``QuestionSourceOut``，与 10f 的题目来源模型撞名（OpenAPI 被改写成两个长名），改名。",
+        "properties": {
+          "examType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Examtype"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "school": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "School"
+          },
+          "textbook": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Textbook"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "year",
+          "examType",
+          "region",
+          "textbook",
+          "school"
+        ],
+        "title": "BankSourceDocumentOut",
+        "type": "object"
+      },
       "BankStatsOut": {
         "properties": {
           "approved": {
@@ -505,6 +1064,47 @@
           "papers"
         ],
         "title": "BankStatsOut",
+        "type": "object"
+      },
+      "BankVariationOut": {
+        "description": "变式题的来历：``variation_kind = \"{difficulty}:{changeNote}\"``（第一个冒号拆开）。",
+        "properties": {
+          "changeNote": {
+            "title": "Changenote",
+            "type": "string"
+          },
+          "difficulty": {
+            "title": "Difficulty",
+            "type": "string"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VariationReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VariationReviewStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "difficulty",
+          "changeNote",
+          "reviewStatus",
+          "review"
+        ],
+        "title": "BankVariationOut",
         "type": "object"
       },
       "BatchDeleteQuestionsRequest": {
@@ -2087,8 +2687,15 @@
             "type": "integer"
           },
           "value": {
-            "title": "Value",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
           }
         },
         "required": [
@@ -2726,7 +3333,7 @@
             "type": "string"
           },
           "source": {
-            "$ref": "#/components/schemas/jianti_api__routers__questions__QuestionSourceOut"
+            "$ref": "#/components/schemas/QuestionSourceOut"
           }
         },
         "required": [
@@ -4480,7 +5087,7 @@
           },
           "sources": {
             "items": {
-              "$ref": "#/components/schemas/jianti_api__routers__questions__QuestionSourceOut"
+              "$ref": "#/components/schemas/QuestionSourceOut"
             },
             "title": "Sources",
             "type": "array"
@@ -4998,7 +5605,7 @@
           },
           "sources": {
             "items": {
-              "$ref": "#/components/schemas/jianti_api__routers__questions__QuestionSourceOut"
+              "$ref": "#/components/schemas/QuestionSourceOut"
             },
             "title": "Sources",
             "type": "array"
@@ -5052,6 +5659,58 @@
           "folderId"
         ],
         "title": "QuestionReviewOut",
+        "type": "object"
+      },
+      "QuestionSourceOut": {
+        "description": "10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。\n\n副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``\n的 ``formatQuestionSource``）。",
+        "properties": {
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "documentName": {
+            "title": "Documentname",
+            "type": "string"
+          },
+          "hasAnswer": {
+            "title": "Hasanswer",
+            "type": "boolean"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "sectionLabel": {
+            "title": "Sectionlabel",
+            "type": "string"
+          },
+          "sourceRemoved": {
+            "title": "Sourceremoved",
+            "type": "boolean"
+          },
+          "uploadedAt": {
+            "format": "date-time",
+            "title": "Uploadedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "documentId",
+          "documentName",
+          "sectionLabel",
+          "number",
+          "uploadedAt",
+          "sourceRemoved",
+          "hasAnswer"
+        ],
+        "title": "QuestionSourceOut",
         "type": "object"
       },
       "QuestionStatus": {
@@ -6724,29 +7383,25 @@
         "title": "ValidationError",
         "type": "object"
       },
-      "jianti_api__routers__bank__QuestionSourceOut": {
+      "VariationReviewOut": {
+        "description": "变式的审校记录（§4.2）。变式运行的候选题（``VariationRunOut``，Task 9）复用这一个模型。",
         "properties": {
-          "examType": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Examtype"
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
           },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
+          "mode": {
+            "enum": [
+              "rules",
+              "multi_agent"
+            ],
+            "title": "Mode",
             "type": "string"
           },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "region": {
+          "reviewer": {
             "anyOf": [
               {
                 "type": "string"
@@ -6755,31 +7410,9 @@
                 "type": "null"
               }
             ],
-            "title": "Region"
+            "title": "Reviewer"
           },
-          "school": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "School"
-          },
-          "textbook": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Textbook"
-          },
-          "year": {
+          "score": {
             "anyOf": [
               {
                 "type": "integer"
@@ -6788,20 +7421,31 @@
                 "type": "null"
               }
             ],
-            "title": "Year"
+            "title": "Score"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VariationReviewStatus"
           }
         },
         "required": [
-          "id",
-          "name",
-          "year",
-          "examType",
-          "region",
-          "textbook",
-          "school"
+          "mode",
+          "status",
+          "score",
+          "issues",
+          "reviewer"
         ],
-        "title": "QuestionSourceOut",
+        "title": "VariationReviewOut",
         "type": "object"
+      },
+      "VariationReviewStatus": {
+        "description": "lib/types.ts:17，双 Agent 审校（生成器 → 规则检查 → 独立审校模型）的结论。\n\ndocs/rebuild/11：从 ``jianti_adapters.db.enums`` 移到顶层——``jianti_domains.bank``\n的规则层（候选题存活判定）与变式工作流都要引用它，不再只是一个 ORM 列类型。",
+        "enum": [
+          "rules_passed",
+          "passed",
+          "revised"
+        ],
+        "title": "VariationReviewStatus",
+        "type": "string"
       },
       "jianti_api__routers__models__ModelProfileListOut": {
         "properties": {
@@ -6846,58 +7490,6 @@
           "items"
         ],
         "title": "ModelProfileListOut",
-        "type": "object"
-      },
-      "jianti_api__routers__questions__QuestionSourceOut": {
-        "description": "10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。\n\n副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``\n的 ``formatQuestionSource``）。",
-        "properties": {
-          "documentId": {
-            "format": "uuid",
-            "title": "Documentid",
-            "type": "string"
-          },
-          "documentName": {
-            "title": "Documentname",
-            "type": "string"
-          },
-          "hasAnswer": {
-            "title": "Hasanswer",
-            "type": "boolean"
-          },
-          "number": {
-            "title": "Number",
-            "type": "string"
-          },
-          "questionId": {
-            "format": "uuid",
-            "title": "Questionid",
-            "type": "string"
-          },
-          "sectionLabel": {
-            "title": "Sectionlabel",
-            "type": "string"
-          },
-          "sourceRemoved": {
-            "title": "Sourceremoved",
-            "type": "boolean"
-          },
-          "uploadedAt": {
-            "format": "date-time",
-            "title": "Uploadedat",
-            "type": "string"
-          }
-        },
-        "required": [
-          "questionId",
-          "documentId",
-          "documentName",
-          "sectionLabel",
-          "number",
-          "uploadedAt",
-          "sourceRemoved",
-          "hasAnswer"
-        ],
-        "title": "QuestionSourceOut",
         "type": "object"
       }
     }
@@ -7106,8 +7698,219 @@
     },
     "/bank/overview": {
       "get": {
+        "description": "列表按全部筛选；``stats`` 是全租户；标签、来源、文件夹计数、分面只按教学范围（学科 + 学段，R5）。\n\n查询条数固定（每次防抖后的按键都会打一次）：列表 2、卡片组装 5~9、统计 1、标签 1、来源 1、文件夹 1、\n分面 1、档案 1——与这一页有多少张卡片、每张卡片有多少张图无关。",
         "operationId": "getBankOverview",
         "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QuestionType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "documentId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Documentid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "primary",
+                    "middle",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grade",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Grade"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Region"
+            }
+          },
+          {
+            "in": "query",
+            "name": "textbook",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Textbook"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folderId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "const": "unfiled",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folderid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "answerStatus",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AnswerStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Answerstatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
           {
             "in": "header",
             "name": "X-Tenant-Id",
@@ -7164,7 +7967,84 @@
             "description": "Validation Error"
           }
         },
-        "summary": "题库总览（契约占位，实现见 11；一次性替代旧系统 5~6 个往返）",
+        "summary": "题库总览：一页卡片 + 统计 + 标签 + 来源 + 文件夹 + 分面 + 教师档案",
+        "tags": [
+          "bank"
+        ]
+      }
+    },
+    "/bank/profile": {
+      "put": {
+        "description": "校验（``validate_teacher_profile``，文案照旧，422 ``validation_failed``）→ get-or-create\n``tenant_settings``（``routers/models.py::_ensure_tenant_settings`` 的写法）→ 整份覆盖三列。",
+        "operationId": "updateTeacherProfile",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankProfileUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "保存教师档案（地区 / 教材版本 / 任教年级，租户级）",
         "tags": [
           "bank"
         ]
@@ -11364,8 +12244,30 @@
     },
     "/questions/approved": {
       "get": {
+        "description": "只返回卡片（R22；候选题不在 ``questions`` 表里，天然不出现）。\n\n不给 ids：全部卡片，按题库检索同一排序，最多 ``APPROVED_QUESTIONS_LIMIT`` 张。给了 ids：按 ids 顺序，\n组内非主版本换成主版本（12 阶段「选题加入的是主版本」）、去重保留首次出现的位置，\n跳过不存在或不在题库里的。",
         "operationId": "listApprovedQuestions",
         "parameters": [
+          {
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "maxItems": 500,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ids"
+            }
+          },
           {
             "in": "header",
             "name": "X-Tenant-Id",
@@ -11406,7 +12308,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/QuestionOut"
+                    "$ref": "#/components/schemas/BankQuestionOut"
                   },
                   "title": "Response Listapprovedquestions",
                   "type": "array"
@@ -11426,7 +12328,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "组卷用的全量已审题目（契约占位，实现见 11）",
+        "summary": "组卷选题用的题库卡片（全量 ≤ 2000，或按 ids 顺序）",
         "tags": [
           "questions"
         ]

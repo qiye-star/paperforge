@@ -12,7 +12,8 @@ document id 就放行整个前缀，``crops/``/``pages/``/``generated/`` 之类�
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,6 +85,39 @@ async def _authorize_submission_key(
     return bucket_for(parsed, tenant_id=ctx.tenant_id)
 
 
+async def _authorize_document_reads(
+    session: AsyncSession, *, tenant_id: UUID, parsed: Mapping[str, DocumentKey]
+) -> dict[str, Bucket]:
+    """一批 ``DocumentKey`` 的读授权：**一条**查询核对它们引用的文档都属于本租户（任一不属于 → 404）。
+
+    与逐 key 调 ``authorize_key(write=False)`` 的判定完全相同（读路径只看文档归属，
+    ``source_removed_at`` 只拦写），只是把「每个 key 一次 ``SELECT documents``」合成一次——
+    题库一页 30 张卡片、几十张图，不该变成几十条归属查询（docs/rebuild/11 Task 7）。
+    """
+    document_ids = {key.document_id for key in parsed.values()}
+    if not document_ids:
+        return {}
+    found = set(
+        (
+            await session.execute(
+                select(Document.id).where(Document.tenant_id == tenant_id, Document.id.in_(document_ids))
+            )
+        ).scalars()
+    )
+    if found != document_ids:
+        raise NotFoundError()
+    return {key: bucket_for(value, tenant_id=tenant_id) for key, value in parsed.items()}
+
+
+async def _presign(
+    store: StoragePort, keys: Sequence[str | None], buckets: Mapping[str, Bucket]
+) -> list[str | None]:
+    unique_keys = list(buckets)
+    signed = await asyncio.gather(*(store.presigned_get(key, bucket=buckets[key]) for key in unique_keys))
+    urls_by_key = dict(zip(unique_keys, signed, strict=True))
+    return [None if key is None else urls_by_key[key] for key in keys]
+
+
 async def sign_download_urls(
     session: AsyncSession,
     ctx: TenantContext,
@@ -98,8 +132,9 @@ async def sign_download_urls(
 
     分两段，顺序不能颠倒：
 
-    1. **先逐 key ``authorize_key(write=False)``**（`dict.fromkeys` 保序去重，同一份文档的
-       一堆 key 只会触发一次归属查询）。授权本身要查库。
+    1. **先授权**（`dict.fromkeys` 保序去重）。文档对象的 key 合成一条归属查询
+       （``_authorize_document_reads``，11 Task 7）；提交对象的 key 仍逐个 ``authorize_key``
+       （要看学生身份与提交状态，数量也少）。授权本身要查库。
     2. **再 ``asyncio.gather`` 把纯签名算完**——``presigned_get`` 是一次本地 SigV4 计算
        （没有网络往返、不碰 session），几十张图的画廊没必要串行等几十次调度点。
 
@@ -108,12 +143,38 @@ async def sign_download_urls(
     （"concurrent operations are not permitted"），而不是给出某种可用的结果。签名阶段不做
     任何授权之外的检查，因此"调用方读不到的对象"在这之前就已经 404 了，不会被签出一条 URL。
     """
-    unique_keys = [key for key in dict.fromkeys(keys) if key is not None]
-    buckets: dict[str, Bucket] = {
-        key: await authorize_key(session, ctx, parse_key(key), write=False) for key in unique_keys
-    }
-    signed = await asyncio.gather(
-        *(store.presigned_get(key, bucket=buckets[key]) for key in unique_keys)
+    parsed = {key: parse_key(key) for key in dict.fromkeys(keys) if key is not None}
+    buckets = await _authorize_document_reads(
+        session,
+        tenant_id=ctx.tenant_id,
+        parsed={key: value for key, value in parsed.items() if isinstance(value, DocumentKey)},
     )
-    urls_by_key = dict(zip(unique_keys, signed, strict=True))
-    return [None if key is None else urls_by_key[key] for key in keys]
+    for key, value in parsed.items():
+        if not isinstance(value, DocumentKey):
+            buckets[key] = await authorize_key(session, ctx, value, write=False)
+    return await _presign(store, keys, {key: buckets[key] for key in parsed})
+
+
+async def sign_document_download_urls(
+    session: AsyncSession,
+    store: StoragePort,
+    *,
+    tenant_id: UUID,
+    keys: Sequence[str | None],
+) -> list[str | None]:
+    """只签**文档对象**（``documents/{id}/…``：页图、题图、材料图、合成题图）的 ``sign_download_urls``。
+
+    给只拿得到 ``tenant_id``、没有完整 ``TenantContext`` 的组装函数用（``bank_schemas.build_bank_questions``
+    ——变式采用在服务函数里调它）。文档对象的读授权只看租户，与 ``sign_download_urls`` 走同一个
+    ``_authorize_document_reads``；混进来一个提交对象的 key（题目资产上不该出现，脏数据）一律 404。
+    """
+    parsed: dict[str, DocumentKey] = {}
+    for key in dict.fromkeys(keys):
+        if key is None:
+            continue
+        value = parse_key(key)
+        if not isinstance(value, DocumentKey):
+            raise NotFoundError()
+        parsed[key] = value
+    buckets = await _authorize_document_reads(session, tenant_id=tenant_id, parsed=parsed)
+    return await _presign(store, keys, buckets)
