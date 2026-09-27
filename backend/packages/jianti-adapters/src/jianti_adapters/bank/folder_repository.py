@@ -29,9 +29,18 @@ from jianti_adapters.db.models.ingestion import Document
 from jianti_core.errors import DuplicateNameError
 
 #: 根级并发建同名的兜底（没有父文件夹行可锁）：按租户的 PostgreSQL 咨询锁。SQLite（api 测试）
-#: 没有这个函数，仅在真实 PostgreSQL（``lock_for_write`` 会先判方言）下执行——见该方法的说明与
+#: 没有这两个函数，仅在真实 PostgreSQL（``lock_for_write`` 会先判方言）下执行——见该方法的说明与
 #: 任务报告里记的裁定。
-_ROOT_ADVISORY_LOCK_SQL = text("SELECT pg_advisory_xact_lock(hashtext(:tenant_id))")
+#:
+#: 用 ``hashtextextended(text, 0)``（64 位）而不是 ``hashtext(text)``（32 位）——与
+#: ``jianti_adapters.queue.lease._ADVISORY_LOCK_SQL`` 解决同一类「按租户串行化」问题时的取舍
+#: 一致：32 位哈希把两个不相干的租户撞到同一把锁键上的概率高得多。锁键额外加
+#: ``"question_folders:"`` 前缀——``lease.py`` 锁的是裸 ``tenant_id::text``，这里如果也锁裸
+#: ``tenant_id``，两套本该独立的锁语义（识题队列的调度容量 vs. 文件夹同级重名）会共用同一个
+#: 咨询锁键空间，一边持锁时会不必要地卡住另一边。
+_ROOT_ADVISORY_LOCK_SQL = text(
+    "SELECT pg_advisory_xact_lock(hashtextextended('question_folders:' || :tenant_id, 0))"
+)
 
 
 class FolderRepository:
@@ -72,9 +81,10 @@ class FolderRepository:
         用行锁把同一位置的并发创建/改名串行化。两边都能跑，行为差异只在 PostgreSQL 生效。
 
         根（``parent_id is None``）：没有行可锁，改用按租户的 PostgreSQL 咨询锁
-        （``pg_advisory_xact_lock(hashtext(tenant_id))``）；先判方言，非 PostgreSQL（api 测试
-        的 SQLite）直接跳过——根级并发去重因此只在 ``tests/integration`` 打真实 Postgres 时
-        生效，这是本任务记的裁定（见任务报告「并发」一节）。
+        （``pg_advisory_xact_lock(hashtextextended('question_folders:' || tenant_id, 0))``，
+        64 位哈希 + 独立命名空间，见 ``_ROOT_ADVISORY_LOCK_SQL`` 的说明）；先判方言，非
+        PostgreSQL（api 测试的 SQLite）直接跳过——根级并发去重因此只在 ``tests/integration``
+        打真实 Postgres 时生效，这是本任务记的裁定（见任务报告「并发」一节）。
         """
         if parent_id is not None:
             await self._session.execute(

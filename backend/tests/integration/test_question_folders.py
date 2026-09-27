@@ -13,9 +13,12 @@ brief 给了两种机制，本任务**都实现了**（``FolderRepository.lock_f
   串行化——语义与 ``test_document_dedup_race.py`` 里已经验证过的 ``.with_for_update()`` 完全
   一致，不再重复搭一套多连接装置。api 测试（``tests/api/test_question_folders.py``）已经用
   真实 HTTP 请求走过这条路径的功能正确性（重名 409、大小写不敏感等），只是缺一条真锁。
-- 根级：没有父文件夹行可锁，改用 ``pg_advisory_xact_lock(hashtext(tenant_id))``，只在
-  PostgreSQL 方言下执行——这是唯一一段**离开真实 PostgreSQL 就完全测不出锁生没生效**的代码
-  （SQLite 下这个分支直接跳过），所以本文件把并发装置全部花在它身上。
+- 根级：没有父文件夹行可锁，改用
+  ``pg_advisory_xact_lock(hashtextextended('question_folders:' || tenant_id, 0))``（64 位
+  哈希 + 独立命名空间，与 ``jianti_adapters.queue.lease`` 按租户串行化时的取舍同口径，
+  避免撞上队列自己的锁键空间），只在 PostgreSQL 方言下执行——这是唯一一段**离开真实
+  PostgreSQL 就完全测不出锁生没生效**的代码（SQLite 下这个分支直接跳过），所以本文件把
+  并发装置全部花在它身上。
 
 ## 会合点
 
