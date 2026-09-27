@@ -118,7 +118,11 @@ export function BankPage() {
   const urlState = useMemo(() => parseBankUrl(searchParams), [searchParams]);
   const { subject, stage } = useEducationScope();
   const overview = useBankOverview(toBankFilters(urlState, { subject, stage }));
-  const data = overview.data;
+  // 新筛选的请求失败时 `keepPreviousData` 给不出数据（`data === undefined`）——退回上一次成功的总览，
+  // 资源管理器（文件夹树、检索栏）不整个消失，错误条上给「重试」「回到全部题目」。只有一次都没成功过才是整页错误态。
+  const [lastGoodData, setLastGoodData] = useState(overview.data);
+  if (overview.data && overview.data !== lastGoodData) setLastGoodData(overview.data);
+  const data = overview.data ?? lastGoodData;
   const items = useMemo(() => data?.items ?? [], [data]);
 
   // 最新的 URL 状态与 setter——异步回调（mutation 成功、防抖）里读它，而不是读闭包里可能过期的那份。
@@ -376,18 +380,28 @@ export function BankPage() {
     Number(Boolean(urlState.documentId)) +
     Number(Boolean(urlState.answerStatus));
 
+  /** 检索失败的错误条：「重试」同一个筛选；地址栏带着参数时再给「回到全部题目」（回到不带参数的 `/bank`）。 */
+  const queryErrorNotice = overview.isError ? (
+    <div className="bank-notice error" role="alert">
+      <span>{describeBankError(overview.error)}</span>
+      <span className="bank-notice-actions">
+        <button type="button" onClick={() => void overview.refetch()}>
+          <RotateCw size={12} /> 重试
+        </button>
+        {searchParams.toString() !== "" ? (
+          <button type="button" onClick={() => latest.current.setSearchParams(new URLSearchParams())}>
+            <House size={12} /> 回到全部题目
+          </button>
+        ) : null}
+      </span>
+    </div>
+  ) : null;
+
   if (!data) {
     return (
       <div className="page-shell bank-page bank-explorer-page">
         <PageHeader />
-        {overview.isError ? (
-          <div className="bank-notice error" role="alert">
-            <span>{describeBankError(overview.error)}</span>
-            <button type="button" aria-label="重试" onClick={() => void overview.refetch()}>
-              <RotateCw size={13} />
-            </button>
-          </div>
-        ) : (
+        {queryErrorNotice ?? (
           <div className="empty-state explorer-empty" aria-live="polite">
             <LoaderCircle size={28} className="spin" />
             <h2>正在加载题库…</h2>
@@ -403,14 +417,7 @@ export function BankPage() {
     <div className="page-shell bank-page bank-explorer-page" data-variation-source={variationSource?.id}>
       <PageHeader stats={data.stats} />
 
-      {overview.isError ? (
-        <div className="bank-notice error" role="alert">
-          <span>{describeBankError(overview.error)}</span>
-          <button type="button" aria-label="重试" onClick={() => void overview.refetch()}>
-            <RotateCw size={13} />
-          </button>
-        </div>
-      ) : null}
+      {queryErrorNotice}
 
       {notice ? (
         <div className={`bank-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>
@@ -523,13 +530,16 @@ export function BankPage() {
         </main>
       </div>
 
-      <SelectionBasket
-        items={selected}
-        onMove={(index, offset) => setSelected((current) => moveOrderedItem(current, index, offset))}
-        onRemove={(questionId) => setSelected((current) => current.filter((item) => item.id !== questionId))}
-        onClear={() => setSelected([])}
-        onDelete={handleDeleteQuestions}
-      />
+      {/* 选择清空就卸载：抽屉的开关是 SelectionBasket 自己的状态，只 `return null` 的话下次选题会直接弹开抽屉。 */}
+      {selected.length > 0 ? (
+        <SelectionBasket
+          items={selected}
+          onMove={(index, offset) => setSelected((current) => moveOrderedItem(current, index, offset))}
+          onRemove={(questionId) => setSelected((current) => current.filter((item) => item.id !== questionId))}
+          onClear={() => setSelected([])}
+          onDelete={handleDeleteQuestions}
+        />
+      ) : null}
 
       <TeacherProfileDialog
         profile={data.profile}

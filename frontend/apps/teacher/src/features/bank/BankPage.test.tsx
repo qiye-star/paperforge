@@ -13,7 +13,9 @@
  * 6. 批量删除成功后头部统计在重新请求回来之前**不变**（没有本地减法），回来后是服务端的新数字；
  *    `question_referenced` 显示映射后的文案；
  * 7. 「选中整组」把不在本页的成员经 `/questions/approved?ids=…` 取回、按材料顺序进选题篮；选择跨页保留；
- * 8. 合并卡片的「拆开」打 opt-out 端点并重新请求总览；「生成变式」记下变式来源；教学画像保存后关弹窗、给提示。
+ * 8. 合并卡片的「拆开」打 opt-out 端点并重新请求总览；「生成变式」记下变式来源；教学画像保存后关弹窗、给提示；
+ * 9. 选择清空后选题篮抽屉收起（下次选题只出现右下角触发器）；换筛选后请求失败时保留上次的结果、给出
+ *    「重试」「回到全部题目」，后者回到不带参数的 `/bank`。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement } from "react";
@@ -332,6 +334,71 @@ describe("BankPage——检索状态进 URL", () => {
     expect(overviewCalls().map((call) => call.url.searchParams.get("q"))).toEqual(["函数", "三角"]);
   });
 
+  it("换筛选后请求失败（422）：保留上次的结果与整个资源管理器，显示映射后的错误与「重试」「回到全部题目」", async () => {
+    on("GET", "/api/bank/overview", (call) =>
+      call.url.searchParams.get("type") === "single"
+        ? problem(422, "validation_failed")
+        : jsonResponse(overview({ items: [makeQuestion({ id: "q-1", stem: "第一题" })] })),
+    );
+    await renderPage();
+
+    await chooseOption(selectInToolbar("题型"), "single");
+    await waitFor(() => query(".bank-notice.error") !== null, "检索失败提示");
+
+    expect(query(".bank-explorer")).not.toBeNull();
+    expect(query(".bank-folder-pane")).not.toBeNull();
+    expect(query(".bank-toolbar")).not.toBeNull();
+    expect(query('[data-question-card="q-1"]')).not.toBeNull();
+    const notice = query(".bank-notice.error")!;
+    expect(notice.textContent).toContain("操作失败（validation_failed）：服务端文案");
+    expect(buttonByText(notice, "重试")).toBeDefined();
+    expect(buttonByText(notice, "回到全部题目")).toBeDefined();
+
+    // 「重试」照旧失败：还是同一个筛选，资源管理器还在。
+    const before = overviewCalls().length;
+    await click(buttonByText(notice, "重试"));
+    await waitFor(() => overviewCalls().length > before, "重试的请求");
+    await waitFor(() => query(".bank-notice.error") !== null, "重试后仍有错误提示");
+    expect(query(".bank-explorer")).not.toBeNull();
+  });
+
+  it("「回到全部题目」回到不带参数的 /bank，列表重新加载、错误提示消失", async () => {
+    on("GET", "/api/bank/overview", (call) => {
+      if (call.url.searchParams.get("folderId") === "abc") return problem(422, "validation_failed");
+      if (!call.url.searchParams.has("q")) {
+        return jsonResponse(overview({ items: [makeQuestion({ id: "q-all", stem: "全部题目里的题" })] }));
+      }
+      return jsonResponse(overview());
+    });
+    await renderPage("/bank?q=函数");
+
+    // 手改地址栏：folderId 不是 uuid 也不是 unfiled，后端 422。
+    await act(async () => {
+      void navigateTo?.("/bank?q=函数&folderId=abc");
+    });
+    await waitFor(() => query(".bank-notice.error") !== null, "检索失败提示");
+    expect(query(".bank-explorer")).not.toBeNull();
+
+    await click(buttonByText(query(".bank-notice.error")!, "回到全部题目"));
+    await waitFor(() => query('[data-question-card="q-all"]') !== null, "全部题目加载出来");
+
+    expect(currentSearch).toBe("");
+    expect(searchInput()?.value).toBe("");
+    expect(query(".bank-notice.error")).toBeNull();
+    const last = overviewCalls().at(-1)!.url.searchParams;
+    expect(last.has("q")).toBe(false);
+    expect(last.has("folderId")).toBe(false);
+  });
+
+  it("首次加载就失败（没有任何上次结果）才显示整页错误态", async () => {
+    on("GET", "/api/bank/overview", () => problem(422, "validation_failed"));
+    await mounted.render(<Harness entry="/bank?folderId=abc" />);
+    await waitFor(() => query(".bank-notice.error") !== null, "整页错误态");
+
+    expect(query(".bank-explorer")).toBeNull();
+    expect(buttonByText(query(".bank-notice.error")!, "回到全部题目")).toBeDefined();
+  });
+
   it("被新筛选取代的上一次请求被 abort（signal.aborted）", async () => {
     await renderPage();
     on("GET", "/api/bank/overview", (call) =>
@@ -532,6 +599,23 @@ describe("BankPage——选择篮与批量操作", () => {
 
     expect(currentParams().get("page")).toBe("2");
     expect(query(".question-basket-trigger")?.textContent).toContain("已选 1 道");
+  });
+
+  it("选择清空后抽屉收起：开着抽屉点「取消选择」，再选一道题只出现触发器、不自己弹开抽屉", async () => {
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await click(query(".question-basket-trigger"));
+    expect(query(".question-basket")).not.toBeNull();
+
+    await click(buttonByText(query(".question-basket")!, "取消选择"));
+    expect(query(".question-basket")).toBeNull();
+    expect(query(".question-basket-trigger")).toBeNull();
+
+    await click(query('[data-question-card="q-1"] .question-check'));
+
+    expect(query(".question-basket-trigger")?.textContent).toContain("已选 1 道");
+    expect(query(".question-basket")).toBeNull();
+    expect(query(".question-basket-backdrop")).toBeNull();
   });
 });
 
