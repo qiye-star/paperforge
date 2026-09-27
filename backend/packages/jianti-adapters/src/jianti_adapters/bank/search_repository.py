@@ -131,6 +131,36 @@ def _stage_condition(stage: EducationStage) -> ColumnElement[bool]:
     return or_(grade.is_(None), grade == _EMPTY, and_(*parts))
 
 
+def _strict_stage_condition(stage: EducationStage) -> ColumnElement[bool]:
+    """学段 → 年级 ``LIKE``，**严格**：年级为空的题不命中（智能补齐候选池专用，R16）。
+
+    与 ``_stage_condition``（题库检索用，空年级在任何学段都显示，R5）刻意不同——补题宁缺毋滥。
+    """
+    patterns = stage_grade_patterns(stage)
+    grade = Document.grade
+    parts: list[ColumnElement[bool]] = []
+    if patterns.any_of:
+        parts.append(or_(*(grade.like(_contains(x), escape=_LIKE_ESCAPE) for x in patterns.any_of)))
+    parts.extend(grade.not_like(_contains(x), escape=_LIKE_ESCAPE) for x in patterns.none_of)
+    return and_(grade.is_not(None), grade != _EMPTY, *parts)
+
+
+def fill_pool_conditions(
+    tenant_id: UUID, *, subject: str, stage: EducationStage
+) -> list[ColumnElement[bool]]:
+    """智能补齐候选池（R16）：卡片 + 学科**严格等于** + 年级**非空且**属于学段 + 不带材料。
+
+    与题库检索的教学范围（``_scope_conditions``：空学科 / 空年级在任何范围都显示）不同——
+    补题不该把「学科/年级没填」的题也塞进来。
+    """
+    return [
+        *_card_conditions(tenant_id),
+        _subject() == subject,
+        _strict_stage_condition(stage),
+        Question.material_id.is_(None),
+    ]
+
+
 def _scope_conditions(scope: BankScope) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if scope.subject is not None:
@@ -666,6 +696,7 @@ __all__ = [
     "SourceDocument",
     "bank_stats",
     "cards_for_ids",
+    "fill_pool_conditions",
     "list_cards",
     "load_card_details",
     "load_teacher_profile",

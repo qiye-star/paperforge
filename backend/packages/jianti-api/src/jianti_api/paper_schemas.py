@@ -32,6 +32,7 @@ from pydantic import AfterValidator, ConfigDict, Field, StringConstraints, field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.search_repository import cards_for_ids
 from jianti_adapters.db.models.bank import Question
 from jianti_adapters.db.models.papers import PaperFolder
 from jianti_adapters.papers.repository import (
@@ -40,6 +41,7 @@ from jianti_adapters.papers.repository import (
     in_bank_question_ids,
     paper_settings,
 )
+from jianti_adapters.papers.smart_fill_repository import load_fill_candidates
 from jianti_api.bank_schemas import BankQuestionOut, build_bank_questions
 from jianti_api.paper_folder_schemas import PaperFolderOut
 from jianti_api.schemas import CamelModel
@@ -47,6 +49,7 @@ from jianti_domains.enums import QuestionType
 from jianti_domains.papers.items import MAX_ITEMS, ItemSpec
 from jianti_domains.papers.presets import PaperPreset
 from jianti_domains.papers.settings import PaperSettings, SectionSettings, resolve_section, settings_to_stored
+from jianti_domains.papers.smart_fill import FillSection, plan_smart_fill
 from jianti_domains.ports import StoragePort
 from jianti_domains.taxonomy import EducationStage
 
@@ -331,6 +334,100 @@ async def build_paper_out(
     )
 
 
+# ── 智能补齐（R16）────────────────────────────────────────────────────────────
+
+
+class SmartFillSectionIn(CamelModel):
+    """请求里携带的板块状态——与 ``PaperSectionIO`` 同形状，缺 ``title``（算法用不到）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: SectionId
+    accepted_types: list[QuestionType] = Field(min_length=1, max_length=4)
+    default_score: Score
+    score_sequence: list[Score] = Field(default_factory=list, max_length=200)
+
+
+class SmartFillIn(CamelModel):
+    """无状态：收当前草稿（学科 / 学段 / 板块状态 / 已选条目），算出建议补进的题（R16）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+    stage: EducationStage
+    #: 目标补齐分，``1..1000``，默认 100（不是分值字段，不要求步长 0.5）。
+    target_total: Annotated[float, Field(ge=1, le=1000, allow_inf_nan=False)] = 100
+    sections: list[SmartFillSectionIn] = Field(min_length=1, max_length=12)
+    items: list[PaperItemIn] = Field(default_factory=list, max_length=MAX_ITEMS)
+
+
+class SmartFillAdditionOut(CamelModel):
+    section_id: str
+    score: float
+    question: BankQuestionOut
+
+
+class SmartFillOut(CamelModel):
+    #: 顺序 = 分配计划顺序（先补空板块，再按板块顺序轮转）。
+    additions: list[SmartFillAdditionOut]
+    total: float
+    target_total: float
+    shortfall: float
+
+
+async def build_smart_fill_out(
+    session: AsyncSession, storage: StoragePort, *, tenant_id: UUID, payload: SmartFillIn
+) -> SmartFillOut:
+    """R16 编排：当前总分（请求条目求和）→ 候选池（``load_fill_candidates``）→ 分配计划
+    （``plan_smart_fill``）→ 补进的题卡（``cards_for_ids`` + ``build_bank_questions``，顺序 = 计划顺序）。
+    """
+    current_total = sum((_to_decimal(item.score) for item in payload.items), Decimal(0))
+    target_total = _to_decimal(payload.target_total)
+    sections = [
+        FillSection(
+            id=section.id,
+            accepted_types=frozenset(section.accepted_types),
+            default_score=_to_decimal(section.default_score),
+            score_sequence=tuple(_to_decimal(score) for score in section.score_sequence),
+            current_count=sum(1 for item in payload.items if item.section_id == section.id),
+        )
+        for section in payload.sections
+    ]
+    types = sorted(
+        {accepted_type for section in payload.sections for accepted_type in section.accepted_types}
+    )
+    exclude_ids = [item.question_id for item in payload.items]
+    candidates = await load_fill_candidates(
+        session,
+        tenant_id=tenant_id,
+        subject=payload.subject,
+        stage=payload.stage,
+        types=types,
+        exclude_question_ids=exclude_ids,
+    )
+    plan = plan_smart_fill(
+        sections=sections,
+        current_total=current_total,
+        target_total=target_total,
+        candidates=candidates,
+        max_additions=MAX_ITEMS - len(payload.items),
+    )
+    picked_ids = [addition.question_id for addition in plan.additions]
+    picked = await cards_for_ids(session, tenant_id=tenant_id, ids=picked_ids)
+    by_id = {question.id: question for question in picked}
+    ordered_questions = [by_id[addition.question_id] for addition in plan.additions]
+    cards = await build_bank_questions(session, storage, tenant_id=tenant_id, questions=ordered_questions)
+    return SmartFillOut(
+        additions=[
+            SmartFillAdditionOut(section_id=addition.section_id, score=float(addition.score), question=card)
+            for addition, card in zip(plan.additions, cards, strict=True)
+        ],
+        total=float(plan.total),
+        target_total=float(target_total),
+        shortfall=float(plan.shortfall),
+    )
+
+
 __all__ = [
     "PaperCreateIn",
     "PaperFolderOut",
@@ -344,7 +441,12 @@ __all__ = [
     "PaperSummaryOut",
     "PaperWriteIn",
     "Score",
+    "SmartFillAdditionOut",
+    "SmartFillIn",
+    "SmartFillOut",
+    "SmartFillSectionIn",
     "build_paper_out",
+    "build_smart_fill_out",
     "folder_out",
     "settings_from_io",
     "settings_to_io",

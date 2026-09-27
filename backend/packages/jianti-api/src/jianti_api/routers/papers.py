@@ -41,7 +41,10 @@ from jianti_api.paper_schemas import (
     PaperSettingsIO,
     PaperSummaryOut,
     PaperWriteIn,
+    SmartFillIn,
+    SmartFillOut,
     build_paper_out,
+    build_smart_fill_out,
     folder_out,
     settings_from_io,
     summary_out,
@@ -73,6 +76,25 @@ async def get_paper_library(
         folders=[folder_out(folder, count) for folder, count in folders],
         papers=[summary_out(summary) for summary in papers],
     )
+
+
+@router.post(
+    "/papers/smart-fill",
+    response_model=SmartFillOut,
+    operation_id="smartFillPaper",
+    summary="智能补齐到目标分值（无状态：收当前草稿，返回建议补进的题与差额）",
+)
+async def smart_fill_paper(
+    payload: SmartFillIn,
+    ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> SmartFillOut:
+    """候选池 = 题库卡片、学科严格等于、年级非空且属于试卷学段、不带材料、排除已选题及其合并组成员
+    （R16）。分配：先给没有题的板块，再按板块顺序轮转，每轮每板块补一道接受题型的题，分值按 R4，
+    超过剩余差额的跳过；一整轮都补不进就停，``shortfall`` 报剩余差额。
+    """
+    return await build_smart_fill_out(session, store, tenant_id=ctx.tenant_id, payload=payload)
 
 
 async def _validated_write(
