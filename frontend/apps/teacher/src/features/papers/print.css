@@ -1,0 +1,57 @@
+/*
+ * 打印页工具条（docs/rebuild/12 Task 13）——屏幕上才看得到的一条 `.no-print` 横条：
+ * 「返回卷库」「切到解析卷/学生卷」「重新打印」+ 加载进度 / 失败提示。
+ * 只引用 tokens.css 的变量，不写死颜色；字号 ≥ 12px、字重 ≤ 600（09b 硬规则）。
+ * 卷面本身（`.paper-sheet` 等）在 `paper-sheet.css` 里，那份文件按印刷内容豁免这几条约束。
+ */
+
+.paper-print-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.paper-print-toolbar a {
+  color: var(--primary);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.paper-print-toolbar a:hover {
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+
+.paper-print-toolbar button {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.paper-print-toolbar button:hover {
+  border-color: var(--primary-line);
+  background: var(--primary-soft);
+}
+
+.paper-print-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.paper-print-status-error {
+  color: var(--attention-text);
+}

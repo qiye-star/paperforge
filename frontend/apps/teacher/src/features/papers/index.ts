@@ -8,3 +8,4 @@ export { describePaperError } from "./paperErrors";
 export { settingsFromIO } from "./settingsIO";
 // Task 14：试卷库页（壳内 `/papers`）。
 export { PaperLibraryPage } from "./PaperLibraryPage";
+export { PrintPage, type PrintPageProps } from "./PrintPage";

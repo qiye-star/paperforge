@@ -5,7 +5,7 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
 import { BankPage } from "./features/bank";
-import { PaperLibraryPage } from "./features/papers";
+import { PaperLibraryPage, PrintPage } from "./features/papers";
 import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
 import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
 import { UploadPage } from "./features/upload/UploadPage";
@@ -14,6 +14,24 @@ import { ShellLayout } from "./ShellLayout";
 const router = createBrowserRouter([
   // 回调页必须在 <RequireAuth> 之外：这一步本身就是"还没登录"时发生的。
   { path: "/auth/callback", element: <CallbackPage /> },
+  // 打印页是壳外裸路由（docs/rebuild/12 Task 13、契约裁定 R19）：教师从组卷页新开标签页打印，
+  // 不该带着侧栏一起印出来。跟 REVIEW_ROUTE_PATH 一样自己包一层 <RequireAuth>，声明在壳路由之前。
+  {
+    path: "/papers/:paperId/print",
+    element: (
+      <RequireAuth app="teacher" fallback={<LoginTransition />}>
+        <PrintPage variant="student" />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: "/papers/:paperId/print/answers",
+    element: (
+      <RequireAuth app="teacher" fallback={<LoginTransition />}>
+        <PrintPage variant="answers" />
+      </RequireAuth>
+    ),
+  },
   {
     // 没有 path：纯布局路由，子路由匹配到什么，这一层就渲染什么——这也是 12 阶段真正的
     // 打印页要遵循的模式：注册成这棵树之外的兄弟路由，不是靠 AppShell 内部判断 pathname。

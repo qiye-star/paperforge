@@ -1,0 +1,275 @@
+// @vitest-environment happy-dom
+/**
+ * 打印页容器（docs/rebuild/12 Task 13）的集成契约——Approach B：真 `createQueryClient()` + 全局打桩的
+ * `fetch` + `createMemoryRouter`/`RouterProvider`（照 `features/bank/BankPage.test.tsx` 的手法）：
+ *
+ * 1. 学生卷 / 解析卷请求分别带 `variant=student`/`variant=answers`；
+ * 2. 数据到达后等题图 `load` 事件才 `window.print()`（先断言未调用、派发 `load` 后断言调用一次）；
+ * 3. `?autoprint=0` 时即使图片加载完也不调用 `window.print`；
+ * 4. 有图片 `error` 时不调用 `window.print`，工具条给出「N 张题图加载失败」提示；
+ * 5. `document.title` 按变体加「（解析卷）」；
+ * 6. 页面里没有壳（无 `nav`）；
+ * 7. 「重新打印」先 `refetch()` 拿新签名、新图片 `load` 后才再次 `window.print()`。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, type ReactElement } from "react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+
+import { createQueryClient } from "@jianti/api-client";
+
+import { buttonByText, click, createMount, flush, type Mounted } from "../settings/shared/domTestUtils";
+import { makePrintAsset, makePrintData, makePrintItem, type PaperPrintData } from "./paperFixtures";
+import { PrintPage } from "./PrintPage";
+
+// ---------------------------------------------------------------------------
+// fetch 打桩（照 BankPage.test.tsx：按 method + pathname 路由，后注册的覆盖先注册的）
+// ---------------------------------------------------------------------------
+
+interface FetchCall {
+  method: string;
+  url: URL;
+}
+
+type Reply = (call: FetchCall) => Response;
+
+let calls: FetchCall[] = [];
+let routes: Array<{ method: string; path: string; reply: Reply }> = [];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as unknown as Response;
+}
+
+function on(method: string, path: string, reply: Reply): void {
+  routes.push({ method, path, reply });
+}
+
+function installFetch(): void {
+  calls = [];
+  routes = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input), "http://localhost");
+    const method = (init.method ?? "GET").toUpperCase();
+    const call: FetchCall = { method, url };
+    calls.push(call);
+    const route = [...routes].reverse().find((candidate) => candidate.method === method && candidate.path === url.pathname);
+    if (!route) return Promise.reject(new Error(`用例没打桩这个请求：${method} ${url.pathname}${url.search}`));
+    return Promise.resolve(route.reply(call));
+  });
+}
+
+function printDataCalls(): FetchCall[] {
+  return calls.filter((call) => call.method === "GET" && call.url.pathname === "/api/papers/p-1/print-data");
+}
+
+// ---------------------------------------------------------------------------
+// 夹具：一道带一张题图的单选题，方便控制唯一那张 <img> 的 load/error
+// ---------------------------------------------------------------------------
+
+const IMAGE_URL = "https://files.example/q-1.png";
+
+function printData(over: Partial<PaperPrintData> = {}): PaperPrintData {
+  return makePrintData({
+    id: "p-1",
+    title: "初中数学练习卷",
+    items: [
+      makePrintItem({
+        questionId: "q-1",
+        assets: [makePrintAsset({ id: "a-1", role: "question", url: IMAGE_URL })],
+      }),
+    ],
+    ...over,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 挂载
+// ---------------------------------------------------------------------------
+
+let mounted: Mounted;
+let client: QueryClient;
+let printSpy: ReturnType<typeof vi.fn>;
+
+function harness(entry: string): ReactElement {
+  const router = createMemoryRouter(
+    [
+      { path: "/papers/:paperId/print", element: <PrintPage variant="student" /> },
+      { path: "/papers/:paperId/print/answers", element: <PrintPage variant="answers" /> },
+      { path: "/papers", element: <div>卷库</div> },
+    ],
+    { initialEntries: [entry] },
+  );
+  return (
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  );
+}
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (predicate()) return;
+    await flush();
+  }
+  throw new Error(`等待超时：${label}`);
+}
+
+async function renderPage(entry = "/papers/p-1/print"): Promise<void> {
+  await mounted.render(harness(entry));
+  await waitFor(() => mounted.container.querySelector(".paper-print-toolbar") !== null, "打印页挂载");
+  await waitFor(() => printDataCalls().length > 0, "打印数据请求已发出");
+  await flush();
+}
+
+function firstImage(): HTMLImageElement | null {
+  return mounted.container.querySelector<HTMLImageElement>(".paper-sheet img");
+}
+
+async function dispatch(element: Element, eventName: string): Promise<void> {
+  await act(async () => {
+    element.dispatchEvent(new Event(eventName));
+  });
+}
+
+function toolbarText(): string {
+  return mounted.container.querySelector(".paper-print-toolbar")?.textContent ?? "";
+}
+
+beforeEach(() => {
+  mounted = createMount();
+  client = createQueryClient();
+  installFetch();
+  on("GET", "/api/papers/p-1/print-data", (call) =>
+    jsonResponse(printData({ variant: (call.url.searchParams.get("variant") as "student" | "answers") ?? "student" })),
+  );
+  printSpy = vi.fn();
+  vi.stubGlobal("print", printSpy);
+});
+
+afterEach(async () => {
+  await mounted.unmount();
+  client.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------------------
+
+describe("PrintPage——请求与页面结构", () => {
+  it("学生卷路由请求带 variant=student", async () => {
+    await renderPage("/papers/p-1/print?autoprint=0");
+    const call = printDataCalls().at(-1)!;
+    expect(call.url.searchParams.get("variant")).toBe("student");
+  });
+
+  it("解析卷路由请求带 variant=answers", async () => {
+    await renderPage("/papers/p-1/print/answers?autoprint=0");
+    const call = printDataCalls().at(-1)!;
+    expect(call.url.searchParams.get("variant")).toBe("answers");
+  });
+
+  it("页面里没有壳：不存在侧栏 nav", async () => {
+    await renderPage("/papers/p-1/print?autoprint=0");
+    expect(mounted.container.querySelector("nav")).toBeNull();
+    expect(mounted.container.querySelector(".paper-print-root")).not.toBeNull();
+  });
+
+  it("document.title：学生卷是原标题", async () => {
+    await renderPage("/papers/p-1/print?autoprint=0");
+    expect(document.title).toBe("初中数学练习卷");
+  });
+
+  it("document.title：解析卷加「（解析卷）」", async () => {
+    await renderPage("/papers/p-1/print/answers?autoprint=0");
+    expect(document.title).toBe("初中数学练习卷（解析卷）");
+  });
+});
+
+describe("PrintPage——自动打印", () => {
+  it("数据到达后先不打印，题图 load 之后才 window.print 恰好一次", async () => {
+    await renderPage("/papers/p-1/print");
+    await waitFor(() => firstImage() !== null, "题图已渲染");
+
+    expect(printSpy).not.toHaveBeenCalled();
+
+    await dispatch(firstImage()!, "load");
+    await waitFor(() => printSpy.mock.calls.length > 0, "window.print 已被调用");
+
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("?autoprint=0 时题图 load 完也不自动打印", async () => {
+    await renderPage("/papers/p-1/print?autoprint=0");
+    await waitFor(() => firstImage() !== null, "题图已渲染");
+
+    await dispatch(firstImage()!, "load");
+    for (let i = 0; i < 5; i += 1) await flush();
+
+    expect(printSpy).not.toHaveBeenCalled();
+  });
+
+  it("题图 error 时不打印，工具条提示「N 张题图加载失败」", async () => {
+    await renderPage("/papers/p-1/print");
+    await waitFor(() => firstImage() !== null, "题图已渲染");
+
+    await dispatch(firstImage()!, "error");
+    await waitFor(() => toolbarText().includes("1 张题图加载失败，请点重新打印"), "失败提示已展示");
+
+    expect(printSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("PrintPage——重新打印", () => {
+  it("点「重新打印」会 refetch 拿新签名，新题图 load 后才再次打印", async () => {
+    await renderPage("/papers/p-1/print");
+    await waitFor(() => firstImage() !== null, "题图已渲染");
+    await dispatch(firstImage()!, "load");
+    await waitFor(() => printSpy.mock.calls.length > 0, "window.print 已被调用");
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    const NEW_IMAGE_URL = "https://files.example/q-1-resigned.png";
+    routes = routes.filter((route) => !(route.method === "GET" && route.path === "/api/papers/p-1/print-data"));
+    on("GET", "/api/papers/p-1/print-data", () =>
+      jsonResponse(
+        printData({
+          variant: "student",
+          items: [
+            makePrintItem({
+              questionId: "q-1",
+              assets: [makePrintAsset({ id: "a-1", role: "question", url: NEW_IMAGE_URL })],
+            }),
+          ],
+        }),
+      ),
+    );
+
+    await click(buttonByText(mounted.container, "重新打印"));
+    await waitFor(() => printDataCalls().length >= 2, "重新打印发起了第二次请求");
+    await waitFor(() => firstImage()?.src === NEW_IMAGE_URL, "新题图签名已经上屏");
+
+    await dispatch(firstImage()!, "load");
+    await waitFor(() => printSpy.mock.calls.length > 1, "第二次 window.print 已被调用");
+
+    expect(printSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PrintPage——错误态", () => {
+  it("打印数据请求失败时按 describePaperError 显示错误文案", async () => {
+    routes = [];
+    on("GET", "/api/papers/p-1/print-data", () =>
+      jsonResponse({ type: "about:blank", title: "not_found", status: 404, code: "not_found", detail: "找不到", extra: {}, retryable: false }, 404),
+    );
+
+    await mounted.render(harness("/papers/p-1/print?autoprint=0"));
+    await waitFor(() => toolbarText().includes("试卷不存在或已被删除"), "错误文案已展示");
+
+    expect(printSpy).not.toHaveBeenCalled();
+  });
+});
