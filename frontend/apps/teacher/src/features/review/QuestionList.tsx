@@ -24,6 +24,10 @@
  *
  * 列表最上方多一段「题图绑定」（`LooseImageRail`，行数据来自 `looseImageRailItems`）：本卷全部待绑定图片，点一条＝
  * `onSelectLooseImage`（容器传 `revealLooseImage`）。绑定面板开着时题目项不再高亮（右栏显示的是面板，不是那道题）。
+ *
+ * ## 10f §六
+ *
+ * 题目项右侧一枚合并小标记（`MergeBadge`）：入库后会合并的「合并」、已在题库合并组里的「已合并」。
  */
 
 import { useEffect, useRef, type Dispatch } from "react";
@@ -87,6 +91,28 @@ const FILTERS: ReadonlyArray<{ value: QuestionListFilter; label: string }> = [
   { value: "conflict", label: "冲突" },
   { value: "diagnosed", label: "有诊断" },
 ];
+
+/**
+ * 10f §六：列表项右侧的合并小标记——还没入库、入库后会并进题库里已有那道题的写「合并」；已在题库合并组里的写
+ * 「已合并」。两者互斥（在组里的题没有 `mergeTarget`）；标过「不是同一道题」的不标。
+ */
+function MergeBadge({ question }: { question: ReviewQuestion }) {
+  if (question.merge) {
+    return (
+      <em className="question-list-merge merged" data-merge-badge="merged" title="已在题库合并显示">
+        已合并
+      </em>
+    );
+  }
+  if (question.mergeTarget) {
+    return (
+      <em className="question-list-merge" data-merge-badge="target" title="题库里已有同一道题，入库后合并显示">
+        合并
+      </em>
+    );
+  }
+  return null;
+}
 
 function ConsistencyIcon({ question }: { question: ReviewQuestion }) {
   if (question.status === "approved") return <Check size={14} className="status-ok" />;
@@ -180,7 +206,10 @@ export function QuestionList({
     >
       <span className="question-number">{question.number}</span>
       <span className="question-list-main">
-        <strong>{typeLabels[question.type]}</strong>
+        <strong>
+          {typeLabels[question.type]}
+          <MergeBadge question={question} />
+        </strong>
         <small>
           {diagnosed.has(question.id) ? (
             <i className="question-list-diag" title="漏题检查对这道题有提示" aria-label="有诊断" />

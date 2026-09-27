@@ -87,6 +87,19 @@
  *   同样打开绑定面板（`PageStage` 里判断）。
  * - 右栏：选中题时双路差异在最上方（`DataDiffPanel` 排第一），其后才是操作条、编辑器、本题图片。
  *
+ * ## 10f §五、§六：同一道题合并显示与题目来源
+ *
+ * - **深链 `?question={id}`**：`ReviewSession` 只在审核组合取回来之后才挂载，所以挂载后的 effect 就是「数据加载完」——
+ *   这份文档里有这道题就走 `revealQuestion`（选中 + 舞台定位，与左侧点题同一个出口，即时滚动），没有就忽略。同一份
+ *   文档里参数变了（站内链接换了一道题）也跟着定位；换文档由 `ReviewLoader` 的 `key` 重挂。
+ * - **右栏合并提示**（`DataMergeNotice` → `MergeNotice`，排在双路差异之后）：「不是同一道题」/「拆开」走
+ *   `optOutQuestionMerge`，「设为主版本」走 `setQuestionMergeMain`，都是立即落库的请求（`runMergeRequest`，同
+ *   `runMaterialRequest` 的外壳：忙碌标记 + 顶栏保存状态 + 错误落顶栏）。前两个不能撤销，先弹确认。回执经
+ *   `APPLY_SERVER_QUESTION_MERGE` 落本地（不标脏、不动选中项），mutation 自带的失效让重取经 MERGE 收敛。409 `conflict`
+ *   （题已经不在组里）只按 code 处理：说出来并重取。
+ * - 来源链接是站内跳转；有未保存的改动时先问一句（`confirmLeaveForSource`），整页跳转会丢掉内存里的登录态。
+ * - 漏题检查条的「入库后合并 N 题」只是提示，**不进任何入库门槛**。
+ *
  * ## 两处契约事实，都影响了这里的实现
  *
  * 1. `POST /questions/{id}/re-extract` **没有请求体**，识别什么完全由服务端已经保存的
@@ -99,7 +112,7 @@
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Dispatch, RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ArrowLeft, Check, FilePlus2, Layers, RefreshCw, Save } from "lucide-react";
 
 import {
@@ -111,8 +124,10 @@ import {
   useDeleteDocumentMaterial,
   useDocumentEvents,
   useIgnoreLooseImage,
+  useOptOutQuestionMerge,
   usePatchDocumentMaterial,
   useRebindLooseImage,
+  useSetQuestionMergeMain,
   useUnbindLooseImage,
   type components,
   type DocumentEventName,
@@ -131,6 +146,7 @@ import { formatDocumentEvent } from "./documentEventNotice";
 import { LooseImagePanel, type LooseImageBindTarget } from "./LooseImagePanel";
 import { MaterialCreatePanel, type MaterialCandidate } from "./MaterialCreatePanel";
 import { MaterialEditor } from "./MaterialEditor";
+import { MergeNotice } from "./MergeNotice";
 import { MissingCheckBar } from "./MissingCheckBar";
 import { PageStage, type PageStageHandle } from "./PageStage";
 import { QuestionEditor } from "./QuestionEditor";
@@ -167,6 +183,7 @@ import {
   type ReviewApiError,
   type WireLooseImage,
 } from "./reviewMachine";
+import { REVIEW_QUESTION_PARAM } from "./reviewPaths";
 import { readShowConnectors, writeShowConnectors } from "./reviewViewPrefs";
 import {
   isMissingDocumentError,
@@ -639,6 +656,8 @@ function ReviewSession({
   const [materialBusy, setMaterialBusy] = useState(false);
   /** 有待绑定图片的请求在路上（绑定 / 忽略 / 撤销 / 新建材料再绑），绑定面板与「解除绑定」据此禁用按钮。 */
   const [looseBusy, setLooseBusy] = useState(false);
+  /** 有合并请求在路上（不是同一道题 / 拆开 / 设为主版本，10f），右栏合并提示据此禁用按钮。 */
+  const [mergeBusy, setMergeBusy] = useState(false);
   /** 「显示连线」（10e 视图菜单）：只记在本机，读写都包 try/catch（`reviewViewPrefs.ts`），默认开。 */
   const [showConnectors, setShowConnectors] = useState(readShowConnectors);
   const toggleConnectors = useCallback((next: boolean) => {
@@ -684,6 +703,8 @@ function ReviewSession({
   const { mutateAsync: rebindLooseImageAsync } = useRebindLooseImage(documentId);
   const { mutateAsync: ignoreLooseImageAsync } = useIgnoreLooseImage(documentId);
   const { mutateAsync: unbindLooseImageAsync } = useUnbindLooseImage(documentId);
+  const { mutateAsync: optOutMergeAsync } = useOptOutQuestionMerge();
+  const { mutateAsync: setMergeMainAsync } = useSetQuestionMergeMain();
 
   /**
    * 落库函数集合的 ref。
@@ -711,6 +732,8 @@ function ReviewSession({
     rebindLooseImageAsync,
     ignoreLooseImageAsync,
     unbindLooseImageAsync,
+    optOutMergeAsync,
+    setMergeMainAsync,
     runAnswerImport: answerImport.run,
   });
   opsRef.current = {
@@ -732,6 +755,8 @@ function ReviewSession({
     rebindLooseImageAsync,
     ignoreLooseImageAsync,
     unbindLooseImageAsync,
+    optOutMergeAsync,
+    setMergeMainAsync,
     runAnswerImport: answerImport.run,
   };
 
@@ -1195,6 +1220,17 @@ function ReviewSession({
     stageRef.current?.revealPoint(pageNumber, y);
   }, []);
 
+  // ---- 深链 `?question={id}`（10f §五）：选中并定位；这份文档里没有这道题就忽略 ------------------------------
+
+  const [searchParams] = useSearchParams();
+  const linkedQuestionId = searchParams.get(REVIEW_QUESTION_PARAM);
+  useEffect(() => {
+    // 本组件只在审核组合取回来之后才挂载（见 `ReviewLoader`），这里跑到时题目已经在 state 里了。舞台的命令式句柄
+    // 此时已挂好（子组件的 ref 先于父组件的 effect），定位照常在下一帧量 DOM。即时滚动：打开页面时不必看一段动画。
+    if (!linkedQuestionId || !stateRef.current.questions[linkedQuestionId]) return;
+    revealQuestion(linkedQuestionId, "auto");
+  }, [linkedQuestionId, revealQuestion]);
+
   // ---- 共用材料（10d §三）：选中 / 改正文 / 移出 / 拆开 / 新建，全部立即落库 ----------------
 
   /** 选中一则材料（右栏换成材料面板）并把它的首段框定位到视口 20% 处——列表材料头的点击走这里。 */
@@ -1456,6 +1492,79 @@ function ReviewSession({
     },
     [applyDispatch, applyLooseImageReceipt, runLooseRequest],
   );
+
+  // ---- 同一道题合并显示（10f §六）：不是同一道题 / 拆开 / 设为主版本，全部立即落库 ---------------------------
+
+  /**
+   * 合并请求的公共外壳（同 `runMaterialRequest`）。409 `conflict`＝题已经不在合并组里（别处拆开了、本地是旧的）：
+   * 错误照常说出来，并重取一次让服务端给权威状态。只按 `code` 分支。成功后的失效由 mutation 自己做。
+   */
+  const runMergeRequest = useCallback(
+    async <T,>(pendingMessage: string, doneMessage: string, request: () => Promise<T>): Promise<T | null> => {
+      setMergeBusy(true);
+      rawDispatch({ type: "SET_SAVE_STATE", status: "saving", message: pendingMessage });
+      try {
+        const result = await request();
+        rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: doneMessage });
+        return result;
+      } catch (error) {
+        const apiError = toReviewApiError(error);
+        if (apiError.code === "conflict") {
+          void queryClient.invalidateQueries({ queryKey: qk.documentReview(documentId) });
+        }
+        rawDispatch({ type: "SET_SAVE_STATE", status: "error", message: apiError.detail });
+        return null;
+      } finally {
+        setMergeBusy(false);
+      }
+    },
+    [documentId, queryClient, rawDispatch],
+  );
+
+  /**
+   * 「不是同一道题」（入库前，有 `mergeTarget`）/「拆开」（入库后，在组里）——同一个端点。两者都**不能撤销**（以后不再
+   * 自动合并，没有撤销端点），所以先确认。成功后回执落本地：提示换成「已标为不是同一道题」，选中项不动。
+   */
+  const optOutMergeNow = useCallback(
+    async (questionId: string) => {
+      const question = stateRef.current.questions[questionId];
+      if (!question) return;
+      const merged = question.merge !== null;
+      const confirmed = window.confirm(
+        merged
+          ? "把这道题从题库的合并卡片里拆出来？它会单独成卡，以后也不再自动合并（不能撤销）。"
+          : "标为不是同一道题？入库后它单独成卡，以后也不再自动合并（不能撤销）。",
+      );
+      if (!confirmed) return;
+      const receipt = await runMergeRequest(
+        merged ? "正在拆开…" : "正在标为不是同一道题…",
+        merged ? "已拆开，这道题单独成卡" : "已标为不是同一道题",
+        () => opsRef.current.optOutMergeAsync(questionId),
+      );
+      if (receipt) rawDispatch({ type: "APPLY_SERVER_QUESTION_MERGE", question: receipt });
+    },
+    [rawDispatch, runMergeRequest],
+  );
+
+  /** 「设为主版本」：题库卡片、组卷、生成变式改用这一份，之后新来的一份不再自动换（可再换回，不必确认）。 */
+  const setMergeMainNow = useCallback(
+    async (questionId: string) => {
+      const receipt = await runMergeRequest("正在设为主版本…", "已设为主版本", () =>
+        opsRef.current.setMergeMainAsync(questionId),
+      );
+      if (receipt) rawDispatch({ type: "APPLY_SERVER_QUESTION_MERGE", question: receipt });
+    },
+    [rawDispatch, runMergeRequest],
+  );
+
+  /**
+   * 点来源链接跳到另一份原卷之前：有未保存的改动（脏题 / 攒着的分节）就问一句——站内跳转会卸掉这一页，改动随之丢失。
+   * 读 ref，依赖为空，引用恒稳定。
+   */
+  const confirmLeaveForSource = useCallback(() => {
+    const unsaved = stateRef.current.dirtyQuestionIds.size > 0 || pendingSectionsRef.current.size > 0;
+    return !unsaved || window.confirm("还有未保存的改动，打开另一份原卷会丢掉它们。仍然打开？");
+  }, []);
 
   const manualInsert = useCallback(async () => {
     const current = stateRef.current;
@@ -1924,6 +2033,13 @@ function ReviewSession({
           <div className="editor-column no-print">
             {/* 决策 39：选中题时双路差异在右栏最上方（冲突题默认展开），其后才是操作条、编辑器、本题图片。 */}
             <DataDiffPanel />
+            {/* 10f §六：合并提示在差异面板之后、操作条之前（选中材料 / 绑定面板时让位）。 */}
+            <DataMergeNotice
+              busy={mergeBusy}
+              onOptOut={optOutMergeNow}
+              onSetMain={setMergeMainNow}
+              confirmLeave={confirmLeaveForSource}
+            />
             <DataLooseImagePanel
               busy={looseBusy}
               onBind={bindLooseImageNow}
@@ -2461,6 +2577,38 @@ const DataDiffPanel = memo(function DataDiffPanel() {
       question={question}
       dispatch={dispatch}
       defaultExpanded={question.consistency === "conflict"}
+    />
+  );
+});
+
+/**
+ * 同一道题合并显示（10f §六）——选中题时排在双路差异之后；这道题既不会合并、也不在组里、也没标过时不占版面。
+ * 回调都是容器里的稳定引用（`memo` 因此在拖拽帧里照样跳过）。
+ */
+const DataMergeNotice = memo(function DataMergeNotice({
+  busy,
+  onOptOut,
+  onSetMain,
+  confirmLeave,
+}: {
+  busy: boolean;
+  onOptOut: (questionId: string) => Promise<void>;
+  onSetMain: (questionId: string) => Promise<void>;
+  confirmLeave: () => boolean;
+}) {
+  const { state } = useReviewData();
+  const question =
+    state.selectedQuestionId && !state.selectedMaterialId && !state.selectedLooseImageId
+      ? state.questions[state.selectedQuestionId]
+      : undefined;
+  if (!question) return null;
+  return (
+    <MergeNotice
+      question={question}
+      busy={busy}
+      onOptOut={() => void onOptOut(question.id)}
+      onSetMain={() => void onSetMain(question.id)}
+      confirmLeave={confirmLeave}
     />
   );
 });

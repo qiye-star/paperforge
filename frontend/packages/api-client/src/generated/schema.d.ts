@@ -136,7 +136,10 @@ export interface paths {
          */
         get: operations["listDocuments"];
         put?: never;
-        /** 注册原卷（按租户 + checksum 去重） */
+        /**
+         * 注册原卷（按租户 + checksum 复用；同名 409，除非 allowDuplicateName）
+         * @description 先按 checksum 复用（同一个文件，现状）；没命中再按文件名拦（10f §2.2），拦下时**不建行**。
+         */
         post: operations["createDocument"];
         delete?: never;
         options?: never;
@@ -592,7 +595,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 提交识题任务入队 */
+        /** 提交识题任务入队（第一次入队时按逐页文字查内容相同的文档，除非 allowDuplicateContent） */
         post: operations["queueDocumentExtraction"];
         delete?: never;
         options?: never;
@@ -1315,6 +1318,48 @@ export interface paths {
         patch: operations["updateQuestionAsset"];
         trace?: never;
     };
+    "/questions/{question_id}/merge/main": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 设为主版本（之后新来的一份不再自动换）；不在合并组里 409
+         * @description 10f §4.4：题库卡片、组卷、变式都改用这一份；原主版本的文件夹与教师标签转过来。
+         */
+        post: operations["setQuestionMergeMain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/{question_id}/merge/opt-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 不是同一道题 / 拆开：以后不再自动合并，在合并组里就离组（幂等）
+         * @description 10f §4.5：审核台的「不是同一道题」与题库的「拆开」共用。
+         *
+         *     拆开的是主版本时，剩下的几份按规则选出新主版本。
+         */
+        post: operations["optOutQuestionMerge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/questions/{question_id}/re-extract": {
         parameters: {
             query?: never;
@@ -1906,7 +1951,7 @@ export interface components {
             pagination: components["schemas"]["Pagination"];
             profile: components["schemas"]["BankProfileOut"];
             /** Sources */
-            sources: components["schemas"]["QuestionSourceOut"][];
+            sources: components["schemas"]["jianti_api__routers__bank__QuestionSourceOut"][];
             stats: components["schemas"]["BankStatsOut"];
             /** Tags */
             tags: string[];
@@ -2160,6 +2205,11 @@ export interface components {
          *     ``status``/``id`` 这类服务端字段，多传一个就是 422，不给"覆盖服务端决策"留缝。
          */
         DocumentCreateRequest: {
+            /**
+             * Allowduplicatename
+             * @default false
+             */
+            allowDuplicateName: boolean;
             /** Checksum */
             checksum: string;
             /** Grade */
@@ -2760,6 +2810,25 @@ export interface components {
             /** Tenantname */
             tenantName: string;
         };
+        /**
+         * MergeTargetOut
+         * @description 10f §4.5 / §六：审核台上的「入库后合并」——会合并过去的那道题（组的主版本或那道单题）。
+         */
+        MergeTargetOut: {
+            /**
+             * Displayaftermerge
+             * @enum {string}
+             */
+            displayAfterMerge: "existing" | "this";
+            /** Hasanswer */
+            hasAnswer: boolean;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            source: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+        };
         /** ModelPresetListOut */
         ModelPresetListOut: {
             /** Catalogfetchedat */
@@ -3259,6 +3328,30 @@ export interface components {
             /** Questioncount */
             questionCount: number;
         };
+        /**
+         * QuestionMergeOut
+         * @description 10f §4.5（决策 42）：这道题所在的合并组（同一道题的几份）。
+         *
+         *     不在组里时 ``QuestionOut.merge`` 为 ``null``。
+         */
+        QuestionMergeOut: {
+            /** Answersdisagree */
+            answersDisagree: boolean;
+            /**
+             * Groupid
+             * Format: uuid
+             */
+            groupId: string;
+            /** Ismain */
+            isMain: boolean;
+            /**
+             * Mainquestionid
+             * Format: uuid
+             */
+            mainQuestionId: string;
+            /** Pinned */
+            pinned: boolean;
+        };
         /** QuestionOption */
         QuestionOption: {
             /** Content */
@@ -3288,6 +3381,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            merge?: components["schemas"]["QuestionMergeOut"] | null;
+            /**
+             * Mergeoptout
+             * @default false
+             */
+            mergeOptOut: boolean;
             /** Needshumanreview */
             needsHumanReview: boolean | null;
             /** Number */
@@ -3303,6 +3402,8 @@ export interface components {
              * Format: uuid
              */
             sectionId: string;
+            /** Sources */
+            sources?: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"][];
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
@@ -3460,6 +3561,13 @@ export interface components {
             materialId?: string | null;
             /** Materialorder */
             materialOrder?: number | null;
+            merge?: components["schemas"]["QuestionMergeOut"] | null;
+            /**
+             * Mergeoptout
+             * @default false
+             */
+            mergeOptOut: boolean;
+            mergeTarget?: components["schemas"]["MergeTargetOut"] | null;
             /** Needshumanreview */
             needsHumanReview: boolean | null;
             /** Number */
@@ -3477,6 +3585,8 @@ export interface components {
              * Format: uuid
              */
             sectionId: string;
+            /** Sources */
+            sources?: components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"][];
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
@@ -3486,26 +3596,6 @@ export interface components {
             tags?: components["schemas"]["TagOut"][];
             type: components["schemas"]["QuestionType"];
             visibility: components["schemas"]["QuestionVisibility"];
-        };
-        /** QuestionSourceOut */
-        QuestionSourceOut: {
-            /** Examtype */
-            examType: string | null;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Name */
-            name: string;
-            /** Region */
-            region: string | null;
-            /** School */
-            school: string | null;
-            /** Textbook */
-            textbook: string | null;
-            /** Year */
-            year: number | null;
         };
         /**
          * QuestionStatus
@@ -3545,6 +3635,11 @@ export interface components {
         };
         /** QueueDocumentRequest */
         QueueDocumentRequest: {
+            /**
+             * Allowduplicatecontent
+             * @default false
+             */
+            allowDuplicateContent: boolean;
             /** Profileid */
             profileId?: string | null;
             /** Textparseresult */
@@ -4094,6 +4189,26 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** QuestionSourceOut */
+        jianti_api__routers__bank__QuestionSourceOut: {
+            /** Examtype */
+            examType: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Region */
+            region: string | null;
+            /** School */
+            school: string | null;
+            /** Textbook */
+            textbook: string | null;
+            /** Year */
+            year: number | null;
+        };
         /** ModelProfileListOut */
         jianti_api__routers__models__ModelProfileListOut: {
             /** Defaultprofileid */
@@ -4105,6 +4220,40 @@ export interface components {
         jianti_api__routers__platform__ModelProfileListOut: {
             /** Items */
             items: components["schemas"]["ModelProfileOut"][];
+        };
+        /**
+         * QuestionSourceOut
+         * @description 10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
+         *
+         *     副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
+         *     的 ``formatQuestionSource``）。
+         */
+        jianti_api__routers__questions__QuestionSourceOut: {
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Documentname */
+            documentName: string;
+            /** Hasanswer */
+            hasAnswer: boolean;
+            /** Number */
+            number: string;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Sectionlabel */
+            sectionLabel: string;
+            /** Sourceremoved */
+            sourceRemoved: boolean;
+            /**
+             * Uploadedat
+             * Format: date-time
+             */
+            uploadedAt: string;
         };
     };
     responses: never;
@@ -6039,6 +6188,7 @@ export interface operations {
                 pageSize?: number;
                 sort?: string | null;
                 status?: components["schemas"]["QuestionStatus"] | null;
+                documentId?: string | null;
             };
             header?: {
                 "X-Tenant-Id"?: string | null;
@@ -6376,6 +6526,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setQuestionMergeMain: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    optOutQuestionMerge: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionOut"];
                 };
             };
             /** @description Validation Error */

@@ -89,6 +89,14 @@ export type ReviewLooseImageStatus = Schemas["LooseImageStatus"];
 export type ReviewLooseImageReason = Schemas["LooseImageReason"];
 export type ReviewLooseImageCandidate = Schemas["LooseImageCandidateOut"];
 export type WireAnswerRegion = Schemas["AnswerRegionOut"];
+/**
+ * 同一道题合并显示（10f §4.5，决策 42/43）。来源的生成名带路由前缀——题库路由另有一个同名的 `QuestionSourceOut`
+ * （筛选里的「来源」选项，与这里无关）。`PATCH /questions`、`POST …/merge/*` 的回执是 `QuestionOut`（没有 `mergeTarget`）。
+ */
+export type ReviewQuestionSource = Schemas["jianti_api__routers__questions__QuestionSourceOut"];
+export type ReviewQuestionMerge = Schemas["QuestionMergeOut"];
+export type ReviewMergeTarget = Schemas["MergeTargetOut"];
+export type WireQuestion = Schemas["QuestionOut"];
 
 // ---------------------------------------------------------------------------
 // 客户端内部类型
@@ -279,6 +287,20 @@ export interface ReviewQuestion {
   confidence: number;
   consistency: ExtractionConsistency | null;
   fieldDiffs: FieldDiffEntry[];
+  /**
+   * 同一道题合并显示（10f §六）。四个字段都只镜像服务端：审核台上没有它们的本地编辑态（「不是同一道题」「拆开」
+   * 「设为主版本」都是立即落库的请求，回执经 `APPLY_SERVER_QUESTION_MERGE` 落本地），所以 MERGE 对脏题也跟服务端
+   * （同材料归属）。
+   *
+   * - `sources`：不在组里只有自己；在组里是全组，主版本在前。
+   * - `merge`：已在题库的合并组里（`null`＝不在）。
+   * - `mergeTarget`：还没进题库、入库后会并进题库里已有的那道题（`null`＝不会）。已在组里的题看 `merge`。
+   * - `mergeOptOut`：教师点过「不是同一道题 / 拆开」，以后不再自动合并。
+   */
+  sources: ReviewQuestionSource[];
+  merge: ReviewQuestionMerge | null;
+  mergeTarget: ReviewMergeTarget | null;
+  mergeOptOut: boolean;
 }
 
 /** 一个分节 —— `DocumentSectionReviewOut` 去掉 `questions`（题目按 `sectionId` 归属）。 */
@@ -510,6 +532,11 @@ export type ReviewAction =
    * （题图在重取回来之前先乐观插入一张没有 URL 的）。不标脏：回执就是已经落库的权威状态。
    */
   | { type: "APPLY_SERVER_LOOSE_IMAGE"; looseImage: WireLooseImage }
+  /**
+   * 10f §六：「不是同一道题 / 拆开 / 设为主版本」的回执（`QuestionOut`）落本地——只改这道题的 `sources` / `merge` /
+   * `mergeOptOut`，不标脏、不动选中项。回执里没有 `mergeTarget`：标了不合并、或已经在组里时清掉它，否则原样保留。
+   */
+  | { type: "APPLY_SERVER_QUESTION_MERGE"; question: WireQuestion }
   | { type: "SET_BOX_MODE"; mode: ReviewBoxMode }
   | { type: "SET_CURRENT_PAGE"; pageNumber: number }
   | { type: "SET_ZOOM"; zoom: number }
@@ -1030,6 +1057,24 @@ function mapFieldDiff(diff: WireFieldDiff): FieldDiffEntry {
   };
 }
 
+/**
+ * 合并相关的三个字段（`QuestionOut` 与 `QuestionReviewOut` 都有；旧服务端不给＝没有来源、不在组里、没标过）。
+ * 浅拷贝一层，reducer 不持有载荷的对象。
+ */
+function mapMergeFields(
+  question: Pick<WireQuestion, "sources" | "merge" | "mergeOptOut">,
+): Pick<ReviewQuestion, "sources" | "merge" | "mergeOptOut"> {
+  return {
+    sources: (question.sources ?? []).map((source) => ({ ...source })),
+    merge: question.merge ? { ...question.merge } : null,
+    mergeOptOut: question.mergeOptOut ?? false,
+  };
+}
+
+function mapMergeTarget(target: ReviewMergeTarget | null | undefined): ReviewMergeTarget | null {
+  return target ? { ...target, source: { ...target.source } } : null;
+}
+
 /** `QuestionReviewOut` → `ReviewQuestion`；`agreement` 在这里改名成 `consistency`（接缝 #8）。 */
 function mapQuestion(
   question: WireQuestionReview,
@@ -1067,6 +1112,8 @@ function mapQuestion(
     confidence: question.confidence,
     consistency: question.agreement ?? null,
     fieldDiffs: (question.fieldDiff ?? []).map(mapFieldDiff),
+    ...mapMergeFields(question),
+    mergeTarget: mapMergeTarget(question.mergeTarget),
   };
 }
 
@@ -1295,8 +1342,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
           if (questions[wireQuestion.id]) continue;
           const local = state.questions[wireQuestion.id];
           // 硬规则：脏题保留本地版本，绝不被并发的 SSE 刷新覆盖（docs/plan/10 §3.2）。
-          // 唯一的例外是材料归属（10d §三）：它在审核台上没有本地编辑态（建/改/拆材料都立即落库），
-          // 保留本地值只会让一道正在编辑的题挂在已经不存在的材料下面。
+          // 例外是审核台上没有本地编辑态的字段——材料归属（10d §三：建/改/拆材料都立即落库，保留本地值只会让
+          // 一道正在编辑的题挂在已经不存在的材料下面）与合并状态（10f §六：「不是同一道题」等同样立即落库）。
           questions[wireQuestion.id] =
             local && dirty.has(wireQuestion.id)
               ? {
@@ -1304,6 +1351,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
                   sectionId: wireSection.id,
                   materialId: wireQuestion.materialId ?? null,
                   materialOrder: wireQuestion.materialOrder ?? null,
+                  ...mapMergeFields(wireQuestion),
+                  mergeTarget: mapMergeTarget(wireQuestion.mergeTarget),
                 }
               : mapQuestion(wireQuestion, pageNumbers);
           questionOrder.push(wireQuestion.id);
@@ -1550,6 +1599,19 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         materials,
         selectedAssetId,
         boxMode,
+      });
+    }
+
+    case "APPLY_SERVER_QUESTION_MERGE": {
+      const receipt = action.question;
+      const current = state.questions[receipt.id];
+      if (!current) return state;
+      const fields = mapMergeFields(receipt);
+      // 回执不带 `mergeTarget`：标了不合并（不会再并进去）或已经在组里（看 `merge`）时它就不成立了。
+      const mergeTarget = fields.mergeOptOut || fields.merge ? null : current.mergeTarget;
+      // 不走 `editQuestion`：合并状态不是待保存的改动，不标脏、不把保存态打回 idle。
+      return withState(state, {
+        questions: replaceQuestion(state, current.id, { ...current, ...fields, mergeTarget }),
       });
     }
 
@@ -3076,4 +3138,23 @@ export function looseImageCurrentBox(
     if (materialAsset) return { pageNumber: materialAsset.pageNumber, bbox: materialAsset.bbox };
   }
   return { pageNumber: image.pageNumber, bbox: image.bbox };
+}
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10f §六：同一道题合并显示的纯选择器
+// ---------------------------------------------------------------------------
+
+/**
+ * 入库后会并进题库里已有那道题的题（有 `mergeTarget`），卷面顺序——漏题检查条的「入库后合并 N 题」数它，点它定位到
+ * 第一道。**不是入库门槛**：它只是提示，入库照常进行。
+ */
+export function mergeTargetQuestions(
+  state: Pick<ReviewState, "questions" | "questionOrder" | "sectionOrder">,
+): ReviewQuestion[] {
+  return questionsInPaperOrder(state).filter((question) => question.mergeTarget !== null);
+}
+
+/** 「另见」：同组里**别的**来源（去掉这道题自己），顺序照服务端给的（主版本在前、其余按上传时间正序）。 */
+export function otherQuestionSources(question: Pick<ReviewQuestion, "id" | "sources">): ReviewQuestionSource[] {
+  return question.sources.filter((source) => source.questionId !== question.id);
 }

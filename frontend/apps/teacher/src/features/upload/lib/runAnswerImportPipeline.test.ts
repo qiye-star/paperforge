@@ -237,6 +237,7 @@ describe("答案卷自成文档（复用同一套票据路径）", () => {
       name: "2020答案卷.pdf",
       pageCount: 1,
       checksum: FILE_SHA,
+      allowDuplicateName: false,
     });
     expect(deps.confirmUpload).toHaveBeenCalledWith(DOC_ID, {
       key: `documents/${DOC_ID}/original.pdf`,
@@ -274,6 +275,55 @@ describe("答案卷自成文档（复用同一套票据路径）", () => {
     expect(deps.renderPages).not.toHaveBeenCalled();
     expect(deps.submitAnswerImportBatch).toHaveBeenCalledTimes(1);
     expect(result.uploadedPages).toBe(0);
+  });
+});
+
+describe("同名拦截（docs/rebuild/10f §二）", () => {
+  function duplicateNameError(): Error {
+    return Object.assign(new Error("该文档已上传"), {
+      code: "duplicate_document_name",
+      status: 409,
+      extra: {
+        existingDocumentId: "doc-old",
+        existingName: "2020答案卷.pdf",
+        existingStatus: "reviewing",
+        existingCreatedAt: "2026-09-27T03:57:00+00:00",
+        sameNameCount: 1,
+      },
+    });
+  }
+
+  it("同名命中 ⇒ duplicate_name（不是失败）：不传原卷与页图、不提交任何批次", async () => {
+    const { deps } = makeHarness({
+      pageCount: 4,
+      overrides: { createDocument: vi.fn(async () => Promise.reject(duplicateNameError())) },
+    });
+
+    const result = await runAnswerImportPipeline({ file: makeFile("2020答案卷.pdf"), targetDocumentId: TARGET_ID, deps });
+
+    expect(result.status).toBe("duplicate_name");
+    expect(result.error).toBeNull();
+    expect(result.sourceDocumentId).toBeNull();
+    expect(result.duplicate?.existing.documentId).toBe("doc-old");
+    expect(result.duplicate?.sameNameCount).toBe(1);
+    expect(deps.uploadOriginal).not.toHaveBeenCalled();
+    expect(deps.renderPages).not.toHaveBeenCalled();
+    expect(deps.submitAnswerImportBatch).not.toHaveBeenCalled();
+  });
+
+  it("「仍然上传」：allowDuplicate 进注册请求体，之后照常上传与提交", async () => {
+    const { deps } = makeHarness({ pageCount: 1 });
+
+    const result = await runAnswerImportPipeline({
+      file: makeFile("2020答案卷.pdf"),
+      targetDocumentId: TARGET_ID,
+      deps,
+      allowDuplicate: true,
+    });
+
+    expect(result.status).toBe("completed");
+    expect(vi.mocked(deps.createDocument).mock.calls[0]![0].allowDuplicateName).toBe(true);
+    expect(deps.submitAnswerImportBatch).toHaveBeenCalledTimes(1);
   });
 });
 

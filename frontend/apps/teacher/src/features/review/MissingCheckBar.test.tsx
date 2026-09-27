@@ -57,6 +57,8 @@ function question(id: string, sectionId: string, number: string, pageNumber = 1)
     confidence: 0.9,
     agreement: "both_agree",
     fieldDiff: [],
+    sources: [],
+    mergeOptOut: false,
   };
 }
 
@@ -401,5 +403,86 @@ describe("MissingCheckBar · 10e 待绑定图片", () => {
     });
     expect(onRevealLooseImage).not.toHaveBeenCalled();
     expect(onRevealPoint).toHaveBeenCalledWith(2, 64);
+  });
+});
+
+describe("MissingCheckBar · 10f §六 入库后合并", () => {
+  const TARGET = {
+    questionId: "q-old",
+    source: {
+      questionId: "q-old",
+      documentId: "doc-old",
+      documentName: "2021答案.pdf",
+      sectionLabel: "数学部分",
+      number: "2",
+      uploadedAt: "2026-09-27T02:49:00Z",
+      sourceRemoved: false,
+      hasAnswer: true,
+    },
+    hasAnswer: true,
+    displayAfterMerge: "existing" as const,
+  };
+
+  /** 第 4 题、第 2 题入库后会合并（故意倒着放：清单与定位按卷面顺序走）。 */
+  function withMergeTargets(base: ReviewDocumentPayload = payload()): ReviewDocumentPayload {
+    const questions = base.sections[0]!.questions;
+    questions[2]!.mergeTarget = TARGET;
+    questions[1]!.mergeTarget = TARGET;
+    return base;
+  }
+
+  it("只有合并提示、没有问题：计数行先写「未发现问题」，再写「入库后合并 N 题」；不按问题的样子呈现", async () => {
+    await render(withMergeTargets());
+    const bar = container.querySelector<HTMLElement>(".missing-check-bar")!;
+    expect(bar.dataset.missingCheck).toBe("info");
+    expect(bar.classList.contains("info-only")).toBe(true);
+    expect(container.querySelector("[data-missing-check-toggle]")!.textContent).toBe(
+      "漏题检查：未发现问题 · 入库后合并 2 题",
+    );
+  });
+
+  it("清单里只有一条提示；点它定位到卷面顺序的第一道", async () => {
+    await render(withMergeTargets());
+    await expand();
+    expect(items()).toHaveLength(1);
+    const [item] = items("merge");
+    expect(item!.querySelector(".missing-check-kind")!.textContent).toBe("提示");
+    expect(item!.querySelector("strong")!.textContent).toBe("入库后合并 2 题");
+    expect(item!.querySelector(".missing-check-note")!.textContent).toBe(
+      "第 2、4 题与题库里已有的同一道题相同，入库后合并显示；不影响入库",
+    );
+    await act(async () => {
+      item!.click();
+    });
+    expect(onRevealQuestion).toHaveBeenCalledWith("q-2");
+    expect(onRevealPoint).not.toHaveBeenCalled();
+  });
+
+  it("与问题并存：排在计数行与清单的最后，整行照旧是问题的样子", async () => {
+    await render(withMergeTargets(busyPayload()));
+    const bar = container.querySelector<HTMLElement>(".missing-check-bar")!;
+    expect(bar.dataset.missingCheck).toBe("issues");
+    expect(bar.classList.contains("info-only")).toBe(false);
+    expect(container.querySelector("[data-missing-check-toggle]")!.textContent).toBe(
+      "漏题检查：缺号 2 · 疑似吞题 1 · 疑似漏识别 1 · 视觉补报 3 · 无框页 1 · 入库后合并 2 题",
+    );
+    await expand();
+    expect(items().at(-1)!.dataset.checkItem).toBe("merge");
+    expect(items("merge")).toHaveLength(1);
+  });
+
+  it("标过「不是同一道题」、已在组里的题都不算", async () => {
+    const value = payload();
+    value.sections[0]!.questions[0]!.mergeOptOut = true;
+    value.sections[0]!.questions[1]!.merge = {
+      groupId: "g-1",
+      mainQuestionId: "q-old",
+      isMain: false,
+      pinned: false,
+      answersDisagree: false,
+    };
+    await render(value);
+    expect(container.textContent).toBe("漏题检查：未发现问题");
+    expect(container.querySelector("[data-missing-check-toggle]")).toBeNull();
   });
 });

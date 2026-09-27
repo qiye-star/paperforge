@@ -33,4 +33,6 @@ export const qk = {
   usageSummary: (month: string) => ["usage", "summary", month] as const,
   usageRecords: (query: Record<string, unknown>) => ["usage", "records", query] as const,
   usageQuota: () => ["usage", "quota"] as const,
+  // docs/rebuild/10f §4.5：题目列表 / 详情的公共前缀（`question(id)` 在它下面）——合并状态一变，题库卡片与各题详情一并失效。
+  questions: () => ["questions"] as const,
 } as const;

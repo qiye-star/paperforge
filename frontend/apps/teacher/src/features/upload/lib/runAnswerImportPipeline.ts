@@ -29,6 +29,12 @@
  * 3. **`overwrite` 是显式布尔**（契约裁定 #4），默认 `false` 只填空。
  *
  * 返回结果**永不 reject**（同 `runFilePipeline` 的理由：批量上传里一份坏文件不该拖垮整批）。
+ *
+ * ## 导入查重（docs/rebuild/10f §一）
+ *
+ * 答案卷也经过 `POST /documents`，所以同名拦截（②）在这里同样生效：409 `duplicate_document_name`
+ * ⇒ 终态 `duplicate_name`（不是失败），什么都没传、不提交批次；教师点「仍然上传」就带
+ * `allowDuplicate: true` 重跑。答案卷**不入队**，同内容拦截（③）在这条流水线里不会发生。
  */
 
 import {
@@ -36,6 +42,7 @@ import {
   type AnswerImportBatchRequest,
   type AnswerImportOut,
   type components,
+  type DocumentCreateResult,
 } from "@jianti/api-client";
 
 /**
@@ -45,6 +52,7 @@ import {
  */
 type AnswerImportStatus = components["schemas"]["AnswerImportStatus"];
 
+import { duplicateNameFromError, type DuplicateNameInfo } from "./duplicateDocument";
 import {
   createUploadPipelineDeps,
   type CreateUploadPipelineDepsOptions,
@@ -81,7 +89,8 @@ export const ANSWER_TOO_MANY_PAGES_MESSAGE = "答案 PDF 最多 80 页";
 
 // ── 结果 ────────────────────────────────────────────────────
 
-export type AnswerImportPipelineStatus = "completed" | "failed";
+/** `duplicate_name`：同名文档已存在，没建行、没提交批次（docs/rebuild/10f §二）——不是失败。 */
+export type AnswerImportPipelineStatus = "completed" | "duplicate_name" | "failed";
 
 /** 四类分区的统计——`answer_matching.AnswerMatchResult` 同名同义。 */
 export interface AnswerImportStats {
@@ -105,6 +114,8 @@ export interface AnswerImportPipelineResult {
   /** 只有成功走完（含 `final: true` 那批）才有。 */
   stats: AnswerImportStats | null;
   error: PipelineError | null;
+  /** 仅 `duplicate_name` 有：最近一份同名文档。 */
+  duplicate: DuplicateNameInfo | null;
 }
 
 // ── 分页 ────────────────────────────────────────────────────
@@ -148,6 +159,8 @@ export interface RunAnswerImportPipelineInput {
   deps: AnswerImportPipelineDeps;
   /** 显式覆盖已有答案（默认 `false` 只填空，docs/rebuild/10 §2.6 硬伤 #3）。 */
   overwrite?: boolean;
+  /** 教师点了「仍然上传」：注册带 `allowDuplicateName: true`（docs/rebuild/10f §2.3）。缺省 `false`。 */
+  allowDuplicate?: boolean;
   onProgress?: (progress: FileProgress) => void;
 }
 
@@ -173,6 +186,7 @@ function emptyResult(fileName: string): AnswerImportPipelineResult {
     batchCount: 0,
     stats: null,
     error: null,
+    duplicate: null,
   };
 }
 
@@ -230,7 +244,21 @@ export async function runAnswerImportPipeline(
 
     // 答案卷自成文档（去重命中则复用既有文档，其 pages 行早已存在）。
     progress("registering", { pageCount });
-    const created = await deps.createDocument({ name: file.name, pageCount, checksum });
+    let created: DocumentCreateResult;
+    try {
+      created = await deps.createDocument({
+        name: file.name,
+        pageCount,
+        checksum,
+        allowDuplicateName: input.allowDuplicate ?? false,
+      });
+    } catch (cause) {
+      // 同名拦截：没建行、什么都没传，就停在这里等教师选（不失效列表——什么都没变）。
+      const duplicate = duplicateNameFromError(cause);
+      if (!duplicate) throw cause;
+      progress("done", { pageCount });
+      return { ...result, status: "duplicate_name", duplicate };
+    }
     result.sourceDocumentId = created.documentId;
     deps.onDocumentsChanged();
 

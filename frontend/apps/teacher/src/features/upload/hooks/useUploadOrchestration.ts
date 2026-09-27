@@ -82,6 +82,7 @@ async function settle(
       uploadedPages: 0,
       xobjects: { encoded: 0, degraded: 0 },
       error: toPipelineError(cause, "pipeline_rejected", `${file.name} 上传失败`),
+      duplicate: null,
     };
   }
 }
@@ -126,6 +127,15 @@ export interface UploadOrchestrationOptions {
   deps?: Partial<FilePipelineDeps>;
 }
 
+/** 单次 `run()` 的选项。 */
+export interface UploadRunOptions {
+  /**
+   * 这一批带 `allowDuplicate: true` 跑（教师点了「仍然上传」/「仍然识别」，docs/rebuild/10f §2.3）：
+   * 注册与入队都不再做查重拦截。缺省 `false`。
+   */
+  allowDuplicate?: boolean;
+}
+
 export interface UploadOrchestration {
   /** 与传给 `run()` 的文件列表**按索引对齐**；未结出结果的位置是 `null`。 */
   results: Array<FilePipelineResult | null>;
@@ -134,7 +144,7 @@ export interface UploadOrchestration {
   isRunning: boolean;
   /** 最近一个排队成功的文档 id——`useDocumentEvents` 绑它（`done` 让 `qk.documents()` 失效）。 */
   activeDocumentId: string | null;
-  run(files: readonly FileSource[]): Promise<FilePipelineResult[]>;
+  run(files: readonly FileSource[], options?: UploadRunOptions): Promise<FilePipelineResult[]>;
   setConcurrency(value: unknown): void;
   reset(): void;
 }
@@ -179,7 +189,10 @@ export function useUploadOrchestration(
   profileIdRef.current = options.profileId;
 
   const run = useCallback(
-    async (files: readonly FileSource[]): Promise<FilePipelineResult[]> => {
+    async (
+      files: readonly FileSource[],
+      runOptions: UploadRunOptions = {},
+    ): Promise<FilePipelineResult[]> => {
       const list = [...files];
       const deps = createUploadPipelineDeps({
         onDocumentsChanged: () => {
@@ -203,6 +216,7 @@ export function useUploadOrchestration(
             metadata: metadataRef.current,
             // 选中的模型配置随每一次 `run()` 读最新值——不选时留 `undefined`，入队请求省略该键。
             profileId: profileIdRef.current ?? undefined,
+            allowDuplicate: runOptions.allowDuplicate ?? false,
             onProgress: (update) => {
               if (!mountedRef.current) return;
               setProgress((prev) => ({ ...prev, [update.fileName]: update }));

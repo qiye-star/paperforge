@@ -424,7 +424,7 @@
           },
           "sources": {
             "items": {
-              "$ref": "#/components/schemas/QuestionSourceOut"
+              "$ref": "#/components/schemas/jianti_api__routers__bank__QuestionSourceOut"
             },
             "title": "Sources",
             "type": "array"
@@ -1175,6 +1175,11 @@
         "additionalProperties": false,
         "description": "``POST /documents`` 的请求体——docs/rebuild/10 §1.3 第 2 步。\n\n浏览器先用 pdf.js 打开 PDF 拿到 ``pageCount`` 与 SHA-256，再把这两样连同展示名与\n教育元数据一起提交；原卷字节本身走 ``POST /files/upload-url`` 的 ``original`` 票据\n直传 MinIO，**不经过这里**。``extra=\"forbid\"``：客户端永远不提供 ``originalKey``/\n``status``/``id`` 这类服务端字段，多传一个就是 422，不给\"覆盖服务端决策\"留缝。",
         "properties": {
+          "allowDuplicateName": {
+            "default": false,
+            "title": "Allowduplicatename",
+            "type": "boolean"
+          },
           "checksum": {
             "minLength": 1,
             "title": "Checksum",
@@ -2700,6 +2705,39 @@
         "title": "MembershipOut",
         "type": "object"
       },
+      "MergeTargetOut": {
+        "description": "10f §4.5 / §六：审核台上的「入库后合并」——会合并过去的那道题（组的主版本或那道单题）。",
+        "properties": {
+          "displayAfterMerge": {
+            "enum": [
+              "existing",
+              "this"
+            ],
+            "title": "Displayaftermerge",
+            "type": "string"
+          },
+          "hasAnswer": {
+            "title": "Hasanswer",
+            "type": "boolean"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/jianti_api__routers__questions__QuestionSourceOut"
+          }
+        },
+        "required": [
+          "questionId",
+          "source",
+          "hasAnswer",
+          "displayAfterMerge"
+        ],
+        "title": "MergeTargetOut",
+        "type": "object"
+      },
       "ModelPresetListOut": {
         "properties": {
           "catalogFetchedAt": {
@@ -4163,6 +4201,42 @@
         "title": "QuestionFolderOut",
         "type": "object"
       },
+      "QuestionMergeOut": {
+        "description": "10f §4.5（决策 42）：这道题所在的合并组（同一道题的几份）。\n\n不在组里时 ``QuestionOut.merge`` 为 ``null``。",
+        "properties": {
+          "answersDisagree": {
+            "title": "Answersdisagree",
+            "type": "boolean"
+          },
+          "groupId": {
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "isMain": {
+            "title": "Ismain",
+            "type": "boolean"
+          },
+          "mainQuestionId": {
+            "format": "uuid",
+            "title": "Mainquestionid",
+            "type": "string"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "groupId",
+          "mainQuestionId",
+          "isMain",
+          "pinned",
+          "answersDisagree"
+        ],
+        "title": "QuestionMergeOut",
+        "type": "object"
+      },
       "QuestionOption": {
         "properties": {
           "content": {
@@ -4230,6 +4304,21 @@
             "title": "Id",
             "type": "string"
           },
+          "merge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionMergeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mergeOptOut": {
+            "default": false,
+            "title": "Mergeoptout",
+            "type": "boolean"
+          },
           "needsHumanReview": {
             "anyOf": [
               {
@@ -4271,6 +4360,13 @@
             "format": "uuid",
             "title": "Sectionid",
             "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/jianti_api__routers__questions__QuestionSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
           },
           "status": {
             "$ref": "#/components/schemas/QuestionStatus"
@@ -4709,6 +4805,31 @@
             ],
             "title": "Materialorder"
           },
+          "merge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionMergeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mergeOptOut": {
+            "default": false,
+            "title": "Mergeoptout",
+            "type": "boolean"
+          },
+          "mergeTarget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MergeTargetOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "needsHumanReview": {
             "anyOf": [
               {
@@ -4757,6 +4878,13 @@
             "format": "uuid",
             "title": "Sectionid",
             "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/jianti_api__routers__questions__QuestionSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
           },
           "status": {
             "$ref": "#/components/schemas/QuestionStatus"
@@ -4807,85 +4935,6 @@
           "folderId"
         ],
         "title": "QuestionReviewOut",
-        "type": "object"
-      },
-      "QuestionSourceOut": {
-        "properties": {
-          "examType": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Examtype"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "region": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Region"
-          },
-          "school": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "School"
-          },
-          "textbook": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Textbook"
-          },
-          "year": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "year",
-          "examType",
-          "region",
-          "textbook",
-          "school"
-        ],
-        "title": "QuestionSourceOut",
         "type": "object"
       },
       "QuestionStatus": {
@@ -4957,6 +5006,11 @@
       "QueueDocumentRequest": {
         "additionalProperties": false,
         "properties": {
+          "allowDuplicateContent": {
+            "default": false,
+            "title": "Allowduplicatecontent",
+            "type": "boolean"
+          },
           "profileId": {
             "anyOf": [
               {
@@ -6553,6 +6607,85 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "jianti_api__routers__bank__QuestionSourceOut": {
+        "properties": {
+          "examType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Examtype"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "school": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "School"
+          },
+          "textbook": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Textbook"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "year",
+          "examType",
+          "region",
+          "textbook",
+          "school"
+        ],
+        "title": "QuestionSourceOut",
+        "type": "object"
+      },
       "jianti_api__routers__models__ModelProfileListOut": {
         "properties": {
           "defaultProfileId": {
@@ -6596,6 +6729,58 @@
           "items"
         ],
         "title": "ModelProfileListOut",
+        "type": "object"
+      },
+      "jianti_api__routers__questions__QuestionSourceOut": {
+        "description": "10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。\n\n副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``\n的 ``formatQuestionSource``）。",
+        "properties": {
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "documentName": {
+            "title": "Documentname",
+            "type": "string"
+          },
+          "hasAnswer": {
+            "title": "Hasanswer",
+            "type": "boolean"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "sectionLabel": {
+            "title": "Sectionlabel",
+            "type": "string"
+          },
+          "sourceRemoved": {
+            "title": "Sourceremoved",
+            "type": "boolean"
+          },
+          "uploadedAt": {
+            "format": "date-time",
+            "title": "Uploadedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "documentId",
+          "documentName",
+          "sectionLabel",
+          "number",
+          "uploadedAt",
+          "sourceRemoved",
+          "hasAnswer"
+        ],
+        "title": "QuestionSourceOut",
         "type": "object"
       }
     }
@@ -7023,6 +7208,7 @@
         ]
       },
       "post": {
+        "description": "先按 checksum 复用（同一个文件，现状）；没命中再按文件名拦（10f §2.2），拦下时**不建行**。",
         "operationId": "createDocument",
         "parameters": [
           {
@@ -7091,7 +7277,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "注册原卷（按租户 + checksum 去重）",
+        "summary": "注册原卷（按租户 + checksum 复用；同名 409，除非 allowDuplicateName）",
         "tags": [
           "documents"
         ]
@@ -8747,7 +8933,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "提交识题任务入队",
+        "summary": "提交识题任务入队（第一次入队时按逐页文字查内容相同的文档，除非 allowDuplicateContent）",
         "tags": [
           "documents"
         ]
@@ -10749,6 +10935,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "documentId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Documentid"
+            }
+          },
+          {
             "in": "header",
             "name": "X-Tenant-Id",
             "required": false,
@@ -11530,6 +11733,160 @@
           }
         },
         "summary": "编辑资产的角色/选项绑定/标签/几何/顺序（局部更新）",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
+    "/questions/{question_id}/merge/main": {
+      "post": {
+        "description": "10f §4.4：题库卡片、组卷、变式都改用这一份；原主版本的文件夹与教师标签转过来。",
+        "operationId": "setQuestionMergeMain",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "设为主版本（之后新来的一份不再自动换）；不在合并组里 409",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
+    "/questions/{question_id}/merge/opt-out": {
+      "post": {
+        "description": "10f §4.5：审核台的「不是同一道题」与题库的「拆开」共用。\n\n拆开的是主版本时，剩下的几份按规则选出新主版本。",
+        "operationId": "optOutQuestionMerge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "不是同一道题 / 拆开：以后不再自动合并，在合并组里就离组（幂等）",
         "tags": [
           "questions"
         ]

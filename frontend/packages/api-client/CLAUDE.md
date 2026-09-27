@@ -27,6 +27,11 @@
 > 状态冲突是 409 `LOOSE_IMAGE_STATUS_CONFLICT`）。新建材料再绑图没有组合端点：先 `createDocumentMaterial`，再
 > `bindLooseImage({materialId})`。**10e §八**：`bindLooseImage` 还接受 `{questionIds}`（≥ 2 题由服务端落成共用材料的图），
 > 新增 `rebindLooseImage`（已绑定的图原子改绑，同样失效审核组合）。
+>
+> **10f（2026-09-27）**：`queries/questionMerge.ts`（`optOutQuestionMerge`「不是同一道题 / 拆开」，幂等、带 `idempotent: true`；
+> `setQuestionMergeMain`「设为主版本」，不在组里 409 `conflict`）。两个 mutation 都失效 `qk.documents()`（合并组跨文档：本卷与同组
+> 其他来源的审核组合）与新增的 `qk.questions()`（题目列表 / 详情的公共前缀）。生成类型里 `QuestionOut` 多了 `sources`/`merge`/`mergeOptOut`，
+> 审核组合的题另有 `mergeTarget`；来源类型别名成 `QuestionSourceOut`（生成名带路由前缀，因为题库路由另有一个同名的）。
 
 ## 结构
 

@@ -63,6 +63,8 @@ function question(
     confidence: 0.9,
     agreement,
     fieldDiff: [],
+    sources: [],
+    mergeOptOut: false,
   };
 }
 
@@ -580,5 +582,49 @@ describe("QuestionList · 10e §八.2.1 左栏「题图绑定」", () => {
     await renderState(initReviewState(payload()));
     expect(container.querySelector('[data-disclosure="loose-rail"]')).toBeNull();
     expect(container.querySelector("[data-loose-rail-item]")).toBeNull();
+  });
+});
+
+describe("QuestionList · 10f §六 合并小标记", () => {
+  const SOURCE = {
+    questionId: "q-old",
+    documentId: "doc-old",
+    documentName: "2021答案.pdf",
+    sectionLabel: "数学部分",
+    number: "2",
+    uploadedAt: "2026-09-27T02:49:00Z",
+    sourceRemoved: false,
+    hasAnswer: true,
+  };
+
+  it("入库后会合并的题标「合并」、已在组里的题标「已合并」，其余（含标过不合并的）不标", async () => {
+    const value = payload();
+    const [first, second] = value.sections;
+    first!.questions[1]!.mergeTarget = {
+      questionId: "q-old",
+      source: SOURCE,
+      hasAnswer: true,
+      displayAfterMerge: "existing",
+    };
+    second!.questions[0]!.merge = {
+      groupId: "g-1",
+      mainQuestionId: "q-old",
+      isMain: false,
+      pinned: false,
+      answersDisagree: false,
+    };
+    second!.questions[1]!.mergeOptOut = true;
+    await renderState(initReviewState(value));
+
+    const badge = (id: string) =>
+      container.querySelector(`.question-list-item[data-question-id="${id}"] [data-merge-badge]`);
+    expect(badge("q-2")!.textContent).toBe("合并");
+    expect(badge("q-2")!.getAttribute("data-merge-badge")).toBe("target");
+    expect(badge("q-3")!.textContent).toBe("已合并");
+    expect(badge("q-3")!.getAttribute("data-merge-badge")).toBe("merged");
+    expect(badge("q-1")).toBeNull();
+    expect(badge("q-4")).toBeNull();
+    // 小标记在类型那一行里、靠右，不挤掉题型文字。
+    expect(container.querySelector('.question-list-item[data-question-id="q-2"] strong')!.textContent).toBe("单选题合并");
   });
 });

@@ -73,7 +73,13 @@ describe("documents.ts", () => {
     const fetchMock = vi.fn(async () => jsonResponse(created));
     vi.stubGlobal("fetch", fetchMock);
 
-    const body = { name: "2024 期末.pdf", pageCount: 12, checksum: "abc123", subject: "math" };
+    const body = {
+      name: "2024 期末.pdf",
+      pageCount: 12,
+      checksum: "abc123",
+      subject: "math",
+      allowDuplicateName: false,
+    };
     const result = await createDocument(body);
 
     const [url, init] = firstCall(fetchMock);

@@ -89,6 +89,8 @@ function payload(fieldDiff: WireDiff[]): ReviewDocumentPayload {
             confidence: 0.9,
             agreement: "conflict",
             fieldDiff,
+            sources: [],
+            mergeOptOut: false,
           },
         ],
       },

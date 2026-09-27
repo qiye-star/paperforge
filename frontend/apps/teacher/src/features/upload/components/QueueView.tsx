@@ -20,7 +20,7 @@
 import type { DocumentListItem } from "@jianti/api-client";
 import { Pause, Play } from "lucide-react";
 
-import { UploadTaskRow, type QueueTask } from "./UploadTaskRow";
+import { UploadTaskRow, type QueueTask, type UseExistingTarget } from "./UploadTaskRow";
 
 interface QueueViewProps {
   tasks: readonly QueueTask[];
@@ -30,6 +30,14 @@ interface QueueViewProps {
   onRetry?: (fileName: string) => void;
   retryDisabled?: boolean;
   onImportAnswers?: (documentId: string) => void;
+  /** 查重三态的「仍然上传」/「仍然识别」（docs/rebuild/10f §2.3）——只有本地批次行有。 */
+  onAllowDuplicate?: (fileName: string) => void;
+  /** 查重的「用已有的」。 */
+  onUseExisting?: (target: UseExistingTarget) => void;
+  /** 正在执行「用已有的」的那一行（文件名）。 */
+  useExistingPendingFileName?: string | null;
+  /** 「用已有的」失败：哪一行 + 中文说明。 */
+  useExistingError?: { fileName: string; message: string } | null;
   /** 队列是否已暂停（`GET /queue` 的权威值）。 */
   paused?: boolean;
   /** 暂停原因（`pauseReason`，可为空）。 */
@@ -67,6 +75,10 @@ export function QueueView({
   onRetry,
   retryDisabled = false,
   onImportAnswers,
+  onAllowDuplicate,
+  onUseExisting,
+  useExistingPendingFileName = null,
+  useExistingError = null,
   paused = false,
   pauseReason = null,
   onPause,
@@ -140,6 +152,12 @@ export function QueueView({
                 onRetry={onRetry}
                 retryDisabled={retryDisabled}
                 onImportAnswers={onImportAnswers}
+                onAllowDuplicate={onAllowDuplicate}
+                onUseExisting={onUseExisting}
+                useExistingPending={useExistingPendingFileName === task.fileName}
+                useExistingError={
+                  useExistingError?.fileName === task.fileName ? useExistingError.message : null
+                }
               />
             ))}
           </ul>

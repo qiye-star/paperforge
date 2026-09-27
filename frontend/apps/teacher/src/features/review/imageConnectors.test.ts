@@ -49,6 +49,10 @@ function question(id: string, regions: Array<[page: number, bbox: BBox]>, assets
     confidence: 0.9,
     consistency: "both_agree",
     fieldDiffs: [],
+    sources: [],
+    merge: null,
+    mergeTarget: null,
+    mergeOptOut: false,
   };
 }
 

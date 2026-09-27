@@ -9,6 +9,8 @@
  * 3. `page_locked` 用 §三 那条逐字文案，并保留重试入口（重试安全，但覆盖仍需新建试卷）。
  * 4. `?resume=:documentId` 命中的行加高亮（`aria-current` + `.is-resumed`），别的行不受影响。
  * 5. **队列暂停 / 继续**控件与队列同屏：`paused` 只读权威值（决定哪个按钮可点），失败行内呈现。
+ * 6. **导入查重三态**（docs/rebuild/10f §2.3）：标题/说明/按钮逐条对表；都不是失败，不给通用「重试」
+ *    与「查看审核」；按钮只回调（重跑 / 删除 + 跳转由页面做）。
  *
  * 组件里有 react-router 的 `<Link>`，所以整棵渲染在 `<MemoryRouter>` 里；断言只看文字/`href`/
  * `aria-current`，不看内部结构。
@@ -25,6 +27,7 @@ type ContentKind = components["schemas"]["ContentKind"];
 
 import { QueueView } from "./QueueView";
 import type { QueueTask } from "./UploadTaskRow";
+import type { DuplicateInfo } from "../lib/duplicateDocument";
 import type {
   FilePipelineResult,
   FilePipelineStatus,
@@ -38,6 +41,7 @@ function pipelineResult(over: {
   documentId?: string | null;
   pageCount?: number | null;
   error?: PipelineError | null;
+  duplicate?: DuplicateInfo | null;
 }): FilePipelineResult {
   return {
     status: over.status,
@@ -47,6 +51,7 @@ function pipelineResult(over: {
     uploadedPages: 0,
     xobjects: { encoded: 0, degraded: 0 },
     error: over.error ?? null,
+    duplicate: over.duplicate ?? null,
   };
 }
 
@@ -266,6 +271,198 @@ describe("page_locked 行", () => {
       retry?.click();
     });
     expect(onRetry).toHaveBeenCalledWith("重传.pdf");
+  });
+});
+
+describe("导入查重三态（10f）", () => {
+  /** 本地 9月27日 11:57 / 10:49、9月26日 17:45 的 UTC ISO 串——与运行时区无关。 */
+  const AT_1157 = new Date(2026, 8, 27, 11, 57).toISOString();
+  const AT_1049 = new Date(2026, 8, 27, 10, 49).toISOString();
+  const AT_1745 = new Date(2026, 8, 26, 17, 45).toISOString();
+
+  const deduped = task({
+    key: "2021答案.pdf",
+    fileName: "2021答案.pdf",
+    documentId: "doc-old",
+    result: pipelineResult({ status: "deduped", fileName: "2021答案.pdf", documentId: "doc-old" }),
+  });
+
+  const sameName = task({
+    key: "2021答案.pdf",
+    fileName: "2021答案.pdf",
+    result: pipelineResult({
+      status: "duplicate_name",
+      fileName: "2021答案.pdf",
+      duplicate: {
+        kind: "name",
+        existing: { documentId: "doc-old", name: "2021答案.pdf", status: "complete", createdAt: AT_1157 },
+        sameNameCount: 3,
+      },
+    }),
+  });
+
+  const sameNameUnfinished = task({
+    key: "2021答案.pdf",
+    fileName: "2021答案.pdf",
+    result: pipelineResult({
+      status: "duplicate_name",
+      fileName: "2021答案.pdf",
+      duplicate: {
+        kind: "name",
+        existing: { documentId: "doc-old", name: "2021答案.pdf", status: "uploading", createdAt: AT_1745 },
+        sameNameCount: 1,
+      },
+    }),
+  });
+
+  const sameContent = task({
+    key: "2021答案 (1).pdf",
+    fileName: "2021答案 (1).pdf",
+    documentId: "doc-new",
+    result: pipelineResult({
+      status: "duplicate_content",
+      fileName: "2021答案 (1).pdf",
+      documentId: "doc-new",
+      duplicate: {
+        kind: "content",
+        existing: { documentId: "doc-old", name: "2021答案.pdf", status: "complete", createdAt: AT_1049 },
+        matchedPages: 20,
+        comparedPages: 20,
+      },
+    }),
+  });
+
+  function buttons(): string[] {
+    return [...container.querySelectorAll(".upload-task-actions button, .upload-task-actions a")].map(
+      (element) => element.textContent ?? "",
+    );
+  }
+
+  function buttonNamed(label: string): HTMLButtonElement {
+    const found = [...container.querySelectorAll<HTMLButtonElement>(".upload-task-actions button")].find(
+      (button) => button.textContent === label,
+    );
+    if (!found) throw new Error(`找不到按钮「${label}」`);
+    return found;
+  }
+
+  it("deduped：标题「该文档已上传」、新说明，只有「查看已有的」（站内链接到已有文档审核页）", async () => {
+    await renderQueue({ tasks: [deduped], serverDocuments: [], onRetry: () => {} });
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("该文档已上传");
+    expect(text).toContain("同一个文件此前已导入，未重复处理");
+    expect(text).not.toContain("已存在（已去重）");
+    expect(buttons()).toEqual(["查看已有的"]);
+    expect(container.querySelector(".upload-task-existing")?.getAttribute("href")).toBe(
+      "/documents/doc-old/review",
+    );
+    // 「查看已有的」已经指向同一处——不再重复一个「查看审核」。
+    expect(container.querySelector(".upload-task-review")).toBeNull();
+  });
+
+  it("duplicate_name：说明逐字对表，「查看已有的」+「仍然上传」，后者回调文件名", async () => {
+    const onAllowDuplicate = vi.fn();
+    await renderQueue({ tasks: [sameName], serverDocuments: [], onRetry: () => {}, onAllowDuplicate });
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("该文档已上传");
+    expect(text).toContain("《2021答案.pdf》9月27日 11:57 上传，已入库；同名共 3 份");
+    expect(text).not.toContain("上传失败");
+    expect(buttons()).toEqual(["查看已有的", "仍然上传"]);
+    expect(container.querySelector(".upload-task-existing")?.getAttribute("href")).toBe(
+      "/documents/doc-old/review",
+    );
+    const row = container.querySelector(".upload-task");
+    expect(row?.className).toContain("warning");
+    expect(row?.className).not.toContain("error");
+
+    await act(async () => {
+      buttonNamed("仍然上传").click();
+    });
+    expect(onAllowDuplicate).toHaveBeenCalledWith("2021答案.pdf");
+  });
+
+  it("duplicate_name 且已有那份没传完：「上次没有传完」，只有「仍然上传」", async () => {
+    await renderQueue({
+      tasks: [sameNameUnfinished],
+      serverDocuments: [],
+      onAllowDuplicate: () => {},
+    });
+
+    expect(container.textContent).toContain("同名文档上次没有传完（9月26日 17:45）");
+    expect(buttons()).toEqual(["仍然上传"]);
+  });
+
+  it("duplicate_content：「用已有的」回调删除目标，「仍然识别」回调文件名；不给这次上传的「查看审核」", async () => {
+    const onAllowDuplicate = vi.fn();
+    const onUseExisting = vi.fn();
+    await renderQueue({
+      tasks: [sameContent],
+      serverDocuments: [],
+      onRetry: () => {},
+      onAllowDuplicate,
+      onUseExisting,
+    });
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("内容与已有文档相同");
+    expect(text).toContain("与《2021答案.pdf》（9月27日 10:49 上传，已入库）相同：20/20 页一致");
+    expect(buttons()).toEqual(["用已有的", "仍然识别"]);
+    expect(container.querySelector(".upload-task-review")).toBeNull();
+
+    await act(async () => {
+      buttonNamed("用已有的").click();
+    });
+    expect(onUseExisting).toHaveBeenCalledWith({
+      fileName: "2021答案 (1).pdf",
+      documentId: "doc-new",
+      existingDocumentId: "doc-old",
+    });
+
+    await act(async () => {
+      buttonNamed("仍然识别").click();
+    });
+    expect(onAllowDuplicate).toHaveBeenCalledWith("2021答案 (1).pdf");
+  });
+
+  it("「用已有的」进行中置灰、失败时行内说明原因（只落在那一行）", async () => {
+    await renderQueue({
+      tasks: [sameContent, COMPLETED],
+      serverDocuments: [],
+      onAllowDuplicate: () => {},
+      onUseExisting: () => {},
+      useExistingPendingFileName: "2021答案 (1).pdf",
+      useExistingError: { fileName: "2021答案 (1).pdf", message: "网络断开" },
+    });
+
+    expect(buttonNamed("处理中…").disabled).toBe(true);
+    expect(buttonNamed("仍然识别").disabled).toBe(true);
+    const alerts = container.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.textContent).toContain("网络断开");
+  });
+
+  it("批次进行中「仍然上传」与「重试」一样置灰", async () => {
+    await renderQueue({
+      tasks: [sameName],
+      serverDocuments: [],
+      onAllowDuplicate: () => {},
+      retryDisabled: true,
+    });
+    expect(buttonNamed("仍然上传").disabled).toBe(true);
+  });
+
+  it("同批里的查重行不影响其它行：正常完成的那一行照旧显示「已入队识题」与「查看审核」", async () => {
+    await renderQueue({
+      tasks: [sameName, COMPLETED],
+      serverDocuments: [],
+      onAllowDuplicate: () => {},
+    });
+    const rows = [...container.querySelectorAll(".upload-task")];
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.textContent).toContain("已入队识题");
+    expect(rows[1]!.querySelector(".upload-task-review")?.getAttribute("href")).toBe("/documents/doc-1/review");
   });
 });
 

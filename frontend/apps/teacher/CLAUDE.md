@@ -28,6 +28,19 @@
 >
 > **10e §八**：左栏「题图绑定」（`LooseImageRail`）；绑定面板改勾选清单（默认勾下一题 + 再下一题，≥ 2 题发 `{questionIds}` 由服务端落成共用材料的图，
 > 已绑定的「修改绑定」走 `rebind`，页面上点已绑定的图回到面板）；`imageConnectors.ts`（右侧题图 → 题目连线，同一层 SVG）；右栏双路差异排第一。
+>
+> **10f（2026-09-27，`docs/rebuild/10f` §一~§三）**：`features/upload/` 的导入查重——`runFilePipeline` 新增终态 `duplicate_name`（注册 409，
+> 什么都没传）/ `duplicate_content`（入队 409，`documentId` 是这次上传的），`allowDuplicate` 同时进 `allowDuplicateName`/`allowDuplicateContent`；
+> `runAnswerImportPipeline` 同样处理同名。`lib/duplicateDocument.ts`（`extra` 解析 +「M月D日 HH:mm」+ 状态词 + 说明文字的纯函数）；
+> 任务行按 §2.3 表渲染「该文档已上传 / 内容与已有文档相同」与「查看已有的」「仍然上传」「用已有的」「仍然识别」（都不是失败，不给通用重试 /
+> 查看审核）；「用已有的」= `hooks/useDiscardDuplicateUpload`（审核台的 `deleteDocument(…, with_questions)`）+ 站内跳转；`UploadPage` 记住点过
+> 「仍然…」的文件名，之后的「重试」照样带 `allowDuplicate`。答案卷弹窗同名时给同样的说明与两个按钮。
+>
+> **10f（2026-09-27，`docs/rebuild/10f` §五、§六）**：`features/review/` 的同一道题合并显示——深链 `?question={id}`（`ReviewSession`
+> 挂载后走 `revealQuestion`，找不到就忽略；地址统一在 `reviewPaths.ts`）；列表「合并 / 已合并」小标记；右栏差异面板之后的 `MergeNotice`
+> （入库后合并的原句 +「不是同一道题」、「已在题库合并显示，另见：」+「设为主版本」「拆开」、「已标为不是同一道题」；来源文字走
+> `@jianti/domain` 的 `formatQuestionSource`，链接站内跳转、有未保存改动先问）；reducer 加 `sources`/`merge`/`mergeTarget`/`mergeOptOut`
+> 与 `APPLY_SERVER_QUESTION_MERGE`（MERGE 对脏题也跟服务端），投影按身份比这四个字段；漏题检查条「入库后合并 N 题」只是提示、不进入库门槛。
 
 ## 登录壳
 

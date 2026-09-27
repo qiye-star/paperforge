@@ -1393,6 +1393,16 @@ body::after {
 .upload-task-retry:disabled, .upload-task-import:disabled { opacity: .5; cursor: not-allowed; }
 .upload-task.warning { border-color: #e8d9a6; background: #fffdf4; }
 .upload-task.warning .upload-task-icon { color: #a9852a; }
+/* 导入查重（docs/rebuild/10f §2.3）：同名 / 同内容是等教师拿主意的静止态，不是失败——与 waiting 同色。
+   「查看已有的」是站内 <Link>，长得和旁边的按钮一样。 */
+.upload-task-state.duplicate { background: #fdf3d5; color: #7d6112; }
+.upload-task-existing, .upload-task-use-existing, .upload-task-force {
+  border: 1px solid #cfd9d3; border-radius: 7px; padding: 4px 9px; background: #fff; color: #2f6a52;
+  font-size: 9px; font-weight: 800; cursor: pointer; text-decoration: none; white-space: nowrap;
+}
+.upload-task-existing:hover, .upload-task-use-existing:hover, .upload-task-force:hover { border-color: var(--green); background: #f1f8f4; }
+.upload-task-use-existing:disabled, .upload-task-force:disabled { opacity: .5; cursor: not-allowed; }
+.upload-task-action-error { color: #a2411f; }
 .upload-task.is-resumed { border-color: var(--green); box-shadow: 0 0 0 2px rgba(31,122,90,.16); }
 .upload-queue > section + section { margin-top: 14px; }
 .upload-queue-empty { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
@@ -1410,6 +1420,10 @@ body::after {
 .answer-import-progress { margin: 0 0 8px; color: var(--green-dark); font-size: 10px; }
 .answer-import-error { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #fff4ef; color: #a2411f; font-size: 10px; line-height: 1.5; }
 .answer-import-stats { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+.answer-import-duplicate { margin: 0 0 10px; padding: 9px 11px; border: 1px solid #e8d9a6; border-radius: 8px; background: #fffdf4; }
+.answer-import-duplicate p { margin: 0 0 8px; color: #7d6112; font-size: 10px; line-height: 1.5; }
+.answer-import-duplicate p strong { margin-right: 7px; }
+.answer-import-duplicate-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .answer-import-stat { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fbfcfb; color: var(--muted); font-size: 10px; }
 .answer-import-stat b { color: var(--ink); font-size: 12px; }
 .answer-import-low, .answer-import-missing { margin: 0 0 6px; color: #7a5f1c; font-size: 10px; line-height: 1.45; }
@@ -1988,3 +2002,40 @@ button.section-subject-review:hover { background: #ffe6cf; }
 
 /* ---- 10e §八.2.4 右栏排版（决策 39）：选中题时双路差异排在右栏最上方，与操作条同一条左右边距 ---- */
 .editor-column > .diff-panel { flex: 0 0 auto; margin: 12px 18px 0; }
+
+/* ============================================================
+   docs/rebuild/10f §六 同一道题合并显示——题目列表的「合并 / 已合并」小标记、右栏的合并提示、
+   漏题检查条的「入库后合并 N 题」。配色沿用材料蓝（是「另有一份」的提示，不是问题）。同样只追加新类。
+   ============================================================ */
+
+/* ---- 题目列表：类型那一行右侧的小标记（在 strong 里，`.question-rail button strong` 是块级，em 靠右浮动） ---- */
+.question-list-merge { float: right; margin-left: 4px; padding: 0 5px; border-radius: 99px; background: #e3edf8; color: #2f6fb5; font-size: 7px; font-style: normal; font-weight: 800; line-height: 1.7; white-space: nowrap; }
+.question-list-merge.merged { background: #e3efe8; color: var(--green-dark); }
+
+/* ---- 右栏合并提示（差异面板之后、操作条之前，同一条左右边距） ---- */
+.editor-column > .merge-notice { flex: 0 0 auto; margin: 12px 18px 0; }
+.merge-notice { display: grid; gap: 6px; padding: 9px 10px; border: 1px solid #c9d8ea; border-radius: 9px; background: #f7faff; color: #2d4a6b; font-size: 10px; line-height: 1.5; }
+.merge-notice > p { margin: 0; }
+.merge-notice-line { display: flex; align-items: flex-start; gap: 6px; }
+.merge-notice-line > svg { flex: 0 0 auto; margin-top: 2px; color: #2f6fb5; }
+.merge-notice-line > span { min-width: 0; overflow-wrap: anywhere; }
+.merge-notice a { color: #2f6fb5; font-weight: 700; text-decoration: none; }
+.merge-notice a:hover { text-decoration: underline; }
+.merge-notice a:focus-visible { outline: 2px solid #8fb2da; outline-offset: 1px; border-radius: 3px; }
+.merge-notice-sources { list-style: none; display: grid; gap: 3px; margin: 0; padding: 0 0 0 19px; }
+.merge-notice-sources li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
+.merge-notice-sources small { color: #7d8ba6; font-size: 8px; }
+.merge-notice-main { padding: 1px 6px; border-radius: 99px; background: #e3edf8; color: #2f6fb5; font-size: 8px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.merge-notice-warning { padding-left: 19px; color: #a95332; font-size: 9px; font-weight: 800; }
+.merge-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 19px; }
+.merge-notice-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
+.merge-notice.opt-out { display: block; border-style: dashed; border-color: #d5ddd8; background: #fbfcfb; color: #6c7b75; font-size: 9px; }
+
+/* ---- 漏题检查条：「入库后合并」是提示不是问题——蓝色小标；只有它一条时整行不用问题的橙色 ---- */
+.missing-check-item.kind-merge { border-color: #dde6f0; }
+.missing-check-item.kind-merge:hover, .missing-check-item.kind-merge.active { border-color: #b9cfe8; background: #f7faff; }
+.missing-check-item.kind-merge .missing-check-kind { background: #e3edf8; color: #2f6fb5; }
+.missing-check-note { color: #6c7b75; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
+.missing-check-bar.info-only .missing-check-toggle { color: #2d4a6b; }
+.missing-check-bar.info-only .missing-check-toggle:hover { background: #eef4fb; }
+.missing-check-bar.info-only .missing-check-toggle:focus-visible { outline-color: #8fb2da; }

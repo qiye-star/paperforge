@@ -73,3 +73,6 @@ export * from "./answer-number-matching";
 // 零 React/DOM，且被指针拖拽与数值微调输入框共用——放在这里而不是 apps/teacher，
 // 才能让两边 import 到同一个实现（以及共用 `packages/domain` 已配好的 vitest）。
 export * from "./review/boxMath";
+
+// 10f §五（决策 43）：题目来源的两行文字（审核台「入库后合并」/「另见」、题库卡片、组卷已选题共用）。
+export * from "./question-source";

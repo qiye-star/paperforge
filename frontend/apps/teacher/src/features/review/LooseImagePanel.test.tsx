@@ -56,6 +56,10 @@ function question(id: string, number: string, stem = `第 ${number} 题的题干
     confidence: 0.9,
     consistency: "both_agree",
     fieldDiffs: [],
+    sources: [],
+    merge: null,
+    mergeTarget: null,
+    mergeOptOut: false,
   };
 }
 

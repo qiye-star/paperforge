@@ -14,11 +14,15 @@
  * `<Dialog>`，见 docs/plan/10 §3.1 对 `AnswerImportDialog` 的说明）。
  *
  * 纯展示 + 回调：状态与取数在 `UploadPage`（`useAnswerImportOrchestration`、
- * `useAnswerQuestionOptions`、`useBindUnknownAnswer`），因此本组件可以脱离 Query/Router 断言
- * 默认值与列表渲染。
+ * `useAnswerQuestionOptions`、`useBindUnknownAnswer`），因此本组件可以脱离 Query 断言默认值与列表
+ * 渲染。唯一的例外是同名拦截（docs/rebuild/10f §二，答案卷也经过 `POST /documents`）那一块：
+ * 「查看已有的」是 react-router 的 `<Link>`（站内导航，不能整页跳——token 只在内存里），所以只有
+ * 渲染 `duplicate_name` 结果时才需要 Router；「仍然上传」带 `allowDuplicate: true` 重新提交同一份文件。
  */
 import { useEffect, useState, type ChangeEvent } from "react";
+import { Link } from "react-router";
 
+import { duplicateNameDetail } from "../lib/duplicateDocument";
 import type { AnswerImportPipelineResult } from "../lib/runAnswerImportPipeline";
 import type { FileProgress } from "../lib/runFilePipeline";
 import { filterQuestionOptions, type AnswerQuestionOption } from "../lib/answerImportQuestions";
@@ -43,7 +47,8 @@ interface AnswerImportDialogProps {
   /** 绑定失败的中文说明（`ApiError.message`）；非空时在未匹配区内呈现。 */
   bindError?: string | null;
   onClose: () => void;
-  onSubmit: (file: File, overwrite: boolean) => void;
+  /** 第三个参数只在「仍然上传」时给（`{allowDuplicate: true}`）；普通提交只传前两个。 */
+  onSubmit: (file: File, overwrite: boolean, options?: { allowDuplicate?: boolean }) => void;
   onBind?: (number: string, questionId: string) => void;
   bindPending?: boolean;
 }
@@ -151,6 +156,13 @@ export function AnswerImportDialog({
     setFile(event.target.files?.[0] ?? null);
   }
 
+  // 同名拦截：已有那份上次没传完时没什么可"查看"的（与上传任务行同一条规则，docs/rebuild/10f §2.3）。
+  // 「仍然上传」只对**提示说的那份文件**给——教师已经换了文件槽里的文件，就不替他放行一份没看过提示的。
+  const duplicate = result?.status === "duplicate_name" ? result.duplicate : null;
+  const viewExistingId =
+    duplicate && duplicate.existing.status !== "uploading" ? duplicate.existing.documentId : null;
+  const canForceUpload = Boolean(file) && file?.name === result?.fileName;
+
   return (
     <div className="delete-dialog-backdrop">
       <div
@@ -211,6 +223,32 @@ export function AnswerImportDialog({
               导入失败：{result.error?.message ?? "请稍后重试"}
               {result.importId ? `（可用同一次导入 id ${result.importId} 重试）` : ""}
             </p>
+          ) : result.status === "duplicate_name" ? (
+            <div className="answer-import-duplicate" role="status">
+              <p>
+                <strong>该文档已上传</strong>
+                <span>{duplicate ? duplicateNameDetail(duplicate) : "同名文档此前已上传"}</span>
+              </p>
+              <div className="answer-import-duplicate-actions">
+                {viewExistingId ? (
+                  <Link className="btn" to={`/documents/${viewExistingId}/review`}>
+                    查看已有的
+                  </Link>
+                ) : null}
+                {canForceUpload ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={isRunning}
+                    onClick={() => {
+                      if (file) onSubmit(file, overwrite, { allowDuplicate: true });
+                    }}
+                  >
+                    仍然上传
+                  </button>
+                ) : null}
+              </div>
+            </div>
           ) : (
             <div className="answer-import-stats">
               <span className="answer-import-stat">

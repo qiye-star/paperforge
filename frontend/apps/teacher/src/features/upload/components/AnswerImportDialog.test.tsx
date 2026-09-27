@@ -10,11 +10,13 @@
  * findings fix round 2 追加的四条不变量：关闭即清空（文件槽与 `overwrite`）、绑定成功把题号从
  * 未匹配列表里摘掉、绑定失败把错误显示出来、题目列表读取失败时提示说实话。
  *
- * 组件是纯展示 + 回调（状态与取数在 `UploadPage`），所以不需要 Query/Router，只要 `act`。
+ * 组件是纯展示 + 回调（状态与取数在 `UploadPage`），所以不需要 Query/Router，只要 `act`。唯一例外是
+ * 同名拦截那块（docs/rebuild/10f，「查看已有的」是 `<Link>`）——那几条包在 `<MemoryRouter>` 里渲染。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router";
 
 import { AnswerImportDialog } from "./AnswerImportDialog";
 import type { AnswerImportPipelineResult } from "../lib/runAnswerImportPipeline";
@@ -42,6 +44,7 @@ function importResult(over: {
       missingNumbers: over.missing ?? [],
     },
     error: null,
+    duplicate: null,
   };
 }
 
@@ -140,6 +143,92 @@ describe("overwrite 勾选框（修复项 #3）", () => {
       submitButton().click();
     });
     expect(onSubmit).toHaveBeenLastCalledWith(expect.any(File), true);
+  });
+});
+
+describe("同名拦截（docs/rebuild/10f §二）", () => {
+  const AT_1157 = new Date(2026, 8, 27, 11, 57).toISOString();
+
+  function duplicateResult(status: "complete" | "uploading"): AnswerImportPipelineResult {
+    return {
+      status: "duplicate_name",
+      fileName: "答案.pdf",
+      sourceDocumentId: null,
+      importId: null,
+      uploadedPages: 0,
+      batchCount: 0,
+      stats: null,
+      error: null,
+      duplicate: {
+        kind: "name",
+        existing: { documentId: "doc-old", name: "答案.pdf", status, createdAt: AT_1157 },
+        sameNameCount: 2,
+      },
+    };
+  }
+
+  async function renderInRouter(over: Partial<Parameters<typeof AnswerImportDialog>[0]>) {
+    const onSubmit = vi.fn();
+    await act(async () => {
+      root.render(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(AnswerImportDialog, {
+            open: true,
+            targetDocumentId: "doc-1",
+            targetDocumentName: "期中试卷.pdf",
+            questionOptions: OPTIONS,
+            isRunning: false,
+            progress: null,
+            result: null,
+            onClose: () => {},
+            onSubmit,
+            ...over,
+          }),
+        ),
+      );
+    });
+    return { onSubmit };
+  }
+
+  function forceButton(): HTMLButtonElement | undefined {
+    return [...container.querySelectorAll<HTMLButtonElement>(".answer-import-duplicate button")].find(
+      (button) => button.textContent === "仍然上传",
+    );
+  }
+
+  it("不是失败：标题 + 说明，「查看已有的」站内链接，「仍然上传」带 allowDuplicate 重新提交同一份文件", async () => {
+    const { onSubmit } = await renderInRouter({ result: duplicateResult("complete") });
+    await pickFile("答案.pdf");
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("该文档已上传");
+    expect(text).toContain("《答案.pdf》9月27日 11:57 上传，已入库；同名共 2 份");
+    expect(text).not.toContain("导入失败");
+    expect(container.querySelector(".answer-import-duplicate a")?.getAttribute("href")).toBe(
+      "/documents/doc-old/review",
+    );
+
+    await act(async () => {
+      forceButton()?.click();
+    });
+    expect(onSubmit).toHaveBeenCalledWith(expect.any(File), false, { allowDuplicate: true });
+  });
+
+  it("已有那份没传完：只给「仍然上传」，没有「查看已有的」", async () => {
+    await renderInRouter({ result: duplicateResult("uploading") });
+    await pickFile("答案.pdf");
+
+    expect(container.textContent).toContain("同名文档上次没有传完（9月27日 11:57）");
+    expect(container.querySelector(".answer-import-duplicate a")).toBeNull();
+    expect(forceButton()).toBeDefined();
+  });
+
+  it("文件槽里换成了别的文件：不替它放行（不给「仍然上传」）", async () => {
+    await renderInRouter({ result: duplicateResult("complete") });
+    await pickFile("另一份答案.pdf");
+    expect(forceButton()).toBeUndefined();
   });
 });
 

@@ -52,6 +52,10 @@ function question(id: string, number: string): ReviewQuestion {
     confidence: 0.9,
     consistency: "both_agree",
     fieldDiffs: [],
+    sources: [],
+    merge: null,
+    mergeTarget: null,
+    mergeOptOut: false,
   };
 }
 

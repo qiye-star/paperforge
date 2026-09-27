@@ -15,6 +15,8 @@
  *    不渲染、不入队；但复用一份**上次停在 `waiting_model`** 的文档（`dedup: true` 且状态仍是
  *    `uploading`）时**续跑**，走到模型检查与入队（docs/rebuild/10 §1.5）。
  * 3. **`page_content_locked` 收敛成专属标记**，并带上规格里那句文案与页码。
+ * 4. **导入查重（docs/rebuild/10f）**：同名在注册处拦下、一个字节都不传；同内容在入队处拦下、
+ *    `documentId` 留着这次上传的；`allowDuplicate` 同时进注册与入队两个请求体；都不算失败。
  *
  * 另外把"批量里一份坏文件不会中止整批"也放在这里（用真流水线跑 `runUploadBatch`），因为
  * 它要的就是本文件这份假 deps。
@@ -254,11 +256,12 @@ describe("成功路径", () => {
     expect(result.uploadedPages).toBe(1);
     expect(result.error).toBeNull();
 
-    // 注册体：文件名 / 页数 / 整卷 checksum，且未传元数据时不出现那些可选键。
+    // 注册体：文件名 / 页数 / 整卷 checksum / 同名查重照常（10f），且未传元数据时不出现那些可选键。
     expect(deps.createDocument).toHaveBeenCalledWith({
       name: "2020数学试卷.pdf",
       pageCount: 1,
       checksum: FILE_SHA,
+      allowDuplicateName: false,
     });
     expect(deps.confirmUpload).toHaveBeenCalledWith(DOC_ID, {
       key: `documents/${DOC_ID}/original.pdf`,
@@ -310,11 +313,13 @@ describe("成功路径", () => {
       name: "2020数学试卷.pdf",
       pageCount: 1,
       checksum: FILE_SHA,
+      allowDuplicateName: false,
       subject: "数学",
       grade: "高一",
       sourceYear: 2020,
     });
     expect(deps.queueDocument).toHaveBeenCalledWith(DOC_ID, {
+      allowDuplicateContent: false,
       textParseResult: { source: "text", sections: [], questions: [], diagnostics: [], materials: [], looseImages: [] },
       profileId: "profile-1",
     });
@@ -450,6 +455,7 @@ describe("去重命中（dedup）", () => {
     // 短路版本会漏掉的两步——续跑必须走到。
     expect(deps.fetchModelProfiles).toHaveBeenCalledTimes(1);
     expect(deps.queueDocument).toHaveBeenCalledWith(DOC_ID, {
+      allowDuplicateContent: false,
       textParseResult: { source: "text", sections: [], questions: [], diagnostics: [], materials: [], looseImages: [] },
     });
   });
@@ -470,6 +476,192 @@ describe("去重命中（dedup）", () => {
     expect(result.uploadedPages).toBe(1);
     expect(deps.fetchModelProfiles).toHaveBeenCalledTimes(1);
     expect(deps.queueDocument).not.toHaveBeenCalled();
+  });
+});
+
+// ── 导入查重（docs/rebuild/10f §一~§三） ─────────────────────
+
+const EXISTING_ID = "99999999-9999-9999-9999-999999999999";
+
+/** 注册时的 409：同名、非 failed 的文档已存在（后端不建行）。extra 是 camelCase。 */
+function duplicateNameError(): Error {
+  return Object.assign(new Error("该文档已上传"), {
+    code: "duplicate_document_name",
+    status: 409,
+    extra: {
+      existingDocumentId: EXISTING_ID,
+      existingName: "2021答案.pdf",
+      existingStatus: "complete",
+      existingCreatedAt: "2026-09-27T03:57:00+00:00",
+      sameNameCount: 3,
+    },
+  });
+}
+
+/** 第一次入队时的 409：逐页文字与一份已入队的文档一致（文档保持 uploading）。 */
+function duplicateContentError(): Error {
+  return Object.assign(new Error("内容与已有文档相同"), {
+    code: "duplicate_document_content",
+    status: 409,
+    extra: {
+      existingDocumentId: EXISTING_ID,
+      existingName: "2021答案.pdf",
+      existingStatus: "complete",
+      existingCreatedAt: "2026-09-27T02:49:00",
+      matchedPages: 20,
+      comparedPages: 20,
+    },
+  });
+}
+
+describe("导入查重（10f）", () => {
+  it("同名命中 ⇒ duplicate_name（不是失败）：注册之后什么都不传、不入队，也不失效列表", async () => {
+    const { deps } = makeHarness({
+      overrides: { createDocument: vi.fn(async () => Promise.reject(duplicateNameError())) },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2021答案.pdf"), deps });
+
+    expect(result.status).toBe("duplicate_name");
+    expect(result.error).toBeNull();
+    // 后端没建行——没有 documentId 可给。
+    expect(result.documentId).toBeNull();
+    expect(result.uploadedPages).toBe(0);
+    expect(result.duplicate).toEqual({
+      kind: "name",
+      existing: {
+        documentId: EXISTING_ID,
+        name: "2021答案.pdf",
+        status: "complete",
+        createdAt: "2026-09-27T03:57:00+00:00",
+      },
+      sameNameCount: 3,
+    });
+
+    expect(deps.createDocument).toHaveBeenCalledTimes(1);
+    expect(deps.uploadOriginal).not.toHaveBeenCalled();
+    expect(deps.confirmUpload).not.toHaveBeenCalled();
+    expect(deps.renderPages).not.toHaveBeenCalled();
+    expect(deps.uploadPage).not.toHaveBeenCalled();
+    expect(deps.confirmPageUpload).not.toHaveBeenCalled();
+    expect(deps.fetchModelProfiles).not.toHaveBeenCalled();
+    expect(deps.queueDocument).not.toHaveBeenCalled();
+    expect(deps.onDocumentsChanged).not.toHaveBeenCalled();
+  });
+
+  it("allowDuplicate: true 同时转发给注册（allowDuplicateName）与入队（allowDuplicateContent）", async () => {
+    const { deps } = makeHarness({ pageCount: 1 });
+
+    const result = await runFilePipeline({
+      file: makeFile("2021答案.pdf"),
+      deps,
+      allowDuplicate: true,
+    });
+
+    expect(result.status).toBe("completed");
+    const [createBody] = vi.mocked(deps.createDocument).mock.calls[0]!;
+    expect(createBody.allowDuplicateName).toBe(true);
+    const [, queueBody] = vi.mocked(deps.queueDocument).mock.calls[0]!;
+    expect(queueBody.allowDuplicateContent).toBe(true);
+  });
+
+  it("不传 allowDuplicate 时两处都显式是 false", async () => {
+    const { deps } = makeHarness({ pageCount: 1 });
+
+    await runFilePipeline({ file: makeFile("2021答案.pdf"), deps });
+
+    expect(vi.mocked(deps.createDocument).mock.calls[0]![0].allowDuplicateName).toBe(false);
+    expect(vi.mocked(deps.queueDocument).mock.calls[0]![1].allowDuplicateContent).toBe(false);
+  });
+
+  it("同内容命中 ⇒ duplicate_content：documentId 是这次上传的那份，原卷与页图已传完，不算失败", async () => {
+    const { deps } = makeHarness({
+      pageCount: 2,
+      overrides: { queueDocument: vi.fn(async () => Promise.reject(duplicateContentError())) },
+    });
+
+    const result = await runFilePipeline({ file: makeFile("2021答案 (1).pdf"), deps });
+
+    expect(result.status).toBe("duplicate_content");
+    expect(result.error).toBeNull();
+    expect(result.documentId).toBe(DOC_ID);
+    expect(result.uploadedPages).toBe(2);
+    expect(result.duplicate).toEqual({
+      kind: "content",
+      existing: {
+        documentId: EXISTING_ID,
+        name: "2021答案.pdf",
+        status: "complete",
+        createdAt: "2026-09-27T02:49:00",
+      },
+      matchedPages: 20,
+      comparedPages: 20,
+    });
+    expect(deps.queueDocument).toHaveBeenCalledTimes(1);
+    // 只有注册那一次失效——入队没成功，列表里这份文档的状态没变。
+    expect(deps.onDocumentsChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("「仍然识别」：checksum 命中这次上传自己（仍是 uploading）⇒ 续跑到入队，带 allowDuplicateContent: true", async () => {
+    const { deps } = makeHarness({
+      pageCount: 1,
+      overrides: { createDocument: vi.fn(async () => DEDUP_RESUME_RESULT) },
+    });
+
+    const result = await runFilePipeline({
+      file: makeFile("2021答案 (1).pdf"),
+      deps,
+      allowDuplicate: true,
+    });
+
+    expect(result.status).toBe("completed");
+    expect(result.documentId).toBe(DOC_ID);
+    expect(deps.queueDocument).toHaveBeenCalledWith(DOC_ID, {
+      allowDuplicateContent: true,
+      textParseResult: TEXT_PARSE_RESULT,
+    });
+  });
+
+  it("码不对就不是查重：注册时的 duplicate_document_content、入队时的 duplicate_document_name 都按普通失败收敛", async () => {
+    const atRegister = makeHarness({
+      overrides: { createDocument: vi.fn(async () => Promise.reject(duplicateContentError())) },
+    });
+    const registered = await runFilePipeline({ file: makeFile("a.pdf"), deps: atRegister.deps });
+    expect(registered.status).toBe("failed");
+    expect(registered.error?.code).toBe("duplicate_document_content");
+    expect(registered.duplicate).toBeNull();
+
+    const atQueue = makeHarness({
+      overrides: { queueDocument: vi.fn(async () => Promise.reject(duplicateNameError())) },
+    });
+    const queued = await runFilePipeline({ file: makeFile("b.pdf"), deps: atQueue.deps });
+    expect(queued.status).toBe("failed");
+    expect(queued.error?.code).toBe("duplicate_document_name");
+  });
+
+  it("同批一份同名、一份正常：正常那份照常走完，整批 promise 不 reject", async () => {
+    const { deps } = makeHarness({
+      pageCount: 1,
+      overrides: {
+        createDocument: vi.fn(async (body: { name: string }) => {
+          if (body.name === "2021答案.pdf") throw duplicateNameError();
+          return CREATE_RESULT;
+        }),
+      },
+    });
+
+    const batch = runUploadBatch({
+      files: ["2021答案.pdf", "2022数学试卷.pdf"].map(makeFile),
+      concurrency: 2,
+      runFile: (file) => runFilePipeline({ file, deps }),
+    });
+    const results = await batch.promise;
+
+    expect(results.map((r) => r.status)).toEqual(["duplicate_name", "completed"]);
+    expect(results[1]!.documentId).toBe(DOC_ID);
+    // 只有正常那份上传、入队了。
+    expect(deps.uploadOriginal).toHaveBeenCalledTimes(1);
+    expect(deps.queueDocument).toHaveBeenCalledTimes(1);
   });
 });
 

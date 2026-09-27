@@ -34,3 +34,5 @@ export * from "./materials";
 export * from "./looseImages";
 // docs/rebuild/10c：模型用量。
 export * from "./usage";
+// docs/rebuild/10f §4.5：同一道题合并显示——「不是同一道题 / 拆开」「设为主版本」。
+export * from "./questionMerge";

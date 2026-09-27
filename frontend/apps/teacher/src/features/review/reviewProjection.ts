@@ -152,7 +152,7 @@ function sameAssetData(a: ReviewAsset, b: ReviewAsset): boolean {
 /**
  * 一道题的数据是否未变（忽略 `page`/`bbox`/分段与资产的 `bbox`）。
  *
- * `options`/`tags`/`fieldDiffs` 按**身份**比：reducer 只在它们真的变了时才铸新数组
+ * `options`/`tags`/`fieldDiffs`（以及 10f 的 `sources`/`merge`/`mergeTarget`）按**身份**比：reducer 只在它们真的变了时才铸新数组
  * （`PATCH_QUESTION_FIELD` 改 stem 时这三个保持原数组），所以身份比较既快又准。
  */
 function sameQuestionData(a: ReviewQuestion, b: ReviewQuestion): boolean {
@@ -179,6 +179,11 @@ function sameQuestionData(a: ReviewQuestion, b: ReviewQuestion): boolean {
     a.confidence !== b.confidence ||
     a.consistency !== b.consistency ||
     a.fieldDiffs !== b.fieldDiffs ||
+    // 10f 合并状态：同样按身份比（只在 hydrate / MERGE / 合并回执时换新对象，拖拽帧里原样带过去）。
+    a.sources !== b.sources ||
+    a.merge !== b.merge ||
+    a.mergeTarget !== b.mergeTarget ||
+    a.mergeOptOut !== b.mergeOptOut ||
     a.regions.length !== b.regions.length ||
     a.answerRegions.length !== b.answerRegions.length ||
     a.assets.length !== b.assets.length

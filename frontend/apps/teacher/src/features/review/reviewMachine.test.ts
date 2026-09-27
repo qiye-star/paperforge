@@ -37,6 +37,8 @@ import {
   looseImageTargetQuestionIds,
   looseImagesByAssetId,
   materialExcerpt,
+  mergeTargetQuestions,
+  otherQuestionSources,
   pendingLooseImages,
   sameBoxesByPage,
   nearestQuestionForGap,
@@ -63,6 +65,7 @@ import {
 import { projectReviewState } from "./reviewProjection";
 
 type WireQ = components["schemas"]["QuestionReviewOut"];
+type WireQuestionOut = components["schemas"]["QuestionOut"];
 type WireSection = components["schemas"]["DocumentSectionReviewOut"];
 type WirePage = components["schemas"]["ReviewPageOut"];
 type WireAsset = components["schemas"]["QuestionAssetOut"];
@@ -169,12 +172,14 @@ function wireQuestion(overrides: Partial<WireQ> & { id: string; sectionId: strin
     documentId: "doc-1",
     fieldDiff: [],
     folderId: null,
+    mergeOptOut: false,
     needsHumanReview: false,
     number: "1",
     options: null,
     pageNumber: 1,
     regions: [],
     score: 5,
+    sources: [],
     status: "pending",
     stem: "题干",
     tags: [],
@@ -1762,6 +1767,10 @@ function mkQuestion(id: string, number: string, consistency: Consistency): Revie
     needsHumanReview: false,
     confidence: 0.5,
     fieldDiffs: [],
+    sources: [],
+    merge: null,
+    mergeTarget: null,
+    mergeOptOut: false,
   } satisfies ReviewQuestion;
 }
 
@@ -3100,5 +3109,177 @@ describe("采纳选项差异", () => {
   it("ADOPT_ALL 用视觉：同样落成对象数组", () => {
     const next = run(withOptionsDiff(), { type: "ADOPT_ALL", source: "vision" });
     expect(q(next, "q-1").options).toEqual([{ key: "A", content: "A" }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10f §六：同一道题合并显示
+// ---------------------------------------------------------------------------
+
+type WireSource = components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+
+function wireSource(questionId: string, documentId: string, over: Partial<WireSource> = {}): WireSource {
+  return {
+    questionId,
+    documentId,
+    documentName: "2021答案.pdf",
+    sectionLabel: "数学部分",
+    number: "1",
+    uploadedAt: "2026-09-27T02:49:00Z",
+    sourceRemoved: false,
+    hasAnswer: true,
+    ...over,
+  };
+}
+
+const MERGE_TARGET = {
+  questionId: "q-old",
+  source: wireSource("q-old", "doc-old"),
+  hasAnswer: true,
+  displayAfterMerge: "this" as const,
+};
+
+/** q-1 入库后会合并（`mergeTarget`）；q-2 已在组里（非主版本）；q-3 标过不合并。 */
+function mergePayload(): Payload {
+  const payload = basePayload();
+  wireQ(payload, "q-1").mergeTarget = MERGE_TARGET;
+  const q2 = wireQ(payload, "q-2");
+  q2.sources = [wireSource("q-old", "doc-old"), wireSource("q-2", "doc-1", { number: "2" })];
+  q2.merge = { groupId: "g-1", mainQuestionId: "q-old", isMain: false, pinned: false, answersDisagree: true };
+  wireQ(payload, "q-3").mergeOptOut = true;
+  return payload;
+}
+
+/** 一道题的 `QuestionOut` 回执（审核组合的题是它的超集）。 */
+function receiptOf(payload: Payload, id: string, over: Partial<WireQuestionOut>): WireQuestionOut {
+  return { ...wireQ(payload, id), ...over };
+}
+
+describe("10f §六：合并状态的注水、MERGE 与回执", () => {
+  it("注水：四个字段原样映射，不持有载荷里的对象；旧服务端不给时为空 / null / false", () => {
+    const payload = mergePayload();
+    const legacy = wireQ(payload, "q-4") as Partial<WireQ>;
+    delete legacy.sources;
+    delete legacy.mergeOptOut;
+    const state = initReviewState(payload);
+
+    expect(q(state, "q-1").mergeTarget).toEqual(MERGE_TARGET);
+    expect(q(state, "q-1").mergeTarget).not.toBe(MERGE_TARGET);
+    expect(q(state, "q-1").mergeTarget?.source).not.toBe(MERGE_TARGET.source);
+    expect(q(state, "q-1").merge).toBeNull();
+
+    expect(q(state, "q-2").merge).toEqual(wireQ(payload, "q-2").merge);
+    expect(q(state, "q-2").sources.map((source) => source.questionId)).toEqual(["q-old", "q-2"]);
+    expect(q(state, "q-2").sources[0]).not.toBe(wireQ(payload, "q-2").sources?.[0]);
+    expect(q(state, "q-2").mergeTarget).toBeNull();
+
+    expect(q(state, "q-3").mergeOptOut).toBe(true);
+    expect(q(state, "q-4")).toMatchObject({ sources: [], merge: null, mergeTarget: null, mergeOptOut: false });
+  });
+
+  it("MERGE：脏题保留本地的编辑，但合并状态跟服务端（它没有本地编辑态）", () => {
+    const dirty = run(initReviewState(mergePayload()), {
+      type: "PATCH_QUESTION_FIELD",
+      questionId: "q-1",
+      field: "stem",
+      value: "本地改过的题干",
+    });
+    const next = mergePayload();
+    wireQ(next, "q-1").mergeTarget = null;
+    wireQ(next, "q-1").mergeOptOut = true;
+    wireQ(next, "q-1").stem = "服务端题干";
+    const merged = run(dirty, { type: "MERGE_SERVER_QUESTIONS", payload: next });
+    expect(q(merged, "q-1").stem).toBe("本地改过的题干");
+    expect(q(merged, "q-1").mergeTarget).toBeNull();
+    expect(q(merged, "q-1").mergeOptOut).toBe(true);
+    expect(merged.dirtyQuestionIds.has("q-1")).toBe(true);
+  });
+
+  it("「不是同一道题」的回执：置 mergeOptOut、清掉 mergeTarget；不标脏、不动选中项与保存态", () => {
+    const payload = mergePayload();
+    const base = run(initReviewState(payload), { type: "SELECT_QUESTION", questionId: "q-1" });
+    const next = run(base, {
+      type: "APPLY_SERVER_QUESTION_MERGE",
+      question: receiptOf(payload, "q-1", { mergeOptOut: true, merge: null, sources: [wireSource("q-1", "doc-1")] }),
+    });
+    expect(q(next, "q-1").mergeOptOut).toBe(true);
+    expect(q(next, "q-1").mergeTarget).toBeNull();
+    expect(q(next, "q-1").sources.map((source) => source.questionId)).toEqual(["q-1"]);
+    // 题目正文照旧是本地这一份（回执只动合并状态）。
+    expect(q(next, "q-1").stem).toBe(q(base, "q-1").stem);
+    expect(next.dirtyQuestionIds.size).toBe(0);
+    expect(next.selectedQuestionId).toBe("q-1");
+    expect(next.saveState).toBe(base.saveState);
+  });
+
+  it("「设为主版本」「拆开」的回执：换掉 merge / sources；回执没有 mergeTarget 时本地的原样保留；本地没有这道题时原样返回", () => {
+    const payload = mergePayload();
+    const base = initReviewState(payload);
+    const main = run(base, {
+      type: "APPLY_SERVER_QUESTION_MERGE",
+      question: receiptOf(payload, "q-2", {
+        merge: { groupId: "g-1", mainQuestionId: "q-2", isMain: true, pinned: true, answersDisagree: true },
+      }),
+    });
+    expect(q(main, "q-2").merge).toMatchObject({ isMain: true, pinned: true, mainQuestionId: "q-2" });
+
+    const split = run(main, {
+      type: "APPLY_SERVER_QUESTION_MERGE",
+      question: receiptOf(payload, "q-2", { merge: null, mergeOptOut: true, sources: [wireSource("q-2", "doc-1")] }),
+    });
+    expect(q(split, "q-2")).toMatchObject({ merge: null, mergeOptOut: true, mergeTarget: null });
+
+    // 与合并无关的回执（没有标过、不在组里）：mergeTarget 不被凭空清掉。
+    const untouched = run(base, {
+      type: "APPLY_SERVER_QUESTION_MERGE",
+      question: receiptOf(payload, "q-1", { merge: null, mergeOptOut: false }),
+    });
+    expect(q(untouched, "q-1").mergeTarget).toEqual(MERGE_TARGET);
+
+    expect(
+      run(base, { type: "APPLY_SERVER_QUESTION_MERGE", question: receiptOf(payload, "q-1", { id: "q-gone" }) }),
+    ).toBe(base);
+  });
+
+  it("投影：合并状态变了，数据侧的那道题跟着换（不会被当成几何差异抹掉）", () => {
+    const payload = mergePayload();
+    const base = initReviewState(payload);
+    const next = run(base, {
+      type: "APPLY_SERVER_QUESTION_MERGE",
+      question: receiptOf(payload, "q-1", { mergeOptOut: true }),
+    });
+    const projected = projectReviewState(base, next);
+    expect(projected).not.toBe(base);
+    expect(projected.questions["q-1"]).toBe(next.questions["q-1"]);
+    expect(projected.questions["q-2"]).toBe(base.questions["q-2"]);
+
+    // 逐个字段单独变（其余三个保持同一身份）也都算数据变化。
+    const q1 = q(base, "q-1");
+    const variants: Array<Partial<ReviewQuestion>> = [
+      { sources: [...q1.sources] },
+      { merge: { groupId: "g-9", mainQuestionId: "q-1", isMain: true, pinned: false, answersDisagree: false } },
+      { mergeTarget: null },
+      { mergeOptOut: true },
+    ];
+    for (const patch of variants) {
+      const changed: ReviewState = { ...base, questions: { ...base.questions, "q-1": { ...q1, ...patch } } };
+      expect(projectReviewState(base, changed).questions["q-1"]).toMatchObject(patch);
+    }
+  });
+});
+
+describe("10f §六：合并的选择器", () => {
+  it("mergeTargetQuestions：有 mergeTarget 的题，卷面顺序（不看列表的一致性排序）", () => {
+    const payload = mergePayload();
+    wireQ(payload, "q-4").mergeTarget = MERGE_TARGET;
+    const state = initReviewState(payload);
+    expect(mergeTargetQuestions(state).map((question) => question.id)).toEqual(["q-1", "q-4"]);
+    expect(mergeTargetQuestions(HYDRATED)).toEqual([]);
+  });
+
+  it("otherQuestionSources：去掉这道题自己，其余顺序照服务端", () => {
+    const state = initReviewState(mergePayload());
+    expect(otherQuestionSources(q(state, "q-2")).map((source) => source.questionId)).toEqual(["q-old"]);
+    expect(otherQuestionSources(q(state, "q-1"))).toEqual([]);
   });
 });

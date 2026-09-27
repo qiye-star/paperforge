@@ -30,6 +30,8 @@ export interface AnswerImportOrchestrationOptions {
 export interface AnswerImportRunOptions {
   /** 显式覆盖已有答案（默认只填空，docs/rebuild/10 §2.6 硬伤 #3）。 */
   overwrite?: boolean;
+  /** 教师在同名提示上点了「仍然上传」（docs/rebuild/10f §2.3）。缺省 `false`。 */
+  allowDuplicate?: boolean;
 }
 
 export interface AnswerImportOrchestration {
@@ -89,6 +91,7 @@ export function useAnswerImportOrchestration(
           targetDocumentId,
           deps,
           overwrite: runOptions.overwrite,
+          allowDuplicate: runOptions.allowDuplicate,
           onProgress: (update) => {
             if (mountedRef.current) setProgress(update);
           },

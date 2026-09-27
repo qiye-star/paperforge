@@ -11,6 +11,8 @@
  *    `vi.mock` 掉它本身（不注入假 EventSource），断言"绑到了哪个文档 id"。
  * 3. **选中的模型配置透传**（findings fix round 1）：`options.profileId` 必须进到
  *    `POST /documents/{id}/queue` 的请求体；没选则省略该键。
+ * 4. **`run(files, {allowDuplicate})` 透传**（docs/rebuild/10f）：「仍然上传 / 仍然识别」这一跳在 hook 层，
+ *    注册与入队两个请求体都要带上；同批里一份被同名拦下，其余照常走完、SSE 绑正常那份。
  *
  * 用一个最小的 `FileSource` 假体而不是真 `File`：本测试要的是"进入 hash 的数目"这个**同步可
  * 观测**的并发代理，`File` 的 `arrayBuffer()` 何时 resolve 会引入不必要的时序不确定性。
@@ -22,6 +24,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import type {
   ConfirmOriginalUploadResult,
+  DocumentCreateRequest,
   DocumentCreateResult,
   ModelProfileList,
   QueueDocumentRequest,
@@ -317,5 +320,55 @@ describe("选中的模型配置透传给入队请求", () => {
     expect(queueDocument).toHaveBeenCalledTimes(1);
     const [, body] = queueDocument.mock.calls[0]!;
     expect(body).not.toHaveProperty("profileId");
+  });
+});
+
+describe("导入查重：run(files, {allowDuplicate}) 透传（10f）", () => {
+  function spiedDeps() {
+    const { deps, queueDocument } = queueingDeps();
+    const createDocument = vi.fn(
+      async (body: DocumentCreateRequest): Promise<DocumentCreateResult> => {
+        if (body.name === "同名.pdf" && !body.allowDuplicateName) {
+          throw Object.assign(new Error("该文档已上传"), {
+            code: "duplicate_document_name",
+            extra: { existingDocumentId: "doc-old", existingStatus: "complete", sameNameCount: 1 },
+          });
+        }
+        return { documentId: DOC_ID, dedup: false, status: "uploading" };
+      },
+    );
+    return { deps: { ...deps, createDocument }, createDocument, queueDocument };
+  }
+
+  it("「仍然上传 / 仍然识别」：allowDuplicate: true 进注册与入队两个请求体", async () => {
+    const { deps, createDocument, queueDocument } = spiedDeps();
+    await mount(deps);
+
+    await act(async () => {
+      await latest.value!.run([fileSource("同名.pdf")], { allowDuplicate: true });
+    });
+
+    expect(createDocument.mock.calls[0]![0].allowDuplicateName).toBe(true);
+    expect(queueDocument.mock.calls[0]![1].allowDuplicateContent).toBe(true);
+    expect(latest.value!.results.map((result) => result?.status)).toEqual(["completed"]);
+  });
+
+  it("缺省 run(files)：两处都是 false；同批一份同名被拦下，另一份照常走完且 SSE 绑它", async () => {
+    const { deps, createDocument, queueDocument } = spiedDeps();
+    await mount(deps);
+
+    await act(async () => {
+      await latest.value!.run([fileSource("同名.pdf"), fileSource("正常.pdf")]);
+    });
+
+    expect(createDocument).toHaveBeenCalledTimes(2);
+    for (const [body] of createDocument.mock.calls) expect(body.allowDuplicateName).toBe(false);
+    expect(queueDocument).toHaveBeenCalledTimes(1);
+    expect(queueDocument.mock.calls[0]![1].allowDuplicateContent).toBe(false);
+    expect(latest.value!.results.map((result) => result?.status)).toEqual([
+      "duplicate_name",
+      "completed",
+    ]);
+    expect(latest.value!.activeDocumentId).toBe(DOC_ID);
   });
 });

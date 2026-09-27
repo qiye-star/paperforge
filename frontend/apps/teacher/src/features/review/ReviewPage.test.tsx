@@ -185,6 +185,8 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
             confidence: 0.9,
             agreement: "both_agree",
             fieldDiff: [{ field: "answer", textValue: "C", visionValue: "B", similarity: 0.4, suspicious: false }],
+            sources: [],
+            mergeOptOut: false,
           },
           {
             id: "q-2",
@@ -213,6 +215,8 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
             confidence: 0.9,
             agreement: "both_agree",
             fieldDiff: [{ field: "stem", textValue: "题干二（文字层）", visionValue: "题干二（视觉）", similarity: 0.5, suspicious: false }],
+            sources: [],
+            mergeOptOut: false,
           },
         ],
       },
@@ -384,10 +388,11 @@ let root: Root;
 let client: QueryClient;
 let frameCallbacks: Array<() => void>;
 
-function Harness({ props }: { props?: ReviewPageProps }): ReactElement {
+/** `entry`：起始地址（10f 的深链用例要带 `?question=`）；默认就是本卷的审核台。 */
+function Harness({ props, entry }: { props?: ReviewPageProps; entry?: string }): ReactElement {
   return (
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/documents/${DOC_ID}/review`]}>
+      <MemoryRouter initialEntries={[entry ?? `/documents/${DOC_ID}/review`]}>
         <Routes>
           <Route path="/documents/:documentId/review" element={<ReviewPage {...props} />} />
           <Route path="/" element={createElement("div", { "data-home": true })} />
@@ -397,9 +402,9 @@ function Harness({ props }: { props?: ReviewPageProps }): ReactElement {
   );
 }
 
-async function renderPage(props?: ReviewPageProps): Promise<void> {
+async function renderPage(props?: ReviewPageProps, entry?: string): Promise<void> {
   await act(async () => {
-    root.render(createElement(Harness, { props }));
+    root.render(createElement(Harness, { props, entry }));
   });
   // 第 1 次 GET 回来 → 渲染审核界面；再等一拍让旁路查询（/tags）落定。
   await waitFor(() => queryElement("[data-review-approve]") !== null, "审核界面挂载");
@@ -2311,5 +2316,270 @@ describe("ReviewPage · 回归：「完成审核并入库」卡在先保存（�
     expect(status).toContain("第 1 题没能保存");
     expect(status).toContain("入库没有进行");
     expect(callsOf("POST", `/documents/${DOC_ID}/approve`)).toHaveLength(0);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10f §五、§六：深链 ?question=、同一道题合并显示
+// ---------------------------------------------------------------------------
+
+describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
+  /** 本地 2026-09-27 10:49 对应的 UTC 串——文案断言与运行机器的时区无关。 */
+  const LOCAL_1049 = new Date(2026, 8, 27, 10, 49).toISOString();
+
+  type WireQuestionOut = components["schemas"]["QuestionOut"];
+  type WireSource = components["schemas"]["jianti_api__routers__questions__QuestionSourceOut"];
+  type WireMerge = components["schemas"]["QuestionMergeOut"];
+
+  function mergeSource(questionId: string, documentId: string, number: string): WireSource {
+    return {
+      questionId,
+      documentId,
+      documentName: "2021答案.pdf",
+      sectionLabel: "数学部分",
+      number,
+      uploadedAt: LOCAL_1049,
+      sourceRemoved: false,
+      hasAnswer: true,
+    };
+  }
+
+  /** 第 `index` 道题入库后会并进 `documentId` 的 `questionId`。 */
+  function withTarget(value: ReviewDocumentPayload, index: number, documentId = "doc-old", questionId = "q-old") {
+    firstSectionOf(value).questions[index]!.mergeTarget = {
+      questionId,
+      source: mergeSource(questionId, documentId, "11"),
+      hasAnswer: true,
+      displayAfterMerge: "existing",
+    };
+    return value;
+  }
+
+  /** 第 2 题已在题库的合并组里（非主版本，主版本是 doc-old 的 q-old）。 */
+  const GROUP: WireMerge = { groupId: "g-1", mainQuestionId: "q-old", isMain: false, pinned: false, answersDisagree: true };
+
+  function mergedPayload(merge: WireMerge | null = GROUP, optOut = false): ReviewDocumentPayload {
+    const value = payload();
+    const q2 = firstSectionOf(value).questions[1]!;
+    q2.status = "approved";
+    q2.sources = merge
+      ? [mergeSource("q-old", "doc-old", "2"), mergeSource("q-2", DOC_ID, "2")]
+      : [mergeSource("q-2", DOC_ID, "2")];
+    q2.merge = merge;
+    q2.mergeOptOut = optOut;
+    return value;
+  }
+
+  /** 一道题的 `QuestionOut` 回执（审核组合的题是它的超集）。 */
+  function receiptOf(value: ReviewDocumentPayload, index: number): WireQuestionOut {
+    return { ...firstSectionOf(value).questions[index]! };
+  }
+
+  function mergeBadge(questionId: string): Element | null {
+    return queryElement(`.question-list-item[data-question-id="${questionId}"] [data-merge-badge]`);
+  }
+
+  it("深链 ?question=：审核组合加载完就选中那道题并即时定位（框顶在视口 20% 处 + 高亮）", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory }, `/documents/${DOC_ID}/review?question=q-2`);
+    const tops = stubStageLayout();
+    await settleReveal();
+
+    expect(editorTitle()).toContain("第 2 题");
+    expect(lastStageTop()).toBe(expectedRevealTop(tops, 2, REGION_2.y));
+    expect((stageScrollTo().mock.calls.at(-1) as [ScrollToOptions])[0].behavior).toBe("auto");
+    expect(requireElement("[data-reveal-pulse]").closest(".exam-page")).toBe(container.querySelectorAll(".exam-page")[1]);
+    expect(requireElement('.question-list-item[data-question-id="q-2"]').classList.contains("active")).toBe(true);
+  });
+
+  it("深链指向这份文档里没有的题：忽略参数，照旧从第 1 题开始、不定位", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory }, `/documents/${DOC_ID}/review?question=q-elsewhere`);
+    stubStageLayout();
+    await settleReveal();
+
+    expect(editorTitle()).toContain("第 1 题");
+    expect(queryElement("[data-reveal-pulse]")).toBeNull();
+  });
+
+  it("入库后合并：列表「合并」、右栏差异面板之后一行 §六 原句；「不是同一道题」确认后 POST opt-out，提示改写、选中项不动、重取", async () => {
+    addTagsRoute();
+    const after = payload();
+    firstQuestionOf(after).mergeOptOut = true;
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: withTarget(payload(), 0) }, { body: after });
+    addRoute("POST", "/questions/q-1/merge/opt-out", { body: receiptOf(after, 0) });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await renderPage({ createEventSource: fakeFactory });
+
+    expect(mergeBadge("q-1")!.textContent).toBe("合并");
+    expect(mergeBadge("q-2")).toBeNull();
+    const notice = requireElement('[data-merge-notice="target"]');
+    expect(notice.querySelector(".merge-notice-line")!.textContent).toBe(
+      "题库里已有同一道题（《2021答案》· 数学部分 · 第 11 题，9月27日 10:49 上传），入库后合并显示",
+    );
+    expect(notice.querySelector("a")!.getAttribute("href")).toBe("/documents/doc-old/review?question=q-old");
+    const order = Array.from(requireElement(".editor-column").children).map((child) => child.className.split(" ")[0]);
+    expect(order.indexOf("diff-panel")).toBeLessThan(order.indexOf("merge-notice"));
+    expect(order.indexOf("merge-notice")).toBeLessThan(order.indexOf("editor-column-actions"));
+
+    // 不能撤销，先确认；取消就什么都不发。
+    await act(async () => {
+      requireElement("[data-merge-opt-out]").click();
+    });
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(callsOf("POST", "/questions/q-1/merge/opt-out")).toHaveLength(0);
+
+    confirm.mockReturnValue(true);
+    const reviewGets = callsOf("GET", `/documents/${DOC_ID}/review`).length;
+    await act(async () => {
+      requireElement("[data-merge-opt-out]").click();
+    });
+    await waitFor(() => queryElement('[data-merge-notice="opt-out"]') !== null, "提示换成「已标为不是同一道题」");
+    expect(callsOf("POST", "/questions/q-1/merge/opt-out")).toHaveLength(1);
+    expect(callsOf("POST", "/questions/q-1/merge/opt-out")[0]?.body).toBeUndefined();
+    expect(requireElement('[data-merge-notice="opt-out"]').textContent).toBe("已标为不是同一道题，不会自动合并");
+    expect(mergeBadge("q-1")).toBeNull();
+    expect(requireElement("[data-save-status]").textContent).toBe("已标为不是同一道题");
+    await waitFor(() => callsOf("GET", `/documents/${DOC_ID}/review`).length > reviewGets, "重取审核组合");
+    await flush();
+    expect(editorTitle()).toContain("第 1 题");
+    expect(requireElement('[data-merge-notice="opt-out"]')).not.toBeNull();
+  });
+
+  it("已合并：「另见」列出其他来源；「设为主版本」→ POST merge/main 后写「本题是主版本」；「拆开」确认后 POST opt-out", async () => {
+    addTagsRoute();
+    const main: WireMerge = { ...GROUP, mainQuestionId: "q-2", isMain: true, pinned: true };
+    addRoute(
+      "GET",
+      `/documents/${DOC_ID}/review`,
+      { body: mergedPayload() },
+      { body: mergedPayload(main) },
+      { body: mergedPayload(null, true) },
+    );
+    addRoute("POST", "/questions/q-2/merge/main", { body: receiptOf(mergedPayload(main), 1) });
+    addRoute("POST", "/questions/q-2/merge/opt-out", { body: receiptOf(mergedPayload(null, true), 1) });
+    vi.stubGlobal("confirm", () => true);
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+
+    expect(mergeBadge("q-2")!.textContent).toBe("已合并");
+    const notice = requireElement('[data-merge-notice="merged"]');
+    expect(notice.querySelector(".merge-notice-line")!.textContent).toBe("已在题库合并显示，另见：");
+    const links = Array.from(notice.querySelectorAll<HTMLAnchorElement>(".merge-notice-sources a"));
+    expect(links.map((link) => link.textContent)).toEqual(["2021答案 · 数学部分 · 第 2 题"]);
+    expect(links[0]!.getAttribute("href")).toBe("/documents/doc-old/review?question=q-old");
+    expect(requireElement("[data-merge-answers-disagree]").textContent).toBe("各来源答案不一致");
+
+    await act(async () => {
+      requireElement("[data-merge-set-main]").click();
+    });
+    await waitFor(() => queryElement("[data-merge-is-main]") !== null, "换成主版本");
+    expect(callsOf("POST", "/questions/q-2/merge/main")).toHaveLength(1);
+    expect(queryElement("[data-merge-set-main]")).toBeNull();
+
+    await act(async () => {
+      requireElement("[data-merge-split]").click();
+    });
+    await waitFor(() => queryElement('[data-merge-notice="opt-out"]') !== null, "拆开之后");
+    expect(callsOf("POST", "/questions/q-2/merge/opt-out")).toHaveLength(1);
+    expect(mergeBadge("q-2")).toBeNull();
+    expect(editorTitle()).toContain("第 2 题");
+  });
+
+  it("「设为主版本」遇到 409 conflict（题已不在组里）：顶栏说出来，并重取审核组合", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: mergedPayload() }, { body: mergedPayload(null) });
+    addRoute("POST", "/questions/q-2/merge/main", {
+      status: 409,
+      body: {
+        type: "about:blank",
+        title: "conflict",
+        status: 409,
+        code: "conflict",
+        detail: "这道题不在合并组里",
+        extra: {},
+        retryable: false,
+      },
+    });
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+    const reviewGets = callsOf("GET", `/documents/${DOC_ID}/review`).length;
+
+    await act(async () => {
+      requireElement("[data-merge-set-main]").click();
+    });
+    await waitFor(() => requireElement("[data-save-status]").dataset.saveStatus === "error", "顶栏报错");
+    expect(requireElement("[data-save-status]").textContent).toBe("这道题不在合并组里");
+    await waitFor(() => callsOf("GET", `/documents/${DOC_ID}/review`).length > reviewGets, "按 conflict 重取");
+    await waitFor(() => queryElement("[data-merge-notice]") === null, "重取回来它已不在组里");
+    expect(callsOf("POST", "/questions/q-2/merge/main")).toHaveLength(1);
+  });
+
+  it("漏题检查条「入库后合并 N 题」只是提示：点它定位到那道题；不挡入库，「完成审核并入库」照常 POST approve", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: withTarget(payload(), 1) });
+    addRoute("POST", `/documents/${DOC_ID}/approve`, { body: { documentId: DOC_ID, status: "complete" } });
+    await renderPage({ createEventSource: fakeFactory });
+    const tops = stubStageLayout();
+
+    const toggle = requireElement("[data-missing-check-toggle]");
+    expect(toggle.textContent).toBe("漏题检查：未发现问题 · 入库后合并 1 题");
+    await act(async () => {
+      toggle.click();
+    });
+    await act(async () => {
+      requireElement('[data-check-item="merge"]').click();
+    });
+    await settleReveal();
+    expect(editorTitle()).toContain("第 2 题");
+    expect(lastStageTop()).toBe(expectedRevealTop(tops, 2, REGION_2.y));
+
+    await act(async () => {
+      requireElement("[data-review-approve]").click();
+    });
+    await waitFor(() => callsOf("POST", `/documents/${DOC_ID}/approve`).length === 1, "入库请求照常发出");
+    await flush();
+    expect(queryElement(".review-readiness-banner")).toBeNull();
+    expect(requireElement("[data-save-status]").textContent).toBe("已完成审核并入库");
+  });
+
+  it("点来源：站内打开那份原卷的审核台并选中那道题；有未保存的改动时先问，取消就留在原地", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: withTarget(payload(), 0, "doc-2", "q-2") });
+    const other = payload();
+    other.document = { ...other.document, id: "doc-2", name: "2021答案.pdf" };
+    addRoute("GET", "/documents/doc-2/review", { body: other });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await renderPage({ createEventSource: fakeFactory });
+
+    await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="答案"]'), "改了还没保存");
+    await act(async () => {
+      requireElement('a[data-merge-source="q-2"]').click();
+    });
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(callsOf("GET", "/documents/doc-2/review")).toHaveLength(0);
+    expect(requireElement(".review-title strong").textContent).toBe("2020年数学.pdf");
+
+    confirm.mockReturnValue(true);
+    await act(async () => {
+      requireElement('a[data-merge-source="q-2"]').click();
+    });
+    await waitFor(() => callsOf("GET", "/documents/doc-2/review").length === 1, "打开另一份原卷");
+    await waitFor(
+      () => (queryElement(".editor-title h2")?.textContent ?? "").includes("第 2 题"),
+      "那一份的这道题被选中",
+    );
+    expect(requireElement(".review-title strong").textContent).toBe("2021答案.pdf");
   });
 });

@@ -84,6 +84,10 @@ function makeQuestion(over: Partial<ReviewQuestion> = {}): ReviewQuestion {
     confidence: 0.9,
     consistency: "both_agree",
     fieldDiffs: [],
+    sources: [],
+    merge: null,
+    mergeTarget: null,
+    mergeOptOut: false,
     ...over,
   };
 }
@@ -478,6 +482,8 @@ function editorPayload() {
             confidence: 0.9,
             agreement: "both_agree" as const,
             fieldDiff: [],
+            sources: [],
+            mergeOptOut: false,
           },
         ],
       },

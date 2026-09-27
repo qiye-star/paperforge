@@ -7,16 +7,15 @@
  * callbacks-out 的内部实现，跨 feature 直接按路径 import 会绕开容器的状态编排（谁持 reducer、
  * 谁负责落库只有这里说了算）。要用它们的只有 `ReviewPage` 自己。
  *
- * 11/12 阶段（题库、组卷）需要的是「跳到某份试卷的审核台」，那就是 `reviewRoutePath(id)`，
- * 不是这些组件。
+ * 11/12 阶段（题库、组卷）需要的是「跳到某份试卷的审核台」，那就是 `reviewRoutePath(id)`（定位到一道题：
+ * `reviewQuestionPath(id, questionId)`，10f §五），不是这些组件。路径的定义在 `reviewPaths.ts`。
  */
 
-/** 审核台的路由模板——`App.tsx` 注册、别处拼跳转链接都用它，避免路径字符串散落多处。 */
-export const REVIEW_ROUTE_PATH = "/documents/:documentId/review";
-
-/** 拼一条具体的审核台地址（如 `/documents/abc/review`）。 */
-export function reviewRoutePath(documentId: string): string {
-  return `/documents/${encodeURIComponent(documentId)}/review`;
-}
+export {
+  REVIEW_QUESTION_PARAM,
+  REVIEW_ROUTE_PATH,
+  reviewQuestionPath,
+  reviewRoutePath,
+} from "./reviewPaths";
 
 export { ReviewPage, type ReviewPageProps } from "./ReviewPage";

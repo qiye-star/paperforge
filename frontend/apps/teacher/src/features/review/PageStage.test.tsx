@@ -128,6 +128,8 @@ function payload(): ReviewDocumentPayload {
             confidence: 0.9,
             agreement: "both_agree",
             fieldDiff: [],
+            sources: [],
+            mergeOptOut: false,
           },
           {
             id: "q-2",
@@ -156,6 +158,8 @@ function payload(): ReviewDocumentPayload {
             confidence: 0.9,
             agreement: "both_agree",
             fieldDiff: [],
+            sources: [],
+            mergeOptOut: false,
           },
         ],
       },

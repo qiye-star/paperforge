@@ -124,6 +124,7 @@ export {
   type UploadBatchOptions,
   type UploadOrchestration,
   type UploadOrchestrationOptions,
+  type UploadRunOptions,
 } from "./hooks/useUploadOrchestration";
 export {
   detectSelectionPairs,

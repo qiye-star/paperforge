@@ -71,14 +71,23 @@ export async function confirmUpload(
   );
 }
 
+/**
+ * 入队识题。缺省请求体 `{ allowDuplicateContent: false }`：第一次入队时后端按逐页文字查内容相同的
+ * 文档，命中即 409 `duplicate_document_content`（docs/rebuild/10f §3.2）；只有教师点了「仍然识别」
+ * 才传 `true`。
+ */
 export async function queueDocumentExtraction(
   documentId: string,
-  body: QueueDocumentRequest = {},
+  body: QueueDocumentRequest = { allowDuplicateContent: false },
 ): Promise<QueueDocumentResult> {
   return apiFetchJson<QueueDocumentResult>(`${documentPath(documentId)}/queue`, jsonRequest(body));
 }
 
-/** 新建文档。去重命中（`dedup: true`）时后端不建新行——列表仍然要失效以反映最新状态。 */
+/**
+ * 新建文档。去重命中（`dedup: true`）时后端不建新行——列表仍然要失效以反映最新状态。
+ * `allowDuplicateName: false` 时同名（非 `failed`）文档会 409 `duplicate_document_name`、不建行
+ * （docs/rebuild/10f §2.2）。
+ */
 export function useCreateDocument() {
   const queryClient = useQueryClient();
   return useMutation({

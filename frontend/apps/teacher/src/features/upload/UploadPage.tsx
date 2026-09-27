@@ -16,9 +16,13 @@
  *    由 checksum 去重接管重复上传——不额外报错。
  * 4. **队列暂停/继续**（docs/rebuild/10 §1.4）：`POST /queue/pause|resume` 的钩子在这里接，
  *    控件渲染在 `QueueView` 里（队列被看的那一处）；`paused` 只读 `GET /queue` 的权威值。
+ * 5. **导入查重**（docs/rebuild/10f §2.3）：「仍然上传 / 仍然识别」带 `allowDuplicate: true` 重跑这一个
+ *    文件，并记住这个文件名——之后对它的「重试」（比如停在 `waiting_model` 配好模型后）照样带着，
+ *    教师不会被同一道查重问第二次；重新「开始上传」一批时清掉。「用已有的」删掉这次上传，再站内
+ *    跳到已有文档的审核页。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 
 import { normalizeUploadConcurrency, DEFAULT_UPLOAD_CONCURRENCY } from "@jianti/domain";
 import { useEducationScope } from "@jianti/ui";
@@ -40,7 +44,7 @@ import { PairDetectionPrompt } from "./components/PairDetectionPrompt";
 import { QueueView } from "./components/QueueView";
 import { SourceMetaPanel } from "./components/SourceMetaPanel";
 import { UploadDropzone } from "./components/UploadDropzone";
-import type { QueueTask } from "./components/UploadTaskRow";
+import type { QueueTask, UseExistingTarget } from "./components/UploadTaskRow";
 import { useAnswerQuestionOptions } from "./lib/answerImportQuestions";
 import {
   DEFAULT_PAIR_CHOICE,
@@ -49,6 +53,7 @@ import {
   type PairChoice,
 } from "./lib/fileSelection";
 import { useAnswerImportOrchestration } from "./hooks/useAnswerImportOrchestration";
+import { useDiscardDuplicateUpload } from "./hooks/useDiscardDuplicateUpload";
 import { usePairDetection } from "./hooks/usePairDetection";
 import { useUploadOrchestration } from "./hooks/useUploadOrchestration";
 import { mergeProgress, mergeResults, resetTasksForRun } from "./lib/queueTasks";
@@ -56,6 +61,7 @@ import type { DocumentMetadataInput } from "./lib/runFilePipeline";
 
 export function UploadPage() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const scope = useEducationScope();
 
   const [metadata, setMetadata] = useState<DocumentMetadataInput>(() => ({ subject: scope.subject }));
@@ -68,6 +74,9 @@ export function UploadPage() {
   const [answerTargetId, setAnswerTargetId] = useState<string | null>(null);
   // 已经成功绑定（`POST …/bind` 返回 ok）的题号——从未匹配列表里去掉，让「未匹配 N」跟着动。
   const [boundNumbers, setBoundNumbers] = useState<string[]>([]);
+  // 教师点过「仍然上传 / 仍然识别」的文件名（docs/rebuild/10f §2.3）。只在发起下一次 `run()` 时读，
+  // 不参与渲染，所以用 ref。
+  const allowDuplicateRef = useRef<Set<string>>(new Set());
 
   // 选中的模型配置随 `ModelSelectPanel` 走，透传给 hook（每一次 `run()` 读最新值）——不选时
   // 服务端挑默认（findings fix round 1，报告 Concern 1）。**面板会把它的默认回退上报进来**
@@ -88,6 +97,7 @@ export function UploadPage() {
   const resumeQueue = useResumeQueue();
   const modelProfiles = useModelProfiles();
   const answerImport = useAnswerImportOrchestration();
+  const discardDuplicate = useDiscardDuplicateUpload();
   const questionOptions = useAnswerQuestionOptions(answerTargetId);
   const bindUnknownAnswer = useBindUnknownAnswer(
     answerTargetId ?? "",
@@ -152,6 +162,8 @@ export function UploadPage() {
       return next;
     });
     setTasks((previous) => resetTasksForRun(previous, chosen.map((file) => file.name)));
+    // 新的一批是新选的文件——上一轮对同名文件的「仍然上传」不延续过来，查重照常拦。
+    for (const file of chosen) allowDuplicateRef.current.delete(file.name);
     await orchestration.run(chosen);
   }, [files, orchestration, pairChoice, pairDetection]);
 
@@ -160,9 +172,33 @@ export function UploadPage() {
       const file = filesByName.get(fileName);
       if (!file) return;
       setTasks((previous) => resetTasksForRun(previous, [fileName]));
-      await orchestration.run([file]);
+      await orchestration.run([file], { allowDuplicate: allowDuplicateRef.current.has(fileName) });
     },
     [filesByName, orchestration],
+  );
+
+  /** 「仍然上传」/「仍然识别」：带 `allowDuplicate: true` 重跑这一个文件（docs/rebuild/10f §2.3）。 */
+  const runAllowingDuplicate = useCallback(
+    async (fileName: string) => {
+      const file = filesByName.get(fileName);
+      if (!file) return;
+      allowDuplicateRef.current.add(fileName);
+      // 这一行上次「用已有的」留下的错误作废（行马上要显示新一轮的进度）。
+      if (discardDuplicate.variables?.fileName === fileName) discardDuplicate.reset();
+      setTasks((previous) => resetTasksForRun(previous, [fileName]));
+      await orchestration.run([file], { allowDuplicate: true });
+    },
+    [discardDuplicate, filesByName, orchestration],
+  );
+
+  /** 「用已有的」：删掉这次上传（还没有题），成功后站内跳到已有文档的审核页。 */
+  const adoptExisting = useCallback(
+    (target: UseExistingTarget) => {
+      discardDuplicate.mutate(target, {
+        onSuccess: () => navigate(`/documents/${target.existingDocumentId}/review`),
+      });
+    },
+    [discardDuplicate, navigate],
   );
 
   const applyConcurrency = useCallback(
@@ -203,12 +239,16 @@ export function UploadPage() {
     resumeQueue.mutate();
   }, [pauseQueue, resumeQueue]);
 
-  const submitAnswerImport = useCallback(    (file: File, overwrite: boolean) => {
+  const submitAnswerImport = useCallback(
+    (file: File, overwrite: boolean, options: { allowDuplicate?: boolean } = {}) => {
       if (!answerTargetId) return;
       // 新一轮导入会给出全新的未匹配集合——上一轮的绑定记录与绑定错误整体作废。
       setBoundNumbers([]);
       bindUnknownAnswer.reset();
-      void answerImport.run(file, answerTargetId, { overwrite });
+      void answerImport.run(file, answerTargetId, {
+        overwrite,
+        allowDuplicate: options.allowDuplicate ?? false,
+      });
     },
     [answerImport, answerTargetId, bindUnknownAnswer],
   );
@@ -337,6 +377,19 @@ export function UploadPage() {
         onRetry={(fileName) => void retry(fileName)}
         retryDisabled={orchestration.isRunning}
         onImportAnswers={setAnswerTargetId}
+        onAllowDuplicate={(fileName) => void runAllowingDuplicate(fileName)}
+        onUseExisting={adoptExisting}
+        useExistingPendingFileName={
+          discardDuplicate.isPending ? (discardDuplicate.variables?.fileName ?? null) : null
+        }
+        useExistingError={
+          discardDuplicate.error && discardDuplicate.variables
+            ? {
+                fileName: discardDuplicate.variables.fileName,
+                message: discardDuplicate.error.message,
+              }
+            : null
+        }
         paused={queueOverview.data?.paused ?? false}
         pauseReason={queueOverview.data?.pauseReason ?? null}
         controlsDisabled={queueOverview.isLoading}

@@ -18,6 +18,10 @@
  * 撤销后回到 `pending` 的图即使诊断里还没有，也补进清单。点一条＝定位到那张图并打开它的绑定面板
  * （`onRevealLooseImage`）；本地找不到那张图时退回按位置定位。
  *
+ * **10f §六：「入库后合并 N 题」**（排在最后）。有 `mergeTarget` 的题数 > 0 时加**一条提示**（不是问题，**不参与入库门槛**
+ * ——入库照常进行，合并发生在入库那一刻）：计数行写「入库后合并 N 题」，清单里一条，点它定位到卷面顺序的第一道。
+ * 只有这一条时照样可以展开，但计数行先写「未发现问题」，配色也不按问题的橙色（`info-only`）。
+ *
  * props-in / callbacks-out：吃数据侧的 `state`（很少变），定位回调由容器注入（`revealQuestion` /
  * `revealPoint` / `revealLooseImage`，都是稳定引用）。展开与否、最近点过哪一条是纯局部 UI 状态。
  */
@@ -26,6 +30,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, SearchCheck } from "lucide-react";
 
 import {
+  mergeTargetQuestions,
   nearestQuestionForGap,
   pendingLooseImages,
   type ReviewDiagnostic,
@@ -80,9 +85,40 @@ type CheckItem =
     }
   | { kind: Exclude<ReviewDiagnosticKind, "pending_image">; key: string; diagnostic: ReviewDiagnostic };
 
-function kindLabel(kind: CheckItem["kind"]): string {
+/** 10f：「入库后合并 N 题」这一条提示（不是问题，不计入问题项）。 */
+interface MergeCheckItem {
+  kind: "merge";
+  key: string;
+  /** 卷面顺序；点这一条定位到第一道。 */
+  questionIds: string[];
+  numbers: string[];
+}
+
+function kindLabel(kind: CheckItem["kind"] | MergeCheckItem["kind"]): string {
   if (kind === "gap") return "缺号";
+  if (kind === "merge") return "提示";
   return KIND_LABELS[kind] ?? kind;
+}
+
+/** 清单里最多点名几道题号，多了写「等 N 题」。 */
+const MERGE_NUMBERS_SHOWN = 8;
+
+function mergeItemOf(state: ReviewState): MergeCheckItem | null {
+  const questions = mergeTargetQuestions(state);
+  if (questions.length === 0) return null;
+  return {
+    kind: "merge",
+    key: "merge",
+    questionIds: questions.map((question) => question.id),
+    numbers: questions.map((question) => question.number.trim()),
+  };
+}
+
+function mergeItemNote(item: MergeCheckItem): string {
+  const shown = item.numbers.slice(0, MERGE_NUMBERS_SHOWN).join("、");
+  const which =
+    item.numbers.length > MERGE_NUMBERS_SHOWN ? `第 ${shown} 等 ${item.numbers.length} 题` : `第 ${shown} 题`;
+  return `${which}与题库里已有的同一道题相同，入库后合并显示；不影响入库`;
 }
 
 /** 清单条目：缺号按节、按缺号逐个展开；诊断按 `KIND_ORDER` 分类、类内保持服务端顺序。 */
@@ -184,13 +220,14 @@ export function MissingCheckBar({
   const [activeKey, setActiveKey] = useState<string | null>(null);
 
   const items = buildItems(state);
+  const mergeItem = mergeItemOf(state);
   const counts = new Map<CheckItem["kind"], number>();
   for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
   const summary = (["gap", ...KIND_ORDER] as const)
     .filter((kind) => (counts.get(kind) ?? 0) > 0)
     .map((kind) => ({ kind, label: kindLabel(kind), count: counts.get(kind) ?? 0 }));
 
-  if (items.length === 0) {
+  if (items.length === 0 && !mergeItem) {
     return (
       <div className="missing-check-bar calm no-print" data-missing-check="clear" role="status">
         <SearchCheck size={13} />
@@ -198,6 +235,15 @@ export function MissingCheckBar({
       </div>
     );
   }
+
+  // 只有「入库后合并」这条提示、没有任何问题：照样可以展开，但不按问题的样子呈现。
+  const infoOnly = items.length === 0;
+
+  const locateMerge = (item: MergeCheckItem) => {
+    setActiveKey(item.key);
+    const first = item.questionIds.find((id) => state.questions[id]);
+    if (first) onRevealQuestion(first);
+  };
 
   const locate = (item: CheckItem) => {
     setActiveKey(item.key);
@@ -230,7 +276,10 @@ export function MissingCheckBar({
   };
 
   return (
-    <div className={`missing-check-bar no-print${open ? " open" : ""}`} data-missing-check="issues">
+    <div
+      className={`missing-check-bar no-print${open ? " open" : ""}${infoOnly ? " info-only" : ""}`}
+      data-missing-check={infoOnly ? "info" : "issues"}
+    >
       <button
         type="button"
         className="missing-check-toggle"
@@ -240,12 +289,19 @@ export function MissingCheckBar({
       >
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         <span className="missing-check-title">漏题检查：</span>
+        {infoOnly ? <span className="missing-check-count">未发现问题</span> : null}
         {summary.map((entry, index) => (
           <span className="missing-check-count" key={entry.kind} data-check-kind={entry.kind}>
             {index > 0 ? <i aria-hidden="true"> · </i> : null}
             {entry.label} <b>{entry.count}</b>
           </span>
         ))}
+        {mergeItem ? (
+          <span className="missing-check-count" data-check-kind="merge">
+            <i aria-hidden="true"> · </i>
+            入库后合并 <b>{mergeItem.numbers.length}</b> 题
+          </span>
+        ) : null}
       </button>
 
       {open ? (
@@ -279,6 +335,22 @@ export function MissingCheckBar({
               </li>
             );
           })}
+          {mergeItem ? (
+            <li key={mergeItem.key}>
+              <button
+                type="button"
+                className={`missing-check-item kind-merge${activeKey === mergeItem.key ? " active" : ""}`}
+                data-check-item="merge"
+                onClick={() => locateMerge(mergeItem)}
+              >
+                <span className="missing-check-kind">{kindLabel(mergeItem.kind)}</span>
+                <span className="missing-check-main">
+                  <strong>入库后合并 {mergeItem.numbers.length} 题</strong>
+                  <span className="missing-check-note">{mergeItemNote(mergeItem)}</span>
+                </span>
+              </button>
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </div>

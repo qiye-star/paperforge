@@ -25,6 +25,7 @@ function ok(fileName: string): FilePipelineResult {
     uploadedPages: 1,
     xobjects: { encoded: 0, degraded: 0 },
     error: null,
+    duplicate: null,
   };
 }
 

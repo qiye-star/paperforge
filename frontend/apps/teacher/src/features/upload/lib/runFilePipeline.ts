@@ -7,17 +7,20 @@
  * **operation 只要 reject 一次就中止整批**（见 `upload-concurrency.ts`：`.catch` 里直接
  * `rejectPromise`）。一份损坏的 PDF 若把异常抛出去，同批次其余 99 份文件会被一起丢掉——所以
  * 本文件把整条流程包在一层 try/catch 里，任何失败都收敛成一个带标记的
- * `FilePipelineResult`（`"failed"` / `"page_locked"`），返回类型里没有 `throw` 这一条路。
+ * `FilePipelineResult`（`"failed"` / `"page_locked"`；查重拦截是 `"duplicate_name"` /
+ * `"duplicate_content"`，不算失败），返回类型里没有 `throw` 这一条路。
  * `useUploadOrchestration` 那层还会再包一道网（防止将来有人往 deps 里塞会 reject 的实现）。
  *
  * ## 单个文件的流程（编号对照 docs/plan/10 §2.3）
  *
  * 1. 读字节、算整卷 SHA-256（纯客户端，不发网络请求）。
  * 2. pdf.js 开卷拿 `numPages`。**不是合法 PDF 就地收敛成 `failed`，不是抛**。
- * 3. `POST /documents {name, pageCount, checksum, …元数据}` → `{documentId, dedup, status}`。
+ * 3. `POST /documents {name, pageCount, checksum, allowDuplicateName, …元数据}` → `{documentId, dedup, status}`。
  *    `dedup: true` 且状态**不是** `uploading` ⇒ 立即短路（不票据、不上传、不确认），只做一次
  *    `qk.documents()` 失效；`dedup: true` 且状态**仍是** `uploading` ⇒ 那是上一次「没配模型」
- *    时停在 `waiting_model` 的同一份文件，**从第 4 步续跑**（docs/rebuild/10 §1.5，见正文注释）。
+ *    时停在 `waiting_model`（或入队被同内容拦下）的同一份文件，**从第 4 步续跑**（docs/rebuild/10
+ *    §1.5，见正文注释）。409 `duplicate_document_name` ⇒ 终态 `duplicate_name`，什么都还没传
+ *    （docs/rebuild/10f §二）。
  * 4. 未去重：`original` 票据 → multipart 直传 MinIO → `POST /documents/{id}/confirm-upload`。
  * 5. 逐页循环，**同一文件内部严格串行**（并发只发生在文件层面，docs/rebuild/10 §1.4）：
  *    渲染（scale 1.65 / JPEG 0.9，canvas 在 toBlob 回调里已释放）→ `buildPageArtifacts`
@@ -25,7 +28,9 @@
  *    确认 → 本页的 XObject 位图直传。409 `page_content_locked` 收敛成专属结果。
  * 6. `GET /models`：没有已启用配置就停在 `waiting_model`——**这是合法静止态不是失败**，原卷与
  *    页图都已落盘，配好模型后重试不会重传（docs/rebuild/10 §1.5）。
- * 7. `POST /documents/{id}/queue` 带**文档级** `textParseResult`（T11 的 `buildTextParseResult`）。
+ * 7. `POST /documents/{id}/queue` 带**文档级** `textParseResult`（T11 的 `buildTextParseResult`）与
+ *    `allowDuplicateContent`。409 `duplicate_document_content` ⇒ 终态 `duplicate_content`，文档停在
+ *    `uploading`、不建任务（docs/rebuild/10f §三）。
  * 8. SSE 绑定不在这里——那是 React 层的事（`useUploadOrchestration` 里 `activeDocumentId` 一变
  *    就 `useDocumentEvents(...)`），本文件保持零 React 依赖。
  *
@@ -64,25 +69,36 @@ import type {
 import type { TextParseResult } from "../hooks/buildTextParseResult";
 import type { PdfPageRenderTarget, RenderPdfOptions } from "../hooks/usePdfPageRenderer";
 import type { Sha256Input } from "./checksum";
+import {
+  duplicateContentFromError,
+  duplicateNameFromError,
+  type DuplicateInfo,
+} from "./duplicateDocument";
 import type { ConfirmPageUploadRequest, ConfirmPageUploadResult } from "./pipelineIo";
 import type { ImageContentType, UploadedPage, XobjectImage } from "./uploadTicket";
 
 // ── 结果标记 ────────────────────────────────────────────────
 
 /**
- * 单文件流水线的终态——**闭集**，UI 只需 switch 这五个。
+ * 单文件流水线的终态——**闭集**，UI 只需 switch 这七个。
  *
  * | 标记 | 含义 | 后续 |
  * |---|---|---|
  * | `completed` | 已排队识题，SSE 可以绑了 | 跳审核 |
  * | `deduped` | 该租户已有同 checksum 的**可用**文档（状态非 `uploading`），后端直接复用 | 跳审核（既有文档） |
+ * | `duplicate_name` | 同名文档已存在（409 `duplicate_document_name`），**没建行、什么都没传**（`documentId` 为 `null`） | 查看已有的 / 仍然上传 |
+ * | `duplicate_content` | 入队时逐页文字与已入队的文档一致（409 `duplicate_document_content`）；`documentId` 是**这次上传**的，停在 `uploading` | 用已有的 / 仍然识别 |
  * | `waiting_model` | 原卷+页图已落盘，但没有任何已启用的模型配置（带回 `documentId`） | 配好模型后重试（不会重传） |
  * | `page_locked` | 目标页已有下游数据，拒绝覆盖（409 `page_content_locked`） | 新建试卷重新上传 |
  * | `failed` | 其余一切（损坏 PDF、网络、存储校验失败……） | 看 `error.code` |
+ *
+ * `duplicate_*` 两个**不是失败**（docs/rebuild/10f §2.3）：`error` 为 `null`，已有文档的信息在 `duplicate` 上。
  */
 export type FilePipelineStatus =
   | "completed"
   | "deduped"
+  | "duplicate_name"
+  | "duplicate_content"
   | "waiting_model"
   | "page_locked"
   | "failed";
@@ -106,13 +122,15 @@ export interface FilePipelineResult {
   status: FilePipelineStatus;
   /** 原始文件名——进度表与结果列表都按它索引。 */
   fileName: string;
-  /** 走到 `POST /documents` 之后才有；`failed` 发生在更早阶段时为 `null`。 */
+  /** 走到 `POST /documents` 之后才有；`failed` 发生在更早阶段、或 `duplicate_name`（没建行）时为 `null`。 */
   documentId: string | null;
   pageCount: number | null;
   /** 成功确认的页数（`waiting_model` / `page_locked` 时是中断前的进度）。 */
   uploadedPages: number;
   xobjects: XobjectHealth;
   error: PipelineError | null;
+  /** 仅 `duplicate_name`（`kind: "name"`）/ `duplicate_content`（`kind: "content"`）有：已有的那份文档。 */
+  duplicate: DuplicateInfo | null;
 }
 
 /** 单文件进度回调的阶段——UI 的进度行直接照这个 switch。 */
@@ -217,6 +235,11 @@ export interface RunFilePipelineInput {
   metadata?: DocumentMetadataInput;
   /** 排队时指定模型配置；不传则由服务端挑默认（`QueueDocumentRequest.profileId`）。 */
   profileId?: string | null;
+  /**
+   * 教师点了「仍然上传」/「仍然识别」（docs/rebuild/10f §2.3）：注册带 `allowDuplicateName: true`、
+   * 入队带 `allowDuplicateContent: true`。缺省 `false`，两道查重照常拦。
+   */
+  allowDuplicate?: boolean;
   onProgress?: (progress: FileProgress) => void;
 }
 
@@ -296,6 +319,7 @@ function emptyResult(fileName: string): FilePipelineResult {
     uploadedPages: 0,
     xobjects: { encoded: 0, degraded: 0 },
     error: null,
+    duplicate: null,
   };
 }
 
@@ -304,8 +328,9 @@ function buildCreateBody(
   pageCount: number,
   checksum: string,
   metadata: DocumentMetadataInput | undefined,
+  allowDuplicateName: boolean,
 ): DocumentCreateRequest {
-  const body: DocumentCreateRequest = { name: file.name, pageCount, checksum };
+  const body: DocumentCreateRequest = { name: file.name, pageCount, checksum, allowDuplicateName };
   if (!metadata) return body;
   const optional: Array<keyof DocumentMetadataInput> = [
     "subject",
@@ -332,6 +357,7 @@ function buildCreateBody(
  */
 export async function runFilePipeline(input: RunFilePipelineInput): Promise<FilePipelineResult> {
   const { file, deps } = input;
+  const allowDuplicate = input.allowDuplicate ?? false;
   const result = emptyResult(file.name);
   const progress = (stage: PipelineStage, extra?: Partial<FileProgress>): void => {
     input.onProgress?.({ fileName: file.name, stage, ...extra });
@@ -357,11 +383,21 @@ export async function runFilePipeline(input: RunFilePipelineInput): Promise<File
     const pageCount = pdf.numPages;
     result.pageCount = pageCount;
 
-    // 3. 注册文档（服务端按租户 + checksum 去重）。
+    // 3. 注册文档（服务端先按租户 + checksum 去重，没命中再查同名）。
     progress("registering", { pageCount });
-    const created = await deps.createDocument(
-      buildCreateBody(file, pageCount, checksum, input.metadata),
-    );
+    let created: DocumentCreateResult;
+    try {
+      created = await deps.createDocument(
+        buildCreateBody(file, pageCount, checksum, input.metadata, allowDuplicate),
+      );
+    } catch (cause) {
+      // 同名拦截（docs/rebuild/10f §二）：服务端没建行，原卷与页图都还没传——就停在这里，
+      // 不失效列表（什么都没变），等教师选「查看已有的」或「仍然上传」。
+      const duplicate = duplicateNameFromError(cause);
+      if (!duplicate) throw cause;
+      progress("done", { pageCount });
+      return { ...result, status: "duplicate_name", duplicate };
+    }
     result.documentId = created.documentId;
     // 无论是否去重都失效一次列表（docs/plan/10 §2.3 第 3 步）。
     deps.onDocumentsChanged();
@@ -378,6 +414,8 @@ export async function runFilePipeline(input: RunFilePipelineInput): Promise<File
     //                  幂等；逐页确认会因为这一页的 checksum 与既有页相同而命中后端
     //                  `decide_page_overwrite` 的 `NOOP`（原样返回既有页面、零写入）——**`NOOP`
     //                  分支存在的理由就是让这种重试安全**，别把这段"重走"当成多余的网络往返删掉。
+    //                  「仍然识别」（docs/rebuild/10f §2.3）也走这条：入队被同内容拦下的文档还是
+    //                  `uploading`，带 `allowDuplicate` 重跑时 checksum 命中它自己，续跑到入队。
     //   其余状态     ⇒ 真正已导入的既有文档（`extracting` / `reviewing` / `complete`），保持终态
     //                  `deduped`，绝不重新入队。
     if (created.dedup && created.status !== "uploading") {
@@ -465,10 +503,20 @@ export async function runFilePipeline(input: RunFilePipelineInput): Promise<File
     // 7. 入队：带文档级 textParseResult（T11 的装配器）。
     progress("queueing", { pageCount, uploadedPages: result.uploadedPages });
     const queueBody: QueueDocumentRequest = {
+      allowDuplicateContent: allowDuplicate,
       textParseResult: { ...deps.buildTextParseResult(artifacts) },
     };
     if (input.profileId) queueBody.profileId = input.profileId;
-    await deps.queueDocument(created.documentId, queueBody);
+    try {
+      await deps.queueDocument(created.documentId, queueBody);
+    } catch (cause) {
+      // 同内容拦截（docs/rebuild/10f §三）：文档保持 `uploading`、不建任务。`documentId` 留着的是
+      // **这次上传**的那份——「用已有的」要删的就是它，「仍然识别」续跑的也是它。
+      const duplicate = duplicateContentFromError(cause);
+      if (!duplicate) throw cause;
+      progress("done", { pageCount, uploadedPages: result.uploadedPages });
+      return { ...result, status: "duplicate_content", duplicate };
+    }
     deps.onDocumentsChanged();
 
     progress("done", { pageCount, uploadedPages: result.uploadedPages });
