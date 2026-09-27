@@ -33,6 +33,21 @@
  * 数据给每道题算出页内跨度，`associateImages.ts` 再拿这份跨度把图片按坐标归属到题目
  * （见这两个模块）。`reconstructReadingOrder()` 保留原有签名/行为不变（用新函数实现），
  * 所有既有调用方与测试不受影响。
+ *
+ * ## 10d：页眉页脚不再按「短 + 靠边」剔除
+ *
+ * 早先的规则是「落在页面上下 5% 以内、且不超过 6 个字」就当页眉页脚扔掉。对 10 份真卷逐页核对：
+ * 这个区域里**一条真正的页眉页脚都没有**，被扔掉的 33 行全是正文——选项（2021答案 第 7 页页首的
+ * 「B.dog」，导致第 21 题只剩 A/C/D）、「正确答案:」「答案解析：」标签、「分值3分」、单独一行的答案
+ * 「A」。现在分两层：
+ *
+ * 1. **逐页**（本函数）：只剔除边距里整行是页码形状的行（`isPageNumberLine`：「1 / 25」「第 3 页」
+ *    「第3页 共25页」「- 3 -」「Page 3 of 25」，以及页面最底部单独的数字）。逐页上送的 `pages.text_layer`
+ *    在渲染每一页时就发出去了，看不到别的页，只能做到这一层。
+ * 2. **整卷**（`removeRepeatedPageFurniture`，由 `textLayerDocument.ts::assembleTextLayerPages` 在拼整卷
+ *    文本时调用）：在页面上下外缘、同一高度、去掉数字后同一文字、出现在足够多页上的行——跑页眉、
+ *    「N/27」式页码（2024 两份卷在页面 91% 高度处，不在 5% 边距里，旧规则根本没剔掉，21 道题的解析 /
+ *    选项里混进了「16/27」）。
  */
 
 import { ptXToPercent, ptYToPercent } from "./coords.ts";
@@ -55,13 +70,24 @@ export interface ReadingOrderOptions {
  * 不用 PDF 原生 pt 坐标，是因为 `associateImages.ts` 要拿这里的行位置去和
  * `extractImages.ts` 算出的图片坐标直接比较——两者一旦落在不同坐标系，比较结果会
  * 静默错位，见 `coords.ts` 模块说明。`startOffset` 是这一行在 `ReadingOrderResult.text`
- * 里的起始字符偏移量。 */
+ * 里的起始字符偏移量。
+ *
+ * `y` 是这一行（最靠上那个 item 的）**基线**，不是行顶——08b 起 `QuestionSpan`/图片归属一直按它比较，
+ * 保持原义不动。10d §1.1 的题目框要的是字形的上下沿，另给 `yTop`/`yBottom`（同一坐标系，
+ * `yTop < yBottom`），由行内各 item 的字号按 `GLYPH_ASCENT_RATIO`/`GLYPH_DESCENT_RATIO` 推出。
+ * `columnXStart`/`columnXEnd` 是这一行所在栏的左右边界：单栏页恒为 0/100，两栏页是
+ * 0~分栏点 / 分栏点~100——题目框的 x 范围不能越过它（10d §1.1「分栏时由 readingOrder 的分栏结果
+ * 决定所在栏」）。 */
 export interface PositionedLine {
   text: string;
   y: number;
   xStart: number;
   xEnd: number;
   startOffset: number;
+  yTop: number;
+  yBottom: number;
+  columnXStart: number;
+  columnXEnd: number;
 }
 
 export interface ReadingOrderResult {
@@ -74,17 +100,35 @@ export interface ReadingOrderResult {
 /** 行内聚类容差 = 字号的这个倍数（08b 文档 §3.1 步骤 2）。 */
 const LINE_CLUSTER_TOLERANCE_FACTOR = 0.5;
 
-/** 页眉页脚判定：y 落在页面上/下这个比例以内才算「页边距」。 */
+/** 逐页页码判定：y 落在页面上/下这个比例以内才算「页边距」。 */
 const HEADER_FOOTER_MARGIN_RATIO = 0.05;
 
-/** 页边距内还要满足「很短」才剔除——避免把边距附近的正文误杀。 */
-const HEADER_FOOTER_MAX_LENGTH = 6;
+/** 整行是页码的形状（边距内才认，见 `isPageNumberLine`）。 */
+const PAGE_NUMBER_LINE_PATTERNS: readonly RegExp[] = [
+  // 「1 / 25」「1／25」
+  /^\d+\s*[/\uFF0F]\s*\d+$/,
+  // 「第 3 页」「第3页 共25页」「第3页/共25页」「第3页，共25页」
+  /^第\s*\d+\s*页(?:\s*[,\uFF0C/\uFF0F]?\s*共\s*\d+\s*页)?$/,
+  // 「共25页 第3页」
+  /^共\s*\d+\s*页\s*[,\uFF0C/\uFF0F]?\s*第\s*\d+\s*页$/,
+  // 「- 3 -」「— 3 —」
+  /^[-\u2013\u2014]\s*\d+\s*[-\u2013\u2014]$/,
+  // 「Page 3」「Page 3 of 25」
+  /^page\s*\d+(?:\s*(?:of|\/)\s*\d+)?$/i,
+];
 
-/** 页码类页脚的典型形状，如「1 / 25」「1／25」。 */
-const PAGE_NUMBER_FOOTER_RE = /^\d+\s*[/／]\s*\d+$/;
+/** 页面最底部单独一个数字（页码），只在下边距里认。 */
+const BARE_PAGE_NUMBER_RE = /^\d{1,3}$/;
 
 /** 分栏判定：间隙需超过页宽的这个比例，才认为是栏间空隙而不是行内正常词距。 */
 const COLUMN_GAP_RATIO = 0.08;
+
+/** 字形上沿 / 下沿到基线的距离 = 字号（`TextItem.height`）的这两个倍数。`TextItem` 只给基线
+ * 原点与字号，不给字形包围盒；5 份真卷渲染后逐 item 量墨迹实测：汉字上沿约 0.83 倍字号、拉丁
+ * 大写约 0.72，下沿（g/p/y 的尾巴、汉字）最多约 0.20。取略大的 0.86/0.2 保证框能罩住整行墨迹；
+ * `getTextContent().styles` 里的字体 ascent（1.06 左右）含行距留白，照它取会让相邻题的框明显重叠。 */
+const GLYPH_ASCENT_RATIO = 0.86;
+const GLYPH_DESCENT_RATIO = 0.2;
 
 interface PositionedItem {
   readonly item: TextItemLike;
@@ -93,11 +137,14 @@ interface PositionedItem {
   readonly fontSize: number;
 }
 
-/** 一段连续、不跨越栏间隙的文字——同一行带按最大间隙拆分后的最小单位。 */
+/** 一段连续、不跨越栏间隙的文字——同一行带按最大间隙拆分后的最小单位。`top`/`bottom` 是这段
+ * 文字字形的上下沿（pt，原点左下，所以 `top > bottom`），见 `GLYPH_ASCENT_RATIO`。 */
 interface Segment {
   readonly startX: number;
   readonly endX: number;
   readonly text: string;
+  readonly top: number;
+  readonly bottom: number;
 }
 
 /** 制表符/换行/回车（10 进制 9/10/13）是合法空白，不剔除；其余 C0 控制字符与 DEL（127）
@@ -168,17 +215,35 @@ function splitByGap(band: readonly PositionedItem[], gapThreshold: number): Segm
   return segments;
 }
 
+/** 一个 item 的字高：优先用 pdf.js 给的 `height`（真卷里恒等于字号），缺省/为 0 时退回变换矩阵
+ * 推出的字号——两者都只用来估算字形上下沿，见 `GLYPH_ASCENT_RATIO`。 */
+function glyphHeightOf(p: PositionedItem): number {
+  return p.item.height > 0 ? p.item.height : p.fontSize;
+}
+
 function toSegment(group: readonly PositionedItem[]): Segment {
   const first = group[0];
   const endX = group.reduce((max, p) => Math.max(max, p.x + p.item.width), first ? first.x : 0);
-  return { startX: first ? first.x : 0, endX, text: group.map((p) => p.item.str).join("") };
+  const top = group.reduce((max, p) => Math.max(max, p.y + glyphHeightOf(p) * GLYPH_ASCENT_RATIO), -Infinity);
+  const bottom = group.reduce((min, p) => Math.min(min, p.y - glyphHeightOf(p) * GLYPH_DESCENT_RATIO), Infinity);
+  return {
+    startX: first ? first.x : 0,
+    endX,
+    text: group.map((p) => p.item.str).join(""),
+    top: Number.isFinite(top) ? top : 0,
+    bottom: Number.isFinite(bottom) ? bottom : 0,
+  };
 }
 
-function isHeaderOrFooterText(text: string, y: number, pageHeight: number): boolean {
+/** 逐页剔除的唯一依据：落在上下边距里、整行是页码形状（见模块说明「10d」一节）。不再看长短——边距里的
+ * 「B.dog」「正确答案:」「分值3分」都是正文。`y` 是 PDF 原生基线（原点左下）。 */
+export function isPageNumberLine(text: string, y: number, pageHeight: number): boolean {
   const nearTop = y >= pageHeight * (1 - HEADER_FOOTER_MARGIN_RATIO);
   const nearBottom = y <= pageHeight * HEADER_FOOTER_MARGIN_RATIO;
   if (!nearTop && !nearBottom) return false;
-  return text.length <= HEADER_FOOTER_MAX_LENGTH || PAGE_NUMBER_FOOTER_RE.test(text.trim());
+  const trimmed = text.trim();
+  if (PAGE_NUMBER_LINE_PATTERNS.some((re) => re.test(trimmed))) return true;
+  return nearBottom && BARE_PAGE_NUMBER_RE.test(trimmed);
 }
 
 function median(values: readonly number[]): number {
@@ -213,6 +278,10 @@ interface RawLine {
   y: number;
   xStart: number;
   xEnd: number;
+  top: number;
+  bottom: number;
+  columnXStart: number;
+  columnXEnd: number;
 }
 
 /** 把已经按最终阅读顺序排好的行数组，拼成 `ReadingOrderResult`——`startOffset` 依赖
@@ -231,6 +300,11 @@ function toResult(rawLines: readonly RawLine[], pageWidth: number, pageHeight: n
       xStart: ptXToPercent(raw.xStart, pageWidth),
       xEnd: ptXToPercent(raw.xEnd, pageWidth),
       startOffset: offset,
+      // pt 的 y 向上增长：字形上沿（pt 值更大）换算后反而是更小的百分比。
+      yTop: ptYToPercent(raw.top, pageHeight),
+      yBottom: ptYToPercent(raw.bottom, pageHeight),
+      columnXStart: ptXToPercent(raw.columnXStart, pageWidth),
+      columnXEnd: ptXToPercent(raw.columnXEnd, pageWidth),
     });
     offset += raw.text.length + 1; // +1 补回下面 join("\n") 吃掉的换行符
   }
@@ -278,8 +352,12 @@ export function reconstructReadingOrderDetailed(
         text: b.segments.map((s) => s.text).join(""),
         xStart: b.segments[0]?.startX ?? 0,
         xEnd: b.segments.at(-1)?.endX ?? 0,
+        top: Math.max(...b.segments.map((s) => s.top)),
+        bottom: Math.min(...b.segments.map((s) => s.bottom)),
+        columnXStart: 0,
+        columnXEnd: options.pageWidth,
       }))
-      .filter((entry) => !isHeaderOrFooterText(entry.text, entry.y, options.pageHeight));
+      .filter((entry) => !isPageNumberLine(entry.text, entry.y, options.pageHeight));
     return toResult(rawLines, options.pageWidth, options.pageHeight);
   }
 
@@ -290,9 +368,19 @@ export function reconstructReadingOrderDetailed(
   const right: RawLine[] = [];
   for (const band of bandSegments) {
     for (const segment of band.segments) {
-      if (isHeaderOrFooterText(segment.text, band.y, options.pageHeight)) continue;
-      const line: RawLine = { y: band.y, text: segment.text, xStart: segment.startX, xEnd: segment.endX };
-      (segment.startX < splitPoint ? left : right).push(line);
+      if (isPageNumberLine(segment.text, band.y, options.pageHeight)) continue;
+      const isLeft = segment.startX < splitPoint;
+      const line: RawLine = {
+        y: band.y,
+        text: segment.text,
+        xStart: segment.startX,
+        xEnd: segment.endX,
+        top: segment.top,
+        bottom: segment.bottom,
+        columnXStart: isLeft ? 0 : splitPoint,
+        columnXEnd: isLeft ? splitPoint : options.pageWidth,
+      };
+      (isLeft ? left : right).push(line);
     }
   }
   return toResult([...left, ...right], options.pageWidth, options.pageHeight);
@@ -307,4 +395,115 @@ export function reconstructReadingOrderDetailed(
  */
 export function reconstructReadingOrder(items: readonly TextItemLike[], options: ReadingOrderOptions): string {
   return reconstructReadingOrderDetailed(items, options).text;
+}
+
+// ── 整卷：重复出现的页眉页脚 ─────────────────────────────────
+
+/** 一页阅读顺序重建的结果（`reconstructReadingOrderDetailed` 的输出加上页码）。 */
+export interface ReadingOrderPage {
+  pageNumber: number;
+  text: string;
+  lines: readonly PositionedLine[];
+}
+
+/** 页眉页脚只在页面上下外缘找：行顶在上方这个百分比以内，或在下方这个百分比以内（2024 两份卷的
+ * 「N/27」页码在 91.3% 处）。 */
+const FURNITURE_BAND_PERCENT = 12;
+/** 「同一高度」：两页上的行顶相差不超过这么多（百分比）。 */
+const FURNITURE_Y_TOLERANCE = 1;
+/** 至少出现在这么多页上、且至少占全卷页数的这个比例，才算页眉页脚。
+ *
+ * 不用「≥ 2 页」：10 份真卷里，去掉数字后同一文字、同一高度恰好出现在 2 页上的全是正文——
+ * 「Read the following passage and choose the best answer to Question 25-27.」与「…28-30.」都在
+ * 2023答案 第 10、11 页页首 3.66% 处，「D.270」「D.2.7」、「分值3分」「分值4分」、「答案解析：」同理。
+ * 真正的页眉页脚几乎每页都有（2024答案 27 页全有），所以门槛取「≥ 3 页且 ≥ 半数页」。代价是 2 页的
+ * 文档认不出重复页眉（页码形状仍由 `isPageNumberLine` 逐页剔除）。 */
+const FURNITURE_MIN_PAGES = 3;
+const FURNITURE_MIN_PAGE_RATIO = 0.5;
+
+/** 文字在各页上不完全相同（只是数字不同）时，还要像页码：去掉数字后剩下的只能是页码用字（「/」「-」
+ * 「第」「页」「共」「page」「of」与标点），且每页的第一个数字 = 页码 + 同一个常数。否则「1.第1题题干」
+ * 「2.第2题题干」这类只差数字的正文碰巧落在各页同一高度，也会被当成页码。 */
+const PAGE_NUMBER_KEY_RE =
+  /^(?:[/\uFF0F\-\u2013\u2014|,\uFF0C.\uFF0E:\uFF1A()\uFF08\uFF09~]|第|页|共|page|of|p)*$/i;
+
+/** 比较用的文字：去掉数字（页码）、空白，统一小写。 */
+function furnitureKey(text: string): string {
+  return text.replace(/\d+/g, "").replace(/\s+/g, "").toLowerCase();
+}
+
+function inFurnitureBand(line: PositionedLine): boolean {
+  return line.yTop <= FURNITURE_BAND_PERCENT || line.yTop >= 100 - FURNITURE_BAND_PERCENT;
+}
+
+/**
+ * 整卷剔除重复的页眉页脚（见模块说明「10d」一节）：落在上下外缘（`FURNITURE_BAND_PERCENT`）、去掉数字后
+ * 文字相同、行顶高度相近（`FURNITURE_Y_TOLERANCE`）的行，出现在 ≥ `FURNITURE_MIN_PAGES` 页且 ≥ 全卷
+ * `FURNITURE_MIN_PAGE_RATIO` 的页上，并且要么每页原文完全相同（跑页眉），要么像页码（去掉数字后很短、
+ * 数字随页码同步递增，见 `PAGE_NUMBER_KEY_RE`），就从每一页里删掉；删掉之后重新拼每页的 `text`、重算 `startOffset`
+ * （与 `reconstructReadingOrderDetailed` 同一约定：行与行之间一个 `"\n"`）。`removed` 列出删掉的行，便于
+ * 核对。没有命中时原样返回（同一批对象）。
+ */
+export function removeRepeatedPageFurniture(pages: readonly ReadingOrderPage[]): {
+  pages: ReadingOrderPage[];
+  removed: { pageNumber: number; text: string }[];
+} {
+  const threshold = Math.max(FURNITURE_MIN_PAGES, Math.ceil(pages.length * FURNITURE_MIN_PAGE_RATIO));
+  // 每个 key 下按行顶聚类：簇里记下出现过的页码与原文。
+  interface Cluster {
+    y: number;
+    pages: Set<number>;
+    texts: Set<string>;
+    /** 每页第一个数字 - 页码（没有数字时为 null）。 */
+    offsets: Set<number | null>;
+  }
+  const clusters = new Map<string, Cluster[]>();
+  for (const page of pages) {
+    for (const line of page.lines) {
+      if (!inFurnitureBand(line)) continue;
+      const key = furnitureKey(line.text);
+      const list = clusters.get(key) ?? [];
+      let cluster = list.find((c) => Math.abs(c.y - line.yTop) <= FURNITURE_Y_TOLERANCE);
+      if (!cluster) {
+        cluster = { y: line.yTop, pages: new Set(), texts: new Set(), offsets: new Set() };
+        list.push(cluster);
+      }
+      const firstNumber = /\d+/.exec(line.text)?.[0];
+      cluster.pages.add(page.pageNumber);
+      cluster.texts.add(line.text.trim());
+      cluster.offsets.add(firstNumber === undefined ? null : Number.parseInt(firstNumber, 10) - page.pageNumber);
+      clusters.set(key, list);
+    }
+  }
+  const qualifies = (key: string, cluster: Cluster): boolean => {
+    if (cluster.pages.size < threshold) return false;
+    // 每页完全相同：跑页眉 / 卷首标题横幅。
+    if (cluster.texts.size === 1) return true;
+    // 只是数字不同：得像页码（见 `PAGE_NUMBER_KEY_RE`）。
+    const [offset] = [...cluster.offsets];
+    return PAGE_NUMBER_KEY_RE.test(key) && cluster.offsets.size === 1 && offset !== null;
+  };
+  const isFurniture = (line: PositionedLine): boolean => {
+    if (!inFurnitureBand(line)) return false;
+    const key = furnitureKey(line.text);
+    const cluster = clusters.get(key)?.find((c) => Math.abs(c.y - line.yTop) <= FURNITURE_Y_TOLERANCE);
+    return cluster !== undefined && qualifies(key, cluster);
+  };
+
+  const removed: { pageNumber: number; text: string }[] = [];
+  const cleaned = pages.map((page) => {
+    if (!page.lines.some(isFurniture)) return page;
+    const kept: PositionedLine[] = [];
+    let offset = 0;
+    for (const line of page.lines) {
+      if (isFurniture(line)) {
+        removed.push({ pageNumber: page.pageNumber, text: line.text });
+        continue;
+      }
+      kept.push({ ...line, startOffset: offset });
+      offset += line.text.length + 1;
+    }
+    return { pageNumber: page.pageNumber, text: kept.map((line) => line.text).join("\n"), lines: kept };
+  });
+  return { pages: cleaned, removed };
 }

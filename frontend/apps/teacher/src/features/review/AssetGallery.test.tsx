@@ -28,6 +28,7 @@ import {
   type ReviewAction,
   type ReviewAsset,
   type ReviewDocument,
+  type ReviewLooseImage,
   type ReviewQuestion,
   type ReviewState,
 } from "./reviewMachine";
@@ -89,9 +90,14 @@ function makeQuestion(assets: ReviewAsset[], over: Partial<ReviewQuestion> = {})
     score: 5,
     page: 1,
     bbox: REGION,
-    regions: [{ id: "r-1", pageId: "p-1", pageNumber: 1, bbox: REGION, position: 0 }],
+    regions: [{ id: "r-1", pageId: "p-1", pageNumber: 1, bbox: REGION, position: 0, source: "manual" }],
+    answerRegions: [],
     assets,
     tags: [],
+    aiTagNames: [],
+    tagSuggestions: [],
+    materialId: null,
+    materialOrder: null,
     status: "pending",
     needsHumanReview: false,
     confidence: 0.9,
@@ -423,5 +429,67 @@ describe("AssetGallery", () => {
     await mount(makeQuestion([]));
     expect(container.querySelector(".asset-gallery-empty")).not.toBeNull();
     expect(container.querySelector("[data-asset-rebuild]")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10e §四.1：从待绑定图片绑过来的图——「解除绑定」代替「删除」
+// ---------------------------------------------------------------------------
+
+describe("AssetGallery · 10e 解除绑定", () => {
+  const LOOSE: ReviewLooseImage = {
+    id: "li-1",
+    pageNumber: 1,
+    bbox: { x: 10, y: 50, width: 30, height: 8 },
+    status: "bound",
+    reason: "after_answer",
+    candidates: [],
+    boundQuestionId: "q-1",
+    boundMaterialId: null,
+    boundAssetId: "a-loose",
+  };
+
+  async function mountWithLoose(onUnbindLooseImage: (id: string) => void, looseBusy = false) {
+    const dispatch = vi.fn();
+    const question = makeQuestion([
+      asset({ id: "a-loose", bbox: LOOSE.bbox }),
+      asset({ id: "a-plain", bbox: { x: 50, y: 10, width: 20, height: 10 } }),
+    ]);
+    await act(async () => {
+      root.render(
+        createElement(AssetGallery, {
+          question,
+          selectedAssetId: null,
+          dispatch,
+          looseImagesByAssetId: new Map([["a-loose", LOOSE]]),
+          onUnbindLooseImage,
+          looseBusy,
+        }),
+      );
+    });
+    return dispatch;
+  }
+
+  it("绑定建出的那张图标「来自待绑定图片」、只有「解除绑定」；别的图照旧是「删除」", async () => {
+    const onUnbind = vi.fn();
+    const dispatch = await mountWithLoose(onUnbind);
+    const loose = container.querySelector<HTMLElement>('[data-asset-id="a-loose"]')!;
+    const plain = container.querySelector<HTMLElement>('[data-asset-id="a-plain"]')!;
+    expect(loose.textContent).toContain("来自待绑定图片");
+    expect(loose.querySelector("[data-asset-remove]")).toBeNull();
+    expect(plain.querySelector("[data-asset-remove]")).not.toBeNull();
+    expect(plain.querySelector("[data-asset-unbind]")).toBeNull();
+
+    await act(async () => {
+      loose.querySelector<HTMLButtonElement>('[data-asset-unbind="li-1"]')!.click();
+    });
+    expect(onUnbind).toHaveBeenCalledWith("li-1");
+    // 不走本地 REMOVE_ASSET（那张图由服务端删）。
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("有请求在路上时「解除绑定」禁用", async () => {
+    await mountWithLoose(vi.fn(), true);
+    expect(container.querySelector<HTMLButtonElement>("[data-asset-unbind]")!.disabled).toBe(true);
   });
 });

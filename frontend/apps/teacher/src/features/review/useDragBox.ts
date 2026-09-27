@@ -15,6 +15,14 @@
  * 裁剪/移动/缩放的数学**不在这里**——全部委托给 `@jianti/domain` 的 `review/boxMath`，与数值
  * 微调框（step 0.1）共用同一条路径，从根上消除"拖拽结果和手动输入对不上"那一类 bug（§3.3 末段）。
  *
+ * **点击死区**（10e 验收前的回归修复）：指针离按下点不到 `DRAG_THRESHOLD_PX` 之前一帧都不派发。点一下选中的题框
+ * （焦点停在框上好按 Enter 通过）在真浏览器里常带一次零位移或亚像素的 `pointermove`；而 `applyMove` 会把越出页边的
+ * 自动框钳回页内——没有死区时这一下就把整题翻成 manual，下一次通过时把从没拖过的框 `PUT` 上去（真卷上跨页的英语
+ * 第 21 题就是这样被冻成 manual 的）。越过死区之后仍从按下点算增量，框跟手、不跳。
+ *
+ * 10e：拖的是答案区（`kind: "answer"`）时派发 `PATCH_ANSWER_BOX`（带题目与页码的显式目标），与数字输入同一个 action；
+ * 题框与题图照旧派发 `PATCH_BOX`。
+ *
  * 导出的纯件（`computeDragBox`、`createRafCoalescer`）是给测试用的：它们不碰 React、不碰 DOM。
  */
 
@@ -29,12 +37,18 @@ import type { BBox, ReviewAction } from "./reviewMachine";
 export type DragMode = "move" | "resize";
 
 /**
+ * 指针离按下点至少这么远（屏幕像素）才算开始拖——之内的移动一律当成「点击」，不派发任何框变更。
+ * 3px 与常见系统的拖拽阈值同量级：够吃掉点按时的手抖与亚像素抖动，又小到察觉不出「拖不动」。
+ */
+export const DRAG_THRESHOLD_PX = 3;
+
+/**
  * 一次拖拽要改哪个框 —— `BoxOverlay` 在 `onPointerDown` 时把它交给 `beginDrag`。
- * `targetId` 对 region 是 region 的 id（reducer 按 `pageNumber` 定位，id 只用于审计），
+ * `targetId` 对 region / answer 是它的 id（reducer 按 `pageNumber` 定位，id 只用于审计），
  * 对 asset 是资产 id（reducer 按 id 匹配）。
  */
 export interface DragTarget {
-  kind: "region" | "asset";
+  kind: "region" | "asset" | "answer";
   questionId: string;
   targetId: string;
   pageNumber: number;
@@ -157,6 +171,25 @@ export function createRafCoalescer<T>(
 
 interface ActiveDrag extends DragSnapshot {
   pageNumber: number;
+  kind: DragTarget["kind"];
+  questionId: string;
+  /** 指针是否已经越过死区（越过之后才开始派发）。 */
+  moved: boolean;
+}
+
+/** 合并器里排着的一帧：算好的框 + 它属于哪个目标（答案区要带显式目标派发）。 */
+interface PendingFrame {
+  box: Box;
+  kind: DragTarget["kind"];
+  questionId: string;
+  pageNumber: number;
+}
+
+/** 一帧 → action：答案区走 `PATCH_ANSWER_BOX`（显式目标），题框 / 题图走 `PATCH_BOX`（目标由拖拽态决定）。 */
+function frameAction(frame: PendingFrame): ReviewAction {
+  return frame.kind === "answer"
+    ? { type: "PATCH_ANSWER_BOX", questionId: frame.questionId, pageNumber: frame.pageNumber, box: frame.box }
+    : { type: "PATCH_BOX", box: frame.box };
 }
 
 export interface UseDragBoxOptions {
@@ -184,10 +217,10 @@ export function useDragBox({ dispatch, pageRefs }: UseDragBoxOptions): UseDragBo
     dispatchRef.current = dispatch;
   }, [dispatch]);
 
-  const coalescerRef = useRef<RafCoalescer<Box> | null>(null);
+  const coalescerRef = useRef<RafCoalescer<PendingFrame> | null>(null);
   if (coalescerRef.current === null) {
-    coalescerRef.current = createRafCoalescer<Box>((box) => {
-      dispatchRef.current({ type: "PATCH_BOX", box });
+    coalescerRef.current = createRafCoalescer<PendingFrame>((frame) => {
+      dispatchRef.current(frameAction(frame));
     });
   }
 
@@ -207,6 +240,9 @@ export function useDragBox({ dispatch, pageRefs }: UseDragBoxOptions): UseDragBo
         startY: event.clientY,
         box: { ...target.bbox },
         pageNumber: target.pageNumber,
+        kind: target.kind,
+        questionId: target.questionId,
+        moved: false,
       };
       const element = pageRefs.current?.get(target.pageNumber);
       // happy-dom 等非浏览器环境没有指针捕获——真浏览器里这是"拖出元素边界仍能继续拖"的关键。
@@ -232,10 +268,21 @@ export function useDragBox({ dispatch, pageRefs }: UseDragBoxOptions): UseDragBo
     (event: ReactPointerEvent) => {
       const snapshot = snapshotRef.current;
       if (!snapshot) return;
+      // 死区：还没离开按下点 `DRAG_THRESHOLD_PX` 之前是「点击」，一帧都不派发（见文件头）。越过一次就一直算拖。
+      if (!snapshot.moved) {
+        const distance = Math.hypot(event.clientX - snapshot.startX, event.clientY - snapshot.startY);
+        if (distance < DRAG_THRESHOLD_PX) return;
+        snapshot.moved = true;
+      }
       const rect = pageRefs.current?.get(snapshot.pageNumber)?.getBoundingClientRect();
       if (!rect) return;
       // 同步算出裁剪后的框（本帧拖拽的即时反馈不依赖 dispatch 时机），但 dispatch 走 rAF 合并。
-      coalescerRef.current?.schedule(computeDragBox(snapshot, event, rect));
+      coalescerRef.current?.schedule({
+        box: computeDragBox(snapshot, event, rect),
+        kind: snapshot.kind,
+        questionId: snapshot.questionId,
+        pageNumber: snapshot.pageNumber,
+      });
     },
     [pageRefs],
   );

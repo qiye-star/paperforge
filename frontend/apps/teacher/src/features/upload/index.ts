@@ -63,10 +63,15 @@ export {
   buildTextParseResult,
   type AssembledDocumentText,
   type TextParseResult,
+  type TextParseResultDiagnostic,
   type TextParseResultImage,
+  type TextParseResultLooseImage,
+  type TextParseResultMaterial,
+  type TextParseResultNeighbor,
   type TextParseResultOption,
   type TextParseResultQuestion,
   type TextParseResultSection,
+  type TextParseResultSpan,
 } from "./hooks/buildTextParseResult";
 // ── T12 上传编排 ─────────────────────────────────────────────
 export {

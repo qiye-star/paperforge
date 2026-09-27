@@ -20,6 +20,8 @@ interface ModelSelectPanelProps {
   isLoading: boolean;
   hasError: boolean;
   selectedProfileId: string | null;
+  /** 学校管理员设的全校默认（`GET /models` 的 `defaultProfileId`），没有手动选择时优先用它。 */
+  defaultProfileId?: string | null;
   onSelect: (profileId: string) => void;
 }
 
@@ -28,11 +30,16 @@ export function ModelSelectPanel({
   isLoading,
   hasError,
   selectedProfileId,
+  defaultProfileId = null,
   onSelect,
 }: ModelSelectPanelProps) {
   const enabled = profiles.filter((profile) => profile.enabled);
-  // 面板要显示的回退值（没有显式选择时就是它）。
-  const fallbackId = enabled[0]?.id ?? null;
+  // 面板要显示的回退值（没有显式选择时就是它）：全校默认 → 第一个支持看图的 → 第一个启用的。
+  const fallbackId =
+    enabled.find((profile) => profile.id === defaultProfileId)?.id ??
+    enabled.find((profile) => profile.isMultimodal)?.id ??
+    enabled[0]?.id ??
+    null;
 
   // 把回退值上报给页面：页面用它既喂面板（显示）也喂上传编排（实际入队），两处同一个值。
   // 这条 effect 必须在下面几个早退之前调用（hooks 规则）；`isLoading`/`hasError`/无启用配置时

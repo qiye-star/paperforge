@@ -222,3 +222,43 @@ describe("ReviewStatusBar", () => {
     expect(disabled.textContent).toContain("没有待入库的题目");
   });
 });
+
+describe("ReviewStatusBar · 10e 视图菜单", () => {
+  async function renderWithViewMenu(showConnectors: boolean, onToggleConnectors?: (next: boolean) => void) {
+    await act(async () => {
+      root.render(
+        createElement(ReviewStatusBar, {
+          document: doc("with_answers"),
+          stats: stats(),
+          zoom: 82,
+          dispatch: vi.fn() as Dispatch<ReviewAction>,
+          onImportAnswers: vi.fn(),
+          onOpenDocumentDetails: vi.fn(),
+          onRemoveAllFromBank: vi.fn(),
+          onApproveAll: vi.fn(),
+          showConnectors,
+          onToggleConnectors,
+        }),
+      );
+    });
+  }
+
+  it("「视图」菜单里的「显示连线」勾选框反映当前值，切换回调新值", async () => {
+    const onToggle = vi.fn();
+    await renderWithViewMenu(true, onToggle);
+    const menu = container.querySelector<HTMLElement>("[data-view-menu]")!;
+    expect(menu.querySelector("summary")!.textContent).toContain("视图");
+    const checkbox = menu.querySelector<HTMLInputElement>("[data-view-connectors]")!;
+    expect(checkbox.checked).toBe(true);
+    expect(menu.textContent).toContain("显示连线");
+    await act(async () => {
+      checkbox.click();
+    });
+    expect(onToggle).toHaveBeenCalledWith(false);
+  });
+
+  it("不传切换回调就不渲染视图菜单（旧调用点不受影响）", async () => {
+    await renderWithViewMenu(true);
+    expect(container.querySelector("[data-view-menu]")).toBeNull();
+  });
+});

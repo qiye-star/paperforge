@@ -13,15 +13,33 @@
  * - 一个 mutation，调用方传入"本题落定后的完整名字列表"。
  *
  * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
+ *
+ * ## 「AI 建议」标签（docs/rebuild/10d §四）
+ *
+ * 识题后的分类调用把置信度 < 0.7 的标签写成**建议**（`QuestionReviewOut.tagSuggestions`），由教师
+ * 采纳或忽略：
+ *   `useAcceptTagSuggestion()`  → POST   /questions/{id}/tag-suggestions/{sid}/accept（挂上、来源记 manual、
+ *                                 删建议；回执＝落定后的**整题**标签，同 `PUT …/tags`）
+ *   `useDismissTagSuggestion()` → DELETE /questions/{id}/tag-suggestions/{sid}（只删建议，204）
+ *
+ * 两个 mutation 都失效 `qk.documentReview(documentId)`：建议清单只在审核组合 GET 里，重取让服务端给
+ * 权威状态（审核台用 MERGE 合并，脏题保留本地版本，不打断编辑）；采纳还可能新建一个租户标签，所以
+ * 同时失效 `qk.tags()`（与 `useSetQuestionTags` 一致）。调用方拿回执先把本地状态改对，重取只是兜底。
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { components } from "../generated/schema";
-import { apiFetchJson, jsonRequest } from "../http";
+import { apiFetch, apiFetchJson, jsonRequest } from "../http";
 import { qk } from "./keys";
 
 export type TagOut = components["schemas"]["TagOut"];
+export type TagSource = components["schemas"]["TagSource"];
+export type TagSuggestionOut = components["schemas"]["TagSuggestionOut"];
 export type QuestionTagsUpdateRequest = components["schemas"]["QuestionTagsUpdateRequest"];
+
+function tagSuggestionPath(questionId: string, suggestionId: string): string {
+  return `/questions/${encodeURIComponent(questionId)}/tag-suggestions/${encodeURIComponent(suggestionId)}`;
+}
 
 /** `GET /tags`（本租户标签词表，按名称排序）。 */
 export async function fetchTags(): Promise<TagOut[]> {
@@ -40,8 +58,60 @@ export async function putQuestionTags(
   );
 }
 
+/**
+ * `POST /questions/{id}/tag-suggestions/{sid}/accept`——采纳一条「AI 建议」，返回落定后的整题标签
+ * （题上已有同名标签时幂等，只删建议）。
+ */
+export async function acceptQuestionTagSuggestion(
+  questionId: string,
+  suggestionId: string,
+): Promise<TagOut[]> {
+  return apiFetchJson<TagOut[]>(`${tagSuggestionPath(questionId, suggestionId)}/accept`, {
+    method: "POST",
+  });
+}
+
+/** `DELETE /questions/{id}/tag-suggestions/{sid}`——忽略一条「AI 建议」（204，不影响题上已有标签）。 */
+export async function dismissQuestionTagSuggestion(
+  questionId: string,
+  suggestionId: string,
+): Promise<void> {
+  await apiFetch(tagSuggestionPath(questionId, suggestionId), { method: "DELETE" });
+}
+
 export function useTags() {
   return useQuery({ queryKey: qk.tags(), queryFn: fetchTags });
+}
+
+/** 采纳「AI 建议」：`mutate(suggestionId)`，成功回调拿到整题标签（调用方据此替换本地状态）。 */
+export function useAcceptTagSuggestion(
+  questionId: string | null | undefined,
+  documentId: string | null | undefined,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (suggestionId: string) =>
+      acceptQuestionTagSuggestion(questionId as string, suggestionId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.tags() });
+      if (documentId) void queryClient.invalidateQueries({ queryKey: qk.documentReview(documentId) });
+    },
+  });
+}
+
+/** 忽略「AI 建议」：`mutate(suggestionId)`。 */
+export function useDismissTagSuggestion(
+  questionId: string | null | undefined,
+  documentId: string | null | undefined,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (suggestionId: string) =>
+      dismissQuestionTagSuggestion(questionId as string, suggestionId),
+    onSuccess: () => {
+      if (documentId) void queryClient.invalidateQueries({ queryKey: qk.documentReview(documentId) });
+    },
+  });
 }
 
 /**

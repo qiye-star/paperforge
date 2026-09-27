@@ -22,12 +22,15 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Canvas as NodeCanvas, SKRSContext2D } from "@napi-rs/canvas";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { associateImagesToQuestions } from "../src/pdf/associateImages.ts";
 import { extractImages, type ExtractedImage, type OperatorList } from "../src/pdf/extractImages.ts";
 import { groupOptions, type OptionCandidate } from "../src/pdf/groupOptions.ts";
-import { parseQuestions, type LineSpan, type PageBreak } from "../src/pdf/parseQuestions.ts";
-import { parseSections } from "../src/pdf/parseSections.ts";
-import { reconstructReadingOrderDetailed, type TextItemLike } from "../src/pdf/readingOrder.ts";
+import {
+  reconstructReadingOrderDetailed,
+  type ReadingOrderPage,
+  type TextItemLike,
+} from "../src/pdf/readingOrder.ts";
+import { roleHintOf } from "../src/pdf/imageZones.ts";
+import { assembleTextLayerPages, parseTextLayerDocument } from "../src/pdf/textLayerDocument.ts";
 
 interface PageArtifact {
   pageNumber: number;
@@ -78,11 +81,8 @@ async function main(): Promise<void> {
   const pdf = await getDocument({ data }).promise;
 
   const pages: PageArtifact[] = [];
-  const pageBreaks: PageBreak[] = [];
-  const lineSpans: LineSpan[] = [];
+  const readingOrderPages: ReadingOrderPage[] = [];
   const allImages: ExtractedImage[] = [];
-  const fullTextParts: string[] = [];
-  let cursor = 0;
   const noObjs = { get: () => undefined };
 
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
@@ -128,28 +128,20 @@ async function main(): Promise<void> {
     writeFileSync(join(outDir, `${stem}.p${pageNumber}.jpg`), jpegBuffer);
 
     pages.push({ pageNumber, text: pageText, imageHints, jpegWidth, jpegHeight });
-    pageBreaks.push({ pageNumber, startOffset: cursor });
-    // lines[i].startOffset 是这一行在**本页自己**的 pageText 里的相对偏移量——加上
-    // 这一页在整卷拼接文本里的起点（cursor），换算成 parseQuestions() 要的绝对偏移量。
-    for (const line of lines) {
-      lineSpans.push({
-        pageNumber,
-        startOffset: cursor + line.startOffset,
-        endOffset: cursor + line.startOffset + line.text.length,
-        y: line.y,
-        xStart: line.xStart,
-        xEnd: line.xEnd,
-      });
-    }
-    fullTextParts.push(pageText);
-    cursor += pageText.length + 1; // 与 fullTextParts.join("\n") 的实际拼接方式对齐
+    readingOrderPages.push({ pageNumber, text: pageText, lines });
   }
 
-  const fullText = fullTextParts.join("\n");
-  const sections = parseSections(fullText);
-  const parsedQuestions = parseQuestions(fullText, sections, pageBreaks, lineSpans);
-  const associations = associateImagesToQuestions(allImages, parsedQuestions);
-  const questions = associations.map(({ question: q, images }) => ({
+  // 与教师端 buildTextParseResult.ts::assembleDocumentText 同一个拼接实现：整卷剔除重复页眉页脚，
+  // 再按「逐页文本用 \n 相连」换算整卷绝对偏移量（含 10d 的行顶/行底/栏边界）。
+  const { fullText, pageBreaks, lineSpans, removedFurniture } = assembleTextLayerPages(readingOrderPages);
+  // 与教师端 buildTextParseResult.ts 共用同一条整卷流水线（题目、材料、诊断、图片分区、框并图）。
+  const { sections, questions: associations, materials, diagnostics, looseImages } = parseTextLayerDocument({
+    fullText,
+    pageBreaks,
+    lineSpans,
+    images: allImages,
+  });
+  const questions = associations.map(({ question: q, images, zones }) => ({
     sectionLabel: q.sectionLabel,
     number: q.number,
     type: q.type,
@@ -160,10 +152,10 @@ async function main(): Promise<void> {
     score: q.score,
     pageNumber: q.pageNumber,
     sourcePages: [q.pageNumber],
-    // 08b 第二阶段：按坐标归属到这道题的图片（见 associateImages.ts）。role_hint/
-    // option_key/kind/label 需要视觉路径确认或人工审核，纯几何归属阶段留空——
-    // 后端 deserialize_parsed_image() 对这几个字段都是可选的（.get() 取不到时为 None）。
-    images: images.map((img) => ({
+    // 按坐标归属到这道题的图片（10e：见 imageZones.ts，空档里的图不在这里、在顶层 looseImages）。
+    // roleHint 只区分答案区的图（"answer"）与题图（null）；option_key/kind/label 需要视觉路径确认或
+    // 人工审核，纯几何归属阶段留空——后端 deserialize_parsed_image() 对这几个字段都是可选的（.get() 取不到时为 None）。
+    images: images.map((img, index) => ({
       imageId: img.imageId,
       pageNumber: img.pageNumber,
       x: img.box.x,
@@ -172,7 +164,7 @@ async function main(): Promise<void> {
       height: img.box.height,
       nativeWidth: img.nativeWidth,
       nativeHeight: img.nativeHeight,
-      roleHint: null as string | null,
+      roleHint: roleHintOf(zones[index] ?? "question") as string | null,
       optionKey: null as string | null,
       kind: null as string | null,
       label: null as string | null,
@@ -180,6 +172,12 @@ async function main(): Promise<void> {
     tags: [] as string[],
     confidence: 1.0,
     answerSource: q.answerSource,
+    // 10d §1.1：逐页、逐段（题面 / 答案区）的题目框，与 buildTextParseResult.ts 同形状。
+    spans: q.spans.map((span) => ({
+      pageNumber: span.pageNumber,
+      part: span.part,
+      bbox: { x: span.bbox.x, y: span.bbox.y, width: span.bbox.width, height: span.bbox.height },
+    })),
   }));
 
   const textParseResult = {
@@ -191,6 +189,41 @@ async function main(): Promise<void> {
       isQuestionSection: s.isQuestionSection,
     })),
     questions,
+    // 10d §1.1：疑似吞题 / 疑似漏识别题号，审核台漏题检查条的数据来源之一。
+    diagnostics: diagnostics.map((d) => ({
+      kind: d.kind,
+      sectionLabel: d.sectionLabel,
+      number: d.number,
+      pageNumber: d.pageNumber,
+      y: d.y,
+      text: d.text,
+    })),
+    // 10d §三：阅读材料（节首 / 显式说明 / 两题之间），成员题号是路径 A 的假设，由视觉核实。
+    materials: materials.map((m) => ({
+      materialKey: m.materialKey,
+      sectionLabel: m.sectionLabel,
+      content: m.content,
+      pageNumber: m.pageNumber,
+      spans: m.spans.map((span) => ({
+        pageNumber: span.pageNumber,
+        part: span.part,
+        bbox: { x: span.bbox.x, y: span.bbox.y, width: span.bbox.width, height: span.bbox.height },
+      })),
+      memberNumbers: [...m.memberNumbers],
+      origin: m.origin,
+    })),
+    // 10e §1.3：空档里的图（上一题答案区之后 / 下一题带引用提示词 / 节首），不自动绑定，等教师在审核台处理。
+    looseImages: looseImages.map((l) => ({
+      imageId: l.image.imageId,
+      pageNumber: l.image.pageNumber,
+      bbox: { x: l.image.box.x, y: l.image.box.y, width: l.image.box.width, height: l.image.box.height },
+      nativeWidth: l.image.nativeWidth,
+      nativeHeight: l.image.nativeHeight,
+      before: l.before ? { sectionLabel: l.before.sectionLabel, number: l.before.number } : null,
+      after: l.after ? { sectionLabel: l.after.sectionLabel, number: l.after.number } : null,
+      suggested: l.suggested,
+      reason: l.reason,
+    })),
   };
 
   writeFileSync(join(outDir, `${stem}.text_parse_result.json`), JSON.stringify(textParseResult, null, 2));
@@ -212,7 +245,9 @@ async function main(): Promise<void> {
 
   console.log(
     `${stem}: ${pdf.numPages} 页，解析出 ${questions.length} 道题，` +
-      `${sections.length} 个节，${pages.reduce((n, p) => n + p.imageHints.length, 0)} 组图片候选`,
+      `${sections.length} 个节，${pages.reduce((n, p) => n + p.imageHints.length, 0)} 组图片候选，` +
+      `${diagnostics.length} 条解析诊断，${materials.length} 则材料，${looseImages.length} 张待绑定图片，` +
+      `剔除页眉页脚 ${removedFurniture.length} 行`,
   );
   console.log(`OPS 常量健全性检查（应为数字）：save=${OPS.save}`);
 }

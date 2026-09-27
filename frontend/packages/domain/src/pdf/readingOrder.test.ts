@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { reconstructReadingOrder, reconstructReadingOrderDetailed, type TextItemLike } from "./readingOrder";
+import {
+  isPageNumberLine,
+  reconstructReadingOrder,
+  reconstructReadingOrderDetailed,
+  removeRepeatedPageFurniture,
+  type ReadingOrderPage,
+  type TextItemLike,
+} from "./readingOrder";
 
 /** 构造一个最小 TextItem：只关心 (x, y) 与字号（用于聚类容差），字号默认 12pt。 */
 function item(str: string, x: number, y: number, fontSize = 12): TextItemLike {
@@ -38,11 +45,11 @@ describe("reconstructReadingOrder", () => {
     expect(reconstructReadingOrder(items, PAGE)).toBe("正文第一行");
   });
 
-  it("剔除页眉短文本，但不误杀页边距附近的正常长文本", () => {
-    const shortHeader = item("拣题", 280, 830); // 顶部 5%（>= 799.9）以内，且很短
+  it("10d：边距里的短正文不再被扔掉——单页上看不出它是不是页眉，交给整卷的重复判定", () => {
+    const shortNearTop = item("拣题", 280, 830); // 顶部 5%（>= 799.9）以内，且很短
     const longNearTop = item("这是一段位于页面上方但内容较长的正文标题文字", 100, 810);
-    const ordered = reconstructReadingOrder([shortHeader, longNearTop], PAGE);
-    expect(ordered).not.toContain("拣题");
+    const ordered = reconstructReadingOrder([shortNearTop, longNearTop], PAGE);
+    expect(ordered).toContain("拣题");
     expect(ordered).toContain("这是一段位于页面上方但内容较长的正文标题文字");
   });
 
@@ -163,5 +170,152 @@ describe("reconstructReadingOrderDetailed——08b 第二阶段：位置信息�
 
   it("空输入返回空 lines 数组", () => {
     expect(reconstructReadingOrderDetailed([], PAGE)).toEqual({ text: "", lines: [] });
+  });
+});
+
+describe("reconstructReadingOrderDetailed——10d §1.1：行顶/行底与所在栏", () => {
+  /** pt（原点左下）→ 百分比（原点左上）的 y，与 coords.ts 同一公式。 */
+  const pctY = (yPt: number) => ((PAGE.pageHeight - yPt) / PAGE.pageHeight) * 100;
+
+  it("行顶 = 基线 + 0.86 倍字高、行底 = 基线 - 0.2 倍字高，换成百分比后 yTop < y < yBottom", () => {
+    const { lines } = reconstructReadingOrderDetailed([item("第一行", 100, 700, 10)], PAGE);
+    const line = lines[0];
+    expect(line?.yTop).toBeCloseTo(pctY(700 + 10 * 0.86));
+    expect(line?.yBottom).toBeCloseTo(pctY(700 - 10 * 0.2));
+    expect(line?.yTop ?? 0).toBeLessThan(line?.y ?? 0);
+    expect(line?.y ?? 0).toBeLessThan(line?.yBottom ?? 0);
+  });
+
+  it("同一行里字号不同：行顶取最高的字形上沿，行底取最低的字形下沿", () => {
+    // 大字（16pt，基线 700）与同一行带里的小字（8pt，基线 697，下标）。
+    const { lines } = reconstructReadingOrderDetailed([item("大", 100, 700, 16), item("小", 120, 697, 8)], PAGE);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.yTop).toBeCloseTo(pctY(700 + 16 * 0.86));
+    expect(lines[0]?.yBottom).toBeCloseTo(pctY(Math.min(700 - 16 * 0.2, 697 - 8 * 0.2)));
+  });
+
+  it("TextItem.height 为 0 时退回变换矩阵推出的字号", () => {
+    const zeroHeight: TextItemLike = { str: "行", transform: [1, 0, 0, 12, 100, 700], width: 6, height: 0 };
+    const { lines } = reconstructReadingOrderDetailed([zeroHeight], PAGE);
+    expect(lines[0]?.yTop).toBeCloseTo(pctY(700 + 12 * 0.86));
+  });
+
+  it("单栏页：所在栏恒为 0~100", () => {
+    const { lines } = reconstructReadingOrderDetailed([item("第一行", 100, 700), item("第二行", 100, 650)], PAGE);
+    expect(lines.map((l) => [l.columnXStart, l.columnXEnd])).toEqual([
+      [0, 100],
+      [0, 100],
+    ]);
+  });
+
+  it("两栏页：左栏的行落在 0~分栏点，右栏的行落在分栏点~100", () => {
+    const items = [item("左上", 80, 700), item("左下", 80, 650), item("右上", 340, 700), item("右下", 340, 650)];
+    const { lines } = reconstructReadingOrderDetailed(items, PAGE);
+    // 分栏点 = 两段起点的中点 (80+340)/2 = 210pt。
+    const split = (210 / PAGE.pageWidth) * 100;
+    for (const line of lines.slice(0, 2)) {
+      expect(line.columnXStart).toBe(0);
+      expect(line.columnXEnd).toBeCloseTo(split);
+    }
+    for (const line of lines.slice(2)) {
+      expect(line.columnXStart).toBeCloseTo(split);
+      expect(line.columnXEnd).toBeCloseTo(100);
+    }
+  });
+});
+
+describe("页眉页脚（10d）：逐页只认页码形状，整卷再剔重复行", () => {
+  const H = PAGE.pageHeight;
+
+  it("真卷里被旧规则误删的边距正文全部保留（2021答案 第 7 页页首「B.dog」、各卷的标签/分值/答案行）", () => {
+    // 2021答案 第 7 页实测：「B.dog」基线 y=802.39pt（页高 841.92，落在顶部 5% 里）。
+    const items = [item("B.dog", 83, 802.39), item("C.mouse", 83, 786.6), item("D.rabbit", 83, 771.4)];
+    expect(reconstructReadingOrder(items, { pageWidth: 595, pageHeight: 841.92 })).toBe("B.dog\nC.mouse\nD.rabbit");
+    for (const text of ["正确答案:", "答案解析：", "分值3分", "A", "C.C", "D.食物短缺", "一位小数）"]) {
+      expect(isPageNumberLine(text, H * 0.97, H)).toBe(false);
+      expect(isPageNumberLine(text, H * 0.03, H)).toBe(false);
+    }
+  });
+
+  it("边距里整行是页码形状的照样剔除：「1 / 25」「第 3 页」「第3页 共25页」「- 3 -」「Page 3 of 25」", () => {
+    for (const text of ["1 / 25", "1／25", "第 3 页", "第3页 共25页", "第3页/共25页", "共25页 第3页", "- 3 -", "— 3 —", "Page 3", "Page 3 of 25"]) {
+      expect(isPageNumberLine(text, H * 0.02, H)).toBe(true);
+      expect(isPageNumberLine(text, H * 0.98, H)).toBe(true);
+    }
+    const items = [item("正文", 100, 400), item("第3页 共25页", 260, 20), item("- 3 -", 280, 830)];
+    expect(reconstructReadingOrder(items, PAGE)).toBe("正文");
+  });
+
+  it("单独的数字只在页面最底部才算页码；页码形状不在边距里时不剔除（正文里的「1/2」答案行）", () => {
+    expect(isPageNumberLine("3", H * 0.02, H)).toBe(true);
+    expect(isPageNumberLine("3", H * 0.98, H)).toBe(false);
+    expect(isPageNumberLine("1/2", H * 0.5, H)).toBe(false);
+    expect(isPageNumberLine("第 3 页", H * 0.5, H)).toBe(false);
+  });
+
+  /** 一页只有给定的几行（行顶百分比），`startOffset` 按行拼接算好。 */
+  function page(pageNumber: number, rows: readonly [string, number][]): ReadingOrderPage {
+    let offset = 0;
+    const lines = rows.map(([text, top]) => {
+      const line = { text, y: top + 1, xStart: 10, xEnd: 90, startOffset: offset, yTop: top, yBottom: top + 1.3, columnXStart: 0, columnXEnd: 100 };
+      offset += text.length + 1;
+      return line;
+    });
+    return { pageNumber, text: rows.map(([text]) => text).join("\n"), lines };
+  }
+
+  it("每页同一高度的「N/27」页码（2024答案 91.3% 处）与跑页眉整卷剔除，并重算偏移量", () => {
+    const pages = [1, 2, 3, 4].map((n) =>
+      page(n, [
+        ["2024年武汉外国语学校初中部招生机考试题", 3],
+        [`${n}.第${n}题题干`, 20],
+        [`${n}/27`, 91.32],
+      ]),
+    );
+    const { pages: cleaned, removed } = removeRepeatedPageFurniture(pages);
+    expect(removed.map((r) => r.text)).toEqual([
+      "2024年武汉外国语学校初中部招生机考试题",
+      "1/27",
+      "2024年武汉外国语学校初中部招生机考试题",
+      "2/27",
+      "2024年武汉外国语学校初中部招生机考试题",
+      "3/27",
+      "2024年武汉外国语学校初中部招生机考试题",
+      "4/27",
+    ]);
+    expect(cleaned[1]?.text).toBe("2.第2题题干");
+    expect(cleaned[1]?.lines.map((l) => [l.text, l.startOffset])).toEqual([["2.第2题题干", 0]]);
+  });
+
+  it("只在 2 页同一高度重复的正文不剔（2023答案 第 10、11 页页首的两条材料说明、各卷的「分值N分」）", () => {
+    // 其余各页同一位置上是各不相同的正文（去掉数字后也不同），只有这两对在 2 页上撞到一起。
+    const filler = "甲乙丙丁戊己庚辛壬癸";
+    const pages = Array.from({ length: 10 }, (_, i) =>
+      page(i + 1, [
+        [
+          i === 8
+            ? "Read the following passage and choose the best answer to Question 25-27."
+            : i === 9
+              ? "Read the following passage and choose the best answer to Question 28-30."
+              : `${filler[i]}题题干`,
+          3.66,
+        ],
+        [i === 4 ? "分值3分" : i === 5 ? "分值4分" : `${filler[i]}题的解析`, 95],
+      ]),
+    );
+    const { pages: cleaned, removed } = removeRepeatedPageFurniture(pages);
+    expect(removed).toEqual([]);
+    expect(cleaned).toEqual(pages);
+  });
+
+  it("只差数字的正文（题号恰好等于页码）落在各页同一高度也不剔——去掉数字后剩的不是页码用字", () => {
+    const pages = [1, 2, 3, 4].map((n) => page(n, [[`${n}.第${n}题题干`, 5], [`第 ${n} 页 共 4 页`, 95]]));
+    const { removed } = removeRepeatedPageFurniture(pages);
+    expect(removed.map((r) => r.text)).toEqual(["第 1 页 共 4 页", "第 2 页 共 4 页", "第 3 页 共 4 页", "第 4 页 共 4 页"]);
+  });
+
+  it("出现在半数以上页、但不在页面上下外缘的重复行也不剔（正文区的版式巧合）", () => {
+    const pages = [1, 2, 3, 4].map((n) => page(n, [["正确答案:", 50]]));
+    expect(removeRepeatedPageFurniture(pages).removed).toEqual([]);
   });
 });

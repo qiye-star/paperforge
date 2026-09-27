@@ -22,16 +22,42 @@ export * from "./pdf/parseSections";
 // 取值完全相同（"single"|"multiple"|"fill"|"answer"）——`export *` 两条会产生重名冲突，
 // 因此这里显式别名成 `ParsedQuestionType`，其余成员正常透出。
 export {
+  lineSpansForPage,
   parseQuestions,
+  parseQuestionsDetailed,
   type AnswerSource,
+  type LineBand,
   type LineSpan,
   type PageBreak,
+  type ParseDiagnostic,
+  type ParseDiagnosticKind,
+  type ParseQuestionsResult,
+  type ParsedMaterial,
   type ParsedOption,
   type ParsedQuestion,
+  type QuestionLineLayout,
+  type QuestionPart,
+  type QuestionPartSpan,
   type QuestionSpan,
   type QuestionType as ParsedQuestionType,
 } from "./pdf/parseQuestions";
 export * from "./pdf/questionAnchors";
+// 10d：材料识别规则、框几何（不透出 clamp/round3，免得与 review/boxMath 的同名函数冲突）、整卷流水线。
+export * from "./pdf/materials";
+export {
+  boxForLines,
+  extendToNextBlocks,
+  fitSpansToImages,
+  NEXT_BLOCK_GAP,
+  retreatAboveImages,
+  SPAN_X_PADDING,
+  SPAN_Y_PADDING,
+  type BlockPart,
+  type SpanOwner,
+} from "./pdf/regionBoxes";
+export * from "./pdf/textLayerDocument";
+// 10e：图片分区（题号行 / 题面 / 答案区 / 空档），空档里的图进 `looseImages`、不自动绑定。
+export * from "./pdf/imageZones";
 export * from "./pdf/extractImages";
 export * from "./pdf/groupOptions";
 export * from "./pdf/associateImages";

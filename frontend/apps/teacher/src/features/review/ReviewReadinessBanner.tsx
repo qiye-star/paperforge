@@ -29,11 +29,16 @@
  * props-in / callbacks-out：吃一个 `ReviewApiError`（`state.lastApiError` 的形状）、文档 id 与
  * 一个 `onJumpToQuestion` 回调；`extra` 的字段按运行时形状解析（服务端返回的是
  * `Record<string, unknown>`），逐项做类型收窄——不盲信结构。
+ *
+ * **10e `pending_images`**（决策 33）：`extra.pendingImageIds` 恒在（不适用时是空数组）。每张待绑定图片一行
+ * 「第 N 页 · 待绑定图片」+「定位绑定」（`onJumpToLooseImage`：定位到图并打开绑定面板）；本地已经绑定 / 忽略了的
+ * 那张标「已处理」、不再给按钮——提示条要等下一次入库才刷新，不能让教师对着一张处理过的图再点一遍。页码取本地的
+ * 待绑定图片（`looseImages`），本地没有那张图时只写「一张待绑定图片」。
  */
 
 import { AlertTriangle, Lock } from "lucide-react";
 
-import type { ReviewApiError } from "./reviewMachine";
+import type { ReviewApiError, ReviewLooseImage } from "./reviewMachine";
 
 export interface ReviewReadinessBannerProps {
   error: ReviewApiError;
@@ -41,6 +46,10 @@ export interface ReviewReadinessBannerProps {
   documentId: string;
   /** 非法题号「跳转修正」——上层接成 `SELECT_QUESTION` + 翻到该题所在页。 */
   onJumpToQuestion: (questionId: string) => void;
+  /** 本地的待绑定图片（10e）——`pendingImageIds` 靠它解出页码与当前状态。 */
+  looseImages?: Readonly<Record<string, ReviewLooseImage>>;
+  /** 待绑定图片「定位绑定」——上层接成定位 + 打开绑定面板。 */
+  onJumpToLooseImage?: (looseImageId: string) => void;
 }
 
 interface InvalidNumberRow {
@@ -73,10 +82,19 @@ function readInvalidNumbers(extra: Record<string, unknown>): InvalidNumberRow[] 
   return rows;
 }
 
+/** `extra.pendingImageIds` —— 只收字符串。 */
+function readPendingImageIds(extra: Record<string, unknown>): string[] {
+  const raw = extra.pendingImageIds;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((value): value is string => typeof value === "string");
+}
+
 export function ReviewReadinessBanner({
   error,
   documentId,
   onJumpToQuestion,
+  looseImages = {},
+  onJumpToLooseImage,
 }: ReviewReadinessBannerProps) {
   // `page_content_locked`（覆盖已识别页面）单独一块——它不是本屏的数据能修的。
   if (error.code === "page_content_locked") {
@@ -95,7 +113,8 @@ export function ReviewReadinessBanner({
 
   const missingPages = readMissingPages(error.extra);
   const invalidNumbers = readInvalidNumbers(error.extra);
-  const hasActionableRows = missingPages.length > 0 || invalidNumbers.length > 0;
+  const pendingImageIds = readPendingImageIds(error.extra);
+  const hasActionableRows = missingPages.length > 0 || invalidNumbers.length > 0 || pendingImageIds.length > 0;
 
   return (
     <section className="review-readiness-banner" role="alert">
@@ -143,6 +162,30 @@ export function ReviewReadinessBanner({
               )}
             </li>
           ))}
+
+          {pendingImageIds.map((id) => {
+            const image = looseImages[id];
+            const handled = image !== undefined && image.status !== "pending";
+            return (
+              <li key={id} className="readiness-row readiness-pending-image" data-pending-image={id}>
+                <span>{image ? `第 ${image.pageNumber} 页 · 待绑定图片` : "一张待绑定图片"}</span>
+                {handled ? (
+                  <span className="readiness-plain">已处理</span>
+                ) : image && onJumpToLooseImage ? (
+                  <button
+                    type="button"
+                    className="readiness-action"
+                    data-readiness-loose-jump={id}
+                    onClick={() => onJumpToLooseImage(id)}
+                  >
+                    定位绑定
+                  </button>
+                ) : (
+                  <span className="readiness-plain">请在漏题检查条里找到它</span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         // 其余档位（未完成识别 / 无题目 / 缺页但编号为空）没有可点的落点，退回服务端 detail。

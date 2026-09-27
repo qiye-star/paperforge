@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { associateImagesToQuestions, type PositionedImage } from "./associateImages";
+import { associateImagesToOwners, associateImagesToQuestions, type PositionedImage } from "./associateImages";
 import { parseQuestions, type LineSpan } from "./parseQuestions";
 import { parseSections } from "./parseSections";
 
@@ -116,5 +116,22 @@ describe("associateImagesToQuestions", () => {
     const imgB = image(1, q1.span.yStart + 1, "B");
     const associations = associateImagesToQuestions([imgA, imgB], questions);
     expect(associations[0]?.images.map((i) => i.imageId)).toEqual(["A", "B"]);
+  });
+});
+
+describe("associateImagesToOwners——10d：材料也是图片的主人", () => {
+  it("落在材料范围里的图片归材料，不再归上一题；材料之后的归下一题", () => {
+    const starts = [
+      { pageNumber: 5, y: 10 }, // 第 10 题
+      { pageNumber: 5, y: 40 }, // 材料（泰国节日表格那一段说明）
+      { pageNumber: 5, y: 70 }, // 第 11 题
+    ];
+    const owned = associateImagesToOwners([image(5, 20, "q10"), image(5, 45, "table"), image(5, 75, "q11")], starts);
+    expect(owned.map((images) => images.map((i) => i.imageId))).toEqual([["q10"], ["table"], ["q11"]]);
+  });
+
+  it("没有起点（null）的主人分不到图片，也不打断其余主人的顺序", () => {
+    const owned = associateImagesToOwners([image(1, 50, "a")], [{ pageNumber: 1, y: 10 }, null, { pageNumber: 2, y: 5 }]);
+    expect(owned.map((images) => images.map((i) => i.imageId))).toEqual([["a"], [], []]);
   });
 });

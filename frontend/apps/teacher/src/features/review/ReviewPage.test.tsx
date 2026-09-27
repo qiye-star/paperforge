@@ -152,6 +152,7 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
         subject: "数学",
         ordinal: 0,
         isQuestionSection: true,
+        subjectNeedsReview: false,
         pageFrom: 1,
         pageTo: 2,
         missingNumbers: [],
@@ -174,8 +175,8 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
             pageNumber: 1,
             bbox: REGION_1,
             regions: [
-              { id: "r-1", pageId: "p-1", pageNumber: 1, position: 0, bbox: REGION_1 },
-              { id: "r-3", pageId: "p-2", pageNumber: 2, position: 1, bbox: REGION_3 },
+              { id: "r-1", pageId: "p-1", pageNumber: 1, position: 0, bbox: REGION_1, source: "manual", part: "question" },
+              { id: "r-3", pageId: "p-2", pageNumber: 2, position: 1, bbox: REGION_3, source: "manual", part: "question" },
             ],
             assets: [asset({ id: "a-1", pageId: "p-1", bbox: { x: 20, y: 25, width: 15, height: 10 } })],
             tags: [],
@@ -183,7 +184,7 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
             needsHumanReview: false,
             confidence: 0.9,
             agreement: "both_agree",
-            fieldDiff: [{ field: "answer", textValue: "C", visionValue: "B", similarity: 0.4 }],
+            fieldDiff: [{ field: "answer", textValue: "C", visionValue: "B", similarity: 0.4, suspicious: false }],
           },
           {
             id: "q-2",
@@ -202,14 +203,16 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
             score: 5,
             pageNumber: 2,
             bbox: REGION_2,
-            regions: [{ id: "r-2", pageId: "p-2", pageNumber: 2, position: 0, bbox: REGION_2 }],
+            regions: [
+              { id: "r-2", pageId: "p-2", pageNumber: 2, position: 0, bbox: REGION_2, source: "manual", part: "question" },
+            ],
             assets: [],
             tags: [],
             status: "pending",
             needsHumanReview: false,
             confidence: 0.9,
             agreement: "both_agree",
-            fieldDiff: [{ field: "stem", textValue: "题干二（文字层）", visionValue: "题干二（视觉）", similarity: 0.5 }],
+            fieldDiff: [{ field: "stem", textValue: "题干二（文字层）", visionValue: "题干二（视觉）", similarity: 0.5, suspicious: false }],
           },
         ],
       },
@@ -219,6 +222,7 @@ function payload(stemOfQ1 = "题干一"): ReviewDocumentPayload {
         subject: "数学",
         ordinal: 1,
         isQuestionSection: true,
+        subjectNeedsReview: false,
         pageFrom: 2,
         pageTo: 2,
         missingNumbers: [],
@@ -715,8 +719,9 @@ describe("ReviewPage（T18 容器）", () => {
     // 没涨，说明计数器根本没在数，"下一帧不涨"就毫无意义了。
     expect(listBefore).toBeGreaterThan(listAfterMount);
 
-    // 再拖两帧：右移 80px / 800 = +10%、+15%（宽 84 → x 被钳在 16%）。
-    for (const clientX of [180, 220]) {
+    // 再拖两帧：相对按下点右移 50px / 60px → x = 8 + 6.25% / 7.5%。两帧都得真的改变框——10e 起几何没变的
+    // `PATCH_BOX` 是空操作（不标脏、不重渲染），拖到被钳住之后再拖就不再算一帧了。
+    for (const clientX of [150, 160]) {
       await act(async () => {
         requireElement(".exam-page").dispatchEvent(pointerEvent("pointermove", { clientX, clientY: 100 }));
       });
@@ -726,7 +731,7 @@ describe("ReviewPage（T18 容器）", () => {
     }
 
     // 框确实一帧一帧在动（证明确实派发了 PATCH_BOX，而不是"没变化所以没渲染"）。
-    expect(requireElement(".region-edit-box").style.left).toBe("16%");
+    expect(requireElement(".region-edit-box").style.left).toBe("15.5%");
     // 几何差异被投影抹平 → data context 连对象身份都不换 → 列表一个字节都没重渲染。
     expect(counters.questionList).toBe(listBefore);
     // 视图侧必须每帧跟着画新框。
@@ -900,7 +905,7 @@ describe("ReviewPage（T18 容器）", () => {
 
     // ② 打开只读的「试卷详情」对话框，隔着模态按 Delete：不许动当前页的框选。
     await act(async () => {
-      buttonByText(requireElement(".review-more-menu"), "试卷详情").click();
+      buttonByText(requireElement(".review-more-menu:not([data-view-menu])"), "试卷详情").click();
     });
     await waitFor(() => queryElement('.delete-dialog[aria-label="试卷详情"]') !== null, "详情对话框");
     await pressKey(document.body, "Delete");
@@ -1012,5 +1017,1299 @@ describe("ReviewPage（T18 容器）", () => {
 
     expect(promptSpy).toHaveBeenCalledTimes(1);
     expect(promptSpy.mock.calls[0]?.[1]).toBe("3");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10d §二（定位 / 键盘 / 漏题检查 / 简化）与 §四（学科待确认）
+// ---------------------------------------------------------------------------
+
+const STAGE_HEIGHT = 900;
+
+/** happy-dom 没有布局：给舞台、包裹层、页面补上 offsetTop/offsetHeight/clientHeight（每页高 1000）。 */
+function stubStageLayout(): Map<number, number> {
+  const stage = requireElement(".page-stage-continuous");
+  Object.defineProperty(stage, "clientHeight", { configurable: true, get: () => STAGE_HEIGHT });
+  const wrapperTops = new Map<number, number>();
+  let cursor = 20;
+  container.querySelectorAll<HTMLElement>(".exam-page-wrap").forEach((wrapper, index) => {
+    const page = wrapper.querySelector(".exam-page") as HTMLElement;
+    const top = cursor;
+    Object.defineProperty(wrapper, "offsetTop", { configurable: true, get: () => top });
+    Object.defineProperty(page, "offsetTop", { configurable: true, get: () => 20 });
+    Object.defineProperty(page, "offsetHeight", { configurable: true, get: () => 1000 });
+    wrapperTops.set(index + 1, top);
+    cursor += 20 + 1000 + 30;
+  });
+  return wrapperTops;
+}
+
+/** 框顶（第 pageNumber 页、y%）落在视口 20% 时的 scrollTop——按规格公式独立算。 */
+function expectedRevealTop(wrapperTops: Map<number, number>, pageNumber: number, yPercent: number): number {
+  return Math.round((wrapperTops.get(pageNumber) ?? 0) + 20 + (yPercent / 100) * 1000 - 0.2 * STAGE_HEIGHT);
+}
+
+function stageScrollTo(): ReturnType<typeof vi.fn> {
+  return (Element.prototype as unknown as { scrollTo: ReturnType<typeof vi.fn> }).scrollTo;
+}
+
+function lastStageTop(): number | undefined {
+  return (stageScrollTo().mock.calls.at(-1) as [ScrollToOptions] | undefined)?.[0].top;
+}
+
+function editorTitle(): string {
+  return requireElement(".editor-title h2").textContent ?? "";
+}
+
+async function settleReveal(): Promise<void> {
+  await act(async () => {
+    flushFrames();
+  });
+}
+
+describe("ReviewPage · 10d 定位与反向同步", () => {
+  it("左侧点题：选中 + 首段框顶滚到舞台视口 20% 处，并在那个框上播高亮", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+    const tops = stubStageLayout();
+    stageScrollTo().mockClear();
+
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+    await settleReveal();
+
+    expect(editorTitle()).toContain("第 2 题");
+    expect(lastStageTop()).toBe(expectedRevealTop(tops, 2, REGION_2.y));
+    const pulse = requireElement("[data-reveal-pulse]");
+    expect(pulse.style.top).toBe(`${REGION_2.y}%`);
+    expect(pulse.closest(".exam-page")).toBe(container.querySelectorAll(".exam-page")[1]);
+  });
+
+  it("在页面上点框：选中该题、左侧列表项滚到可见，舞台不滚", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
+    await renderPage({ createEventSource: fakeFactory });
+    stageScrollTo().mockClear();
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      requireElement('.question-box[data-question-id="q-2"]').click();
+    });
+    await settleReveal();
+
+    expect(editorTitle()).toContain("第 2 题");
+    expect(stageScrollTo()).not.toHaveBeenCalled();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect((scrollIntoView.mock.contexts.at(-1) as HTMLElement).dataset.questionId).toBe("q-2");
+    // 选中项在「已一致」折叠组里 → 组被展开，列表项真的可见。
+    expect(requireElement<HTMLDetailsElement>("details.question-list-agreed").open).toBe(true);
+  });
+});
+
+describe("ReviewPage · 10d 键盘（同一个 keydown 监听）", () => {
+  it("↓ / ↑ 与 J / K 按列表顺序切题并定位；到头不动、不拦截按键", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+    const tops = stubStageLayout();
+    expect(editorTitle()).toContain("第 1 题");
+
+    await pressKey(document.body, "ArrowDown");
+    await settleReveal();
+    expect(editorTitle()).toContain("第 2 题");
+    expect(lastStageTop()).toBe(expectedRevealTop(tops, 2, REGION_2.y));
+
+    await pressKey(document.body, "k");
+    await settleReveal();
+    expect(editorTitle()).toContain("第 1 题");
+    await pressKey(document.body, "J");
+    await settleReveal();
+    expect(editorTitle()).toContain("第 2 题");
+
+    // 已是最后一道：不切、不 preventDefault（浏览器照常处理这次方向键）。
+    const atEnd = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    await act(async () => {
+      document.body.dispatchEvent(atEnd);
+    });
+    expect(atEnd.defaultPrevented).toBe(false);
+    expect(editorTitle()).toContain("第 2 题");
+  });
+
+  it("焦点在输入框 / 多行文本 / 下拉里、带修饰键、或对话框开着时，↑↓ 与 Enter 都不响应", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await pressKey(requireElement('input[aria-label="题号"]'), "ArrowDown");
+    await pressKey(requireElement('textarea[aria-label="题干"]'), "j");
+    await pressKey(requireElement('select[aria-label="题型"]'), "ArrowDown");
+    await pressKey(requireElement('textarea[aria-label="答案"]'), "Enter");
+    await pressKey(document.body, "ArrowDown", { shiftKey: true });
+    await pressKey(document.body, "Enter", { ctrlKey: true });
+    await flush();
+    expect(editorTitle()).toContain("第 1 题");
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
+
+    await act(async () => {
+      buttonByText(requireElement(".review-more-menu:not([data-view-menu])"), "试卷详情").click();
+    });
+    await waitFor(() => queryElement('.delete-dialog[aria-label="试卷详情"]') !== null, "详情对话框");
+    await pressKey(document.body, "ArrowDown");
+    await pressKey(document.body, "Enter");
+    await flush();
+    expect(editorTitle()).toContain("第 1 题");
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
+  });
+
+  it("Enter：走「保存并通过此题」同一条 PATCH，成功后选中下一道未通过的题并定位", async () => {
+    addTagsRoute();
+    const afterApprove = payload();
+    firstQuestionOf(afterApprove).status = "approved";
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() }, { body: afterApprove });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+    const tops = stubStageLayout();
+
+    await pressKey(document.body, "Enter");
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length === 1, "Enter 通过落库");
+    await waitFor(() => editorTitle().includes("第 2 题"), "跳到下一道未通过的题");
+    await settleReveal();
+
+    expect(callsOf("PATCH", "/questions/q-1")[0]?.body).toEqual({ status: "approved" });
+    expect(lastStageTop()).toBe(expectedRevealTop(tops, 2, REGION_2.y));
+  });
+
+  it("Enter 不抢聚焦在按钮上的回车（那是浏览器的点击）；列表项上的回车照样通过这道题", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+
+    const onSaveButton = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => {
+      requireElement("[data-review-approve]").dispatchEvent(onSaveButton);
+    });
+    await flush();
+    expect(onSaveButton.defaultPrevented).toBe(false);
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
+
+    const onListItem = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-1"]').dispatchEvent(onListItem);
+    });
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length === 1, "列表项上回车通过");
+    // 按钮自身的点击激活被取消（否则会再选一次这道题）。
+    expect(onListItem.defaultPrevented).toBe(true);
+  });
+
+  it("切题在筛选后的列表里走：「待审」筛选下跳过已通过的题", async () => {
+    addTagsRoute();
+    const withApproved = payload();
+    firstQuestionOf(withApproved).status = "approved";
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: withApproved });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement('[data-list-filter="pending"]').click();
+    });
+    // 列表只剩 q-2；选中的 q-1 被筛掉了，↓ 从它在完整列表里的位置往下找。
+    expect(Array.from(container.querySelectorAll<HTMLElement>(".question-list-item")).map((item) => item.dataset.questionId)).toEqual(["q-2"]);
+    await pressKey(document.body, "ArrowDown");
+    await settleReveal();
+    expect(editorTitle()).toContain("第 2 题");
+    await pressKey(document.body, "ArrowUp");
+    await settleReveal();
+    expect(editorTitle()).toContain("第 2 题");
+  });
+});
+
+describe("ReviewPage · 10d 漏题检查条与编辑器简化", () => {
+  it("状态行下方一行计数；点一条带 questionId 的诊断 → 选中并定位那道题", async () => {
+    addTagsRoute();
+    const withDiagnostics = payload();
+    withDiagnostics.sectionWarnings = [{ sectionId: "s-1", missingNumbers: [3] }];
+    withDiagnostics.diagnostics = [
+      {
+        kind: "swallowed_question",
+        sectionId: "s-1",
+        sectionLabel: "一、选择题",
+        number: "2",
+        pageNumber: 2,
+        y: 12,
+        text: "【答案】B",
+        questionId: "q-2",
+      },
+    ];
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: withDiagnostics });
+    await renderPage({ createEventSource: fakeFactory });
+    const tops = stubStageLayout();
+
+    const toggle = requireElement("[data-missing-check-toggle]");
+    expect(toggle.textContent).toBe("漏题检查：缺号 1 · 疑似吞题 1");
+    // 紧跟在状态行后面。
+    expect(requireElement(".review-status-row").nextElementSibling).toBe(toggle.closest(".missing-check-bar"));
+    await act(async () => {
+      toggle.click();
+    });
+    await act(async () => {
+      requireElement('[data-check-item="swallowed_question"]').click();
+    });
+    await settleReveal();
+    expect(editorTitle()).toContain("第 2 题");
+    expect(lastStageTop()).toBe(expectedRevealTop(tops, 2, REGION_2.y));
+    // 「有诊断」筛选里正好是这道题。
+    expect(requireElement('[data-list-filter="diagnosed"]').textContent).toBe("有诊断1");
+  });
+
+  it("没有任何缺号与诊断时只写一句「未发现问题」", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+    expect(requireElement('[data-missing-check="clear"]').textContent).toBe("漏题检查：未发现问题");
+  });
+
+  it("图片资产默认折叠；差异面板只在冲突题上默认展开", async () => {
+    addTagsRoute();
+    const conflictQ2 = payload();
+    const q2 = firstSectionOf(conflictQ2).questions[1]!;
+    q2.agreement = "conflict";
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: conflictQ2 });
+    await renderPage({ createEventSource: fakeFactory });
+
+    const assets = requireElement<HTMLDetailsElement>('details[data-disclosure="assets"]');
+    expect(assets.open).toBe(false);
+    expect(assets.querySelector(".question-asset-gallery")).not.toBeNull();
+    // q-1 两路一致（但带一条差异）→ 差异面板收起。
+    expect(requireElement("[data-diff-toggle]").getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+    // q-2 冲突 → 默认展开。
+    expect(requireElement("[data-diff-toggle]").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("ReviewPage · 10d §四 学科待确认", () => {
+  function flaggedPayload(flag = true): ReviewDocumentPayload {
+    const value = payload();
+    firstSectionOf(value).subjectNeedsReview = flag;
+    return value;
+  }
+
+  const SECTION_REPLY = {
+    id: "s-1",
+    label: "一、选择题",
+    subject: "数学",
+    ordinal: 0,
+    isQuestionSection: true,
+    subjectNeedsReview: false,
+    pageFrom: 1,
+    pageTo: 2,
+    missingNumbers: [],
+  };
+
+  it("点「学科待确认」：立即 PATCH 该节（带 subject），回执清掉徽标", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: flaggedPayload() }, { body: flaggedPayload(false) });
+    addRoute("PATCH", `/documents/${DOC_ID}/sections/s-1`, { body: SECTION_REPLY });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement('[data-section-id="s-1"] button[data-subject-review]').click();
+    });
+    await waitFor(() => callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`).length === 1, "确认学科");
+    await waitFor(() => queryElement("[data-subject-review]") === null, "徽标消失");
+    expect(callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`)[0]?.body).toEqual({
+      label: "一、选择题",
+      subject: "数学",
+      isQuestionSection: true,
+    });
+    // 这一节没有残留的待发 PATCH（保存按钮旁不再提示分节未保存）。
+    expect(requireElement("[data-save-status]").textContent).not.toContain("分节未保存");
+  });
+
+  it("在待确认的节上改学科下拉＝选定学科：立即 PATCH 新学科", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: flaggedPayload() }, { body: flaggedPayload(false) });
+    addRoute("PATCH", `/documents/${DOC_ID}/sections/s-1`, { body: { ...SECTION_REPLY, subject: "物理" } });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await setControlValue(
+      requireElement<HTMLSelectElement>('[data-section-id="s-1"] select[aria-label="分节学科"]'),
+      "物理",
+    );
+    await waitFor(() => callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`).length === 1, "改学科即确认");
+    expect(callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`)[0]?.body).toMatchObject({ subject: "物理" });
+    await waitFor(() => queryElement("[data-subject-review]") === null, "徽标消失");
+  });
+
+  it("待确认的节只改名：保存时的 PATCH 不带 subject（改名不等于确认学科），徽标保留", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: flaggedPayload() });
+    addRoute("PATCH", `/documents/${DOC_ID}/sections/s-1`, {
+      body: { ...SECTION_REPLY, label: "一、单选题", subjectNeedsReview: true },
+    });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await setControlValue(
+      requireElement<HTMLInputElement>('.question-list-group[data-section-id="s-1"] .section-name-input'),
+      "一、单选题",
+    );
+    expect(callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`)).toHaveLength(0);
+    await act(async () => {
+      requireElement("[data-review-save]").click();
+    });
+    await waitFor(() => callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`).length === 1, "保存改名");
+    expect(callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`)[0]?.body).toEqual({
+      label: "一、单选题",
+      isQuestionSection: true,
+    });
+    await flush();
+    expect(queryElement("[data-subject-review]")).not.toBeNull();
+  });
+});
+
+describe("ReviewPage · 10d §三 共用材料", () => {
+  const MATERIAL_REGION: BBox = { x: 8, y: 60, width: 84, height: 20 };
+
+  function materialOut(questionIds: string[], content = "阅读下面的材料，完成 1～2 题。") {
+    return {
+      id: "m-1",
+      sectionId: "s-1",
+      ordinal: 0,
+      content,
+      pageNumber: 2,
+      regions: [{ pageNumber: 2, bbox: MATERIAL_REGION }],
+      origin: "leading" as const,
+      questionIds,
+    };
+  }
+
+  function materialPayload(questionIds: string[] | null = ["q-1", "q-2"]): ReviewDocumentPayload {
+    const value = payload();
+    firstSectionOf(value).materials = questionIds ? [materialOut(questionIds)] : [];
+    return value;
+  }
+
+  it("点材料头：右栏换成材料面板并定位到材料首段框；「返回题目」回到题目编辑器", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: materialPayload() });
+    await renderPage({ createEventSource: fakeFactory });
+    const tops = stubStageLayout();
+
+    // 成员缩进在材料头下面。
+    const members = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-material-id="m-1"] .question-list-item'),
+    ).map((item) => item.dataset.questionId);
+    expect(members).toEqual(["q-1", "q-2"]);
+
+    await act(async () => {
+      requireElement('[data-material-head="m-1"]').click();
+    });
+    await settleReveal();
+    expect(queryElement('[data-material-editor="m-1"]')).not.toBeNull();
+    expect(queryElement(".editor-title")).toBeNull();
+    expect(queryElement("[data-review-approve-question]")).toBeNull();
+    expect(lastStageTop()).toBe(expectedRevealTop(tops, 2, MATERIAL_REGION.y));
+    // 页面上的蓝框加粗。
+    expect(requireElement('.material-box[data-material-id="m-1"]').classList.contains("active")).toBe(true);
+
+    await act(async () => {
+      requireElement("[data-material-close]").click();
+    });
+    expect(queryElement("[data-material-editor]")).toBeNull();
+    expect(editorTitle()).toContain("第 1 题");
+  });
+
+  it("保存正文 → PATCH {content}；移出成员 → PATCH 去掉它之后的完整成员表", async () => {
+    addTagsRoute();
+    // 每次材料写入都会失效审核组合：第 2 次 GET 在保存正文之后，第 3 次在移出之后。
+    addRoute(
+      "GET",
+      `/documents/${DOC_ID}/review`,
+      { body: materialPayload() },
+      { body: materialPayload() },
+      { body: materialPayload(["q-2"]) },
+    );
+    const patch = addRoute(
+      "PATCH",
+      `/documents/${DOC_ID}/materials/m-1`,
+      { body: materialOut(["q-1", "q-2"], "改过的正文") },
+      { body: materialOut(["q-2"], "改过的正文") },
+    );
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('[data-material-head="m-1"]').click();
+    });
+
+    await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="材料正文"]'), "改过的正文");
+    await act(async () => {
+      requireElement("[data-material-save]").click();
+    });
+    await waitFor(() => patch.served === 1, "保存正文");
+    expect(callsOf("PATCH", `/documents/${DOC_ID}/materials/m-1`)[0]?.body).toEqual({ content: "改过的正文" });
+
+    await act(async () => {
+      requireElement('[data-material-member="q-1"] [data-material-member-remove]').click();
+    });
+    await waitFor(() => patch.served === 2, "移出成员");
+    expect(callsOf("PATCH", `/documents/${DOC_ID}/materials/m-1`)[1]?.body).toEqual({ questionIds: ["q-2"] });
+    await waitFor(
+      () => queryElement('[data-material-id="m-1"] .question-list-item[data-question-id="q-1"]') === null,
+      "q-1 回到普通题",
+    );
+    // 只剩一道成员：「移出」换成「拆开」。
+    expect(queryElement("[data-material-member-remove]")).toBeNull();
+    expect(queryElement("[data-material-member-split]")).not.toBeNull();
+  });
+
+  it("拆开：先确认，取消就什么都不发；确认后 DELETE，材料消失、回到题目编辑器", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: materialPayload() }, { body: materialPayload(null) });
+    addRoute("DELETE", `/documents/${DOC_ID}/materials/m-1`, { status: 204 });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('[data-material-head="m-1"]').click();
+    });
+
+    await act(async () => {
+      requireElement("[data-material-split]").click();
+    });
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(callsOf("DELETE", `/documents/${DOC_ID}/materials/m-1`)).toHaveLength(0);
+
+    confirm.mockReturnValue(true);
+    await act(async () => {
+      requireElement("[data-material-split]").click();
+    });
+    await waitFor(() => callsOf("DELETE", `/documents/${DOC_ID}/materials/m-1`).length === 1, "拆开");
+    await waitFor(() => queryElement("[data-material-editor]") === null, "材料面板收起");
+    expect(queryElement("[data-material-head]")).toBeNull();
+    expect(editorTitle()).toContain("第 1 题");
+  });
+
+  it("设为共用材料：勾选同节小题 → POST（按题号顺序），新材料被选中并打开材料面板", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() }, { body: materialPayload() });
+    addRoute("POST", `/documents/${DOC_ID}/materials`, { status: 201, body: materialOut(["q-1", "q-2"], "") });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement("[data-review-create-material]").click();
+    });
+    const panel = requireElement("[data-material-create]");
+    expect(panel.textContent).toContain("设为共用材料 · 一、选择题");
+    // 当前题（q-1）默认勾上；再勾 q-2。
+    expect(requireElement<HTMLInputElement>('[data-material-candidate="q-1"]').checked).toBe(true);
+    await act(async () => {
+      requireElement('[data-material-candidate="q-2"]').click();
+    });
+    await act(async () => {
+      requireElement("[data-material-create-submit]").click();
+    });
+    await waitFor(() => callsOf("POST", `/documents/${DOC_ID}/materials`).length === 1, "创建材料");
+    expect(callsOf("POST", `/documents/${DOC_ID}/materials`)[0]?.body).toEqual({
+      sectionId: "s-1",
+      content: "",
+      questionIds: ["q-1", "q-2"],
+    });
+    await waitFor(() => queryElement('[data-material-editor="m-1"]') !== null, "打开新材料");
+    expect(queryElement("[data-material-create]")).toBeNull();
+  });
+
+  it("选中材料时：Enter / Delete 什么都不做；↓ 走到第一道成员", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: materialPayload() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    addRoute("PUT", "/questions/q-1/regions", { body: { questionId: "q-1", regions: [] } });
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('[data-material-head="m-1"]').click();
+    });
+
+    await pressKey(document.body, "Enter");
+    await pressKey(document.body, "Delete");
+    await flush();
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
+    expect(callsOf("PUT", "/questions/q-1/regions")).toHaveLength(0);
+    expect(queryElement("[data-material-editor]")).not.toBeNull();
+
+    await pressKey(document.body, "ArrowDown");
+    await settleReveal();
+    expect(queryElement("[data-material-editor]")).toBeNull();
+    expect(editorTitle()).toContain("第 1 题");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10e §四：待绑定图片 / 答案区落库 / 连线开关 / 「没动过的框绝不 PUT」
+// ---------------------------------------------------------------------------
+
+type WireQuestion10e = ReviewDocumentPayload["sections"][number]["questions"][number];
+type WireLooseImage10e = components["schemas"]["LooseImageOut"];
+
+/** q-1 在第 1 页的自动答案区（题框下沿 44% 之下）。 */
+const ANSWER_1: BBox = { x: 8, y: 46, width: 84, height: 10 };
+
+function questionsOf(value: ReviewDocumentPayload): [WireQuestion10e, WireQuestion10e] {
+  return firstSectionOf(value).questions as [WireQuestion10e, WireQuestion10e];
+}
+
+function looseImage10e(overrides: Partial<WireLooseImage10e> = {}): WireLooseImage10e {
+  return {
+    id: "li-1",
+    pageNumber: 1,
+    bbox: { x: 10, y: 60, width: 40, height: 8 },
+    status: "pending",
+    reason: "after_answer",
+    // wire 顺序故意「上一题」在前：面板上「下一题」必须排第一。
+    candidates: [
+      { questionId: "q-1", sectionId: "s-1", number: "1", relation: "before", suggested: false },
+      { questionId: "q-2", sectionId: "s-1", number: "2", relation: "after", suggested: true },
+    ],
+    boundQuestionId: null,
+    boundMaterialId: null,
+    boundAssetId: null,
+    ...overrides,
+  };
+}
+
+/** 基础夹具 + q-1 的自动答案区 + 第 1 页一张待绑定图片（带服务端的 `pending_image` 诊断）。 */
+function payload10e(loose: WireLooseImage10e[] = [looseImage10e()]): ReviewDocumentPayload {
+  const value = payload();
+  questionsOf(value)[0].answerRegions = [{ pageNumber: 1, bbox: ANSWER_1, source: "auto_text" }];
+  value.looseImages = loose;
+  value.diagnostics = loose
+    .filter((image) => image.status === "pending")
+    .map((image) => ({
+      kind: "pending_image" as const,
+      sectionId: null,
+      sectionLabel: null,
+      number: null,
+      pageNumber: image.pageNumber,
+      y: image.bbox.y,
+      text: "",
+      questionId: null,
+      looseImageId: image.id,
+    }));
+  return value;
+}
+
+function putRegionCalls(questionId: string): FetchCall[] {
+  return callsOf("PUT", `/questions/${questionId}/regions`);
+}
+
+async function dragFrom(element: Element, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await act(async () => {
+    element.dispatchEvent(pointerEvent("pointerdown", { clientX: from.x, clientY: from.y }));
+  });
+  await act(async () => {
+    requireElement(".exam-page").dispatchEvent(pointerEvent("pointermove", { clientX: to.x, clientY: to.y }));
+  });
+  await act(async () => {
+    requireElement(".exam-page").dispatchEvent(pointerEvent("pointerup", { clientX: to.x, clientY: to.y }));
+  });
+  await act(async () => {
+    flushFrames();
+  });
+}
+
+describe("ReviewPage · 10e 回归：没动过的框绝不 PUT（一次通过不能把自动框冻成 manual）", () => {
+  it("跨页自动框的题：点一下编辑框（零位移 / 亚像素抖动）再 Enter 通过 → 只有 PATCH，题框与答案区都不 PUT", async () => {
+    addTagsRoute();
+    const value = payload10e([]);
+    const [q1] = questionsOf(value);
+    // 真卷上的自动框常常越出页边（x + width > 100）——`applyMove` 会把它钳回页内，这正是之前被误判成「改了」的那一下。
+    q1.regions = [
+      { id: "r-1", pageId: "p-1", pageNumber: 1, position: 0, bbox: { x: 7.5, y: 61.98765, width: 93, height: 39 }, source: "auto_text", part: "question" },
+      { id: "r-3", pageId: "p-2", pageNumber: 2, position: 1, bbox: { x: 7.123456, y: 2.5, width: 85.5, height: 20.25 }, source: "auto_text", part: "question" },
+    ];
+    q1.answerRegions = [{ pageNumber: 2, bbox: { x: 7, y: 24, width: 86, height: 9 }, source: "auto_text" }];
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: value });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+    stubPageRect();
+
+    const editBox = requireElement(".region-edit-box");
+    await dragFrom(editBox, { x: 100, y: 100 }, { x: 100, y: 100 });
+    await dragFrom(requireElement(".region-edit-box"), { x: 100, y: 100 }, { x: 100.5, y: 100.4 });
+    // 还是自动框：一次点击不算改动。
+    expect(requireElement('.question-box[data-question-id="q-1"]').dataset.regionSource).toBe("auto_text");
+
+    await pressKey(document.body, "Enter");
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length === 1, "Enter 通过落库");
+    await flush();
+    expect(callsOf("PATCH", "/questions/q-1")[0]?.body).toEqual({ status: "approved" });
+    expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+  });
+
+  it("没有框的题（视觉补报，服务端没给 region）Enter 通过 → 没有 PUT regions", async () => {
+    addTagsRoute();
+    const value = payload10e([]);
+    const q2 = questionsOf(value)[1];
+    q2.regions = [];
+    q2.bbox = null;
+    q2.agreement = "vision_only";
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: value });
+    addRoute("PATCH", "/questions/q-2", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+    await settleReveal();
+    expect(editorTitle()).toContain("第 2 题");
+    await pressKey(document.body, "Enter");
+    await waitFor(() => callsOf("PATCH", "/questions/q-2").length === 1, "Enter 通过落库");
+    await flush();
+    expect(callsOf("PATCH", "/questions/q-2")[0]?.body).toEqual({ status: "approved" });
+    expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+  });
+});
+
+describe("ReviewPage · 10e §四.4 答案区落库", () => {
+  it("拖答案区 → 保存：只 PUT 答案区（part: answer），题框那一段不 PUT、不发题目 PATCH", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
+    addRoute("PUT", "/questions/q-1/regions", { body: { questionId: "q-1", part: "answer", regions: [] } });
+    await renderPage({ createEventSource: fakeFactory });
+    stubPageRect();
+
+    // 下移 40px / 1000 = +4%。
+    await dragFrom(requireElement('.answer-edit-box[data-answer-edit-for="q-1"]'), { x: 100, y: 100 }, { x: 100, y: 140 });
+    expect(requireElement("[data-review-save]").textContent).toContain("（1）");
+
+    await act(async () => {
+      requireElement("[data-review-save]").click();
+    });
+    await waitFor(() => putRegionCalls("q-1").length === 1, "保存答案区");
+    await flush();
+    expect(putRegionCalls("q-1")).toHaveLength(1);
+    const body = putRegionCalls("q-1")[0]?.body as { part: string; regions: Array<{ bbox: BBox; pageNumber: number }> };
+    expect(body.part).toBe("answer");
+    expect(body.regions).toHaveLength(1);
+    expect(body.regions[0]?.pageNumber).toBe(1);
+    expect(body.regions[0]?.bbox.y).toBeCloseTo(50);
+    expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
+    expect(requireElement("[data-review-save]").textContent).not.toContain("（1）");
+  });
+
+  it("拖答案区的第二帧起不重渲染题目列表（答案区几何同样被投影抹平）", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
+    await renderPage({ createEventSource: fakeFactory });
+    stubPageRect();
+    await act(async () => {
+      requireElement(".answer-edit-box").dispatchEvent(pointerEvent("pointerdown", { clientX: 100, clientY: 100 }));
+    });
+    await act(async () => {
+      requireElement(".exam-page").dispatchEvent(pointerEvent("pointermove", { clientX: 100, clientY: 120 }));
+    });
+    await act(async () => {
+      flushFrames();
+    });
+    const listBefore = counters.questionList;
+    for (const clientY of [130, 140]) {
+      await act(async () => {
+        requireElement(".exam-page").dispatchEvent(pointerEvent("pointermove", { clientX: 100, clientY }));
+      });
+      await act(async () => {
+        flushFrames();
+      });
+    }
+    expect(requireElement(".answer-edit-box").style.top).toBe("50%");
+    expect(counters.questionList).toBe(listBefore);
+  });
+
+  it("选中答案区后按 Delete：PUT 空的答案区（删掉它），题框不动；在输入框里按不响应", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
+    addRoute("PUT", "/questions/q-1/regions", { body: { questionId: "q-1", part: "answer", regions: [] } });
+    await renderPage({ createEventSource: fakeFactory });
+    stubPageRect();
+
+    // 点一下答案区＝选中它（没有位移，不算改动）。
+    await dragFrom(requireElement(".answer-edit-box"), { x: 100, y: 100 }, { x: 100, y: 100 });
+    expect(requireElement(".answer-edit-box").classList.contains("selected")).toBe(true);
+    await pressKey(requireElement('textarea[aria-label="题干"]'), "Delete");
+    await flush();
+    expect(putRegionCalls("q-1")).toHaveLength(0);
+
+    await pressKey(document.body, "Delete");
+    await waitFor(() => putRegionCalls("q-1").length === 1, "删除答案区落库");
+    expect(putRegionCalls("q-1")[0]?.body).toEqual({ part: "answer", regions: [] });
+    expect(queryElement(".answer-edit-box")).toBeNull();
+    expect(queryElement(".region-edit-box")).not.toBeNull();
+  });
+
+  it("没有答案区的题「添加答案区」：默认框紧贴题框下沿，保存时 PUT part: answer", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
+    addRoute("PUT", "/questions/q-2/regions", { body: { questionId: "q-2", part: "answer", regions: [] } });
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+    await act(async () => {
+      requireElement("[data-add-answer-region]").click();
+    });
+    // 编辑框出现在第 2 页（q-2 的题框所在页），数字微调改的就是它。
+    expect(requireElement('.answer-edit-box[data-answer-edit-for="q-2"]').closest(".exam-page")).toBe(
+      container.querySelectorAll(".exam-page")[1],
+    );
+    expect(requireElement("[data-bbox-target]").dataset.bboxTarget).toBe("answer");
+
+    await act(async () => {
+      requireElement("[data-review-save]").click();
+    });
+    await waitFor(() => putRegionCalls("q-2").length === 1, "保存新答案区");
+    expect(putRegionCalls("q-2")[0]?.body).toEqual({
+      part: "answer",
+      regions: [{ bbox: { x: 10, y: 43, width: 70, height: 12 }, pageNumber: 2 }],
+    });
+  });
+
+  it("数字微调跟着实时几何走（拖完 / 连敲两次都不回弹），答案区模式下改的是答案区", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await setControlValue(requireElement<HTMLInputElement>('input[aria-label="框选 X"]'), "3");
+    expect(requireElement<HTMLInputElement>('input[aria-label="框选 X"]').value).toBe("3.0");
+    await setControlValue(requireElement<HTMLInputElement>('input[aria-label="框选 X"]'), "5");
+    expect(requireElement<HTMLInputElement>('input[aria-label="框选 X"]').value).toBe("5.0");
+    expect(requireElement(".region-edit-box").style.left).toBe("5%");
+
+    await act(async () => {
+      requireElement('[data-answer-chip="1"]').click();
+    });
+    expect(requireElement("[data-bbox-target]").dataset.bboxTarget).toBe("answer");
+    await setControlValue(requireElement<HTMLInputElement>('input[aria-label="框选 Y"]'), "48");
+    expect(requireElement(".answer-edit-box").style.top).toBe("48%");
+    expect(requireElement<HTMLInputElement>('input[aria-label="框选 Y"]').value).toBe("48.0");
+    expect(requireElement(".region-edit-box").style.left).toBe("5%");
+  });
+});
+
+describe("ReviewPage · 10e §四.1 待绑定图片", () => {
+  const BOUND_TO_Q2 = looseImage10e({ status: "bound", boundQuestionId: "q-2", boundAssetId: "a-new" });
+
+  /** 绑定之后服务端的样子：图已绑定、q-2 有了那张题图（带 URL）、诊断没了。 */
+  function afterBindPayload(): ReviewDocumentPayload {
+    const value = payload10e([BOUND_TO_Q2]);
+    questionsOf(value)[1].assets = [
+      asset({ id: "a-new", pageId: "p-1", bbox: BOUND_TO_Q2.bbox, imageUrl: "https://minio.local/a-new.jpg", source: "rendered_crop" }),
+    ];
+    return value;
+  }
+
+  it("点页面上的待绑定框 → 绑定面板：勾选清单（上一题起、推荐只是标记），默认勾下一题；「绑定到所选 1 题」→ 图成为该题的一张图，检查条减一", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e() }, { body: afterBindPayload() });
+    addRoute("POST", `/documents/${DOC_ID}/loose-images/li-1/bind`, { body: BOUND_TO_Q2 });
+    await renderPage({ createEventSource: fakeFactory });
+    expect(requireElement("[data-missing-check-toggle]").textContent).toBe("漏题检查：待绑定图片 1");
+
+    await act(async () => {
+      requireElement('.loose-image-box[data-loose-image-id="li-1"]').click();
+    });
+    const panel = requireElement('[data-loose-image-panel="li-1"]');
+    // 右栏换成绑定面板。
+    expect(queryElement(".editor-title")).toBeNull();
+    // 清单按卷面顺序：本节从「上一题」起（wire 顺序是上一题在前，面板上「推荐」挂在下一题上）。
+    const rows = Array.from(panel.querySelectorAll<HTMLInputElement>("[data-loose-choice]"));
+    expect(rows.map((input) => [input.dataset.looseChoice, input.closest("label")!.dataset.looseRelation, input.checked])).toEqual([
+      ["q-1", "before", false],
+      ["q-2", "after", true],
+    ]);
+    expect(rows[1]!.closest("label")!.querySelector("[data-loose-suggested]")!.textContent).toBe("推荐");
+    // q-2 是本节最后一道——「再下一题」不存在，只预勾一道；没有共用材料的说明。
+    const bind = panel.querySelector<HTMLButtonElement>("[data-loose-bind-selected]")!;
+    expect(bind.textContent).toContain("绑定到所选 1 题");
+    expect(panel.querySelector("[data-loose-material-note]")).toBeNull();
+
+    await act(async () => {
+      bind.click();
+    });
+    await waitFor(() => callsOf("POST", "/loose-images/li-1/bind").length === 1, "绑定");
+    expect(callsOf("POST", "/loose-images/li-1/bind")[0]?.body).toEqual({ questionId: "q-2" });
+    await waitFor(() => queryElement('[data-asset-id="a-new"]') !== null, "绑定建出的图出现在第 2 题的图片里");
+
+    expect(editorTitle()).toContain("第 2 题");
+    expect(queryElement("[data-loose-image-panel]")).toBeNull();
+    expect(requireElement('[data-missing-check="clear"]').textContent).toBe("漏题检查：未发现问题");
+    // 页面上不再画成待绑定框；它是第 2 题的一张图，画廊里有「解除绑定」而不是「删除」。
+    expect(queryElement(".loose-image-box")).toBeNull();
+    const card = requireElement('[data-asset-id="a-new"]');
+    expect(card.querySelector('[data-asset-unbind="li-1"]')).not.toBeNull();
+    expect(card.querySelector("[data-asset-remove]")).toBeNull();
+    // 重取回来的服务端版本带上了 URL。
+    await waitFor(() => card.ownerDocument.querySelector('[data-asset-id="a-new"] img') !== null, "重取后有缩略图");
+  });
+
+  it("「完成审核」被 pending_images 挡住：提示条列出这张图，「定位绑定」定位并打开绑定面板", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e() });
+    addRoute("POST", `/documents/${DOC_ID}/approve`, {
+      status: 409,
+      body: {
+        type: "about:blank",
+        title: "review_not_ready",
+        status: 409,
+        code: "review_not_ready",
+        detail: "还有 1 张图片没有绑定（第 1 页），请绑定或忽略后重试",
+        instance: `/documents/${DOC_ID}/approve`,
+        requestId: "req-2",
+        retryable: false,
+        extra: { failureCode: "pending_images", missingPageNumbers: [], invalidNumbers: [], pendingImageIds: ["li-1"] },
+      },
+    });
+    await renderPage({ createEventSource: fakeFactory });
+    stubStageLayout();
+    stageScrollTo().mockClear();
+
+    await act(async () => {
+      requireElement("[data-review-approve]").click();
+    });
+    await waitFor(() => queryElement('[data-pending-image="li-1"]') !== null, "提示条");
+    expect(requireElement('[data-pending-image="li-1"]').textContent).toContain("第 1 页 · 待绑定图片");
+    await act(async () => {
+      requireElement('[data-readiness-loose-jump="li-1"]').click();
+    });
+    await settleReveal();
+    expect(queryElement('[data-loose-image-panel="li-1"]')).not.toBeNull();
+    expect(stageScrollTo()).toHaveBeenCalled();
+    expect(requireElement("[data-reveal-pulse]").style.top).toBe("60%");
+  });
+
+  it("漏题检查条里点「待绑定图片」→ 定位并打开绑定面板；「忽略」→ 变成已忽略、面板收起；「撤销忽略」回到待绑定", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e() });
+    addRoute("POST", `/documents/${DOC_ID}/loose-images/li-1/ignore`, { body: looseImage10e({ status: "ignored" }) });
+    addRoute("POST", `/documents/${DOC_ID}/loose-images/li-1/unbind`, { body: looseImage10e() });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement("[data-missing-check-toggle]").click();
+    });
+    await act(async () => {
+      requireElement('[data-check-item="pending_image"]').click();
+    });
+    await settleReveal();
+    await act(async () => {
+      requireElement("[data-loose-ignore]").click();
+    });
+    await waitFor(() => callsOf("POST", "/loose-images/li-1/ignore").length === 1, "忽略");
+    await flush();
+    expect(queryElement("[data-loose-image-panel]")).toBeNull();
+    const box = requireElement('.loose-image-box[data-loose-image-id="li-1"]');
+    expect(box.dataset.looseStatus).toBe("ignored");
+    expect(box.textContent).toBe("已忽略");
+    expect(requireElement('[data-missing-check="clear"]')).not.toBeNull();
+
+    await act(async () => {
+      box.click();
+    });
+    await act(async () => {
+      buttonByText(requireElement("[data-loose-image-panel]"), "撤销忽略").click();
+    });
+    await waitFor(() => callsOf("POST", "/loose-images/li-1/unbind").length === 1, "撤销忽略");
+    await flush();
+    expect(requireElement('.loose-image-box[data-loose-image-id="li-1"]').dataset.looseStatus).toBe("pending");
+    // 回到待绑定：面板换回勾选清单，预勾也回到默认（下一题）。
+    expect(requireElement<HTMLInputElement>('[data-loose-image-panel] [data-loose-choice="q-2"]').checked).toBe(true);
+  });
+
+  it("题目图片里的「解除绑定」：图回到待绑定、从这道题上消失；之后保存不会去 DELETE 那张图", async () => {
+    addTagsRoute();
+    // q-1 的 a-1 就是从 li-b 绑过来的。
+    const bound = looseImage10e({ id: "li-b", status: "bound", boundQuestionId: "q-1", boundAssetId: "a-1" });
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([bound]) });
+    addRoute("POST", `/documents/${DOC_ID}/loose-images/li-b/unbind`, { body: looseImage10e({ id: "li-b" }) });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+
+    const card = requireElement('[data-asset-id="a-1"]');
+    expect(card.querySelector("[data-asset-remove]")).toBeNull();
+    await act(async () => {
+      requireElement('[data-asset-unbind="li-b"]').click();
+    });
+    await waitFor(() => callsOf("POST", "/loose-images/li-b/unbind").length === 1, "解除绑定");
+    await flush();
+    // 回到待绑定：面板打开、页面上画回待绑定框；那张题图不见了。
+    expect(queryElement('[data-loose-image-panel="li-b"]')).not.toBeNull();
+    expect(requireElement('.loose-image-box[data-loose-image-id="li-b"]').dataset.looseStatus).toBe("pending");
+    await act(async () => {
+      requireElement("[data-loose-close]").click();
+    });
+    expect(queryElement('[data-asset-id="a-1"]')).toBeNull();
+
+    await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="题干"]'), "题干一（改过）");
+    await act(async () => {
+      requireElement("[data-review-save]").click();
+    });
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length === 1, "保存题干");
+    await flush();
+    expect(callsOf("PATCH", "/questions/q-1")[0]?.body).toEqual({ stem: "题干一（改过）" });
+    expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  });
+
+  /** 服务端把 li-1 落成新建材料 m-new（成员 q-1、q-2）的图之后的样子。 */
+  const BOUND_TO_MATERIAL = looseImage10e({ status: "bound", boundMaterialId: "m-new", boundAssetId: "ma-1" });
+
+  function materialBoundPayload(): ReviewDocumentPayload {
+    const value = payload10e([BOUND_TO_MATERIAL]);
+    firstSectionOf(value).materials = [
+      {
+        id: "m-new",
+        sectionId: "s-1",
+        ordinal: 0,
+        content: "",
+        pageNumber: 1,
+        regions: [],
+        origin: "manual",
+        questionIds: ["q-1", "q-2"],
+        assets: [{ id: "ma-1", pageNumber: 1, bbox: BOUND_TO_MATERIAL.bbox, imageUrl: "https://minio.local/ma-1.jpg" }],
+      },
+    ];
+    const [q1, q2] = questionsOf(value);
+    q1.materialId = "m-new";
+    q1.materialOrder = 0;
+    q2.materialId = "m-new";
+    q2.materialOrder = 1;
+    return value;
+  }
+
+  it("勾两道题 →「绑定到所选 2 题」：一条 bind {questionIds}（卷面顺序）；新材料等重取——面板先停在已绑定，重取回来预勾成员、右侧连线连到两道题", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e() }, { body: materialBoundPayload() });
+    addRoute("POST", `/documents/${DOC_ID}/loose-images/li-1/bind`, { body: BOUND_TO_MATERIAL });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement('.loose-image-box[data-loose-image-id="li-1"]').click();
+    });
+    await act(async () => {
+      requireElement('[data-loose-choice="q-1"]').click();
+    });
+    expect(requireElement("[data-loose-bind-selected]").textContent).toContain("绑定到所选 2 题");
+    expect(requireElement("[data-loose-material-note]").textContent).toBe("按共用材料保存，组卷时这张图只印一次");
+    await act(async () => {
+      requireElement("[data-loose-bind-selected]").click();
+    });
+    await waitFor(() => callsOf("POST", "/loose-images/li-1/bind").length === 1, "多题绑定");
+    // 不再是「先建材料、再绑」两步：一条请求，材料由服务端建。
+    expect(callsOf("POST", "/loose-images/li-1/bind")[0]?.body).toEqual({ questionIds: ["q-1", "q-2"] });
+    expect(callsOf("POST", `/documents/${DOC_ID}/materials`)).toHaveLength(0);
+
+    // 重取回来：m-new 到了本地——面板重新挂载，预勾它的成员，「修改绑定」在勾选没变时禁用。
+    await waitFor(() => callsOf("GET", `/documents/${DOC_ID}/review`).length === 2, "失效重取");
+    await waitFor(() => queryElement('.material-asset-box[data-loose-bound-asset="li-1"]') !== null, "材料的图画出来");
+    const panel = requireElement('[data-loose-image-panel="li-1"]');
+    expect(panel.querySelector("[data-loose-bound-label]")!.textContent).toBe("这张图已绑定到第 1、2 题（共用材料的图）。");
+    expect(
+      Array.from(panel.querySelectorAll<HTMLInputElement>("[data-loose-choice]"))
+        .filter((input) => input.checked)
+        .map((input) => input.dataset.looseChoice),
+    ).toEqual(["q-1", "q-2"]);
+    const rebind = panel.querySelector<HTMLButtonElement>("[data-loose-bind-selected]")!;
+    expect(rebind.textContent).toContain("修改绑定");
+    expect(rebind.disabled).toBe(true);
+    // 右侧题图连线连到两道成员题（q-2 在第 2 页：本页连到页底并标「↓ 第 2 页」）；面板开着 → 加粗。
+    const lines = Array.from(container.querySelectorAll<SVGPolylineElement>('polyline.image-connector[data-image-connector-for="li-1"]'));
+    expect(lines.map((line) => line.dataset.imageConnectorTo ?? null).sort()).toEqual([null, "q-1", "q-2"].sort());
+    expect(lines.every((line) => line.getAttribute("stroke-width") === "1.5")).toBe(true);
+    expect(requireElement('[data-image-connector-marker="li-1"]').textContent).toBe("↓ 第 2 页");
+    // 左栏「题图绑定」跟着写出连到哪几道题。
+    expect(requireElement('[data-loose-rail-item="li-1"]').textContent).toBe("第 1 页 → 第 1、2 题共用材料");
+  });
+
+  it("点页面上已绑定的图（材料的图）→ 回到绑定面板；改成只绑第 1 题 → 一条 rebind {questionId}，选中新建的题图，连线随之改变", async () => {
+    addTagsRoute();
+    const BOUND_TO_Q1 = looseImage10e({ status: "bound", boundQuestionId: "q-1", boundAssetId: "a-q1" });
+    function reboundPayload(): ReviewDocumentPayload {
+      const value = payload10e([BOUND_TO_Q1]);
+      questionsOf(value)[0].assets = [
+        ...(questionsOf(value)[0].assets ?? []),
+        asset({ id: "a-q1", pageId: "p-1", bbox: BOUND_TO_Q1.bbox, imageUrl: "https://minio.local/a-q1.jpg", source: "rendered_crop" }),
+      ];
+      return value;
+    }
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: materialBoundPayload() }, { body: reboundPayload() });
+    addRoute("POST", `/documents/${DOC_ID}/loose-images/li-1/rebind`, { body: BOUND_TO_Q1 });
+    await renderPage({ createEventSource: fakeFactory });
+
+    // 页面上的材料的图：点它打开的是绑定面板（改绑），不是材料面板。
+    await act(async () => {
+      requireElement('.material-asset-box[data-loose-bound-asset="li-1"]').click();
+    });
+    expect(queryElement("[data-material-editor]")).toBeNull();
+    const panel = requireElement('[data-loose-image-panel="li-1"]');
+    expect(
+      Array.from(panel.querySelectorAll<HTMLInputElement>("[data-loose-choice]"))
+        .filter((input) => input.checked)
+        .map((input) => input.dataset.looseChoice),
+    ).toEqual(["q-1", "q-2"]);
+    expect(panel.querySelector("[data-loose-unbind]")!.textContent).toContain("解除绑定");
+
+    await act(async () => {
+      requireElement('[data-loose-choice="q-2"]').click();
+    });
+    await act(async () => {
+      requireElement("[data-loose-bind-selected]").click();
+    });
+    await waitFor(() => callsOf("POST", "/loose-images/li-1/rebind").length === 1, "改绑");
+    expect(callsOf("POST", "/loose-images/li-1/rebind")[0]?.body).toEqual({ questionId: "q-1" });
+    expect(callsOf("POST", "/loose-images/li-1/bind")).toHaveLength(0);
+    // 落成第 1 题的题图：选中它（右栏回到第 1 题的编辑器）。
+    await waitFor(() => queryElement('[data-asset-id="a-q1"]') !== null, "改绑建出的题图出现在第 1 题的图片里");
+    expect(editorTitle()).toContain("第 1 题");
+    expect(queryElement("[data-loose-image-panel]")).toBeNull();
+    // 重取回来：空材料没了（服务端清理的），连线只剩第 1 题。
+    await waitFor(() => queryElement(".material-asset-box") === null, "空材料被清理");
+    const lines = Array.from(container.querySelectorAll<SVGPolylineElement>('polyline.image-connector[data-image-connector-for="li-1"]'));
+    expect(lines.map((line) => line.dataset.imageConnectorTo)).toEqual(["q-1"]);
+    expect(requireElement('[data-loose-rail-item="li-1"]').textContent).toBe("第 1 页 → 第 1 题");
+    // 之后的保存不会去动这张服务端建出的图。
+    expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  });
+
+  it("左栏「题图绑定」：列出本卷待绑定图片（带待绑定数），点一条 → 舞台定位到那张图并打开绑定面板", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, {
+      body: payload10e([looseImage10e(), looseImage10e({ id: "li-2", pageNumber: 2, bbox: { x: 10, y: 70, width: 30, height: 6 }, status: "ignored" })]),
+    });
+    await renderPage({ createEventSource: fakeFactory });
+    stubStageLayout();
+    stageScrollTo().mockClear();
+
+    const rail = requireElement<HTMLDetailsElement>('details[data-disclosure="loose-rail"]');
+    expect(rail.open).toBe(true);
+    expect(rail.querySelector("[data-loose-rail-pending]")!.textContent).toBe("1");
+    expect(Array.from(rail.querySelectorAll<HTMLElement>("[data-loose-rail-item]")).map((row) => row.textContent)).toEqual([
+      "第 1 页 · 待绑定",
+      "第 2 页 · 已忽略",
+    ]);
+    await act(async () => {
+      requireElement('[data-loose-rail-item="li-2"]').click();
+    });
+    await settleReveal();
+    expect(queryElement('[data-loose-image-panel="li-2"]')).not.toBeNull();
+    expect(requireElement('[data-loose-rail-item="li-2"]').classList.contains("active")).toBe(true);
+    expect(stageScrollTo()).toHaveBeenCalled();
+    expect(requireElement("[data-reveal-pulse]").style.top).toBe("70%");
+  });
+
+  it("拖动从待绑定图片绑过来的题图：连线逐帧跟随，题目列表（含「题图绑定」）不跟着重渲染", async () => {
+    addTagsRoute();
+    const bound = looseImage10e({ id: "li-b", status: "bound", boundQuestionId: "q-1", boundAssetId: "a-1" });
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([bound]) });
+    await renderPage({ createEventSource: fakeFactory });
+    stubPageRect();
+    // 从画廊选中那张图（页面上点它是回到绑定面板）→ 页面上是它的编辑框。
+    await act(async () => {
+      requireElement('[data-asset-id="a-1"] .asset-card-hit').click();
+    });
+    const editBox = requireElement(".exam-page.current .asset-box:not(.asset-box-passive)");
+    await act(async () => {
+      editBox.dispatchEvent(pointerEvent("pointerdown", { clientX: 100, clientY: 100 }));
+    });
+    await act(async () => {
+      requireElement(".exam-page").dispatchEvent(pointerEvent("pointermove", { clientX: 100, clientY: 140 }));
+    });
+    await act(async () => {
+      flushFrames();
+    });
+    const listBefore = counters.questionList;
+    const line = () => requireElement<SVGElement>('polyline.image-connector[data-image-connector-for="li-b"]').getAttribute("points");
+    const before = line();
+    await act(async () => {
+      requireElement(".exam-page").dispatchEvent(pointerEvent("pointermove", { clientX: 100, clientY: 160 }));
+    });
+    await act(async () => {
+      flushFrames();
+    });
+    expect(line()).not.toBe(before);
+    expect(counters.questionList).toBe(listBefore);
+  });
+});
+
+describe("ReviewPage · 10e §八.2.4 右栏排版（决策 39）", () => {
+  it("选中有差异的题：双路差异在右栏最上方（冲突题默认展开），其后才是操作条与编辑器；没有差异的题从操作条开始", async () => {
+    addTagsRoute();
+    const value = payload();
+    firstSectionOf(value).questions[1]!.agreement = "conflict";
+    firstSectionOf(value).questions[1]!.fieldDiff = [];
+    firstSectionOf(value).questions[0]!.agreement = "conflict";
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: value });
+    await renderPage({ createEventSource: fakeFactory });
+
+    const column = requireElement(".editor-column");
+    expect(column.firstElementChild!.classList.contains("diff-panel")).toBe(true);
+    expect(requireElement("[data-diff-toggle]").getAttribute("aria-expanded")).toBe("true");
+    const order = Array.from(column.children).map((child) => child.className.split(" ")[0]);
+    expect(order.indexOf("diff-panel")).toBeLessThan(order.indexOf("editor-column-actions"));
+    expect(order.indexOf("editor-column-actions")).toBeLessThan(order.indexOf("editor-panel"));
+
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+    expect(column.querySelector(".diff-panel")).toBeNull();
+    expect(column.firstElementChild!.classList.contains("editor-column-actions")).toBe(true);
+  });
+});
+
+describe("ReviewPage · 10e §四.3 视图菜单「显示连线」", () => {
+  afterEach(() => {
+    try {
+      localStorage.clear();
+    } catch {
+      // 某条用例把 localStorage 换成了会抛错的桩——清不了就算了。
+    }
+  });
+
+  it("默认开；关掉后连线消失并只记在本机，重新打开审核台仍是关", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
+    await renderPage({ createEventSource: fakeFactory });
+    const toggle = requireElement<HTMLInputElement>("[data-view-connectors]");
+    expect(toggle.checked).toBe(true);
+    expect(queryElement("svg.answer-connectors")).not.toBeNull();
+
+    await act(async () => {
+      toggle.click();
+    });
+    expect(queryElement("svg.answer-connectors")).toBeNull();
+    expect(localStorage.getItem("jianti.review.showConnectors")).toBe("0");
+
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    client = createQueryClient();
+    await renderPage({ createEventSource: fakeFactory });
+    expect(requireElement<HTMLInputElement>("[data-view-connectors]").checked).toBe(false);
+    expect(queryElement("svg.answer-connectors")).toBeNull();
+  });
+
+  it("localStorage 读写都抛错：审核台照常打开（默认开），切换只在本次生效", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("SecurityError");
+      },
+      clear: () => {
+        throw new Error("SecurityError");
+      },
+    });
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
+    await renderPage({ createEventSource: fakeFactory });
+    expect(queryElement("svg.answer-connectors")).not.toBeNull();
+    await act(async () => {
+      requireElement<HTMLInputElement>("[data-view-connectors]").click();
+    });
+    expect(queryElement("svg.answer-connectors")).toBeNull();
+  });
+});
+
+describe("ReviewPage · 回归：「完成审核并入库」卡在先保存（选项差异是 [key, content] 二元组）", () => {
+  /** q-1 的选项有一条双路差异——线上形状与 08b `crossvalidate` 的比较形态一致：二元组数组。 */
+  function payloadWithOptionsDiff(): ReviewDocumentPayload {
+    const value = payload();
+    const q1 = firstQuestionOf(value);
+    q1.options = [
+      { key: "A", content: "A" },
+      { key: "B", content: "B" },
+    ];
+    q1.agreement = "conflict";
+    q1.fieldDiff = [
+      {
+        field: "options",
+        textValue: [
+          ["A", ""],
+          ["B", "乙"],
+        ],
+        visionValue: [
+          ["A", "A"],
+          ["B", "B"],
+        ],
+        similarity: 0,
+        suspicious: false,
+      },
+    ];
+    return value;
+  }
+
+  it("采纳文字层的选项后入库：先保存的 PATCH 里 options 是 {key, content} 对象，随后真的发出 approve", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payloadWithOptionsDiff() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    addRoute("POST", `/documents/${DOC_ID}/approve`, { body: { documentId: DOC_ID, status: "complete" } });
+
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('[data-field="options"] [data-diff-action="text"]').click();
+    });
+    await act(async () => {
+      requireElement("[data-review-approve]").click();
+    });
+    await waitFor(() => callsOf("POST", `/documents/${DOC_ID}/approve`).length === 1, "入库请求");
+
+    expect(callsOf("PATCH", "/questions/q-1")[0]?.body).toEqual({
+      options: [
+        { key: "A", content: "" },
+        { key: "B", content: "乙" },
+      ],
+    });
+  });
+
+  it("入库前的保存被 422 拒绝：点名是第几题没保存、说明入库没有进行，不发 approve", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payloadWithOptionsDiff() });
+    addRoute("PATCH", "/questions/q-1", {
+      status: 422,
+      body: {
+        type: "about:blank",
+        title: "请求参数不合法",
+        status: 422,
+        code: "validation_failed",
+        detail: "请求参数不合法",
+        instance: "/questions/q-1",
+        requestId: "req-422",
+        retryable: false,
+        extra: { errors: [{ type: "model_attributes_type", loc: ["body", "options", 0], msg: "x" }] },
+      },
+    });
+    addRoute("POST", `/documents/${DOC_ID}/approve`, { body: { documentId: DOC_ID, status: "complete" } });
+
+    await renderPage({ createEventSource: fakeFactory });
+    await act(async () => {
+      requireElement('[data-field="options"] [data-diff-action="vision"]').click();
+    });
+    await act(async () => {
+      requireElement("[data-review-approve]").click();
+    });
+    await waitFor(() => requireElement("[data-save-status]").dataset.saveStatus === "error", "保存失败");
+
+    const status = requireElement("[data-save-status]").textContent ?? "";
+    expect(status).toContain("第 1 题没能保存");
+    expect(status).toContain("入库没有进行");
+    expect(callsOf("POST", `/documents/${DOC_ID}/approve`)).toHaveLength(0);
   });
 });

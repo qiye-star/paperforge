@@ -55,6 +55,7 @@ async function renderPanel(props: {
   isLoading?: boolean;
   hasError?: boolean;
   selectedProfileId?: string | null;
+  defaultProfileId?: string | null;
 }): Promise<{ onSelect: ReturnType<typeof vi.fn> }> {
   const onSelect = vi.fn();
   await act(async () => {
@@ -67,6 +68,7 @@ async function renderPanel(props: {
           isLoading: props.isLoading ?? false,
           hasError: props.hasError ?? false,
           selectedProfileId: props.selectedProfileId ?? null,
+          defaultProfileId: props.defaultProfileId ?? null,
           onSelect,
         }),
       ),
@@ -158,5 +160,31 @@ describe("默认值上报（findings fix round 2，finding #2）", () => {
   it("没有启用配置时不上报任何值", async () => {
     const { onSelect } = await renderPanel({ profiles: [profile("p1", "备用模型", { enabled: false })] });
     expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe("没有显式选择时的默认项（docs/rebuild/10c：全校默认由学校管理员设置）", () => {
+  it("优先用全校默认，而不是列表里的第一个", async () => {
+    const { onSelect } = await renderPanel({
+      profiles: [profile("p1", "我的模型"), profile("p2", "本校共享")],
+      defaultProfileId: "p2",
+    });
+    expect((container.querySelector("select") as HTMLSelectElement).value).toBe("p2");
+    expect(onSelect).toHaveBeenCalledWith("p2");
+  });
+
+  it("没有全校默认时优先选支持看图的配置", async () => {
+    const { onSelect } = await renderPanel({
+      profiles: [profile("p1", "纯文本", { isMultimodal: false }), profile("p2", "看图模型")],
+    });
+    expect(onSelect).toHaveBeenCalledWith("p2");
+  });
+
+  it("全校默认已停用时不选它", async () => {
+    const { onSelect } = await renderPanel({
+      profiles: [profile("p1", "我的模型"), profile("p2", "本校共享", { enabled: false })],
+      defaultProfileId: "p2",
+    });
+    expect(onSelect).toHaveBeenCalledWith("p1");
   });
 });

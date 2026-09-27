@@ -28,7 +28,7 @@ export interface QuestionImageAssociation<TImage extends PositionedImage> {
   images: TImage[];
 }
 
-interface PagePosition {
+export interface PagePosition {
   pageNumber: number;
   y: number;
 }
@@ -52,28 +52,45 @@ export function associateImagesToQuestions<TImage extends PositionedImage>(
   images: readonly TImage[],
   questions: readonly ParsedQuestion[],
 ): QuestionImageAssociation<TImage>[] {
-  const associations: QuestionImageAssociation<TImage>[] = questions.map((question) => ({
-    question,
-    images: [],
-  }));
+  const owned = associateImagesToOwners(images, questions.map((question) => startOf(question.span)));
+  return questions.map((question, index) => ({ question, images: owned[index] ?? [] }));
+}
 
-  // 只保留有 span 的题目参与归属判断，且必须保持在 questions 里的原始（阅读）顺序——
-  // 后面"找最后一个起点不晚于图片位置的题目"这个扫描依赖这个顺序单调。
-  const candidates: { index: number; span: QuestionSpan }[] = [];
-  questions.forEach((question, index) => {
-    if (question.span) candidates.push({ index, span: question.span });
+function startOf(span: QuestionSpan | null): PagePosition | null {
+  return span ? { pageNumber: span.pageNumberStart, y: span.yStart } : null;
+}
+
+/**
+ * `associateImagesToQuestions` 的一般形式——10d：「主人」不只是题目，还有阅读材料
+ * （`parseQuestions.ts::ParsedMaterial`）。`starts` 必须按阅读顺序排列（题目与材料交错），`null` 表示
+ * 这个主人没有位置、分不到图片；图片归「起点不晚于它的最后一个主人」。材料作为主人插进来之后，落在
+ * 材料范围里的图片（如 2022答案 的泰国节日表格）归材料，不再归给上一题。返回与 `starts` 一一对应的
+ * 图片列表（顺序与传入 `images` 一致）。
+ *
+ * 10e：上送 `textParseResult` 的整卷流水线（`textLayerDocument.ts`）已改用 `imageZones.ts::classifyImageZones`
+ * ——这条规则分不出题面区、答案区与答案区之后的空档，会把两题之间的短文图绑给上一题。这里保持原样，只剩
+ * 单测与只需按锚点粗归属的调用方在用。
+ */
+export function associateImagesToOwners<TImage extends PositionedImage>(
+  images: readonly TImage[],
+  starts: readonly (PagePosition | null)[],
+): TImage[][] {
+  const owned: TImage[][] = starts.map(() => []);
+  // 只保留有起点的主人参与归属判断，且必须保持原始（阅读）顺序——后面"找最后一个起点不晚于
+  // 图片位置的主人"这个扫描依赖这个顺序单调。
+  const candidates: { index: number; start: PagePosition }[] = [];
+  starts.forEach((start, index) => {
+    if (start) candidates.push({ index, start });
   });
 
   for (const image of images) {
     const imagePosition: PagePosition = { pageNumber: image.pageNumber, y: image.box.y };
     let owner: number | null = null;
-    for (const { index, span } of candidates) {
-      const start: PagePosition = { pageNumber: span.pageNumberStart, y: span.yStart };
+    for (const { index, start } of candidates) {
       if (isAtOrBefore(start, imagePosition)) owner = index;
-      else break; // candidates 按阅读顺序排列，后面题目的起点只会更晚，可以提前退出
+      else break; // candidates 按阅读顺序排列，后面主人的起点只会更晚，可以提前退出
     }
-    if (owner !== null) associations[owner]?.images.push(image);
+    if (owner !== null) owned[owner]?.push(image);
   }
-
-  return associations;
+  return owned;
 }

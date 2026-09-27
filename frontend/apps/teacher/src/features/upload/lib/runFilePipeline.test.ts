@@ -74,7 +74,7 @@ const DEDUP_RESUME_RESULT: DocumentCreateResult = {
 };
 const CONFIRM_RESULT: ConfirmOriginalUploadResult = { documentId: DOC_ID, status: "uploading" };
 const QUEUE_RESULT: QueueDocumentResult = { documentId: DOC_ID, queued: true };
-const TEXT_PARSE_RESULT: TextParseResult = { source: "text", sections: [], questions: [] };
+const TEXT_PARSE_RESULT: TextParseResult = { source: "text", sections: [], questions: [], diagnostics: [], materials: [], looseImages: [] };
 
 function ticket(key: string): UploadTicket {
   return { url: "https://minio.test/bucket", fields: { key }, key, maxBytes: 1024, method: "POST" };
@@ -220,6 +220,7 @@ function enabledProfile(): ModelProfile {
     lastTestedAt: null,
     model: "test-model",
     outputPricePerMillion: null,
+    presetId: null,
     provider: "openai-chat-completions",
     scope: "tenant",
     timeoutMs: 60000,
@@ -314,7 +315,7 @@ describe("成功路径", () => {
       sourceYear: 2020,
     });
     expect(deps.queueDocument).toHaveBeenCalledWith(DOC_ID, {
-      textParseResult: { source: "text", sections: [], questions: [] },
+      textParseResult: { source: "text", sections: [], questions: [], diagnostics: [], materials: [], looseImages: [] },
       profileId: "profile-1",
     });
     // 注册一次、入队一次——列表要在两个时点都失效。
@@ -449,7 +450,7 @@ describe("去重命中（dedup）", () => {
     // 短路版本会漏掉的两步——续跑必须走到。
     expect(deps.fetchModelProfiles).toHaveBeenCalledTimes(1);
     expect(deps.queueDocument).toHaveBeenCalledWith(DOC_ID, {
-      textParseResult: { source: "text", sections: [], questions: [] },
+      textParseResult: { source: "text", sections: [], questions: [], diagnostics: [], materials: [], looseImages: [] },
     });
   });
 

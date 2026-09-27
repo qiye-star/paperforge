@@ -27,4 +27,10 @@ export const qk = {
     ["documents", documentId, "answer-imports", importId] as const,
   // docs/plan/10 §3.6：审核台标签目录的「本租户已有标签」那一侧（GET /tags）。
   tags: () => ["tags"] as const,
+  // docs/rebuild/10c：模型配置与用量。`usage()` 是用量三组 key 的公共前缀，改配置后整体失效。
+  modelPresets: () => ["models", "presets"] as const,
+  usage: () => ["usage"] as const,
+  usageSummary: (month: string) => ["usage", "summary", month] as const,
+  usageRecords: (query: Record<string, unknown>) => ["usage", "records", query] as const,
+  usageQuota: () => ["usage", "quota"] as const,
 } as const;

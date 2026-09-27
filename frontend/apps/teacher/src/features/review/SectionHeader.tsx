@@ -15,9 +15,14 @@
  *    可用性——header 里的 disabled 集合只由 `questionCount` 决定。
  * 3. **改学科留 null 语义**：`onChangeSubject` 收到空字符串时传 `null`（"未指定学科"），
  *    reducer 的 `SET_SECTION_SUBJECT` 接受 `string | null`。
+ *
+ * **「学科待确认」**（docs/rebuild/10d §四）：`section.subjectNeedsReview` 为真（分类调用判的学科与
+ * 文字层候选不一致）时，学科下拉旁边挂一枚徽标。两种处理都是「一键」：点徽标＝认可当前学科
+ * （`onConfirmSubject`，容器立即 PATCH）；或者直接从下拉改选（容器同样立即 PATCH）。服务端清掉标记后
+ * 回执里 `subjectNeedsReview:false`，徽标随之消失。不传 `onConfirmSubject` 时徽标只作提示。
  */
 
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, HelpCircle } from "lucide-react";
 import { subjects } from "@jianti/domain";
 
 import type { ReviewSection } from "./reviewMachine";
@@ -29,7 +34,11 @@ export interface SectionHeaderProps {
   onRename: (label: string) => void;
   onChangeSubject: (subject: string | null) => void;
   onToggleQuestionSection: (isQuestionSection: boolean) => void;
+  /** 认可当前学科（清掉「学科待确认」）。 */
+  onConfirmSubject?: () => void;
 }
+
+const SUBJECT_REVIEW_HINT = "模型判断的学科与文字层识别的不一致：点这里认可当前学科，或从下拉里改选";
 
 export function SectionHeader({
   section,
@@ -37,6 +46,7 @@ export function SectionHeader({
   onRename,
   onChangeSubject,
   onToggleQuestionSection,
+  onConfirmSubject,
 }: SectionHeaderProps) {
   const hasQuestions = questionCount > 0;
   const hasGaps = section.missingNumbers.length > 0;
@@ -72,6 +82,28 @@ export function SectionHeader({
             ))}
           </select>
         </label>
+
+        {section.subjectNeedsReview ? (
+          onConfirmSubject ? (
+            <button
+              type="button"
+              className="pill orange section-subject-review"
+              data-subject-review
+              title={SUBJECT_REVIEW_HINT}
+              onClick={onConfirmSubject}
+            >
+              <HelpCircle size={11} /> 学科待确认
+            </button>
+          ) : (
+            <span
+              className="pill orange section-subject-review"
+              data-subject-review
+              title={SUBJECT_REVIEW_HINT}
+            >
+              <HelpCircle size={11} /> 学科待确认
+            </span>
+          )
+        ) : null}
 
         <label className="section-question-toggle" title={hasQuestions ? "该节仍有题目，不能标记为非题目节" : undefined}>
           <input

@@ -16,8 +16,14 @@ import { createRoot, type Root } from "react-dom/client";
 
 import type { components } from "@jianti/api-client";
 
-import { QuestionList } from "./QuestionList";
-import { initReviewState, type ReviewDocumentPayload, type ReviewAction } from "./reviewMachine";
+import { QuestionList, type QuestionListProps } from "./QuestionList";
+import {
+  initReviewState,
+  reviewReducer,
+  type ReviewDocumentPayload,
+  type ReviewAction,
+  type ReviewState,
+} from "./reviewMachine";
 
 type WireQuestion = components["schemas"]["QuestionReviewOut"];
 type Agreement = components["schemas"]["ExtractionAgreement"];
@@ -47,7 +53,9 @@ function question(
     score: 5,
     pageNumber: 1,
     bbox: REGION,
-    regions: [{ id: `r-${id}`, pageId: "p-1", pageNumber: 1, position: 0, bbox: REGION }],
+    regions: [
+      { id: `r-${id}`, pageId: "p-1", pageNumber: 1, position: 0, bbox: REGION, source: "manual", part: "question" },
+    ],
     assets: [],
     tags: [],
     status: "pending",
@@ -84,6 +92,7 @@ function payload(): ReviewDocumentPayload {
         subject: "数学",
         ordinal: 0,
         isQuestionSection: true,
+        subjectNeedsReview: false,
         pageFrom: 1,
         pageTo: 1,
         missingNumbers: [],
@@ -96,6 +105,7 @@ function payload(): ReviewDocumentPayload {
         subject: "数学",
         ordinal: 1,
         isQuestionSection: true,
+        subjectNeedsReview: false,
         pageFrom: 1,
         pageTo: 1,
         missingNumbers: [7],
@@ -233,5 +243,342 @@ describe("QuestionList", () => {
       sectionId: "s-1",
       label: "一、单项选择",
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10d §二.2 / §二.5 / §四
+// ---------------------------------------------------------------------------
+
+async function renderState(
+  state: ReviewState,
+  dispatch: (action: ReviewAction) => void = vi.fn(),
+  extra: Partial<QuestionListProps> = {},
+) {
+  await act(async () => {
+    root.render(createElement(QuestionList, { state, dispatch, ...extra }));
+  });
+}
+
+/** q-3 被一条诊断引用；另一条诊断不指向任何题（不影响「有诊断」计数）。 */
+function withDiagnostics(): ReviewState {
+  const value = payload();
+  value.diagnostics = [
+    {
+      kind: "vision_extra",
+      sectionId: "s-2",
+      sectionLabel: "二、填空题",
+      number: "3",
+      pageNumber: 1,
+      y: null,
+      text: "",
+      questionId: "q-3",
+    },
+    {
+      kind: "page_without_boxes",
+      sectionId: null,
+      sectionLabel: null,
+      number: null,
+      pageNumber: 1,
+      y: null,
+      text: "",
+      questionId: null,
+    },
+  ];
+  return initReviewState(value);
+}
+
+function visibleNumbers(): string[] {
+  return Array.from(container.querySelectorAll(".question-list-item .question-number")).map(
+    (node) => node.textContent ?? "",
+  );
+}
+
+describe("QuestionList · 10d 筛选", () => {
+  it("筛选条：全部 / 待审 / 冲突 / 有诊断 各带计数，点一下派发 SET_LIST_FILTER", async () => {
+    const dispatch = vi.fn();
+    await renderState(withDiagnostics(), dispatch);
+
+    const chips = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-list-filter]"));
+    expect(chips.map((chip) => chip.textContent)).toEqual(["全部4", "待审4", "冲突1", "有诊断1"]);
+    expect(chips[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(chips[2]!.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      chips[2]!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "SET_LIST_FILTER", filter: "conflict" });
+  });
+
+  it("筛选后只渲染命中的题，没有命中的节整节不显示；列表项标出有诊断的题", async () => {
+    const base = withDiagnostics();
+    await renderState(reviewReducer(base, { type: "SET_LIST_FILTER", filter: "conflict" }));
+    expect(visibleNumbers()).toEqual(["2"]);
+    expect(Array.from(container.querySelectorAll<HTMLElement>("[data-section-id]")).map((group) => group.dataset.sectionId)).toEqual(["s-1"]);
+    // 节标题的题数仍是本节总数。
+    expect(container.querySelector(".section-question-count")!.textContent).toBe("2 题");
+
+    await renderState(reviewReducer(base, { type: "SET_LIST_FILTER", filter: "diagnosed" }));
+    expect(visibleNumbers()).toEqual(["3"]);
+    const item = container.querySelector<HTMLElement>('.question-list-item[data-question-id="q-3"]')!;
+    expect(item.hasAttribute("data-diagnosed")).toBe(true);
+    expect(item.querySelector(".question-list-diag")).not.toBeNull();
+  });
+
+  it("筛选为空时给一句提示", async () => {
+    const approvedAll = initReviewState(
+      (() => {
+        const value = payload();
+        for (const section of value.sections) for (const question of section.questions) question.status = "approved";
+        return value;
+      })(),
+    );
+    await renderState(reviewReducer(approvedAll, { type: "SET_LIST_FILTER", filter: "pending" }));
+    expect(visibleNumbers()).toEqual([]);
+    expect(container.querySelector(".question-list-filter-empty")!.textContent).toBe("没有「待审」的题目");
+  });
+});
+
+describe("QuestionList · 10d 定位与反向同步", () => {
+  let scrollIntoView: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
+  });
+
+  it("传了 onSelectQuestion 时点题走它（容器的 revealQuestion），不再直接派发", async () => {
+    const dispatch = vi.fn();
+    const onSelectQuestion = vi.fn();
+    await renderState(initReviewState(payload()), dispatch, { onSelectQuestion });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.question-list-item[data-question-id="q-3"]')!.click();
+    });
+    expect(onSelectQuestion).toHaveBeenCalledWith("q-3");
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "SELECT_QUESTION" }));
+  });
+
+  it("选中项变了就把列表项滚到可见（block: nearest）", async () => {
+    const base = initReviewState(payload());
+    await renderState(base);
+    scrollIntoView.mockClear();
+    await renderState(reviewReducer(base, { type: "SELECT_QUESTION", questionId: "q-4" }));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect((scrollIntoView.mock.contexts[0] as HTMLElement).dataset.questionId).toBe("q-4");
+  });
+
+  it("切进「已一致」折叠组时自动展开；首屏哪怕选中项在组里也照旧默认折叠", async () => {
+    const base = initReviewState(payload()); // 选中 q-1（both_agree，在折叠组里）
+    await renderState(base);
+    const details = () => container.querySelector<HTMLDetailsElement>("details.question-list-agreed")!;
+    expect(details().open).toBe(false);
+
+    const away = reviewReducer(base, { type: "SELECT_QUESTION", questionId: "q-2" });
+    await renderState(away);
+    expect(details().open).toBe(false);
+    await renderState(reviewReducer(away, { type: "SELECT_QUESTION", questionId: "q-1" }));
+    expect(details().open).toBe(true);
+    // 选中移出去之后不会被自动合上。
+    await renderState(reviewReducer(away, { type: "SELECT_QUESTION", questionId: "q-3" }));
+    expect(details().open).toBe(true);
+  });
+});
+
+describe("QuestionList · 10d §四 学科待确认", () => {
+  function flagged(): ReviewState {
+    const value = payload();
+    value.sections[0]!.subjectNeedsReview = true;
+    return initReviewState(value);
+  }
+
+  it("节标题挂「学科待确认」，点它回调 onConfirmSectionSubject(节 id)", async () => {
+    const onConfirmSectionSubject = vi.fn();
+    await renderState(flagged(), vi.fn(), { onConfirmSectionSubject });
+    const badge = container.querySelector<HTMLButtonElement>('[data-section-id="s-1"] button[data-subject-review]')!;
+    expect(badge.textContent).toContain("学科待确认");
+    expect(container.querySelector('[data-section-id="s-2"] [data-subject-review]')).toBeNull();
+    await act(async () => {
+      badge.click();
+    });
+    expect(onConfirmSectionSubject).toHaveBeenCalledWith("s-1");
+  });
+
+  it("不传回调时徽标只作提示（不是按钮）", async () => {
+    await renderState(flagged());
+    const badge = container.querySelector<HTMLElement>("[data-subject-review]")!;
+    expect(badge.tagName).toBe("SPAN");
+  });
+});
+
+describe("QuestionList · 10d §三 共用材料分组", () => {
+  function withMaterial(): ReviewState {
+    const value = payload();
+    // s-2：q-3(text_only)、q-4(无一致性) 共用一则材料，成员顺序 q-4 在前。
+    value.sections[1]!.materials = [
+      {
+        id: "m-1",
+        sectionId: "s-2",
+        ordinal: 0,
+        content: "阅读下面的材料，\n完成第 3、4 题。材料很长很长很长很长很长很长很长",
+        pageNumber: 1,
+        regions: [{ pageNumber: 1, bbox: { x: 8, y: 50, width: 84, height: 10 } }],
+        origin: "leading",
+        questionIds: ["q-4", "q-3"],
+      },
+    ];
+    return initReviewState(value);
+  }
+
+  it("材料是节标题下一级的分组头：「共用材料」+ 一行摘要 + 成员数，成员缩进在它下面、按材料顺序", async () => {
+    await renderState(withMaterial());
+    const group = container.querySelector<HTMLElement>('[data-section-id="s-2"] [data-material-id="m-1"]')!;
+    const head = group.querySelector<HTMLButtonElement>("[data-material-head]")!;
+    expect(head.querySelector(".question-list-material-tag")!.textContent).toBe("共用材料");
+    expect(head.querySelector(".question-list-material-excerpt")!.textContent).toBe(
+      "阅读下面的材料， 完成第 3、4 题。材料很长很…", // 换行压成空格，截到 24 字
+    );
+    expect(head.querySelector("small")!.textContent).toBe("2 题");
+    const members = Array.from(group.querySelectorAll<HTMLElement>(".question-list-material-members .question-list-item"));
+    expect(members.map((item) => item.dataset.questionId)).toEqual(["q-4", "q-3"]);
+    // 成员不再重复出现在普通题里。
+    expect(container.querySelectorAll('.question-list-item[data-question-id="q-3"]')).toHaveLength(1);
+  });
+
+  it("点材料头：有 onSelectMaterial 走它，否则派发 SELECT_MATERIAL；选中材料时题目项不再高亮", async () => {
+    const dispatch = vi.fn();
+    const onSelectMaterial = vi.fn();
+    const state = withMaterial();
+    await renderState(state, dispatch, { onSelectMaterial });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-material-head]")!.click();
+    });
+    expect(onSelectMaterial).toHaveBeenCalledWith("m-1");
+
+    await renderState(state, dispatch);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-material-head]")!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "SELECT_MATERIAL", materialId: "m-1" });
+
+    await renderState(reviewReducer(state, { type: "SELECT_MATERIAL", materialId: "m-1" }), dispatch);
+    expect(container.querySelector('[data-material-id="m-1"]')!.classList.contains("active")).toBe(true);
+    expect(container.querySelector("[data-material-head]")!.getAttribute("aria-current")).toBe("true");
+    expect(container.querySelector(".question-list-item.active")).toBeNull();
+  });
+});
+
+describe("QuestionList · 10e §八.2.1 左栏「题图绑定」", () => {
+  type WireLoose = components["schemas"]["LooseImageOut"];
+
+  function loose(overrides: Partial<WireLoose> & Pick<WireLoose, "id">): WireLoose {
+    return {
+      pageNumber: 1,
+      bbox: { x: 10, y: 50, width: 40, height: 8 },
+      status: "pending",
+      reason: "after_answer",
+      candidates: [],
+      boundQuestionId: null,
+      boundMaterialId: null,
+      boundAssetId: null,
+      ...overrides,
+    };
+  }
+
+  /** 第 1 页三张（已忽略 / 待绑定 / 绑到 q-3），第 2 页一张绑成材料 m-1（成员 q-3、q-4）的图。 */
+  function withLooseImages(): ReviewState {
+    const value = payload();
+    value.pages.push({ id: "p-2", pageNumber: 2, width: 700, height: 1000, imageUrl: "u2", status: "ready" });
+    value.sections[1]!.materials = [
+      {
+        id: "m-1",
+        sectionId: "s-2",
+        ordinal: 0,
+        content: "",
+        pageNumber: 2,
+        regions: [],
+        origin: "manual",
+        questionIds: ["q-3", "q-4"],
+      },
+    ];
+    value.looseImages = [
+      loose({ id: "li-m", pageNumber: 2, bbox: { x: 10, y: 10, width: 40, height: 8 }, status: "bound", boundMaterialId: "m-1", boundAssetId: "ma-1" }),
+      loose({ id: "li-p", pageNumber: 1, bbox: { x: 10, y: 60, width: 40, height: 8 } }),
+      loose({ id: "li-i", pageNumber: 1, bbox: { x: 10, y: 5, width: 40, height: 8 }, status: "ignored" }),
+      loose({ id: "li-q", pageNumber: 1, bbox: { x: 10, y: 80, width: 40, height: 8 }, status: "bound", boundQuestionId: "q-3", boundAssetId: "a-3" }),
+    ];
+    return initReviewState(value);
+  }
+
+  const rows = () => Array.from(container.querySelectorAll<HTMLButtonElement>("[data-loose-rail-item]"));
+
+  it("在题目列表上方：标题「题图绑定」带待绑定数；按页 × 自上而下列出全部三种状态，已绑定写出连到哪几道题", async () => {
+    await renderState(withLooseImages());
+    const rail = container.querySelector<HTMLDetailsElement>('details[data-disclosure="loose-rail"]')!;
+    // 在「本卷题目」标题之前。
+    expect(rail.compareDocumentPosition(container.querySelector(".rail-title")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rail.querySelector("summary")!.textContent).toBe("题图绑定1");
+    expect(rail.querySelector<HTMLElement>("[data-loose-rail-pending]")!.dataset.looseRailPending).toBe("1");
+    // 还有待绑定的 → 默认展开。
+    expect(rail.open).toBe(true);
+    expect(rows().map((row) => [row.dataset.looseRailItem, row.dataset.looseRailStatus, row.textContent])).toEqual([
+      ["li-i", "ignored", "第 1 页 · 已忽略"],
+      ["li-p", "pending", "第 1 页 · 待绑定"],
+      ["li-q", "bound", "第 1 页 → 第 3 题"],
+      ["li-m", "bound", "第 2 页 → 第 3、4 题共用材料"],
+    ]);
+    expect(rows()[1]!.classList.contains("status-pending")).toBe(true);
+    // 不复用题目列表的钩子（反向同步按它们找元素）。
+    expect(rail.querySelector("[data-question-id], [data-material-head]")).toBeNull();
+  });
+
+  it("点一条：有 onSelectLooseImage 走它（容器的 revealLooseImage），否则派发 SELECT_LOOSE_IMAGE", async () => {
+    const dispatch = vi.fn();
+    const onSelectLooseImage = vi.fn();
+    const state = withLooseImages();
+    await renderState(state, dispatch, { onSelectLooseImage });
+    await act(async () => {
+      rows()[1]!.click();
+    });
+    expect(onSelectLooseImage).toHaveBeenCalledWith("li-p");
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "SELECT_LOOSE_IMAGE" }));
+
+    await renderState(state, dispatch);
+    await act(async () => {
+      rows()[3]!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "SELECT_LOOSE_IMAGE", looseImageId: "li-m" });
+  });
+
+  it("面板开着的那张加亮、题目项不再高亮；全部处理完时默认收起、计数变成 0；从别处打开面板时自己展开并滚到那一行", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scrollIntoView });
+    const value = payload();
+    value.looseImages = [loose({ id: "li-i", status: "ignored" }), loose({ id: "li-q", status: "bound", boundQuestionId: "q-3" })];
+    const base = initReviewState(value);
+    await renderState(base);
+    const rail = () => container.querySelector<HTMLDetailsElement>('details[data-disclosure="loose-rail"]')!;
+    expect(rail().open).toBe(false);
+    expect(rail().querySelector(".loose-rail-count")!.classList.contains("clear")).toBe(true);
+    expect(container.querySelector(".question-list-item.active")).not.toBeNull();
+
+    scrollIntoView.mockClear();
+    await renderState(reviewReducer(base, { type: "SELECT_LOOSE_IMAGE", looseImageId: "li-q" }));
+    expect(rail().open).toBe(true);
+    const row = container.querySelector<HTMLElement>('[data-loose-rail-item="li-q"]')!;
+    expect(row.classList.contains("active")).toBe(true);
+    expect(row.getAttribute("aria-current")).toBe("true");
+    expect(container.querySelector(".question-list-item.active")).toBeNull();
+    expect((scrollIntoView.mock.contexts.at(-1) as HTMLElement).dataset.looseRailItem).toBe("li-q");
+  });
+
+  it("本卷没有待绑定图片：整段不渲染", async () => {
+    await renderState(initReviewState(payload()));
+    expect(container.querySelector('[data-disclosure="loose-rail"]')).toBeNull();
+    expect(container.querySelector("[data-loose-rail-item]")).toBeNull();
   });
 });

@@ -78,3 +78,14 @@ export function useReviewView(): ReviewContextValue {
   if (!value) throw new Error("useReviewView 必须在 <ReviewStateProviders> 内使用");
   return value;
 }
+
+/**
+ * 视图侧，但没有 Provider 时返回 `null` 而不是抛错。
+ *
+ * 给挂在数据侧组件**里面**、却必须逐帧跟着几何走的那一小块用（10e：`QuestionEditor` 的框选数字微调）：数据侧的
+ * 题目对象被 `projectReviewState` 抹掉了几何差异，拿它的 bbox 画输入框，拖完框数字不动、敲一个数进去又被弹回旧值。
+ * 只让这一小块订阅视图侧，整个编辑器仍不随拖拽帧重渲染。组件单测不装 Provider 时退回 props 里的题目。
+ */
+export function useOptionalReviewView(): ReviewContextValue | null {
+  return useContext(ReviewViewContext);
+}

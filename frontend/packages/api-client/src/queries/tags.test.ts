@@ -13,7 +13,12 @@ vi.mock("../auth/session", () => ({
   silentRefresh: vi.fn(async () => false),
 }));
 
-import { fetchTags, putQuestionTags } from "./tags";
+import {
+  acceptQuestionTagSuggestion,
+  dismissQuestionTagSuggestion,
+  fetchTags,
+  putQuestionTags,
+} from "./tags";
 
 interface FetchCall {
   url: string;
@@ -80,5 +85,47 @@ describe("putQuestionTags", () => {
     await putQuestionTags("q/1", ["x"]);
 
     expect(calls[0]!.url).toBe("/api/questions/q%2F1/tags");
+  });
+});
+
+describe("「AI 建议」标签（docs/rebuild/10d §四）", () => {
+  it("acceptQuestionTagSuggestion：POST /questions/{id}/tag-suggestions/{sid}/accept，无请求体，回执是整题标签", async () => {
+    const calls = stubFetch([
+      { id: "t-1", name: "函数", source: "manual" },
+      { id: "t-2", name: "不等式", source: "manual" },
+    ]);
+
+    const tags = await acceptQuestionTagSuggestion("q-1", "sg-1");
+
+    expect(tags.map((tag) => tag.name)).toEqual(["函数", "不等式"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("/api/questions/q-1/tag-suggestions/sg-1/accept");
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.init.body).toBeUndefined();
+  });
+
+  it("dismissQuestionTagSuggestion：DELETE /questions/{id}/tag-suggestions/{sid}（204）", async () => {
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calls.push({ url, init });
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    await expect(dismissQuestionTagSuggestion("q-1", "sg-2")).resolves.toBeUndefined();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("/api/questions/q-1/tag-suggestions/sg-2");
+    expect(calls[0]!.init.method).toBe("DELETE");
+  });
+
+  it("两段 id 都做 URL 编码", async () => {
+    const calls = stubFetch([]);
+
+    await acceptQuestionTagSuggestion("q/1", "s?2");
+
+    expect(calls[0]!.url).toBe("/api/questions/q%2F1/tag-suggestions/s%3F2/accept");
   });
 });

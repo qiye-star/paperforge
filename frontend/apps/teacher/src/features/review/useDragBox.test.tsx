@@ -341,3 +341,69 @@ describe("useDragBox 的 hook 层", () => {
     expect(recorded).toHaveLength(0);
   });
 });
+
+describe("useDragBox · 10e", () => {
+  it("点击死区：离按下点不到 3px 的移动一帧都不派发；越过之后从按下点算增量（不跳）", async () => {
+    await renderHarness();
+    await act(async () => {
+      dragApi.beginDrag(pointer(100, 100), TARGET, "move");
+    });
+    await act(async () => {
+      dragApi.moveDrag(pointer(101, 101)); // √2 px：点按时的手抖
+      dragApi.moveDrag(pointer(102, 100)); // 2 px
+    });
+    await act(async () => {
+      frameStub.runFrames();
+    });
+    await act(async () => {
+      dragApi.endDrag();
+    });
+    expect(recorded.map((action) => action.type)).toEqual(["START_DRAG", "END_DRAG"]);
+
+    recorded = [];
+    await act(async () => {
+      dragApi.beginDrag(pointer(100, 100), TARGET, "move");
+    });
+    await act(async () => {
+      dragApi.moveDrag(pointer(104, 100));
+    });
+    await act(async () => {
+      frameStub.runFrames();
+    });
+    expect(recorded.filter((action) => action.type === "PATCH_BOX")).toEqual([
+      { type: "PATCH_BOX", box: { x: 10 + (4 / 800) * 100, y: 20, width: 30, height: 40 } },
+    ]);
+    // 越过一次死区之后，回到死区之内的位置也照常派发（已经是拖拽了）。
+    await act(async () => {
+      dragApi.moveDrag(pointer(101, 100));
+    });
+    await act(async () => {
+      frameStub.runFrames();
+    });
+    expect(recorded.filter((action) => action.type === "PATCH_BOX")).toHaveLength(2);
+  });
+
+  it("拖答案区派发 PATCH_ANSWER_BOX（显式题目与页码），与数字输入同一个 action", async () => {
+    await renderHarness();
+    const answerTarget: DragTarget = { ...TARGET, kind: "answer", targetId: "answer:q-1:1" };
+    await act(async () => {
+      dragApi.beginDrag(pointer(0, 0), answerTarget, "resize");
+    });
+    expect(recorded[0]).toMatchObject({ type: "START_DRAG", drag: { targetKind: "answer", mode: "resize" } });
+    await act(async () => {
+      dragApi.moveDrag(pointer(0, 50));
+    });
+    await act(async () => {
+      dragApi.endDrag();
+    });
+    expect(recorded.filter((action) => action.type === "PATCH_ANSWER_BOX")).toEqual([
+      {
+        type: "PATCH_ANSWER_BOX",
+        questionId: "q-1",
+        pageNumber: 1,
+        box: { x: 10, y: 20, width: 30, height: 45 },
+      },
+    ]);
+    expect(recorded.some((action) => action.type === "PATCH_BOX")).toBe(false);
+  });
+});

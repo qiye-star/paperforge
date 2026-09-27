@@ -51,46 +51,8 @@ import {
 import { useAnswerImportOrchestration } from "./hooks/useAnswerImportOrchestration";
 import { usePairDetection } from "./hooks/usePairDetection";
 import { useUploadOrchestration } from "./hooks/useUploadOrchestration";
-import type { DocumentMetadataInput, FilePipelineResult, FileProgress } from "./lib/runFilePipeline";
-
-function emptyTask(fileName: string): QueueTask {
-  return { key: fileName, fileName, documentId: null, result: null, progress: null };
-}
-
-/** 把 hook 的结果并进累积的 `tasks`（无变化时返回原 map，避免多余重渲染）。 */
-function mergeResults(
-  previous: Map<string, QueueTask>,
-  results: ReadonlyArray<FilePipelineResult | null>,
-): Map<string, QueueTask> {
-  let next = previous;
-  for (const result of results) {
-    if (!result) continue;
-    const existing = next.get(result.fileName);
-    if (existing?.result === result) continue;
-    if (next === previous) next = new Map(previous);
-    next.set(result.fileName, {
-      ...(existing ?? emptyTask(result.fileName)),
-      documentId: result.documentId,
-      result,
-    });
-  }
-  return next;
-}
-
-/** 把 hook 的进度并进 `tasks`（进度先于结果到达，所以这里可能新建行）。 */
-function mergeProgress(
-  previous: Map<string, QueueTask>,
-  progress: Record<string, FileProgress>,
-): Map<string, QueueTask> {
-  let next = previous;
-  for (const [fileName, update] of Object.entries(progress)) {
-    const existing = next.get(fileName);
-    if (existing?.progress === update) continue;
-    if (next === previous) next = new Map(previous);
-    next.set(fileName, { ...(existing ?? emptyTask(fileName)), progress: update });
-  }
-  return next;
-}
+import { mergeProgress, mergeResults, resetTasksForRun } from "./lib/queueTasks";
+import type { DocumentMetadataInput } from "./lib/runFilePipeline";
 
 export function UploadPage() {
   const [searchParams] = useSearchParams();
@@ -189,6 +151,7 @@ export function UploadPage() {
       for (const file of chosen) next.set(file.name, file);
       return next;
     });
+    setTasks((previous) => resetTasksForRun(previous, chosen.map((file) => file.name)));
     await orchestration.run(chosen);
   }, [files, orchestration, pairChoice, pairDetection]);
 
@@ -196,6 +159,7 @@ export function UploadPage() {
     async (fileName: string) => {
       const file = filesByName.get(fileName);
       if (!file) return;
+      setTasks((previous) => resetTasksForRun(previous, [fileName]));
       await orchestration.run([file]);
     },
     [filesByName, orchestration],
@@ -349,6 +313,7 @@ export function UploadPage() {
             isLoading={modelProfiles.isLoading}
             hasError={modelProfiles.isError}
             selectedProfileId={selectedProfileId}
+            defaultProfileId={modelProfiles.data?.defaultProfileId ?? null}
             onSelect={setSelectedProfileId}
           />
           {enabledProfileCount === 0 && !modelProfiles.isLoading ? (

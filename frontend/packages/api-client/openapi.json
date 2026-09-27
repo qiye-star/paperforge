@@ -185,6 +185,28 @@
         "title": "AnswerImportStatus",
         "type": "string"
       },
+      "AnswerRegionOut": {
+        "description": "一道题的答案区（正确答案 + 答案解析）。10e（决策 35）起读 ``question_regions`` 的 ``part = answer``\n（可拖动、``manual`` 永不被重新识别覆盖）；还没有这种行的旧文档回退到 10d 的变体载荷 ``spans``\n（``source = auto_text``），见 ``_answer_regions_by_question``。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RegionSource",
+            "default": "auto_text"
+          }
+        },
+        "required": [
+          "pageNumber",
+          "bbox"
+        ],
+        "title": "AnswerRegionOut",
+        "type": "object"
+      },
       "AnswerSource": {
         "description": "docs/rebuild/08b：路径 A 从解析文字里反推出的答案标记为 inferred，\n权重低于路径 B 从图形标注直接读出的答案。",
         "enum": [
@@ -905,6 +927,250 @@
         "title": "DeleteDocumentResult",
         "type": "object"
       },
+      "DiscoverModelsOut": {
+        "properties": {
+          "catalogFetchedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogfetchedat"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredModelOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          },
+          "usdToCnyRate": {
+            "title": "Usdtocnyrate",
+            "type": "number"
+          },
+          "warningCode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "list_auth_failed",
+                  "list_not_supported",
+                  "list_rate_limited",
+                  "list_provider_error",
+                  "list_rejected",
+                  "list_network_error",
+                  "list_timeout",
+                  "list_invalid_response",
+                  "list_too_large",
+                  "list_redirected",
+                  "list_empty",
+                  "list_not_supported_by_preset"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warningcode"
+          }
+        },
+        "required": [
+          "listed",
+          "warningCode",
+          "items",
+          "usdToCnyRate",
+          "catalogFetchedAt"
+        ],
+        "title": "DiscoverModelsOut",
+        "type": "object"
+      },
+      "DiscoverModelsRequest": {
+        "additionalProperties": false,
+        "description": "``api_key`` 只用于这一次请求，不落库、不进日志（docs/rebuild/10c §2.2）。",
+        "properties": {
+          "apiKey": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikey"
+          },
+          "baseUrl": {
+            "minLength": 1,
+            "title": "Baseurl",
+            "type": "string"
+          },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presetid"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ModelProtocol"
+          }
+        },
+        "required": [
+          "provider",
+          "baseUrl"
+        ],
+        "title": "DiscoverModelsRequest",
+        "type": "object"
+      },
+      "DiscoveredModelOut": {
+        "properties": {
+          "cachedInputPriceCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedinputpricecny"
+          },
+          "cachedOutputPriceCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cachedoutputpricecny"
+          },
+          "catalogMatched": {
+            "title": "Catalogmatched",
+            "type": "boolean"
+          },
+          "contextWindow": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contextwindow"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputPriceCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpricecny"
+          },
+          "maxOutput": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxoutput"
+          },
+          "outputPriceCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpricecny"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "source": {
+            "enum": [
+              "live",
+              "catalog"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vision"
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "vision",
+          "reasoning",
+          "contextWindow",
+          "maxOutput",
+          "inputPriceCny",
+          "outputPriceCny",
+          "cachedInputPriceCny",
+          "cachedOutputPriceCny",
+          "source",
+          "catalogMatched"
+        ],
+        "title": "DiscoveredModelOut",
+        "type": "object"
+      },
       "DocumentCreateRequest": {
         "additionalProperties": false,
         "description": "``POST /documents`` 的请求体——docs/rebuild/10 §1.3 第 2 步。\n\n浏览器先用 pdf.js 打开 PDF 拿到 ``pageCount`` 与 SHA-256，再把这两样连同展示名与\n教育元数据一起提交；原卷字节本身走 ``POST /files/upload-url`` 的 ``original`` 票据\n直传 MinIO，**不经过这里**。``extra=\"forbid\"``：客户端永远不提供 ``originalKey``/\n``status``/``id`` 这类服务端字段，多传一个就是 422，不给\"覆盖服务端决策\"留缝。",
@@ -1389,6 +1655,13 @@
       },
       "DocumentReviewOut": {
         "properties": {
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewDiagnosticOut"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
           "document": {
             "$ref": "#/components/schemas/DocumentOut"
           },
@@ -1401,6 +1674,13 @@
                 "type": "null"
               }
             ]
+          },
+          "looseImages": {
+            "items": {
+              "$ref": "#/components/schemas/LooseImageOut"
+            },
+            "title": "Looseimages",
+            "type": "array"
           },
           "pages": {
             "items": {
@@ -1546,6 +1826,11 @@
               }
             ],
             "title": "Subject"
+          },
+          "subjectNeedsReview": {
+            "default": false,
+            "title": "Subjectneedsreview",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1618,6 +1903,13 @@
             "title": "Label",
             "type": "string"
           },
+          "materials": {
+            "items": {
+              "$ref": "#/components/schemas/MaterialOut"
+            },
+            "title": "Materials",
+            "type": "array"
+          },
           "missingNumbers": {
             "items": {
               "type": "integer"
@@ -1668,6 +1960,11 @@
               }
             ],
             "title": "Subject"
+          },
+          "subjectNeedsReview": {
+            "default": false,
+            "title": "Subjectneedsreview",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1834,7 +2131,8 @@
           "unexpected_pages",
           "incomplete_pages",
           "invalid_question_numbers",
-          "no_questions"
+          "no_questions",
+          "pending_images"
         ],
         "title": "IntegrityCode",
         "type": "string"
@@ -1903,6 +2201,193 @@
         ],
         "title": "LogoutResponse",
         "type": "object"
+      },
+      "LooseImageBindRequest": {
+        "additionalProperties": false,
+        "description": "``bind`` 与 ``rebind`` 的请求体：``questionId`` / ``materialId`` / ``questionIds`` 三选一——一个都不给、\n给了两个以上 422（docs/rebuild/10e §8.1，决策 37）。\n\n``questionIds``（1~50，不重复；必须都是本文档同一节的题，否则 422，与 ``createDocumentMaterial``\n同一口径）：1 个等价 ``questionId``；≥ 2 个落成共用材料的图——所选题都在同一则材料里就挂到那则材料，\n否则新建人工材料（成员＝所选题，按题号顺序），规则见\n``jianti_domains.ingestion.loose_images.plan_bind_target``。",
+        "properties": {
+          "materialId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materialid"
+          },
+          "questionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questionid"
+          },
+          "questionIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questionids"
+          }
+        },
+        "title": "LooseImageBindRequest",
+        "type": "object"
+      },
+      "LooseImageCandidateOut": {
+        "description": "绑定面板的一个候选题：空档上方（``before``）或下方（``after``）那道题。``suggested`` 只是建议\n（下一题题干带引用提示词，决策 32），面板上标「推荐」但不预选。",
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "relation": {
+            "enum": [
+              "before",
+              "after"
+            ],
+            "title": "Relation",
+            "type": "string"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "suggested": {
+            "title": "Suggested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "questionId",
+          "sectionId",
+          "number",
+          "relation",
+          "suggested"
+        ],
+        "title": "LooseImageCandidateOut",
+        "type": "object"
+      },
+      "LooseImageOut": {
+        "description": "一张待绑定图片。三种状态都返回：``pending`` 要处理，``bound``/``ignored`` 可撤销。\n\n``bbox`` 是它在原卷页上的位置（0-100 百分比、原点左上，与题框同一坐标系），审核台据此在页上画框。\n``boundAssetId`` 是绑定时建出的那张图——``boundQuestionId`` 非空时是该题的题图，``boundMaterialId``\n非空时是该材料的图。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "boundAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundassetid"
+          },
+          "boundMaterialId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundmaterialid"
+          },
+          "boundQuestionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundquestionid"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/LooseImageCandidateOut"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LooseImageReason"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LooseImageStatus"
+          }
+        },
+        "required": [
+          "id",
+          "pageNumber",
+          "bbox",
+          "status",
+          "reason",
+          "boundQuestionId",
+          "boundMaterialId",
+          "boundAssetId"
+        ],
+        "title": "LooseImageOut",
+        "type": "object"
+      },
+      "LooseImageReason": {
+        "description": "docs/rebuild/10e §1.2：路径 A 为什么把这张图判成空档（不自动归属任何一题）。\n\n``after_answer``：上一题的答案/解析已经结束、下一题题号之前；``cued_next_stem``：纯试卷里\n上一题文字之后、下一题题干带引用提示词；``section_leading``：节首、不在任何共用材料范围里。",
+        "enum": [
+          "after_answer",
+          "cued_next_stem",
+          "section_leading"
+        ],
+        "title": "LooseImageReason",
+        "type": "string"
+      },
+      "LooseImageStatus": {
+        "description": "docs/rebuild/10e §2.1（决策 31/33）：待绑定图片的处理状态。\n\n``pending`` 还没处理（阻断入库）；``bound`` 已绑到一道题或一则共用材料；``ignored`` 教师判定\n不是题目内容（广告、装饰图）。后两者是教师的决定，重新识别不重置。",
+        "enum": [
+          "pending",
+          "bound",
+          "ignored"
+        ],
+        "title": "LooseImageStatus",
+        "type": "string"
       },
       "ManualQuestionCreateRequest": {
         "additionalProperties": false,
@@ -1973,6 +2458,204 @@
         "title": "ManualQuestionCreateRequest",
         "type": "object"
       },
+      "MaterialAssetOut": {
+        "description": "共用材料的一张图（docs/rebuild/10e §三，决策 34）——目前只由「待绑定图片 → 绑成材料的图」产生。\n\n``imageUrl`` 现场签发、不落库（预签名 URL 会过期），与题图的 ``imageUrl`` 同一口径。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "imageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurl"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "pageNumber",
+          "bbox"
+        ],
+        "title": "MaterialAssetOut",
+        "type": "object"
+      },
+      "MaterialCreateRequest": {
+        "additionalProperties": false,
+        "description": "「设为共用材料」：选中同一节里的几道题，给它们一则共用材料。",
+        "properties": {
+          "content": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Content",
+            "type": "string"
+          },
+          "questionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Questionids",
+            "type": "array"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sectionId",
+          "questionIds"
+        ],
+        "title": "MaterialCreateRequest",
+        "type": "object"
+      },
+      "MaterialOrigin": {
+        "description": "docs/rebuild/10d §三（决策 26）：路径 A 从哪种版面信号认出这则共用材料。\n\n``leading``：节内第一个题号之前的正文；``instruction``：英语卷「Read the following passage…\nQuestion 25-27」这类显式说明（成员范围由说明给出）；``between``：答案区之后、下一个题号之前的\n长段正文；``manual``：教师在审核台上「设为共用材料」建的。",
+        "enum": [
+          "leading",
+          "instruction",
+          "between",
+          "manual"
+        ],
+        "title": "MaterialOrigin",
+        "type": "string"
+      },
+      "MaterialOut": {
+        "description": "一则共用材料（docs/rebuild/10d §三，决策 26）：正文 + 原卷框 + 按顺序的成员题 id。\n\n10e：``assets`` 是材料的图（组卷时随材料组印一次，不复制到每道小题）。",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/MaterialAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/MaterialOrigin"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "questionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Questionids",
+            "type": "array"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/MaterialRegionOut"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sectionId",
+          "ordinal",
+          "content",
+          "pageNumber",
+          "regions",
+          "origin",
+          "questionIds"
+        ],
+        "title": "MaterialOut",
+        "type": "object"
+      },
+      "MaterialPatchRequest": {
+        "additionalProperties": false,
+        "description": "改材料正文 / 成员（整体替换，数组顺序即 ``material_order``）。成员不能改成空——要解散用 DELETE。",
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "questionIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questionids"
+          }
+        },
+        "title": "MaterialPatchRequest",
+        "type": "object"
+      },
+      "MaterialRegionOut": {
+        "description": "共用材料在原卷上的一段框（与 ``question_regions.bbox`` 同一坐标系）。",
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pageNumber",
+          "bbox"
+        ],
+        "title": "MaterialRegionOut",
+        "type": "object"
+      },
       "MeResponse": {
         "properties": {
           "tenants": {
@@ -2015,6 +2698,157 @@
           "role"
         ],
         "title": "MembershipOut",
+        "type": "object"
+      },
+      "ModelPresetListOut": {
+        "properties": {
+          "catalogFetchedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogfetchedat"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelPresetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "usdToCnyRate": {
+            "title": "Usdtocnyrate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "usdToCnyRate",
+          "catalogFetchedAt"
+        ],
+        "title": "ModelPresetListOut",
+        "type": "object"
+      },
+      "ModelPresetOut": {
+        "properties": {
+          "apiKeyUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikeyurl"
+          },
+          "baseUrl": {
+            "title": "Baseurl",
+            "type": "string"
+          },
+          "catalogProviderId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogproviderid"
+          },
+          "docsUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Docsurl"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "listStrategy": {
+            "enum": [
+              "openai",
+              "anthropic",
+              "ollama",
+              "none"
+            ],
+            "title": "Liststrategy",
+            "type": "string"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/ModelProtocol"
+          },
+          "region": {
+            "enum": [
+              "cn",
+              "global",
+              "local"
+            ],
+            "title": "Region",
+            "type": "string"
+          },
+          "requiresApiKey": {
+            "title": "Requiresapikey",
+            "type": "boolean"
+          },
+          "visionModelCount": {
+            "title": "Visionmodelcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "baseUrl",
+          "listStrategy",
+          "catalogProviderId",
+          "logo",
+          "region",
+          "docsUrl",
+          "apiKeyUrl",
+          "note",
+          "requiresApiKey",
+          "visionModelCount"
+        ],
+        "title": "ModelPresetOut",
         "type": "object"
       },
       "ModelProfileIn": {
@@ -2258,6 +3092,17 @@
             ],
             "title": "Outputpricepermillion"
           },
+          "presetId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presetid"
+          },
           "provider": {
             "$ref": "#/components/schemas/ModelProtocol"
           },
@@ -2294,6 +3139,7 @@
           "lastTestedAt",
           "createdBy",
           "canManage",
+          "presetId",
           "createdAt",
           "updatedAt"
         ],
@@ -2312,7 +3158,7 @@
       },
       "ModelProfileUpdateIn": {
         "additionalProperties": false,
-        "description": "PATCH——全部字段可选，不传即不改。``api_key`` 传了才重新加密覆盖，不传保留原样\n\n（不支持把 API Key 清空成\"无\"——那样这条配置直接不可用，没有意义）。",
+        "description": "PATCH——全部字段可选，不传即不改。``api_key`` 传了才重新加密覆盖，不传保留原样\n\n（不支持把 API Key 清空成\"无\"——那样这条配置直接不可用，没有意义）。\n\n四个价格字段例外：**显式传 ``null`` 表示清空**（docs/rebuild/10c §2.5），不传才是不改——\n否则教师没法撤掉一个预填错的参考价。",
         "properties": {
           "apiKey": {
             "anyOf": [
@@ -2429,6 +3275,16 @@
               }
             ],
             "title": "Outputpricepermillion"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelProtocol"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "timeoutMs": {
             "anyOf": [
@@ -3240,6 +4096,11 @@
             ],
             "title": "Similarity"
           },
+          "suspicious": {
+            "default": false,
+            "title": "Suspicious",
+            "type": "boolean"
+          },
           "textValue": {
             "anyOf": [
               {},
@@ -3334,7 +4195,14 @@
             "$ref": "#/components/schemas/AnswerStatus"
           },
           "bbox": {
-            "$ref": "#/components/schemas/BBox"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "confidence": {
             "title": "Confidence",
@@ -3649,9 +4517,15 @@
             "title": "Pagenumber",
             "type": "integer"
           },
+          "part": {
+            "$ref": "#/components/schemas/RegionPart"
+          },
           "position": {
             "title": "Position",
             "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RegionSource"
           }
         },
         "required": [
@@ -3659,14 +4533,20 @@
           "pageId",
           "pageNumber",
           "bbox",
-          "position"
+          "position",
+          "source",
+          "part"
         ],
         "title": "QuestionRegionOut",
         "type": "object"
       },
       "QuestionRegionsOut": {
-        "description": "写回执——回传落库后的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。",
+        "description": "写回执——回传落库后**这个 part** 的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。",
         "properties": {
+          "part": {
+            "$ref": "#/components/schemas/RegionPart",
+            "default": "question"
+          },
           "questionId": {
             "format": "uuid",
             "title": "Questionid",
@@ -3688,8 +4568,18 @@
       },
       "QuestionRegionsUpdateRequest": {
         "additionalProperties": false,
-        "description": "整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空全部框选）。",
+        "description": "整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空这个 part 的全部框选）。\n\n``part``（10e §三，决策 35）：只整段替换这一个 part——缺省（省略或 ``null``）即 ``question``（题面框，\n10d 之前的请求形状原样有效）；``answer`` 是答案区，空数组即删掉答案区。另一个 part 的行一律不动。\n声明成可空而不是 ``= RegionPart.QUESTION``：生成的 TS 类型里带非空默认值的字段是必填的，那会让\n既有调用方（只传 ``regions``）在类型层面失效。",
         "properties": {
+          "part": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegionPart"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "regions": {
             "items": {
               "$ref": "#/components/schemas/QuestionRegionIn"
@@ -3726,6 +4616,13 @@
             "title": "Answer",
             "type": "string"
           },
+          "answerRegions": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerRegionOut"
+            },
+            "title": "Answerregions",
+            "type": "array"
+          },
           "answerSource": {
             "anyOf": [
               {
@@ -3747,7 +4644,14 @@
             "type": "array"
           },
           "bbox": {
-            "$ref": "#/components/schemas/BBox"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "confidence": {
             "title": "Confidence",
@@ -3781,6 +4685,29 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "materialId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materialid"
+          },
+          "materialOrder": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materialorder"
           },
           "needsHumanReview": {
             "anyOf": [
@@ -3837,6 +4764,13 @@
           "stem": {
             "title": "Stem",
             "type": "string"
+          },
+          "tagSuggestions": {
+            "items": {
+              "$ref": "#/components/schemas/TagSuggestionOut"
+            },
+            "title": "Tagsuggestions",
+            "type": "array"
           },
           "tags": {
             "items": {
@@ -4343,6 +5277,25 @@
         "title": "RefreshResponse",
         "type": "object"
       },
+      "RegionPart": {
+        "description": "docs/rebuild/10e §2.1（决策 35）：``question_regions`` 的一段属于题面还是答案区。\n\n与路径 A 的 ``spans[*].part`` 是同一组取值（``ingestion.schema.SpanPart`` 就是它）——\n路径 A 算出的每一段原样落成一行 region。``question`` 是题干 + 选项，``answer`` 是正确答案 +\n答案解析；一题在同一页上至多各一段（唯一约束 ``(question_id, page_number, part)``）。",
+        "enum": [
+          "question",
+          "answer"
+        ],
+        "title": "RegionPart",
+        "type": "string"
+      },
+      "RegionSource": {
+        "description": "docs/rebuild/10d §1.2（决策 29）：``question_regions`` 的来源。\n\n``auto_text`` 由路径 A 的题目位置生成（确定性）；``auto_vision`` 是扫描件上模型估算的\ny 范围（虚线框，只用于核对）；``manual`` 是教师在审核台上画的或拖过的框——重新识别\n永不覆盖 ``manual``。",
+        "enum": [
+          "auto_text",
+          "auto_vision",
+          "manual"
+        ],
+        "title": "RegionSource",
+        "type": "string"
+      },
       "RepriceResultOut": {
         "description": "契约占位的 response model——07 §4.4 说重算是\"一条命令\"，验收用的是\n\n``jianti-admin reprice``（``jianti_adapters/admin/reprice.py``），HTTP 入口本身\n留给 14 阶段的运营后台 UI。这里只把形状定下来，进 OpenAPI 供前端预先对接。",
         "properties": {
@@ -4379,6 +5332,111 @@
           "newTotalCny"
         ],
         "title": "RepriceResultOut",
+        "type": "object"
+      },
+      "ReviewDiagnosticOut": {
+        "description": "审核台「漏题检查」的一条（docs/rebuild/10d §1.3）。前端按 ``kind`` 组织文案，``text`` 是证据原文。",
+        "properties": {
+          "kind": {
+            "enum": [
+              "swallowed_question",
+              "unrecognized_anchor",
+              "vision_extra",
+              "page_without_boxes",
+              "pending_image"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "looseImageId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Looseimageid"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "questionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questionid"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sectionid"
+          },
+          "sectionLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sectionlabel"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          }
+        },
+        "required": [
+          "kind",
+          "sectionId",
+          "sectionLabel",
+          "number",
+          "pageNumber",
+          "y",
+          "text",
+          "questionId"
+        ],
+        "title": "ReviewDiagnosticOut",
         "type": "object"
       },
       "ReviewPageOut": {
@@ -4499,6 +5557,10 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TagSource",
+            "default": "manual"
           }
         },
         "required": [
@@ -4506,6 +5568,45 @@
           "name"
         ],
         "title": "TagOut",
+        "type": "object"
+      },
+      "TagSource": {
+        "description": "docs/rebuild/10d §四（决策 28）：``question_tags`` 这一对配对是谁挂上的。\n\n``ai`` 由识题后的标签分类调用在置信度 ≥ 0.7 时直接挂上；``manual`` 是教师挂的（含采纳\n「AI 建议」——教师点了采纳，就是教师的决定）。",
+        "enum": [
+          "manual",
+          "ai"
+        ],
+        "title": "TagSource",
+        "type": "string"
+      },
+      "TagSuggestionOut": {
+        "description": "「AI 建议」标签（10d §四）：置信度不够、没有直接挂上，由教师采纳或忽略。",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "confidence",
+          "reason"
+        ],
+        "title": "TagSuggestionOut",
         "type": "object"
       },
       "TenantListResponse": {
@@ -4851,8 +5952,75 @@
         "title": "UploadTicketRequest",
         "type": "object"
       },
+      "UsageDayOut": {
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDayPointOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "items"
+        ],
+        "title": "UsageDayOut",
+        "type": "object"
+      },
+      "UsageDayPointOut": {
+        "properties": {
+          "callCount": {
+            "title": "Callcount",
+            "type": "integer"
+          },
+          "costCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costcny"
+          },
+          "profileKey": {
+            "title": "Profilekey",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "profileKey",
+          "tokens",
+          "costCny",
+          "callCount"
+        ],
+        "title": "UsageDayPointOut",
+        "type": "object"
+      },
       "UsageProfileSummaryOut": {
         "properties": {
+          "averageCostPerPage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Averagecostperpage"
+          },
           "cachedInputTokens": {
             "title": "Cachedinputtokens",
             "type": "integer"
@@ -4876,6 +6044,21 @@
             ],
             "title": "Costcny"
           },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
           "inputTokens": {
             "title": "Inputtokens",
             "type": "integer"
@@ -4888,6 +6071,18 @@
             "title": "Outputtokens",
             "type": "integer"
           },
+          "pageCostCny": {
+            "title": "Pagecostcny",
+            "type": "number"
+          },
+          "pricedPages": {
+            "title": "Pricedpages",
+            "type": "integer"
+          },
+          "processedPages": {
+            "title": "Processedpages",
+            "type": "integer"
+          },
           "profileKey": {
             "title": "Profilekey",
             "type": "string"
@@ -4895,18 +6090,46 @@
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "todayCostCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Todaycostcny"
+          },
+          "todayTokens": {
+            "title": "Todaytokens",
+            "type": "integer"
+          },
+          "totalTokens": {
+            "title": "Totaltokens",
+            "type": "integer"
           }
         },
         "required": [
           "profileKey",
+          "displayName",
+          "deleted",
           "provider",
           "model",
           "inputTokens",
           "outputTokens",
           "cachedInputTokens",
           "cachedOutputTokens",
+          "totalTokens",
           "callCount",
-          "costCny"
+          "costCny",
+          "processedPages",
+          "pricedPages",
+          "pageCostCny",
+          "averageCostPerPage",
+          "todayTokens",
+          "todayCostCny"
         ],
         "title": "UsageProfileSummaryOut",
         "type": "object"
@@ -4918,7 +6141,8 @@
           "variation_generation",
           "variation_review",
           "submission_grading",
-          "connection_test"
+          "connection_test",
+          "tagging"
         ],
         "title": "UsagePurpose",
         "type": "string"
@@ -5049,6 +6273,17 @@
             ],
             "title": "Pagenumber"
           },
+          "profileDisplayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profiledisplayname"
+          },
           "provider": {
             "title": "Provider",
             "type": "string"
@@ -5058,6 +6293,17 @@
           },
           "scope": {
             "$ref": "#/components/schemas/ModelProfileScope"
+          },
+          "userDisplayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userdisplayname"
           },
           "userId": {
             "anyOf": [
@@ -5099,6 +6345,13 @@
       },
       "UsageSummaryOut": {
         "properties": {
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDayOut"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/UsageProfileSummaryOut"
@@ -5110,26 +6363,54 @@
             "title": "Month",
             "type": "string"
           },
+          "today": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today"
+          },
           "totals": {
             "$ref": "#/components/schemas/UsageTotalsOut"
           }
         },
         "required": [
           "month",
+          "today",
           "items",
-          "totals"
+          "totals",
+          "daily"
         ],
         "title": "UsageSummaryOut",
         "type": "object"
       },
       "UsageTotalsOut": {
         "properties": {
+          "averageCostPerPage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Averagecostperpage"
+          },
           "cachedInputTokens": {
             "title": "Cachedinputtokens",
             "type": "integer"
           },
           "cachedOutputTokens": {
             "title": "Cachedoutputtokens",
+            "type": "integer"
+          },
+          "callCount": {
+            "title": "Callcount",
             "type": "integer"
           },
           "costCny": {
@@ -5150,6 +6431,33 @@
           "outputTokens": {
             "title": "Outputtokens",
             "type": "integer"
+          },
+          "pricedPages": {
+            "title": "Pricedpages",
+            "type": "integer"
+          },
+          "processedPages": {
+            "title": "Processedpages",
+            "type": "integer"
+          },
+          "todayCostCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Todaycostcny"
+          },
+          "todayTokens": {
+            "title": "Todaytokens",
+            "type": "integer"
+          },
+          "totalTokens": {
+            "title": "Totaltokens",
+            "type": "integer"
           }
         },
         "required": [
@@ -5157,7 +6465,14 @@
           "outputTokens",
           "cachedInputTokens",
           "cachedOutputTokens",
-          "costCny"
+          "totalTokens",
+          "callCount",
+          "costCny",
+          "processedPages",
+          "pricedPages",
+          "averageCostPerPage",
+          "todayTokens",
+          "todayCostCny"
         ],
         "title": "UsageTotalsOut",
         "type": "object"
@@ -6476,6 +7791,632 @@
         ]
       }
     },
+    "/documents/{document_id}/loose-images/{loose_image_id}/bind": {
+      "post": {
+        "description": "顺序：文档 404 → 图片 404（行锁）→ 非 ``pending`` 409 → 落点校验（``_plan_bind``：题 / 材料不在本文档\n404，``questionIds`` 不合规 422）→ 页图 → 裁剪 → 落存储 → 建图 + 记绑定（``_bind_to``）。",
+        "operationId": "bindLooseImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "loose_image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Loose Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LooseImageBindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LooseImageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "绑定待绑定图片：勾 1 题建题图；勾多题或选一则材料，绑成共用材料的图（从页图按框裁剪）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/loose-images/{loose_image_id}/ignore": {
+      "post": {
+        "operationId": "ignoreLooseImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "loose_image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Loose Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LooseImageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "忽略待绑定图片（不是题目内容：广告、装饰图）——不再阻断入库，可撤销",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/loose-images/{loose_image_id}/rebind": {
+      "post": {
+        "description": "docs/rebuild/10e §8.1（决策 37）。顺序：文档 404 → 图片 404（行锁）→ 非 ``bound`` 409 → 新落点校验\n（``_plan_bind``，任何写之前）→ 与原落点相同（``BindTarget.matches``）则原样返回，不裁剪、不动任何行 →\n否则同一事务里释放原绑定（``_release_loose_image``：删原图、清理变空的材料）再按新落点绑定（``_bind_to``）。\n\n「相同」按解析后的落点比：同一道题；同一则材料——``materialId`` 相同，或 ``questionIds`` 按决策 37 仍落到\n原来那则材料（所选题都是它的成员；它拿掉这张图就只剩空壳时，还要正好是它的全部成员——见\n``plan_bind_target``）。",
+        "operationId": "rebindLooseImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "loose_image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Loose Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LooseImageBindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LooseImageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改绑已绑定的图片：同一事务里删掉原来建出的图、清理变空的材料，再按新目标绑定（目标不变则原样返回）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/loose-images/{loose_image_id}/unbind": {
+      "post": {
+        "description": "``bound`` / ``ignored`` → ``pending``（``_release_loose_image``）。``bound`` 时删掉绑定建出的那一行图\n（题图或材料的图）；绑的是材料、材料因此只剩空壳（正文空、没有框、没有别的图）时拆开它，小题回到普通题\n（决策 37）。",
+        "operationId": "unbindLooseImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "loose_image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Loose Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LooseImageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "撤销：已绑定 / 已忽略的图片回到待绑定（已绑定时删掉绑定建出的那张图，材料因此变空时拆开）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/materials": {
+      "post": {
+        "operationId": "createDocumentMaterial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterialCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaterialOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "设为共用材料：给同一节里选中的几道题建一则共用材料（来源 manual）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/materials/{material_id}": {
+      "delete": {
+        "operationId": "deleteDocumentMaterial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "material_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Material Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "拆开共用材料：删掉材料本身，成员题回到普通题（题目不受影响）",
+        "tags": [
+          "documents"
+        ]
+      },
+      "patch": {
+        "operationId": "patchDocumentMaterial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "material_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Material Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterialPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaterialOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改共用材料的正文或成员（教师改过的材料来源记为 manual，重新识别不再覆盖）",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/documents/{document_id}/pages": {
       "post": {
         "description": "06 只交付这一条参考确认路由——它正好承载\"实际像素尺寸必须等于客户端声明的宽高\"\n\n这条断言（``question_assets.bbox`` 是百分比，识题时乘回页面像素尺寸；声明尺寸撒谎\n会让整页的裁剪永久错位）。其余资源的确认端点（原卷、裁剪图、变式题图、答题卡照片）\n是资源特定的，留给各自的功能阶段照这个模式各写一条，不在这里长成万能端点。\n\n本页已有页面行时，走向由纯函数 ``decide_page_overwrite`` 决定（实施计划 §1.3）：\n\n- ``NOOP``（checksum 相同且有值）——原样返回已有页面，**不写任何东西**，也不做尺寸\n  断言；断网重试因此幂等。\n- ``OVERWRITE``（checksum 不同/无法比较，且无下游数据）——删旧行、插新行（下游外键\n  都是 ``SET NULL``，此场景下没有下游行，删旧是空操作级联）。\n- ``LOCKED``（有下游数据）——抛 ``page_content_locked``，文案带页码（规格 §三）。\n  该判定放在尺寸断言**之前**，即\"尽早失败\"：一页一旦有识别结果，就不该为它解码一张\n  注定被拒的图。\n\n``LOCKED`` 时被拒绝的这张上传对象**不在这里删除**——与周围代码一致：本端点原本的\n\"已有页面行即 409\"分支、以及同文件的 ``confirm_document_upload``（key 不匹配 /\n``authorize_key`` 失败）都是直接抛、不删对象；``confirm_uploaded_image`` 的删除只针对\n**对象本身校验失败**（非图片/尺寸不符）那类\"这张图是坏的\"的拒绝，而这里的对象本身没\n问题，问题在页面状态。真正成为孤儿的对象（checksum 不同时它的 key 与既有页不同）由\n``jianti-admin gc-objects`` 的 mark-sweep 回收。刻意不做删除还有一条硬理由：checksum\n相同时 ``page_key`` 会算出**同一个 key**——那正是既有页正在使用的对象，删掉它等于毁掉\n那个页面图。",
@@ -7422,6 +9363,7 @@
     },
     "/models/default": {
       "put": {
+        "description": "全校生效的设置，只有学校管理员能改（docs/rebuild/10c §2.4）；教师按全系统「越权走 404」。",
         "operationId": "setDefaultModelProfile",
         "parameters": [
           {
@@ -7491,6 +9433,150 @@
           }
         },
         "summary": "设置本租户默认模型",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/discover": {
+      "post": {
+        "description": "上游失败（Key 无效、超时……）不报错，回退目录建议模型并给 ``warningCode``；只有输入本身\n\n有问题（格式、非 HTTPS、内网地址、未知模板）才返回 422。Key 不落库、不进日志、不计量。",
+        "operationId": "discoverModels",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoverModelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverModelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "用填写的 Key 拉取服务商模型列表",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/presets": {
+      "get": {
+        "description": "模板与 models.dev 快照都随代码发布（docs/rebuild/10c §一），不查库、不外连。",
+        "operationId": "listModelPresets",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPresetListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "服务商模板",
         "tags": [
           "models"
         ]
@@ -7644,6 +9730,83 @@
           }
         },
         "summary": "修改模型配置",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/{profile_id}/discover": {
+      "post": {
+        "description": "编辑已有配置时用：Key 与 Base URL **都取已保存的值**，不接受请求体覆盖——否则等于允许\n\n任何能管理这条配置的人把已存的 Key 发到自己指定的地址去。",
+        "operationId": "discoverModelProfileModels",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverModelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "用已保存的 Key 拉取服务商模型列表",
         "tags": [
           "models"
         ]
@@ -9451,7 +11614,7 @@
     },
     "/questions/{question_id}/regions": {
       "put": {
-        "description": "整体替换该题的分段框选——docs/rebuild/10 §2.4 的框选调整落库点。\n\n语义与顺序：\n\n1. **题目 404**（跨租户同响应）。\n2. **请求内重复页码 422（预检查）**：``question_regions`` 有\n   ``UniqueConstraint(question_id, page_number)``。不先在这里给出干净错误，下面的\n   delete + insert 会撞约束冒成一个 500；预检查也保证这个 422 之前一行都没动。\n3. **bbox 合法性 422**（纯计算，先于任何 IO）：复用 ``normalize._validated_box``——\n   它与识题管道 / 窄范围重识别用的是**同一份**判据（本文件 T8 的 re-extract 已经 import\n   了它，这里复用同一个函数、不是新写第二份判断）。**刻意不用**\n   ``safe_extraction_box``：后者对缺字段有默认值，会把空框/退化框静默钳成 10%×10% 的\n   角落裁剪，正是要避免的那种\"错误识别被当成成功\"。\n4. **页必须存在且属于本文档 404**：按 ``pageNumber`` 在本题所在文档里解析；给了\n   ``pageId`` 时还要求它等于解析出来的那一页（否则客户端把别页/别文档的 id 传了进来）。\n5. **整体替换**：一个 SAVEPOINT 里先删后插，``position`` 按数组下标；随后把\n   ``questions.page_number`` / ``questions.bbox`` 同步成第一个 region（规格验收 22\n   「题目的主页面为第一个 region」）——这正是让 T8 的 re-extract 重新可用的那一步。\n   **空数组时只清 region、绝不动题目的主页面/主框**：清空框选不等于抹掉题目的主框。\n\n失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。",
+        "description": "整体替换该题的分段框选——docs/rebuild/10 §2.4 的框选调整落库点。\n\n语义与顺序：\n\n1. **题目 404**（跨租户同响应）。\n2. **请求内重复页码 422（预检查）**：``question_regions`` 有\n   ``UniqueConstraint(question_id, page_number, part)``（10e）。不先在这里给出干净错误，下面的\n   delete + insert 会撞约束冒成一个 500；预检查也保证这个 422 之前一行都没动。\n3. **bbox 合法性 422**（纯计算，先于任何 IO）：复用 ``normalize._validated_box``——\n   它与识题管道 / 窄范围重识别用的是**同一份**判据（本文件 T8 的 re-extract 已经 import\n   了它，这里复用同一个函数、不是新写第二份判断）。**刻意不用**\n   ``safe_extraction_box``：后者对缺字段有默认值，会把空框/退化框静默钳成 10%×10% 的\n   角落裁剪，正是要避免的那种\"错误识别被当成成功\"。\n4. **页必须存在且属于本文档 404**：按 ``pageNumber`` 在本题所在文档里解析；给了\n   ``pageId`` 时还要求它等于解析出来的那一页（否则客户端把别页/别文档的 id 传了进来）。\n5. **整体替换**：一个 SAVEPOINT 里先删后插，``position`` 按数组下标；随后把\n   ``questions.page_number`` / ``questions.bbox`` 同步成第一个 region（规格验收 22\n   「题目的主页面为第一个 region」）——这正是让 T8 的 re-extract 重新可用的那一步。\n   **空数组时只清 region、绝不动题目的主页面/主框**：清空框选不等于抹掉题目的主框。\n   10e：只删、只插请求里 ``part`` 那一种；主页面/主框只跟题面框（``part = question``）同步，\n   写答案区从不动它。\n\n失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。",
         "operationId": "updateQuestionRegions",
         "parameters": [
           {
@@ -9530,9 +11693,179 @@
             "description": "Validation Error"
           }
         },
-        "summary": "整体替换题目的分段框选（数组顺序即 position，并同步题目主页面与主框）",
+        "summary": "整体替换题目的题面框或答案区（part；数组顺序即 position，题面框同步题目主页面与主框）",
         "tags": [
           "questions"
+        ]
+      }
+    },
+    "/questions/{question_id}/tag-suggestions/{suggestion_id}": {
+      "delete": {
+        "operationId": "dismissQuestionTagSuggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "忽略一条「AI 建议」标签（删掉这条建议，不影响题上已有的标签）",
+        "tags": [
+          "tags"
+        ]
+      }
+    },
+    "/questions/{question_id}/tag-suggestions/{suggestion_id}/accept": {
+      "post": {
+        "description": "教师点了采纳，这就是教师的决定——来源记 ``manual``，不是 ``ai``。\n\n按名 get-or-create 与 ``PUT /questions/{id}/tags`` 同一路径；题上已经挂着同名标签时幂等\n（只删建议）。回执同 ``PUT`` 端点：落定后的整题标签，前端可直接替换本地状态。",
+        "operationId": "acceptQuestionTagSuggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagOut"
+                  },
+                  "title": "Response Acceptquestiontagsuggestion",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "采纳一条「AI 建议」标签（挂到题上、来源记为 manual，并删掉这条建议）",
+        "tags": [
+          "tags"
         ]
       }
     },
@@ -10359,7 +12692,7 @@
     },
     "/usage/summary": {
       "get": {
-        "description": "旧接口 ``GET /api/model-usage`` 的替代。**取消了旧接口的 ``timezoneOffset`` query\n\n参数**——月边界由服务端按 Asia/Shanghai 固定计算（``docs/rebuild/04`` R4 移交行的\n要求），客户端不再能把账单月份挪走。这是对旧系统的破坏性变更，见 07 执行记录。",
+        "description": "旧接口 ``GET /api/model-usage`` 的替代。**取消了旧接口的 ``timezoneOffset`` query\n\n参数**——月边界由服务端按 Asia/Shanghai 固定计算（``docs/rebuild/04`` R4 移交行的\n要求），客户端不再能把账单月份挪走。这是对旧系统的破坏性变更，见 07 执行记录。\n\n10c 起一次返回用量页要的全部数字（按天序列、去重页数、每页成本、今日），口径集中在\n``jianti_domains.billing.usage_summary``。",
         "operationId": "getUsageSummary",
         "parameters": [
           {

@@ -41,6 +41,7 @@ const SECTION: ReviewSection = {
   subject: "数学",
   ordinal: 0,
   isQuestionSection: true,
+  subjectNeedsReview: false,
   pageFrom: 1,
   pageTo: 2,
   missingNumbers: [],
@@ -68,11 +69,16 @@ function makeQuestion(over: Partial<ReviewQuestion> = {}): ReviewQuestion {
     page: 1,
     bbox: REGION,
     regions: [
-      { id: "r-1", pageId: "p-1", pageNumber: 1, bbox: REGION, position: 0 },
-      { id: "r-2", pageId: "p-2", pageNumber: 2, bbox: REGION, position: 1 },
+      { id: "r-1", pageId: "p-1", pageNumber: 1, bbox: REGION, position: 0, source: "manual" },
+      { id: "r-2", pageId: "p-2", pageNumber: 2, bbox: REGION, position: 1, source: "manual" },
     ],
+    answerRegions: [],
     assets: [],
     tags: [],
+    aiTagNames: [],
+    tagSuggestions: [],
+    materialId: null,
+    materialOrder: null,
     status: "pending",
     needsHumanReview: false,
     confidence: 0.9,
@@ -442,6 +448,7 @@ function editorPayload() {
         subject: "数学",
         ordinal: 0,
         isQuestionSection: true,
+        subjectNeedsReview: false,
         pageFrom: null,
         pageTo: null,
         missingNumbers: [],
@@ -489,3 +496,294 @@ function editorPayload() {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10d §二.5（编辑器简化）与 §四（AI 标签 / AI 建议）
+// ---------------------------------------------------------------------------
+
+function fold(key: string): HTMLDetailsElement {
+  const element = container.querySelector<HTMLDetailsElement>(`details[data-disclosure="${key}"]`);
+  if (!element) throw new Error(`找不到折叠块 ${key}`);
+  return element;
+}
+
+async function flushAsync() {
+  for (let turn = 0; turn < 8; turn += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+function jsonReply(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+async function mountWithDocument(question: ReviewQuestion, dispatch: (action: ReviewAction) => void) {
+  await act(async () => {
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(QuestionEditor, {
+          question,
+          section: SECTION,
+          sections: [SECTION, OTHER_SECTION],
+          grade: "高三",
+          dispatch,
+          documentId: "doc-1",
+          ...BOX_CONTEXT,
+        }),
+      ),
+    );
+  });
+}
+
+describe("QuestionEditor · 10d 简化", () => {
+  it("默认只摊开题号/题型/分节/题干/选项/答案/分值/标签；解析与框选范围收进折叠", async () => {
+    await mount(makeQuestion());
+
+    for (const label of ["题号", "分值", "题型", "所属分节", "题干", "答案"]) {
+      const control = container.querySelector(`[aria-label="${label}"]`)!;
+      expect(control.closest("details")).toBeNull();
+    }
+    expect(container.querySelector(".option-editor")!.closest("details")).toBeNull();
+    expect(container.querySelector(".tag-editor")!.closest("details")).toBeNull();
+
+    expect(fold("analysis").open).toBe(false);
+    expect(fold("analysis").contains(container.querySelector('textarea[aria-label="解析"]'))).toBe(true);
+    expect(fold("regions").open).toBe(false);
+    expect(fold("regions").querySelector(".cross-page-regions")).not.toBeNull();
+    expect(fold("regions").querySelector("summary")!.textContent).toContain("共 2 段");
+  });
+
+  it("本题在解析上有差异 → 解析默认展开；一段框都没有 → 框选范围默认展开（补框入口可见）", async () => {
+    await mount(
+      makeQuestion({
+        regions: [],
+        fieldDiffs: [
+          { field: "analysis", textValue: "文字层解析", visionValue: "视觉解析", similarity: 0.3, suspicious: false, resolution: null },
+        ],
+      }),
+    );
+    expect(fold("analysis").open).toBe(true);
+    expect(fold("regions").open).toBe(true);
+    expect(fold("regions").querySelector("[data-add-region]")).not.toBeNull();
+  });
+
+  it("开合不跨题记忆：换一道题回到它自己的默认", async () => {
+    await mount(makeQuestion());
+    const first = fold("analysis");
+    await act(async () => {
+      first.open = true;
+      first.dispatchEvent(new Event("toggle"));
+    });
+    expect(fold("analysis").open).toBe(true);
+
+    await mount(makeQuestion({ id: "q-2", number: "2" }));
+    expect(fold("analysis")).not.toBe(first);
+    expect(fold("analysis").open).toBe(false);
+  });
+});
+
+describe("QuestionEditor · 10d §四 AI 标签与 AI 建议", () => {
+  const SUGGESTIONS = [
+    { id: "sg-1", name: "不等式", confidence: 0.64, reason: "题干出现 ≥" },
+    { id: "sg-2", name: "数列", confidence: 0.41, reason: "" },
+  ];
+
+  it("AI 挂上的标签带「AI」角标，教师挂的没有", async () => {
+    await mount(makeQuestion({ tags: ["几何", "函数"], aiTagNames: ["函数"] }));
+    const chips = Array.from(container.querySelectorAll<HTMLButtonElement>(".tag-list button"));
+    const ai = chips.find((chip) => chip.textContent!.includes("函数"))!;
+    const manual = chips.find((chip) => chip.textContent!.includes("几何"))!;
+    expect(ai.dataset.tagSource).toBe("ai");
+    expect(ai.querySelector(".tag-ai-marker")!.textContent).toBe("AI");
+    expect(manual.dataset.tagSource).toBe("manual");
+    expect(manual.querySelector(".tag-ai-marker")).toBeNull();
+  });
+
+  it("「AI 建议」逐条显示名字与置信度；没有建议时整块不渲染", async () => {
+    await mount(makeQuestion());
+    expect(container.querySelector("[data-tag-ai-suggestions]")).toBeNull();
+
+    await mount(makeQuestion({ tagSuggestions: SUGGESTIONS }));
+    const chips = Array.from(container.querySelectorAll<HTMLElement>(".tag-ai-chip"));
+    expect(chips.map((chip) => chip.dataset.suggestionId)).toEqual(["sg-1", "sg-2"]);
+    expect(chips[0]!.querySelector("b")!.textContent).toBe("不等式");
+    expect(chips[0]!.querySelector("small")!.textContent).toBe("64%");
+    expect(chips[0]!.title).toBe("题干出现 ≥");
+    // 与目录候选（.tag-suggestions）是两回事。
+    expect(chips[0]!.closest(".tag-suggestions")).toBeNull();
+  });
+
+  it("采纳：POST …/accept，用回执替换整题标签、移掉这条建议，并失效审核组合", async () => {
+    const accepted = [
+      { id: "t-1", name: "几何", source: "manual" },
+      { id: "t-5", name: "不等式", source: "manual" },
+    ];
+    fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (String(url).endsWith("/tag-suggestions/sg-1/accept") && init.method === "POST") return jsonReply(accepted);
+      return jsonReply([TENANT_TAG]);
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const dispatch = vi.fn();
+    await mountWithDocument(makeQuestion({ tags: ["几何"], tagSuggestions: SUGGESTIONS }), dispatch);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-suggestion-id="sg-1"] [data-suggestion-accept]')!.click();
+    });
+    await flushAsync();
+
+    const call = fetchMock.mock.calls.find((item) => String(item[0]).includes("/tag-suggestions/"))!;
+    expect(call[0]).toBe("/api/questions/q-1/tag-suggestions/sg-1/accept");
+    expect((call[1] as RequestInit).method).toBe("POST");
+    expect(dispatch).toHaveBeenCalledWith({ type: "APPLY_SERVER_TAGS", questionId: "q-1", tags: accepted });
+    expect(dispatch).toHaveBeenCalledWith({ type: "REMOVE_TAG_SUGGESTION", questionId: "q-1", suggestionId: "sg-1" });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: qk.documentReview("doc-1") });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: qk.tags() });
+  });
+
+  it("忽略：DELETE …/tag-suggestions/{id}，成功后移掉这条建议，不动题上的标签", async () => {
+    fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (String(url).endsWith("/tag-suggestions/sg-2") && init.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return jsonReply([TENANT_TAG]);
+    });
+    const dispatch = vi.fn();
+    await mountWithDocument(makeQuestion({ tagSuggestions: SUGGESTIONS }), dispatch);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-suggestion-id="sg-2"] [data-suggestion-dismiss]')!.click();
+    });
+    await flushAsync();
+
+    const call = fetchMock.mock.calls.find((item) => String(item[0]).includes("/tag-suggestions/"))!;
+    expect(call[0]).toBe("/api/questions/q-1/tag-suggestions/sg-2");
+    expect((call[1] as RequestInit).method).toBe("DELETE");
+    expect(dispatch).toHaveBeenCalledWith({ type: "REMOVE_TAG_SUGGESTION", questionId: "q-1", suggestionId: "sg-2" });
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "APPLY_SERVER_TAGS" }));
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "REMOVE_TAG" }));
+  });
+
+  it("采纳失败：说出错误、建议原样留着（再点即重试），不改本地标签", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes("/tag-suggestions/")) {
+        return jsonReply(
+          {
+            type: "about:blank",
+            title: "not_found",
+            status: 404,
+            code: "not_found",
+            detail: "这条建议已经不存在",
+            instance: "/questions/q-1/tag-suggestions/sg-1/accept",
+            requestId: "req-1",
+            retryable: false,
+            extra: {},
+          },
+          404,
+        );
+      }
+      return jsonReply([TENANT_TAG]);
+    });
+    const dispatch = vi.fn();
+    await mountWithDocument(makeQuestion({ tagSuggestions: SUGGESTIONS }), dispatch);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-suggestion-id="sg-1"] [data-suggestion-accept]')!.click();
+    });
+    await flushAsync();
+
+    expect(container.querySelector("[data-tag-suggestion-error]")!.textContent).toContain("这条建议已经不存在");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-suggestion-id="sg-1"]')).not.toBeNull();
+    // 错误只挂在出错的那道题上：换一道题就不再显示。
+    await mountWithDocument(makeQuestion({ id: "q-2", number: "2", tagSuggestions: SUGGESTIONS }), dispatch);
+    expect(container.querySelector("[data-tag-suggestion-error]")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10e §四.4：答案区的增删选与数字微调
+// ---------------------------------------------------------------------------
+
+const ANSWER_REGION = {
+  id: "answer:q-1:1",
+  pageNumber: 1,
+  bbox: { x: 8, y: 46, width: 84, height: 10 },
+  source: "auto_text" as const,
+};
+
+async function mountAnswerEditor(
+  question: ReviewQuestion,
+  dispatch: (action: ReviewAction) => void,
+  boxMode: "region" | "asset" | "answer" = "region",
+) {
+  await act(async () => {
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(QuestionEditor, {
+          question,
+          section: SECTION,
+          sections: [SECTION, OTHER_SECTION],
+          grade: "高三",
+          dispatch,
+          pageNumbers: [1, 2, 3],
+          currentPage: 1,
+          boxMode,
+          selectedAssetId: null,
+        }),
+      ),
+    );
+  });
+}
+
+describe("QuestionEditor · 10e 答案区", () => {
+  it("没有答案区：给「添加答案区」，派发 ADD_ANSWER_REGION（落在哪一页由 reducer 定）", async () => {
+    const dispatch = vi.fn();
+    await mountAnswerEditor(makeQuestion(), dispatch);
+    const add = container.querySelector<HTMLButtonElement>("[data-add-answer-region]")!;
+    expect(add.textContent).toContain("添加答案区");
+    await act(async () => {
+      add.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "ADD_ANSWER_REGION", questionId: "q-1" });
+  });
+
+  it("有答案区：每页一枚标签——点＝选中那块（SELECT_ANSWER_BOX），×＝删掉它；不再给「添加答案区」", async () => {
+    const dispatch = vi.fn();
+    await mountAnswerEditor(makeQuestion({ answerRegions: [ANSWER_REGION] }), dispatch);
+    expect(container.querySelector("[data-add-answer-region]")).toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-answer-chip="1"]')!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "SELECT_ANSWER_BOX", questionId: "q-1", pageNumber: 1 });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-answer-remove="1"]')!.click();
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: "REMOVE_ANSWER_REGION", questionId: "q-1", pageNumber: 1 });
+  });
+
+  it("答案区模式下数字输入改的是答案区：派发与拖拽同一个 PATCH_ANSWER_BOX，钳制规则同题框", async () => {
+    const dispatch = vi.fn();
+    await mountAnswerEditor(makeQuestion({ answerRegions: [ANSWER_REGION] }), dispatch, "answer");
+    expect(container.querySelector(".answer-region-chip")!.classList.contains("active")).toBe(true);
+    expect(container.querySelector("[data-bbox-target]")!.textContent).toContain("第 1 页答案区（百分比）");
+    const y = container.querySelector<HTMLInputElement>('input[aria-label="框选 Y"]')!;
+    expect(y.value).toBe("46.0");
+    await act(async () => {
+      setInputValue.call(y, "200");
+      y.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "PATCH_ANSWER_BOX",
+      questionId: "q-1",
+      pageNumber: 1,
+      box: { x: 8, y: 90, width: 84, height: 10 },
+    });
+    expect(dispatch.mock.calls.some(([action]) => (action as ReviewAction).type === "PATCH_BOX")).toBe(false);
+  });
+});

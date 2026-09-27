@@ -30,6 +30,33 @@ groupOptions.ts    图片候选 → 图片选项几何分组假设（x 对齐/y 
 associateImages.ts 提取出的图片按坐标归属到题目（跨页题目的图片关联）
 ```
 
+**10d §1.1 的题目框与解析诊断**：`readingOrder.ts` 的每行另带 `yTop`/`yBottom`（字形上下沿，
+由字号估算）与 `columnXStart`/`columnXEnd`（所在栏）；`parseQuestionsDetailed()` 在 `parseQuestions()`
+的题目之外给出逐题 `spans`（每个 (页, 题面/答案区) 一个 0-100 百分比框）与 `diagnostics`
+（`swallowed_question` / `unrecognized_anchor`，宽松题号正则 `LOOSE_QUESTION_ANCHOR_RE` 与锚点正则同在
+`questionAnchors.ts`）。`PositionedLine` → 整卷 `LineSpan` 的换算统一走 `lineSpansForPage()`。框的几何（留白、同页延伸到下一块、
+并上已归属图片）在 `pdf/regionBoxes.ts`；§三 的材料（`leading`/`instruction`/`between`，含「解析不再吞材料」）
+规则在 `pdf/materials.ts`、编排在 `parseQuestions.ts::detectMaterials`。**上送 `textParseResult` 一律走
+`pdf/textLayerDocument.ts::parseTextLayerDocument`**（切节 → 切题/材料/诊断 → 图片归属到题目或材料 → 框并图），
+教师端 `buildTextParseResult.ts` 与 `scripts/run-path-a.ts` 共用它，保证两边上送的东西一致。真卷黄金测试见
+`pdf/questionSpans.realPdf.test.ts`。
+
+**页眉页脚不按「短 + 靠边」剔除**（10 份真卷的 5% 边距里没有一条真页眉，旧规则误删的 33 行全是选项 / 标签 /
+分值）：逐页只剔边距里整行是页码形状的行（`readingOrder.ts::isPageNumberLine`）；跑页眉、「N/27」式页码由
+`removeRepeatedPageFurniture` 在整卷拼接时（`textLayerDocument.ts::assembleTextLayerPages`）按「上下外缘、同高度、
+≥ 3 页且 ≥ 半数页、原文相同或像页码」剔除。逐页上送的 `textLayer` 在渲染时就发出，只经过逐页那一层。
+
+**10e §一 的图片分区**：`parseTextLayerDocument` 不再用 `associateImages.ts` 的「图片归起点不晚于它的最后一个主人」
+（分不出题面区、答案区与答案区之后的空档，2021答案 第 12 页的短文图被绑给了第 10 题），改走
+`pdf/imageZones.ts::classifyImageZones`：每张图用**垂直中心**与**原始文字行**比较（`parseQuestionsDetailed()` 新增的逐题
+`layouts: QuestionLineLayout[]`，不用延伸过、并过图的题框——那会拿图自己证明图属于谁），分成 `inline`（题号行上）/
+`question`（答案区之前）/ `answer`（答案区里，上送 `roleHint = "answer"`）/ `gap`（不归任何题，进顶层 `looseImages`，
+形状见 10e §1.3）。空档三种来源：有答案区的题最后一行之后（`after_answer`）；没有答案区的题、且下一题题干带引用提示词
+（`cued_next_stem`，词表 `REFERENCE_CUE_WORDS`，不带的照旧归上一题）；题目节节首（`section_leading`）。落在 10d 材料范围里
+的仍归材料，非题目节里的丢弃；下一题带提示词时 `suggested = "after"`（只是建议，不自动绑）。框：`fitSpansToImages`
+只收题面区的图，`regionBoxes.ts::retreatAboveImages` 把第 2 步只看文字、延伸过空档图的题面框收回到图之前。
+十份真卷的空档图数（答案卷 1/3/3/1/3、试卷 1/4/1/1/1）与定点事实见 `pdf/imageZones.realPdf.test.ts`。
+
 八个模块都从 `src/index.ts` re-export，app 直接 `import { ... } from "@jianti/domain"` 即可。
 `pdf/parseQuestions.ts` 自带的 `QuestionType` 与 `question-types.ts` 的同名类型取值相同，
 `index.ts` 把它别名成 `ParsedQuestionType` 以免 `export *` 重名冲突。

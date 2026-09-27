@@ -28,6 +28,27 @@ export interface ShellSessionResult {
   teacherModeLoading: boolean;
 }
 
+/** 当前活跃租户里的角色（`teacher` / `school_admin` / `student`）；没有活跃租户时为 null。 */
+export function resolveActiveRole(
+  tenants: readonly ShellSessionTenant[],
+  activeTenantId: string | null,
+): string | null {
+  return tenants.find((tenant) => tenant.id === activeTenantId)?.role ?? null;
+}
+
+/**
+ * 只是**界面**上按角色显示/隐藏（如「设为全校默认」只给学校管理员看）——权限的权威判断永远在服务端，
+ * 页面拿到 403/404 仍按错误码处理。
+ */
+export function useActiveTenantRole(): string | null {
+  const [session, setSessionState] = useState<SessionState | null>(() => getSession());
+  useEffect(() => subscribeSession(setSessionState), []);
+  return useMemo(() => {
+    const membership = session?.tenants.find((tenant) => tenant.tenantId === session.activeTenantId);
+    return membership?.role ?? null;
+  }, [session]);
+}
+
 export function useShellSession(): ShellSessionResult {
   const [session, setSessionState] = useState<SessionState | null>(() => getSession());
   useEffect(() => subscribeSession(setSessionState), []);

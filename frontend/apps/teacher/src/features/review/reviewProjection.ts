@@ -18,8 +18,8 @@
  *
  * - `dirtyQuestionIds`/`adjustedQuestionIds` **按内容比**（`sameIdSet`）。`withState` 每次
  *   dispatch 都铸新 Set，按身份比等于「每帧都变」。
- * - `regions`/`assets` 逐项比，但**跳过 `bbox`**；题目级的 `page`/`bbox` 也跳过。这四个字段正是
- *   `PATCH_BOX` 唯一会改的东西。`region.id`/`pageNumber`/`position`、`asset.role`/`optionKey`/
+ * - `regions`/`answerRegions`/`assets` 逐项比，但**跳过 `bbox`**；题目级的 `page`/`bbox` 也跳过。这些字段正是
+ *   `PATCH_BOX`/`PATCH_ANSWER_BOX`（10e）唯一会改的东西。`region.id`/`pageNumber`/`position`、`asset.role`/`optionKey`/
  *   `page`/`url` 仍然参与比较——它们变了（删框、切角色）列表/画廊必须跟着变。
  *
  * `drag` 是唯一**真正逐帧**变、又不该参与比较的字段（没有任何面板读它）。
@@ -34,7 +34,13 @@
  * 只有 `drag` 与几何，那两个已经排除了。
  */
 
-import type { ReviewQuestion, ReviewRegion, ReviewAsset, ReviewState } from "./reviewMachine";
+import type {
+  ReviewAnswerRegion,
+  ReviewAsset,
+  ReviewQuestion,
+  ReviewRegion,
+  ReviewState,
+} from "./reviewMachine";
 
 /** 参与等价比较的字段——`drag`（逐帧）与 `questions`（逐题比）单独处理。 */
 const COMPARED_FIELDS = {
@@ -45,11 +51,19 @@ const COMPARED_FIELDS = {
   pages: true,
   pageOrder: true,
   sectionGaps: true,
+  diagnostics: true,
+  materials: true,
+  materialOrder: true,
+  looseImages: true,
+  looseImageOrder: true,
   reviewReady: true,
   integrityFailure: true,
   stats: true,
   tagCatalog: true,
+  listFilter: true,
   selectedQuestionId: true,
+  selectedMaterialId: true,
+  selectedLooseImageId: true,
   currentPage: true,
   zoom: true,
   boxMode: true,
@@ -91,15 +105,27 @@ function sameComparableFields(a: ReviewState, b: ReviewState): boolean {
   return true;
 }
 
-/** 两个分节框是否只有 bbox 不同（`PATCH_BOX` 改的就是 bbox）。 */
+/**
+ * 两个分节框是否只有 bbox 不同（`PATCH_BOX` 改的就是 bbox）。`source` 参与比较：第一次拖动自动框时它
+ * 翻成 `manual`（一次性的数据变化，与第一帧标脏同一拍），之后逐帧都不再变。
+ */
 function sameRegionData(a: ReviewRegion, b: ReviewRegion): boolean {
   return (
     a === b ||
     (a.id === b.id &&
       a.pageId === b.pageId &&
       a.pageNumber === b.pageNumber &&
-      a.position === b.position)
+      a.position === b.position &&
+      a.source === b.source)
   );
+}
+
+/**
+ * 两块答案区是否只有 bbox 不同（10e：答案区可拖，`PATCH_ANSWER_BOX` 只改 bbox）。`source` 参与比较，理由同
+ * `sameRegionData`：第一次拖动时翻成 manual，是与第一帧标脏同一拍的一次性数据变化。
+ */
+function sameAnswerRegionData(a: ReviewAnswerRegion, b: ReviewAnswerRegion): boolean {
+  return a === b || (a.id === b.id && a.pageNumber === b.pageNumber && a.source === b.source);
 }
 
 /** 两张资产是否只有 bbox 不同（拖拽改 bbox；切角色/绑定字母/换页/换 url 都要算数据变化）。 */
@@ -144,12 +170,17 @@ function sameQuestionData(a: ReviewQuestion, b: ReviewQuestion): boolean {
     a.analysis !== b.analysis ||
     a.score !== b.score ||
     a.tags !== b.tags ||
+    a.aiTagNames !== b.aiTagNames ||
+    a.tagSuggestions !== b.tagSuggestions ||
+    a.materialId !== b.materialId ||
+    a.materialOrder !== b.materialOrder ||
     a.status !== b.status ||
     a.needsHumanReview !== b.needsHumanReview ||
     a.confidence !== b.confidence ||
     a.consistency !== b.consistency ||
     a.fieldDiffs !== b.fieldDiffs ||
     a.regions.length !== b.regions.length ||
+    a.answerRegions.length !== b.answerRegions.length ||
     a.assets.length !== b.assets.length
   ) {
     return false;
@@ -158,6 +189,12 @@ function sameQuestionData(a: ReviewQuestion, b: ReviewQuestion): boolean {
     const left = a.regions[index];
     const right = b.regions[index];
     if (!left || !right || !sameRegionData(left, right)) return false;
+  }
+  // 10e 起答案区可拖：拖一帧它的数组就换一次身份，所以逐项比、跳过 bbox（同题框）。
+  for (let index = 0; index < a.answerRegions.length; index += 1) {
+    const left = a.answerRegions[index];
+    const right = b.answerRegions[index];
+    if (!left || !right || !sameAnswerRegionData(left, right)) return false;
   }
   for (let index = 0; index < a.assets.length; index += 1) {
     const left = a.assets[index];

@@ -25,16 +25,21 @@
  *
  * 缩略图直接用服务端签名好的 `asset.url`（`QuestionAssetOut.imageUrl` 就是这张**裁剪后**的
  * 资产图，不是整页图），因此不必再套 `CropPreview` 去裁整页。
+ *
+ * **10e：从待绑定图片绑过来的图**（`looseImagesByAssetId` 里有它，匹配 `boundAssetId`）标「来自待绑定图片」，
+ * 「删除」换成「解除绑定」（`onUnbindLooseImage` → `POST …/unbind`，图片回到待绑定、这张图由服务端删掉）——直接删
+ * 资产会让那张待绑定图片停在「已绑定」却找不到它的图。
  */
 
 import { useState, type Dispatch } from "react";
-import { Image as ImageIcon, Layers, RefreshCw, Trash2, Unlink } from "lucide-react";
+import { Image as ImageIcon, Layers, RefreshCw, Trash2, Undo2, Unlink } from "lucide-react";
 
 import {
   OPTION_LETTERS,
   type ReviewAction,
   type ReviewAsset,
   type ReviewAssetRole,
+  type ReviewLooseImage,
   type ReviewQuestion,
 } from "./reviewMachine";
 
@@ -43,6 +48,12 @@ export interface AssetGalleryProps {
   /** 当前选中的资产 id（view state）——高亮哪张缩略图。 */
   selectedAssetId?: string | null;
   dispatch: Dispatch<ReviewAction>;
+  /** 绑定建出的图 → 那张待绑定图片（10e）；不传＝没有。 */
+  looseImagesByAssetId?: ReadonlyMap<string, ReviewLooseImage>;
+  /** 「解除绑定」（容器立即落库）。 */
+  onUnbindLooseImage?: (looseImageId: string) => void;
+  /** 有待绑定图片的请求在路上——「解除绑定」禁用。 */
+  looseBusy?: boolean;
 }
 
 /** 角色下拉的中文标签（`answer` 特别注明不进学生卷，§2.4d）。 */
@@ -66,7 +77,14 @@ function sourceLabel(asset: ReviewAsset): string {
   return asset.source ? (SOURCE_LABELS[asset.source] ?? asset.source) : "来源未知";
 }
 
-export function AssetGallery({ question, selectedAssetId = null, dispatch }: AssetGalleryProps) {
+export function AssetGallery({
+  question,
+  selectedAssetId = null,
+  dispatch,
+  looseImagesByAssetId,
+  onUnbindLooseImage,
+  looseBusy = false,
+}: AssetGalleryProps) {
   /**
    * 「重建」的多选集合——**纯本地 UI 状态**，不进 reducer（它不跨刷新存活，也不是文档数据）。
    *
@@ -180,6 +198,7 @@ export function AssetGallery({ question, selectedAssetId = null, dispatch }: Ass
                 letterChoices.push(asset.optionKey);
               }
               const canPick = asset.role !== "answer";
+              const fromLoose = looseImagesByAssetId?.get(asset.id);
 
               return (
                 <div
@@ -209,6 +228,7 @@ export function AssetGallery({ question, selectedAssetId = null, dispatch }: Ass
                       </b>
                       <small>
                         第 {asset.page ?? "?"} 页 · {sourceLabel(asset)}
+                        {fromLoose ? " · 来自待绑定图片" : ""}
                       </small>
                     </span>
                   </button>
@@ -264,15 +284,27 @@ export function AssetGallery({ question, selectedAssetId = null, dispatch }: Ass
                           <Unlink size={12} /> 打散
                         </button>
                       ) : null}
-                      <button
-                        type="button"
-                        className="danger"
-                        data-asset-remove
-                        title="删除这张图片"
-                        onClick={() => remove(asset)}
-                      >
-                        <Trash2 size={12} /> 删除
-                      </button>
+                      {fromLoose && onUnbindLooseImage ? (
+                        <button
+                          type="button"
+                          data-asset-unbind={fromLoose.id}
+                          disabled={looseBusy}
+                          title="解除绑定：图片回到「待绑定」，可以重新绑到别的题或忽略"
+                          onClick={() => onUnbindLooseImage(fromLoose.id)}
+                        >
+                          <Undo2 size={12} /> 解除绑定
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="danger"
+                          data-asset-remove
+                          title="删除这张图片"
+                          onClick={() => remove(asset)}
+                        >
+                          <Trash2 size={12} /> 删除
+                        </button>
+                      )}
                     </div>
                   </div>
 

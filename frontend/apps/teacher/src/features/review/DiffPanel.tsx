@@ -18,10 +18,15 @@
  *    （Task 18）的职责，本组件只改 reducer 状态。**不要在这里逐题发请求。**
  *
  * props-in / callbacks-out：吃一个 `question` 与 `dispatch`，不建 Context（T18 负责接线）。
+ *
+ * **可收起**（docs/rebuild/10d §二.5「差异面板只在冲突题上默认展开」）：`defaultExpanded` 是挂载时的
+ * 初值（缺省展开，组件单测与旧调用点不变）。容器按 `consistency === "conflict"` 传，并用
+ * `key={question.id}` 让每道题重新挂载——开合不跨题记忆；同一道题里裁决完（降为 `both_agree`）也
+ * 不会把教师正看着的面板突然收起来。收起时只留标题行（带未处理条数）与「展开」按钮。
  */
 
 import { useState, type Dispatch } from "react";
-import { AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight } from "lucide-react";
 
 import {
   unresolvedFieldDiffs,
@@ -34,6 +39,8 @@ import { confirmAdoptAll } from "./adoptAll";
 export interface DiffPanelProps {
   question: ReviewQuestion;
   dispatch: Dispatch<ReviewAction>;
+  /** 挂载时是否展开（缺省 `true`）。容器只对冲突题传 `true`。 */
+  defaultExpanded?: boolean;
 }
 
 /** 服务端 `fieldDiff[].field` 的中文标签；未知字段原样回显（不吞掉新维度）。 */
@@ -79,38 +86,53 @@ function formatValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function DiffPanel({ question, dispatch }: DiffPanelProps) {
+export function DiffPanel({ question, dispatch, defaultExpanded = true }: DiffPanelProps) {
   const unresolved = unresolvedFieldDiffs(question);
   const resolved = question.fieldDiffs.filter((entry) => entry.resolution !== null);
   /** 手工修正：当前打开了哪一行的输入框，以及输入中的草稿。 */
   const [manualField, setManualField] = useState<string | null>(null);
   const [manualDraft, setManualDraft] = useState("");
+  const [expanded, setExpanded] = useState(defaultExpanded);
 
   const resolve = (field: string, resolution: ConflictResolution, value?: unknown) => {
     dispatch({ type: "RESOLVE_CONFLICT_FIELD", questionId: question.id, field, resolution, value });
   };
 
   return (
-    <section className="diff-panel" aria-label="双路差异">
+    <section
+      className={`diff-panel${expanded ? "" : " collapsed"}`}
+      aria-label="双路差异"
+      data-diff-expanded={expanded}
+    >
       <header className="diff-panel-head">
-        <span className="field-label">
+        <button
+          type="button"
+          className="diff-toggle"
+          aria-expanded={expanded}
+          data-diff-toggle
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           <AlertTriangle size={12} /> 双路差异
-        </span>
-        <div className="diff-batch">
-          <button type="button" data-diff-batch="text" onClick={() => confirmAdoptAll(dispatch, "text")}>
-            采纳全部文字层
-          </button>
-          <button
-            type="button"
-            data-diff-batch="vision"
-            onClick={() => confirmAdoptAll(dispatch, "vision")}
-          >
-            采纳全部视觉
-          </button>
-        </div>
+          <small>{unresolved.length > 0 ? `${unresolved.length} 处待处理` : "已全部处理"}</small>
+        </button>
+        {expanded ? (
+          <div className="diff-batch">
+            <button type="button" data-diff-batch="text" onClick={() => confirmAdoptAll(dispatch, "text")}>
+              采纳全部文字层
+            </button>
+            <button
+              type="button"
+              data-diff-batch="vision"
+              onClick={() => confirmAdoptAll(dispatch, "vision")}
+            >
+              采纳全部视觉
+            </button>
+          </div>
+        ) : null}
       </header>
 
-      {unresolved.length === 0 ? (
+      {!expanded ? null : unresolved.length === 0 ? (
         <p className="diff-empty">
           {question.fieldDiffs.length === 0 ? "本题无字段差异。" : "全部差异字段已处理。"}
         </p>
@@ -120,6 +142,16 @@ export function DiffPanel({ question, dispatch }: DiffPanelProps) {
             <div className="diff-row" key={entry.field} data-field={entry.field}>
               <div className="diff-row-head">
                 <strong>{fieldLabel(entry.field)}</strong>
+                {/* 10d §五：服务端判的「可疑纠正」——只标注，不替教师做决定。 */}
+                {entry.suspicious ? (
+                  <span
+                    className="diff-suspicious"
+                    data-diff-suspicious
+                    title="视觉的纠正与文字层差得太远，或出现了文字层没有的数字/选项字母，请对照原卷"
+                  >
+                    可疑纠正
+                  </span>
+                ) : null}
                 {entry.similarity != null ? (
                   <span className="diff-similarity">相似度 {entry.similarity.toFixed(2)}</span>
                 ) : null}
@@ -191,7 +223,7 @@ export function DiffPanel({ question, dispatch }: DiffPanelProps) {
         </div>
       )}
 
-      {resolved.length > 0 ? (
+      {expanded && resolved.length > 0 ? (
         <details className="diff-agreed">
           <summary>
             <Check size={12} /> 已判定（{resolved.length}）

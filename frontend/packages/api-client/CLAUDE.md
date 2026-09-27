@@ -19,6 +19,14 @@
 > 并发 + 队列 SSE）、`files.ts`（预签名票据 + 表单直传）、`models.ts`、`answerImports.ts`、`tags.ts`
 > （按名 get-or-create 的标签写路径）。`qk` 工厂同步扩了 `documentProgress`/`modelProfiles`/
 > `answerImport`/`tags`。`tenantSettings.ts` 的 501 兜底已按 10 阶段收敛（仅在 501 时回落）。
+>
+> **10d（2026-09-27）**：`queries/materials.ts`（共用材料的建/改/拆）；`tags.ts` 增加「AI 建议」标签的采纳/忽略；
+> 生成类型里审核组合新增 `diagnostics`、`answerRegions`、`tagSuggestions`、`materials`、`subjectNeedsReview`、`suspicious` 等字段。
+>
+> **10e（2026-09-27）**：`queries/looseImages.ts`（待绑定图片的绑定 / 忽略 / 撤销，三个 POST 都失效审核组合；
+> 状态冲突是 409 `LOOSE_IMAGE_STATUS_CONFLICT`）。新建材料再绑图没有组合端点：先 `createDocumentMaterial`，再
+> `bindLooseImage({materialId})`。**10e §八**：`bindLooseImage` 还接受 `{questionIds}`（≥ 2 题由服务端落成共用材料的图），
+> 新增 `rebindLooseImage`（已绑定的图原子改绑，同样失效审核组合）。
 
 ## 结构
 

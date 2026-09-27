@@ -5,6 +5,7 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
 import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
+import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
 import { UploadPage } from "./features/upload/UploadPage";
 import { Home } from "./Home";
 import { ShellLayout } from "./ShellLayout";
@@ -32,8 +33,14 @@ const router = createBrowserRouter([
       { path: "papers", element: <PlaceholderPage title="卷库" /> },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },
       { path: "assignments", element: <PlaceholderPage title="作业批改" /> },
-      { path: "settings/models", element: <PlaceholderPage title="模型配置" /> },
-      { path: "settings/usage", element: <PlaceholderPage title="模型用量" /> },
+      // docs/rebuild/10c。用量页懒加载：Recharts 只在这一页用，不进上传工作台的首屏包。
+      { path: "settings/models", element: <ModelSettingsPage /> },
+      {
+        path: "settings/usage",
+        lazy: async () => ({
+          Component: (await import("./features/settings/usage/ModelUsagePage")).ModelUsagePage,
+        }),
+      },
     ],
   },
   {

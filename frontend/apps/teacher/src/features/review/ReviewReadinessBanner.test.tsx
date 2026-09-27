@@ -17,7 +17,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import { ReviewReadinessBanner } from "./ReviewReadinessBanner";
-import type { ReviewApiError } from "./reviewMachine";
+import type { ReviewApiError, ReviewLooseImage } from "./reviewMachine";
 
 const DOC_ID = "doc-1";
 
@@ -135,5 +135,79 @@ describe("ReviewReadinessBanner", () => {
 
     expect(container.querySelector(".readiness-rows")).toBeNull();
     expect(container.textContent).toContain("原卷没有可入库的题目");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10e §四.2：入库被 `pending_images` 挡住
+// ---------------------------------------------------------------------------
+
+const PENDING_IMAGES: ReviewApiError = {
+  code: "review_not_ready",
+  detail: "还有 3 张图片没有绑定（第 12、13、14 页），请绑定或忽略后重试",
+  extra: {
+    failureCode: "pending_images",
+    missingPageNumbers: [],
+    invalidNumbers: [],
+    pendingImageIds: ["li-12", "li-13", "li-unknown"],
+  },
+};
+
+function looseImage(id: string, pageNumber: number, status: ReviewLooseImage["status"] = "pending"): ReviewLooseImage {
+  return {
+    id,
+    pageNumber,
+    bbox: { x: 10, y: 40, width: 60, height: 8 },
+    status,
+    reason: "after_answer",
+    candidates: [],
+    boundQuestionId: null,
+    boundMaterialId: null,
+    boundAssetId: null,
+  };
+}
+
+describe("ReviewReadinessBanner · 10e pending_images", () => {
+  it("每张待绑定图片一行（页码取本地），「定位绑定」回调带图片 id；本地已处理的标「已处理」、不给按钮", async () => {
+    const onJumpToLooseImage = vi.fn();
+    await act(async () => {
+      root.render(
+        createElement(ReviewReadinessBanner, {
+          error: PENDING_IMAGES,
+          documentId: DOC_ID,
+          onJumpToQuestion: vi.fn(),
+          looseImages: { "li-12": looseImage("li-12", 12), "li-13": looseImage("li-13", 13, "ignored") },
+          onJumpToLooseImage,
+        }),
+      );
+    });
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(".readiness-pending-image"));
+    expect(rows.map((row) => row.dataset.pendingImage)).toEqual(["li-12", "li-13", "li-unknown"]);
+    expect(rows[0]!.textContent).toContain("第 12 页 · 待绑定图片");
+    expect(rows[1]!.textContent).toContain("已处理");
+    expect(rows[1]!.querySelector("button")).toBeNull();
+    expect(rows[2]!.textContent).toContain("一张待绑定图片");
+    expect(rows[2]!.querySelector("button")).toBeNull();
+
+    await act(async () => {
+      rows[0]!.querySelector<HTMLButtonElement>("[data-readiness-loose-jump]")!.click();
+    });
+    expect(onJumpToLooseImage).toHaveBeenCalledWith("li-12");
+    // 不是一句通用错误：有可操作的行时不回退到 detail。
+    expect(container.querySelector(".readiness-detail")).toBeNull();
+  });
+
+  it("`pendingImageIds` 恒在但为空（别的档位）→ 不画图片行", async () => {
+    await act(async () => {
+      root.render(
+        createElement(ReviewReadinessBanner, {
+          error: { ...NOT_READY, extra: { ...NOT_READY.extra, pendingImageIds: [] } },
+          documentId: DOC_ID,
+          onJumpToQuestion: vi.fn(),
+        }),
+      );
+    });
+    expect(container.querySelector(".readiness-pending-image")).toBeNull();
+    expect(container.querySelector(".readiness-missing-pages")).not.toBeNull();
   });
 });

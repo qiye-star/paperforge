@@ -57,6 +57,7 @@ function payload(fieldDiff: WireDiff[]): ReviewDocumentPayload {
         subject: "数学",
         ordinal: 0,
         isQuestionSection: true,
+        subjectNeedsReview: false,
         pageFrom: 1,
         pageTo: 1,
         missingNumbers: [],
@@ -78,7 +79,9 @@ function payload(fieldDiff: WireDiff[]): ReviewDocumentPayload {
             score: 5,
             pageNumber: 1,
             bbox: REGION,
-            regions: [{ id: "r-1", pageId: "p-1", pageNumber: 1, position: 0, bbox: REGION }],
+            regions: [
+              { id: "r-1", pageId: "p-1", pageNumber: 1, position: 0, bbox: REGION, source: "manual", part: "question" },
+            ],
             assets: [],
             tags: [],
             status: "pending",
@@ -125,8 +128,9 @@ const STEM_DIFF: WireDiff = {
   textValue: "文字层读到的题干",
   visionValue: "视觉读到的题干",
   similarity: 0.42,
+  suspicious: false,
 };
-const ANSWER_DIFF: WireDiff = { field: "answer", textValue: "A", visionValue: "B", similarity: 0.9 };
+const ANSWER_DIFF: WireDiff = { field: "answer", textValue: "A", visionValue: "B", similarity: 0.9, suspicious: false };
 /**
  * 真实的 `options` 差异形状——服务端 `crossvalidate.py` 把它序列化成
  * `tuple((o.key, o.content) …)`，即 **`[key, content]` 二元组的数组**（`[["A","1"], …]`），
@@ -143,6 +147,7 @@ const OPTIONS_DIFF: WireDiff = {
     ["B", "3"],
   ],
   similarity: 0.5,
+  suspicious: false,
 };
 
 let container: HTMLDivElement;
@@ -322,5 +327,52 @@ describe("DiffPanel", () => {
 
     // 关键：批量采纳绝不在这里逐题发请求（落库是 Task 18 的批量保存）。
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("DiffPanel · 10d 收起态（差异面板只在冲突题上默认展开）", () => {
+  it("defaultExpanded=false：只留标题行（带未处理条数）与展开按钮，点开后行与批量按钮出现", async () => {
+    const dispatch = vi.fn();
+    await act(async () => {
+      root.render(
+        createElement(DiffPanel, {
+          question: hydrated([STEM_DIFF, ANSWER_DIFF]),
+          dispatch: dispatch as never,
+          defaultExpanded: false,
+        }),
+      );
+    });
+    const toggle = container.querySelector<HTMLButtonElement>("[data-diff-toggle]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("2 处待处理");
+    expect(container.querySelector(".diff-panel")!.classList.contains("collapsed")).toBe(true);
+    expect(container.querySelector(".diff-rows")).toBeNull();
+    expect(container.querySelector("[data-diff-batch]")).toBeNull();
+
+    await act(async () => {
+      toggle.click();
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelectorAll(".diff-row")).toHaveLength(2);
+    expect(container.querySelector('[data-diff-batch="text"]')).not.toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("缺省（defaultExpanded 不传）照旧展开；全部处理完时标题写「已全部处理」", async () => {
+    await render(withResolved(hydrated([ANSWER_DIFF]), "answer", "text"), vi.fn());
+    const toggle = container.querySelector<HTMLButtonElement>("[data-diff-toggle]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toContain("已全部处理");
+    expect(container.querySelector("details.diff-agreed")).not.toBeNull();
+  });
+});
+
+describe("DiffPanel · 10d §五 可疑纠正", () => {
+  it("服务端标了 suspicious 的差异行带「可疑纠正」，其余行没有", async () => {
+    await render(hydrated([{ ...STEM_DIFF, suspicious: true }, ANSWER_DIFF]), vi.fn());
+    const stem = container.querySelector<HTMLElement>('.diff-row[data-field="stem"]')!;
+    const answer = container.querySelector<HTMLElement>('.diff-row[data-field="answer"]')!;
+    expect(stem.querySelector("[data-diff-suspicious]")!.textContent).toBe("可疑纠正");
+    expect(answer.querySelector("[data-diff-suspicious]")).toBeNull();
   });
 });

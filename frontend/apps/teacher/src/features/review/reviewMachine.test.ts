@@ -18,21 +18,49 @@ import {
   OPTION_LETTERS,
   ZOOM_MAX,
   ZOOM_MIN,
+  adjacentQuestionId,
   assetsForPage,
   consistencyCounts,
   createEmptyReviewState,
+  defaultAnswerBBox,
   defaultRegionBBox,
+  diagnosedQuestionIds,
   initReviewState,
+  normalizeOptions,
+  LOOSE_CHOICE_TAIL,
+  looseImageChoices,
+  looseImageCurrentBox,
+  looseImageDefaultSelection,
+  looseImageRailItems,
+  looseImageSectionId,
+  looseImageTargetLabel,
+  looseImageTargetQuestionIds,
+  looseImagesByAssetId,
+  materialExcerpt,
+  pendingLooseImages,
+  sameBoxesByPage,
+  nearestQuestionForGap,
+  nextUnapprovedQuestionId,
+  questionBoxLabels,
+  questionBoxStatus,
+  questionListGroups,
+  questionListOrder,
+  questionNextToMaterial,
   questionsBySection,
+  questionsInPaperOrder,
   reviewReducer,
+  sectionShortName,
+  sectionShortTag,
   sortQuestionsByConsistency,
   unresolvedFieldDiffs,
   type ReviewAction,
+  type ReviewDiagnostic,
   type ReviewDocumentPayload,
   type ReviewQuestion,
   type ReviewRegion,
   type ReviewState,
 } from "./reviewMachine";
+import { projectReviewState } from "./reviewProjection";
 
 type WireQ = components["schemas"]["QuestionReviewOut"];
 type WireSection = components["schemas"]["DocumentSectionReviewOut"];
@@ -82,6 +110,8 @@ function wireRegion(overrides: Partial<WireRegion> & { id: string; pageNumber: n
     pageId: overrides.pageNumber === 1 ? "p-1" : "p-2",
     position: 0,
     bbox: { x: 8, y: 8, width: 84, height: 36 },
+    source: "manual",
+    part: "question",
     ...overrides,
   };
 }
@@ -157,6 +187,7 @@ function wireQuestion(overrides: Partial<WireQ> & { id: string; sectionId: strin
 function wireSection(overrides: Partial<WireSection> & { id: string }): WireSection {
   const defaults: Omit<WireSection, "id"> = {
     isQuestionSection: true,
+    subjectNeedsReview: false,
     label: `第 ${overrides.id} 节`,
     missingNumbers: [],
     ordinal: 1,
@@ -231,8 +262,8 @@ function basePayload(): Payload {
       }),
     ],
     fieldDiff: [
-      { field: "stem", textValue: "文字层题干", visionValue: "视觉题干", similarity: 0.4 },
-      { field: "answer", textValue: "B", visionValue: "C", similarity: null },
+      { field: "stem", textValue: "文字层题干", visionValue: "视觉题干", similarity: 0.4, suspicious: false },
+      { field: "answer", textValue: "B", visionValue: "C", similarity: null, suspicious: false },
     ],
   });
   const q2 = wireQuestion({
@@ -333,6 +364,16 @@ describe("HYDRATE / initReviewState", () => {
     expect(q(HYDRATED, "q-4").consistency).toBeNull();
   });
 
+  it("识题没给出整体范围（bbox 为 null、也没有框选）时用默认框，不崩", () => {
+    const payload = basePayload();
+    const question = payload.sections.flatMap((section) => section.questions ?? [])[0]!;
+    question.bbox = null;
+    question.regions = [];
+    const hydrated = q(initReviewState(payload), question.id);
+    expect(hydrated.bbox).toEqual(defaultRegionBBox([], question.pageNumber));
+    expect(hydrated.page).toBe(question.pageNumber);
+  });
+
   it("section_warnings → sectionGaps（接缝 #9）", () => {
     expect(HYDRATED.sectionGaps).toEqual([{ sectionId: "s-2", missingNumbers: [5, 6] }]);
     // 载荷里的原字段名不再出现在内部状态上。
@@ -386,6 +427,7 @@ describe("HYDRATE / initReviewState", () => {
       textValue: "文字层题干",
       visionValue: "视觉题干",
       similarity: 0.4,
+      suspicious: false,
       resolution: null,
     });
   });
@@ -1337,8 +1379,8 @@ describe("ADOPT_ALL", () => {
                 sectionId: "s-1",
                 agreement: "conflict",
                 fieldDiff: [
-                  { field: "stem", textValue: "文字层题干", visionValue: "视觉题干", similarity: 0.4 },
-                  { field: "images", textValue: [{ role: "option" }], visionValue: [], similarity: null },
+                  { field: "stem", textValue: "文字层题干", visionValue: "视觉题干", similarity: 0.4, suspicious: false },
+                  { field: "images", textValue: [{ role: "option" }], visionValue: [], similarity: null, suspicious: false },
                 ],
               }),
             ],
@@ -1366,7 +1408,7 @@ describe("ADOPT_ALL", () => {
                 id: "q-img",
                 sectionId: "s-1",
                 agreement: "conflict",
-                fieldDiff: [{ field: "images", textValue: [1], visionValue: [2], similarity: null }],
+                fieldDiff: [{ field: "images", textValue: [1], visionValue: [2], similarity: null, suspicious: false }],
               }),
             ],
           }),
@@ -1709,8 +1751,13 @@ function mkQuestion(id: string, number: string, consistency: Consistency): Revie
     page: 1,
     bbox: { x: 0, y: 0, width: 10, height: 10 },
     regions: [],
+    answerRegions: [],
     assets: [],
     tags: [],
+    aiTagNames: [],
+    tagSuggestions: [],
+    materialId: null,
+    materialOrder: null,
     status: "pending",
     needsHumanReview: false,
     confidence: 0.5,
@@ -1859,5 +1906,1199 @@ describe("selectors", () => {
       expect(remaining.map((diff) => diff.field)).toEqual(["answer"]);
       expect(unresolvedFieldDiffs(q(HYDRATED, "q-2"))).toEqual([]);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10d：新字段的映射，与列表顺序 / 键盘切题 / 框线的选择器
+// ---------------------------------------------------------------------------
+
+function wireQuestionsOf(payload: Payload): WireQ[] {
+  return payload.sections.flatMap((section) => section.questions ?? []);
+}
+
+function wireQ(payload: Payload, id: string): WireQ {
+  const found = wireQuestionsOf(payload).find((question) => question.id === id);
+  if (!found) throw new Error(`载荷里没有题目 ${id}`);
+  return found;
+}
+
+function diagnostic(overrides: Partial<ReviewDiagnostic> & Pick<ReviewDiagnostic, "kind">): ReviewDiagnostic {
+  return {
+    sectionId: null,
+    sectionLabel: null,
+    number: null,
+    pageNumber: 1,
+    y: null,
+    text: "",
+    questionId: null,
+    ...overrides,
+  };
+}
+
+describe("10d：hydrate / merge 的新字段", () => {
+  it("region.source 原样映射；旧服务端没给 source 时按 manual", () => {
+    const payload = basePayload();
+    wireQ(payload, "q-1").regions = [wireRegion({ id: "r-1a", pageNumber: 1, source: "auto_text" })];
+    const legacy = wireRegion({ id: "r-3a", pageNumber: 1 }) as Partial<WireRegion>;
+    delete legacy.source;
+    wireQ(payload, "q-3").regions = [
+      wireRegion({ id: "r-3b", pageNumber: 2, position: 1, source: "auto_vision" }),
+      legacy as WireRegion,
+    ];
+    const state = initReviewState(payload);
+    expect(q(state, "q-1").regions.map((region) => region.source)).toEqual(["auto_text"]);
+    // 按页排好之后：第 1 页那段（缺 source → manual）在前，第 2 页的 auto_vision 在后。
+    expect(q(state, "q-3").regions.map((region) => [region.pageNumber, region.source])).toEqual([
+      [1, "manual"],
+      [2, "auto_vision"],
+    ]);
+  });
+
+  it("answerRegions 映射成 {id, pageNumber, bbox, source} 并按页排序；同页两段合成外接框；缺省为空数组", () => {
+    const payload = basePayload();
+    wireQ(payload, "q-1").answerRegions = [
+      { pageNumber: 2, bbox: { x: 8, y: 2, width: 84, height: 10 }, source: "manual" },
+      { pageNumber: 1, bbox: { x: 8, y: 80, width: 84, height: 8 }, source: "auto_text" },
+      // 旧文档回退的 spans 偶尔同页给两段：合成一块（一题一页至多一块，PUT 也只收一块）。
+      { pageNumber: 1, bbox: { x: 10, y: 90, width: 80, height: 8 }, source: "auto_text" },
+    ];
+    const state = initReviewState(payload);
+    expect(q(state, "q-1").answerRegions).toEqual([
+      { id: "answer:q-1:1", pageNumber: 1, bbox: { x: 8, y: 80, width: 84, height: 18 }, source: "auto_text" },
+      { id: "answer:q-1:2", pageNumber: 2, bbox: { x: 8, y: 2, width: 84, height: 10 }, source: "manual" },
+    ]);
+    expect(q(state, "q-2").answerRegions).toEqual([]);
+  });
+
+  it("diagnostics 注水（缺省为空清单），MERGE 换成服务端新的一份", () => {
+    expect(HYDRATED.diagnostics).toEqual([]);
+    const payload = basePayload();
+    payload.diagnostics = [diagnostic({ kind: "vision_extra", questionId: "q-3", number: "3" })];
+    const state = initReviewState(payload);
+    expect(state.diagnostics).toEqual(payload.diagnostics);
+    // 不持有载荷里的对象（reducer 自己的一份）。
+    expect(state.diagnostics[0]).not.toBe(payload.diagnostics[0]);
+
+    const next = basePayload();
+    next.diagnostics = [diagnostic({ kind: "page_without_boxes", pageNumber: 2 })];
+    const merged = run(state, { type: "MERGE_SERVER_QUESTIONS", payload: next });
+    expect(merged.diagnostics.map((item) => item.kind)).toEqual(["page_without_boxes"]);
+  });
+
+  it("MERGE：脏题保留本地的框与答案区，非脏题取服务端的新版本", () => {
+    const first = basePayload();
+    wireQ(first, "q-1").answerRegions = [
+      { pageNumber: 1, bbox: { x: 1, y: 70, width: 90, height: 10 }, source: "auto_text" },
+    ];
+    const state = run(initReviewState(first), {
+      type: "PATCH_QUESTION_FIELD",
+      questionId: "q-1",
+      field: "stem",
+      value: "本地正在改",
+    });
+
+    const second = basePayload();
+    wireQ(second, "q-1").answerRegions = [
+      { pageNumber: 2, bbox: { x: 1, y: 5, width: 90, height: 10 }, source: "auto_text" },
+    ];
+    wireQ(second, "q-1").regions = [wireRegion({ id: "r-1a", pageNumber: 1, source: "auto_text" })];
+    wireQ(second, "q-3").regions = [wireRegion({ id: "r-3n", pageNumber: 2, source: "auto_text" })];
+    const merged = run(state, { type: "MERGE_SERVER_QUESTIONS", payload: second });
+
+    expect(q(merged, "q-1").stem).toBe("本地正在改");
+    expect(q(merged, "q-1").answerRegions).toEqual(q(state, "q-1").answerRegions);
+    expect(q(merged, "q-1").regions.map((region) => region.source)).toEqual(["manual"]);
+    expect(q(merged, "q-3").regions.map((region) => [region.id, region.source])).toEqual([["r-3n", "auto_text"]]);
+  });
+
+  it("拖动 / 增删分段之后，整道题的框都翻成 manual（与 PUT regions 的服务端语义一致）", () => {
+    const payload = basePayload();
+    wireQ(payload, "q-3").regions = [
+      wireRegion({ id: "r-3a", pageNumber: 1, source: "auto_vision" }),
+      wireRegion({ id: "r-3b", pageNumber: 2, position: 1, source: "auto_vision" }),
+    ];
+    wireQ(payload, "q-1").regions = [wireRegion({ id: "r-1a", pageNumber: 1, source: "auto_text" })];
+    const state = initReviewState(payload);
+
+    const dragged = run(
+      run(state, {
+        type: "START_DRAG",
+        drag: {
+          mode: "move",
+          questionId: "q-3",
+          targetKind: "region",
+          targetId: "r-3a",
+          pageNumber: 1,
+          box: regionOn(state, "q-3", 1).bbox,
+        },
+      }),
+      { type: "PATCH_BOX", box: { x: 10, y: 10, width: 50, height: 20 } },
+    );
+    expect(q(dragged, "q-3").regions.map((region) => region.source)).toEqual(["manual", "manual"]);
+
+    const added = run(state, { type: "ADD_REGION", questionId: "q-1", pageNumber: 2 });
+    expect(q(added, "q-1").regions.map((region) => region.source)).toEqual(["manual", "manual"]);
+
+    const removed = run(state, { type: "REMOVE_REGION", questionId: "q-3", pageNumber: 2 });
+    expect(q(removed, "q-3").regions.map((region) => [region.id, region.source])).toEqual([["r-3a", "manual"]]);
+  });
+
+  it("SET_LIST_FILTER：换筛选；同值是空操作；MERGE 保留，HYDRATE 回到 all", () => {
+    expect(HYDRATED.listFilter).toBe("all");
+    const filtered = run(HYDRATED, { type: "SET_LIST_FILTER", filter: "conflict" });
+    expect(filtered.listFilter).toBe("conflict");
+    expect(run(filtered, { type: "SET_LIST_FILTER", filter: "conflict" })).toBe(filtered);
+    // 不动选中项。
+    expect(filtered.selectedQuestionId).toBe(HYDRATED.selectedQuestionId);
+    const merged = run(filtered, { type: "MERGE_SERVER_QUESTIONS", payload: basePayload() });
+    expect(merged.listFilter).toBe("conflict");
+    expect(run(filtered, { type: "HYDRATE", payload: basePayload() }).listFilter).toBe("all");
+  });
+});
+
+describe("10d §四：学科待确认 / AI 标签 / AI 建议", () => {
+  function tagPayload(): Payload {
+    const payload = basePayload();
+    const q1 = wireQ(payload, "q-1");
+    q1.tags = [
+      { id: "t-1", name: "几何", source: "manual" },
+      { id: "t-2", name: "函数", source: "ai" },
+    ];
+    q1.tagSuggestions = [
+      { id: "sg-low", name: "数列", confidence: 0.42, reason: "题干出现通项" },
+      { id: "sg-high", name: "不等式", confidence: 0.65, reason: "" },
+    ];
+    const section = payload.sections[0];
+    if (section) section.subjectNeedsReview = true;
+    return payload;
+  }
+
+  it("hydrate：subjectNeedsReview / AI 标签名 / 建议按置信度降序；旧服务端缺字段时取默认", () => {
+    const state = initReviewState(tagPayload());
+    expect(state.sections["s-1"]?.subjectNeedsReview).toBe(true);
+    expect(state.sections["s-2"]?.subjectNeedsReview).toBe(false);
+    expect(q(state, "q-1").tags).toEqual(["几何", "函数"]);
+    expect(q(state, "q-1").aiTagNames).toEqual(["函数"]);
+    expect(q(state, "q-1").tagSuggestions.map((item) => item.id)).toEqual(["sg-high", "sg-low"]);
+    // 没有 tagSuggestions / source 的旧载荷。
+    expect(q(HYDRATED, "q-1").aiTagNames).toEqual([]);
+    expect(q(HYDRATED, "q-1").tagSuggestions).toEqual([]);
+  });
+
+  it("REMOVE_TAG 摘掉 AI 标签时角标一并去掉；再 ADD_TAG 回来不算 AI", () => {
+    const state = initReviewState(tagPayload());
+    const removed = run(state, { type: "REMOVE_TAG", questionId: "q-1", tag: "函数" });
+    expect(q(removed, "q-1").aiTagNames).toEqual([]);
+    const readded = run(removed, { type: "ADD_TAG", questionId: "q-1", tag: "函数" });
+    expect(q(readded, "q-1").tags).toContain("函数");
+    expect(q(readded, "q-1").aiTagNames).toEqual([]);
+    // 摘一枚非 AI 标签：aiTagNames 数组身份不变（投影按身份比）。
+    const other = run(state, { type: "REMOVE_TAG", questionId: "q-1", tag: "几何" });
+    expect(q(other, "q-1").aiTagNames).toBe(q(state, "q-1").aiTagNames);
+  });
+
+  it("APPLY_SERVER_TAGS 用回执整体替换标签、不标脏；REMOVE_TAG_SUGGESTION 移掉一条建议", () => {
+    const state = initReviewState(tagPayload());
+    const applied = run(state, {
+      type: "APPLY_SERVER_TAGS",
+      questionId: "q-1",
+      tags: [
+        { id: "t-1", name: "几何", source: "manual" },
+        { id: "t-2", name: "函数", source: "ai" },
+        { id: "t-3", name: "不等式", source: "manual" },
+      ],
+    });
+    expect(q(applied, "q-1").tags).toEqual(["几何", "函数", "不等式"]);
+    expect(q(applied, "q-1").aiTagNames).toEqual(["函数"]);
+    expect(applied.dirtyQuestionIds.has("q-1")).toBe(false);
+
+    const dropped = run(applied, {
+      type: "REMOVE_TAG_SUGGESTION",
+      questionId: "q-1",
+      suggestionId: "sg-high",
+    });
+    expect(q(dropped, "q-1").tagSuggestions.map((item) => item.id)).toEqual(["sg-low"]);
+    expect(dropped.dirtyQuestionIds.has("q-1")).toBe(false);
+    // 不存在的建议是空操作。
+    expect(run(dropped, { type: "REMOVE_TAG_SUGGESTION", questionId: "q-1", suggestionId: "nope" })).toBe(
+      dropped,
+    );
+  });
+
+  it("SET_SECTION_SUBJECT_REVIEW 镜像回执；同值是空操作；MERGE 取服务端的值", () => {
+    const state = initReviewState(tagPayload());
+    const cleared = run(state, {
+      type: "SET_SECTION_SUBJECT_REVIEW",
+      sectionId: "s-1",
+      subjectNeedsReview: false,
+    });
+    expect(cleared.sections["s-1"]?.subjectNeedsReview).toBe(false);
+    expect(
+      run(cleared, { type: "SET_SECTION_SUBJECT_REVIEW", sectionId: "s-1", subjectNeedsReview: false }),
+    ).toBe(cleared);
+    const merged = run(cleared, { type: "MERGE_SERVER_QUESTIONS", payload: tagPayload() });
+    expect(merged.sections["s-1"]?.subjectNeedsReview).toBe(true);
+  });
+});
+
+describe("10d：列表顺序 / 筛选 / 键盘切题", () => {
+  // HYDRATED 的列表顺序：s-1 [q-1 冲突, q-2 一致(已通过，折叠组)]，s-2 [q-3 仅视觉, q-4 无一致性]，s-3 空节。
+  it("questionListOrder 与 QuestionList 的渲染顺序一致；筛选口径", () => {
+    expect(questionListOrder(HYDRATED)).toEqual(["q-1", "q-2", "q-3", "q-4"]);
+    expect(questionListOrder(HYDRATED, "pending")).toEqual(["q-1", "q-3", "q-4"]);
+    expect(questionListOrder(HYDRATED, "conflict")).toEqual(["q-1"]);
+    expect(questionListOrder(HYDRATED, "diagnosed")).toEqual([]);
+
+    const withDiagnostics = {
+      ...HYDRATED,
+      diagnostics: [
+        diagnostic({ kind: "vision_extra", questionId: "q-4" }),
+        diagnostic({ kind: "swallowed_question", questionId: "q-1" }),
+        diagnostic({ kind: "page_without_boxes", pageNumber: 2 }),
+      ],
+    };
+    expect([...diagnosedQuestionIds(withDiagnostics)].sort()).toEqual(["q-1", "q-4"]);
+    expect(questionListOrder(withDiagnostics, "diagnosed")).toEqual(["q-1", "q-4"]);
+    // 默认读 state.listFilter。
+    expect(questionListOrder({ ...HYDRATED, listFilter: "conflict" })).toEqual(["q-1"]);
+  });
+
+  it("questionListGroups：all 保留空节，其余筛选只留有命中的节；both_agree 分进折叠组", () => {
+    const all = questionListGroups(HYDRATED);
+    expect(all.map((group) => group.section.id)).toEqual(["s-1", "s-2", "s-3"]);
+    const first = all[0]!;
+    expect(first.expanded.map((question) => question.id)).toEqual(["q-1"]);
+    expect(first.agreed.map((question) => question.id)).toEqual(["q-2"]);
+    expect(first.total).toBe(2);
+
+    const conflict = questionListGroups(HYDRATED, "conflict");
+    expect(conflict.map((group) => group.section.id)).toEqual(["s-1"]);
+    // 节题数仍是未筛选前的总数。
+    expect(conflict[0]!.total).toBe(2);
+  });
+
+  it("adjacentQuestionId：上一道 / 下一道，到头返回 null，不回绕", () => {
+    expect(adjacentQuestionId(HYDRATED, "q-1", 1)).toBe("q-2");
+    expect(adjacentQuestionId(HYDRATED, "q-2", 1)).toBe("q-3");
+    expect(adjacentQuestionId(HYDRATED, "q-3", -1)).toBe("q-2");
+    expect(adjacentQuestionId(HYDRATED, "q-4", 1)).toBeNull();
+    expect(adjacentQuestionId(HYDRATED, "q-1", -1)).toBeNull();
+    // 没有当前题：↓ 取第一道、↑ 取最后一道。
+    expect(adjacentQuestionId(HYDRATED, null, 1)).toBe("q-1");
+    expect(adjacentQuestionId(HYDRATED, null, -1)).toBe("q-4");
+  });
+
+  it("adjacentQuestionId 在筛选后的列表里走；当前题被筛掉时从它在完整列表里的位置往下找", () => {
+    const pending = { ...HYDRATED, listFilter: "pending" as const };
+    expect(adjacentQuestionId(pending, "q-1", 1)).toBe("q-3"); // 跳过已通过的 q-2
+    // q-2 不在「待审」里：↓ 找它后面第一道可见的，↑ 找前面第一道。
+    expect(adjacentQuestionId(pending, "q-2", 1)).toBe("q-3");
+    expect(adjacentQuestionId(pending, "q-2", -1)).toBe("q-1");
+    const conflict = { ...HYDRATED, listFilter: "conflict" as const };
+    expect(adjacentQuestionId(conflict, "q-3", 1)).toBeNull();
+    expect(adjacentQuestionId(conflict, "q-3", -1)).toBe("q-1");
+    // 筛选为空时什么都不选。
+    expect(adjacentQuestionId({ ...HYDRATED, listFilter: "diagnosed" }, "q-1", 1)).toBeNull();
+  });
+
+  it("nextUnapprovedQuestionId：当前题之后第一道未通过的，跳过已通过、到尾回绕、全通过返回 null", () => {
+    const order = questionListOrder(HYDRATED);
+    expect(nextUnapprovedQuestionId(HYDRATED, order, "q-1")).toBe("q-3"); // q-2 已通过
+    expect(nextUnapprovedQuestionId(HYDRATED, order, "q-4")).toBe("q-1"); // 回绕
+    // 当前题本身永远不算候选（哪怕它还没通过）。
+    const onlyOneLeft = run(
+      run(HYDRATED, { type: "PATCH_QUESTION_FIELD", questionId: "q-3", field: "status", value: "approved" }),
+      { type: "PATCH_QUESTION_FIELD", questionId: "q-4", field: "status", value: "approved" },
+    );
+    expect(nextUnapprovedQuestionId(onlyOneLeft, order, "q-1")).toBeNull();
+    // 当前题不在顺序里（被筛掉了）：从头找。
+    expect(nextUnapprovedQuestionId(HYDRATED, ["q-2", "q-3", "q-4"], "q-1")).toBe("q-3");
+    expect(nextUnapprovedQuestionId(HYDRATED, [], "q-1")).toBeNull();
+  });
+
+  it("nextUnapprovedQuestionId 用通过之前拍下的顺序：「待审」筛选下刚通过的题已从列表消失也能接着走", () => {
+    const pending = { ...HYDRATED, listFilter: "pending" as const };
+    const before = questionListOrder(pending); // [q-1, q-3, q-4]
+    const approved = run(pending, {
+      type: "PATCH_QUESTION_FIELD",
+      questionId: "q-3",
+      field: "status",
+      value: "approved",
+    });
+    expect(questionListOrder(approved)).toEqual(["q-1", "q-4"]);
+    expect(nextUnapprovedQuestionId(approved, before, "q-3")).toBe("q-4");
+  });
+});
+
+describe("10d：页面框线的状态色与题号标签", () => {
+  it("questionBoxStatus：已通过或两路一致为 done，冲突为 conflict，其余为 pending", () => {
+    expect(questionBoxStatus({ status: "approved", consistency: "conflict" })).toBe("done");
+    expect(questionBoxStatus({ status: "pending", consistency: "both_agree" })).toBe("done");
+    expect(questionBoxStatus({ status: "pending", consistency: "conflict" })).toBe("conflict");
+    expect(questionBoxStatus({ status: "needs_attention", consistency: "vision_only" })).toBe("pending");
+    expect(questionBoxStatus({ status: "pending", consistency: null })).toBe("pending");
+  });
+
+  it("sectionShortTag 取节标签里的序号", () => {
+    expect(sectionShortTag("一、选择题")).toBe("一");
+    expect(sectionShortTag("十二．综合")).toBe("十二");
+    expect(sectionShortTag("第二部分 阅读理解")).toBe("二");
+    expect(sectionShortTag("第Ⅱ卷（非选择题）")).toBe("Ⅱ");
+    expect(sectionShortTag("Ⅲ. 写作")).toBe("Ⅲ");
+    expect(sectionShortTag("Part b Listening")).toBe("B");
+    expect(sectionShortTag("（三）实验题")).toBe("三");
+    expect(sectionShortTag("3. 解答题")).toBe("3");
+    expect(sectionShortTag("听力")).toBeNull();
+    expect(sectionShortTag("阅读理解")).toBeNull();
+  });
+
+  function labelTexts(state: ReviewState): Record<string, string> {
+    return Object.fromEntries(
+      Object.entries(questionBoxLabels(state)).map(([id, label]) => [id, label.text]),
+    );
+  }
+
+  function duplicatePayload(labels: [string, string]): Payload {
+    return makePayload({
+      sections: [
+        wireSection({
+          id: "s-a",
+          label: labels[0],
+          questions: [
+            wireQuestion({ id: "a-1", sectionId: "s-a", number: "1" }),
+            wireQuestion({ id: "a-2", sectionId: "s-a", number: "2" }),
+          ],
+        }),
+        wireSection({
+          id: "s-b",
+          label: labels[1],
+          questions: [
+            wireQuestion({ id: "b-1", sectionId: "s-b", number: " 1 " }),
+            wireQuestion({ id: "b-9", sectionId: "s-b", number: "9" }),
+          ],
+        }),
+      ],
+    });
+  }
+
+  it("sectionShortName 取去掉序号与括注后的名字（≤4 字，「…题」去掉「题」）；不含汉字时不取", () => {
+    expect(sectionShortName("一、选择题")).toBe("选择");
+    expect(sectionShortName("二、填空题（每题 4 分，共 16 分）")).toBe("填空");
+    expect(sectionShortName("第二部分 阅读理解")).toBe("阅读理解");
+    expect(sectionShortName("三．解答题")).toBe("解答");
+    expect(sectionShortName("听力")).toBe("听力");
+    expect(sectionShortName("完形填空与短文改错")).toBe("完形填空");
+    expect(sectionShortName("第Ⅱ卷（非选择题）")).toBeNull();
+    expect(sectionShortName("Part B Listening")).toBeNull();
+    expect(sectionShortName("")).toBeNull();
+  });
+
+  it("questionBoxLabels：题号全卷唯一时就是题号；跨节同号时加节简称（优先用简名）", () => {
+    expect(labelTexts(HYDRATED)).toEqual({ "q-1": "1", "q-2": "2", "q-3": "3", "q-4": "4" });
+    const state = initReviewState(duplicatePayload(["一、选择题", "二、填空题"]));
+    expect(labelTexts(state)).toEqual({ "a-1": "选择·1", "a-2": "2", "b-1": "填空·1", "b-9": "9" });
+    // 节简称单独给出（框上画成独立小块）；题号去掉首尾空白。
+    expect(questionBoxLabels(state)["b-1"]).toEqual({ sectionTag: "填空", number: "1", text: "填空·1" });
+    expect(questionBoxLabels(state)["a-2"]).toEqual({ sectionTag: null, number: "2", text: "2" });
+  });
+
+  it("questionBoxLabels：各节学科互不相同时优先用学科（真卷：路径 A 推断的节名取不出简名）", () => {
+    const payload = duplicatePayload(["英语部分", "第2节（结构推断）"]);
+    payload.sections[0]!.subject = "英语";
+    payload.sections[1]!.subject = "语文";
+    expect(labelTexts(initReviewState(payload))).toEqual({ "a-1": "英语·1", "a-2": "2", "b-1": "语文·1", "b-9": "9" });
+    // 学科相同（或缺失）时这一级不用，退回简名/序号/序位。
+    payload.sections[1]!.subject = "英语";
+    expect(labelTexts(initReviewState(payload))["b-1"]).not.toBe("英语·1");
+  });
+
+  it("questionBoxLabels：简名撞车 → 序号；序号也撞车或取不出 → 序位编号", () => {
+    // 两个卷各有一节「选择题」：简名撞了，序号「一」「二」可用。
+    expect(labelTexts(initReviewState(duplicatePayload(["一、选择题", "二、选择题"])))["b-1"]).toBe("二·1");
+    // 英文节名没有简名，用序号。
+    expect(labelTexts(initReviewState(duplicatePayload(["Part A", "Part B"])))["a-1"]).toBe("A·1");
+    // 简名、序号都撞：序位编号。
+    const collided = labelTexts(initReviewState(duplicatePayload(["一、选择题", "一、选择题（二）"])));
+    expect(collided["a-1"]).toBe("1·1");
+    expect(collided["b-1"]).toBe("2·1");
+    // 都取不出：序位编号；不涉及同号的题照旧只写题号。
+    const untagged = labelTexts(initReviewState(duplicatePayload(["Listening", "Reading"])));
+    expect(untagged["a-1"]).toBe("1·1");
+    expect(untagged["b-1"]).toBe("2·1");
+    expect(untagged["b-9"]).toBe("9");
+  });
+
+  it("nearestQuestionForGap：题号小于缺号的最大者优先，否则大于缺号的最小者；空节 / 无节返回 null", () => {
+    // s-2：q-3(3)、q-4(4)。
+    expect(nearestQuestionForGap(HYDRATED, "s-2", 5)).toBe("q-4");
+    expect(nearestQuestionForGap(HYDRATED, "s-2", 2)).toBe("q-3");
+    expect(nearestQuestionForGap(HYDRATED, "s-3", 1)).toBeNull();
+    expect(nearestQuestionForGap(HYDRATED, null, 1)).toBeNull();
+    const letters = run(HYDRATED, { type: "PATCH_QUESTION_FIELD", questionId: "q-3", field: "number", value: "甲" });
+    const both = run(letters, { type: "PATCH_QUESTION_FIELD", questionId: "q-4", field: "number", value: "乙" });
+    expect(nearestQuestionForGap(both, "s-2", 5)).toBe("q-3"); // 题号都不是数字 → 列表里第一道
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10d §三：共用材料
+// ---------------------------------------------------------------------------
+
+type WireMaterialOut = components["schemas"]["MaterialOut"];
+
+function wireMaterial(
+  overrides: Partial<WireMaterialOut> & Pick<WireMaterialOut, "id" | "sectionId" | "questionIds">,
+): WireMaterialOut {
+  return {
+    content: "阅读下面的材料，完成 3～4 题。",
+    ordinal: 0,
+    origin: "leading",
+    pageNumber: 1,
+    regions: [{ pageNumber: 1, bbox: { x: 8, y: 48, width: 84, height: 10 } }],
+    ...overrides,
+  };
+}
+
+/** s-2 带一则材料 m-1，成员顺序故意与一致性排序相反（q-4 在前）。 */
+function materialPayload(): Payload {
+  const payload = basePayload();
+  const s2 = payload.sections[1]!;
+  s2.materials = [wireMaterial({ id: "m-1", sectionId: "s-2", questionIds: ["q-4", "q-3"] })];
+  wireQ(payload, "q-4").materialId = "m-1";
+  wireQ(payload, "q-4").materialOrder = 0;
+  wireQ(payload, "q-3").materialId = "m-1";
+  wireQ(payload, "q-3").materialOrder = 1;
+  return payload;
+}
+
+describe("10d §三：共用材料的注水与动作", () => {
+  it("hydrate：材料按节顺序 × ordinal 建表，成员顺序保留；缺字段的旧载荷没有材料", () => {
+    const payload = materialPayload();
+    payload.sections[0]!.materials = [
+      wireMaterial({ id: "m-b", sectionId: "s-1", ordinal: 2, questionIds: ["q-2"] }),
+      wireMaterial({ id: "m-a", sectionId: "s-1", ordinal: 1, questionIds: ["q-1"], regions: [] }),
+    ];
+    const state = initReviewState(payload);
+    expect(state.materialOrder).toEqual(["m-a", "m-b", "m-1"]);
+    expect(state.materials["m-1"]?.questionIds).toEqual(["q-4", "q-3"]);
+    expect(state.materials["m-a"]?.regions).toEqual([]);
+    expect(q(state, "q-4").materialId).toBe("m-1");
+    expect(q(state, "q-3").materialOrder).toBe(1);
+    expect(HYDRATED.materialOrder).toEqual([]);
+    expect(q(HYDRATED, "q-1").materialId).toBeNull();
+    expect(state.selectedMaterialId).toBeNull();
+  });
+
+  it("SELECT_MATERIAL：选中材料、当前页跟到首段框；选中任一道题就清掉；null 退出", () => {
+    const state = initReviewState(materialPayload());
+    const selected = run(state, { type: "SELECT_MATERIAL", materialId: "m-1" });
+    expect(selected.selectedMaterialId).toBe("m-1");
+    expect(selected.currentPage).toBe(1);
+    // 选中题不变（右栏换成材料面板而已）。
+    expect(selected.selectedQuestionId).toBe(state.selectedQuestionId);
+    expect(run(selected, { type: "SELECT_QUESTION", questionId: "q-3" }).selectedMaterialId).toBeNull();
+    expect(run(selected, { type: "SELECT_MATERIAL", materialId: null }).selectedMaterialId).toBeNull();
+    expect(run(state, { type: "SELECT_MATERIAL", materialId: "nope" })).toBe(state);
+  });
+
+  it("APPLY_SERVER_MATERIAL：新建的材料并进来；改成员时被移出的题回到普通题、新成员写上归属", () => {
+    const state = initReviewState(basePayload());
+    const created = run(state, {
+      type: "APPLY_SERVER_MATERIAL",
+      material: wireMaterial({ id: "m-9", sectionId: "s-2", questionIds: ["q-3", "q-4"], origin: "manual" }),
+    });
+    expect(created.materialOrder).toEqual(["m-9"]);
+    expect(q(created, "q-3").materialId).toBe("m-9");
+    expect(q(created, "q-4").materialOrder).toBe(1);
+    // 不标脏：回执就是已落库的权威状态。
+    expect(created.dirtyQuestionIds.size).toBe(0);
+
+    const trimmed = run(created, {
+      type: "APPLY_SERVER_MATERIAL",
+      material: wireMaterial({ id: "m-9", sectionId: "s-2", questionIds: ["q-4"], content: "改过的正文" }),
+    });
+    expect(trimmed.materials["m-9"]?.content).toBe("改过的正文");
+    expect(q(trimmed, "q-3").materialId).toBeNull();
+    expect(q(trimmed, "q-3").materialOrder).toBeNull();
+    expect(q(trimmed, "q-4").materialOrder).toBe(0);
+    expect(trimmed.materialOrder).toEqual(["m-9"]);
+  });
+
+  it("REMOVE_MATERIAL：删掉材料、成员回到普通题、选中的材料清掉", () => {
+    const selected = run(initReviewState(materialPayload()), { type: "SELECT_MATERIAL", materialId: "m-1" });
+    const removed = run(selected, { type: "REMOVE_MATERIAL", materialId: "m-1" });
+    expect(removed.materials).toEqual({});
+    expect(removed.materialOrder).toEqual([]);
+    expect(q(removed, "q-3").materialId).toBeNull();
+    expect(q(removed, "q-4").materialId).toBeNull();
+    expect(removed.selectedMaterialId).toBeNull();
+    expect(run(removed, { type: "REMOVE_MATERIAL", materialId: "m-1" })).toBe(removed);
+  });
+
+  it("MERGE：材料取服务端的新一份；脏题也跟上材料归属；选中的材料被拆了就退出", () => {
+    const state = run(
+      run(initReviewState(materialPayload()), { type: "SELECT_MATERIAL", materialId: "m-1" }),
+      { type: "PATCH_QUESTION_FIELD", questionId: "q-3", field: "stem", value: "正在改" },
+    );
+    const merged = run(state, { type: "MERGE_SERVER_QUESTIONS", payload: basePayload() });
+    expect(merged.materialOrder).toEqual([]);
+    expect(merged.selectedMaterialId).toBeNull();
+    // q-3 是脏题：正文保留本地，材料归属跟服务端（已经不在材料里了）。
+    expect(q(merged, "q-3").stem).toBe("正在改");
+    expect(q(merged, "q-3").materialId).toBeNull();
+
+    const kept = run(
+      run(initReviewState(materialPayload()), { type: "SELECT_MATERIAL", materialId: "m-1" }),
+      { type: "MERGE_SERVER_QUESTIONS", payload: materialPayload() },
+    );
+    expect(kept.selectedMaterialId).toBe("m-1");
+  });
+});
+
+describe("10d §三：列表分组与键盘里的共用材料", () => {
+  it("材料排在节内最前、成员按 material_order；成员不再出现在普通题与「已一致」组里", () => {
+    const state = initReviewState(materialPayload());
+    const groups = questionListGroups(state);
+    const s2 = groups.find((group) => group.section.id === "s-2")!;
+    expect(s2.materials.map((item) => item.material.id)).toEqual(["m-1"]);
+    expect(s2.materials[0]!.members.map((question) => question.id)).toEqual(["q-4", "q-3"]);
+    expect(s2.expanded).toEqual([]);
+    expect(s2.agreed).toEqual([]);
+    expect(s2.total).toBe(2);
+    expect(questionListOrder(state)).toEqual(["q-1", "q-2", "q-4", "q-3"]);
+  });
+
+  it("筛选对成员同样生效；成员被筛光的材料不显示", () => {
+    const state = initReviewState(materialPayload());
+    // 冲突筛选：只有 q-1；s-2 的材料成员都不是冲突 → 整节不显示。
+    const conflict = questionListGroups(state, "conflict");
+    expect(conflict.map((group) => group.section.id)).toEqual(["s-1"]);
+    // 待审：q-3、q-4 都没通过 → 材料照常显示两道成员。
+    const pending = questionListGroups(state, "pending").find((group) => group.section.id === "s-2")!;
+    expect(pending.materials[0]!.members.map((question) => question.id)).toEqual(["q-4", "q-3"]);
+    // 通过一道成员后，「待审」里材料只剩另一道，但它仍不掉回普通题。
+    const oneApproved = run(state, {
+      type: "PATCH_QUESTION_FIELD",
+      questionId: "q-4",
+      field: "status",
+      value: "approved",
+    });
+    const after = questionListGroups(oneApproved, "pending").find((group) => group.section.id === "s-2")!;
+    expect(after.materials[0]!.members.map((question) => question.id)).toEqual(["q-3"]);
+    expect(after.expanded).toEqual([]);
+  });
+
+  it("questionNextToMaterial：↓ 是第一道可见成员，↑ 是它前面那一道", () => {
+    const state = initReviewState(materialPayload());
+    expect(questionNextToMaterial(state, "m-1", 1)).toBe("q-4");
+    expect(questionNextToMaterial(state, "m-1", -1)).toBe("q-2");
+    expect(questionNextToMaterial(state, "nope", 1)).toBeNull();
+    // 成员都被筛掉：退回「没有当前题」规则（↓ 取第一道可见的）。
+    expect(questionNextToMaterial({ ...state, listFilter: "conflict" }, "m-1", 1)).toBe("q-1");
+  });
+
+  it("materialExcerpt：一行摘要，压掉空白、超长截断，空正文给占位", () => {
+    expect(materialExcerpt("  阅读下面的材料，\n回答问题。 ")).toBe("阅读下面的材料， 回答问题。");
+    expect(materialExcerpt("一二三四五六七八九十", 4)).toBe("一二三四…");
+    expect(materialExcerpt("   ")).toBe("（正文为空）");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10e §四：待绑定图片 / 答案区 / 几何空操作
+// ---------------------------------------------------------------------------
+
+type WireLoose = components["schemas"]["LooseImageOut"];
+
+function wireLoose(overrides: Partial<WireLoose> & Pick<WireLoose, "id">): WireLoose {
+  return {
+    pageNumber: 1,
+    bbox: { x: 15, y: 46, width: 69, height: 5 },
+    status: "pending",
+    reason: "after_answer",
+    candidates: [],
+    boundQuestionId: null,
+    boundMaterialId: null,
+    boundAssetId: null,
+    ...overrides,
+  };
+}
+
+/**
+ * 三张图：第 2 页 q-3 / q-4 之间一张 `pending`（候选 wire 顺序故意「上一题」在前，推荐下一题 q-4）；第 1 页一张
+ * `ignored`；第 1 页更靠上一张已绑到 q-1（建出的图就是 q-1 的 `a-stem`）。
+ */
+function loosePayload(): Payload {
+  const payload = basePayload();
+  payload.looseImages = [
+    wireLoose({
+      id: "li-2",
+      pageNumber: 2,
+      bbox: { x: 10, y: 40, width: 60, height: 8 },
+      candidates: [
+        { questionId: "q-3", sectionId: "s-2", number: "3", relation: "before", suggested: false },
+        { questionId: "q-4", sectionId: "s-2", number: "4", relation: "after", suggested: true },
+      ],
+    }),
+    wireLoose({ id: "li-ignored", pageNumber: 1, bbox: { x: 10, y: 70, width: 30, height: 5 }, status: "ignored" }),
+    wireLoose({
+      id: "li-bound",
+      pageNumber: 1,
+      bbox: { x: 10, y: 50, width: 30, height: 5 },
+      status: "bound",
+      reason: "cued_next_stem",
+      boundQuestionId: "q-1",
+      boundAssetId: "a-stem",
+    }),
+  ];
+  return payload;
+}
+
+/** q-1 在第 1 页带一块自动答案区（紧接在题框下面）。 */
+function answerPayload(): Payload {
+  const payload = basePayload();
+  wireQ(payload, "q-1").regions = [
+    wireRegion({ id: "r-1a", pageNumber: 1, source: "auto_text", bbox: { x: 8, y: 8, width: 84, height: 30 } }),
+  ];
+  wireQ(payload, "q-1").answerRegions = [
+    { pageNumber: 1, bbox: { x: 8, y: 40, width: 84, height: 10 }, source: "auto_text" },
+  ];
+  return payload;
+}
+
+function answerOn(state: ReviewState, questionId: string, pageNumber: number) {
+  const found = q(state, questionId).answerRegions.find((region) => region.pageNumber === pageNumber);
+  if (!found) throw new Error(`题目 ${questionId} 第 ${pageNumber} 页没有答案区`);
+  return found;
+}
+
+describe("10e §四.1：待绑定图片的注水与选择器", () => {
+  it("hydrate：按页码 × 自上而下排；候选「下一题」在前；三种状态都在；旧载荷没有待绑定图片", () => {
+    const state = initReviewState(loosePayload());
+    expect(state.looseImageOrder).toEqual(["li-bound", "li-ignored", "li-2"]);
+    expect(state.looseImages["li-2"]?.candidates.map((item) => [item.relation, item.questionId])).toEqual([
+      ["after", "q-4"],
+      ["before", "q-3"],
+    ]);
+    expect(pendingLooseImages(state).map((image) => image.id)).toEqual(["li-2"]);
+    expect([...looseImagesByAssetId(state).entries()].map(([assetId, image]) => [assetId, image.id])).toEqual([
+      ["a-stem", "li-bound"],
+    ]);
+    expect(HYDRATED.looseImageOrder).toEqual([]);
+    expect(HYDRATED.selectedLooseImageId).toBeNull();
+  });
+
+  it("looseImageSectionId：取「下一题」所在节，没有则取「上一题」的；没有候选为 null", () => {
+    const state = initReviewState(loosePayload());
+    expect(looseImageSectionId(state, state.looseImages["li-2"]!)).toBe("s-2");
+    expect(
+      looseImageSectionId(state, {
+        candidates: [{ questionId: "q-1", sectionId: "s-1", number: "1", relation: "before", suggested: false }],
+      }),
+    ).toBe("s-1");
+    expect(looseImageSectionId(state, state.looseImages["li-ignored"]!)).toBeNull();
+  });
+
+  it("SELECT_LOOSE_IMAGE：打开面板、当前页跟到图所在页、清掉材料与题图选中；选中任一道题就关掉；null 退出", () => {
+    const state = run(initReviewState(loosePayload()), { type: "SELECT_ASSET", questionId: "q-1", assetId: "a-stem" });
+    const opened = run(state, { type: "SELECT_LOOSE_IMAGE", looseImageId: "li-2" });
+    expect(opened.selectedLooseImageId).toBe("li-2");
+    expect(opened.currentPage).toBe(2);
+    expect(opened.selectedAssetId).toBeNull();
+    expect(opened.boxMode).toBe("region");
+    expect(opened.selectedQuestionId).toBe("q-1"); // 选中题不动
+    expect(run(opened, { type: "SELECT_QUESTION", questionId: "q-3" }).selectedLooseImageId).toBeNull();
+    expect(run(opened, { type: "SELECT_LOOSE_IMAGE", looseImageId: null }).selectedLooseImageId).toBeNull();
+    const closed = run(opened, { type: "SELECT_LOOSE_IMAGE", looseImageId: null });
+    expect(run(closed, { type: "SELECT_LOOSE_IMAGE", looseImageId: null })).toBe(closed);
+    expect(run(opened, { type: "SELECT_LOOSE_IMAGE", looseImageId: "nope" })).toBe(opened);
+  });
+
+  it("APPLY_SERVER_LOOSE_IMAGE 绑到题：状态变 bound、归属题先挂上一张没有 URL 的题图；不标脏，别的题原对象不动", () => {
+    const state = initReviewState(loosePayload());
+    const bound = run(state, {
+      type: "APPLY_SERVER_LOOSE_IMAGE",
+      looseImage: wireLoose({
+        ...state.looseImages["li-2"]!,
+        status: "bound",
+        boundQuestionId: "q-4",
+        boundAssetId: "a-new",
+      }),
+    });
+    expect(bound.looseImages["li-2"]?.status).toBe("bound");
+    expect(pendingLooseImages(bound)).toEqual([]);
+    const asset = q(bound, "q-4").assets.find((item) => item.id === "a-new");
+    expect(asset).toMatchObject({
+      role: "question",
+      page: 2,
+      pageId: "p-2",
+      url: null,
+      source: "rendered_crop",
+      bbox: { x: 10, y: 40, width: 60, height: 8 },
+    });
+    expect(bound.dirtyQuestionIds.size).toBe(0);
+    expect(bound.questions["q-3"]).toBe(state.questions["q-3"]);
+    expect(looseImagesByAssetId(bound).get("a-new")?.id).toBe("li-2");
+  });
+
+  it("APPLY_SERVER_LOOSE_IMAGE 撤销：绑定建出的图从归属题上拿掉；它正被选中时回到题框模式", () => {
+    const state = run(initReviewState(loosePayload()), { type: "SELECT_ASSET", questionId: "q-1", assetId: "a-stem" });
+    const unbound = run(state, {
+      type: "APPLY_SERVER_LOOSE_IMAGE",
+      looseImage: wireLoose({ ...state.looseImages["li-bound"]!, status: "pending", boundQuestionId: null, boundAssetId: null }),
+    });
+    expect(unbound.looseImages["li-bound"]?.status).toBe("pending");
+    expect(q(unbound, "q-1").assets.some((item) => item.id === "a-stem")).toBe(false);
+    expect(unbound.selectedAssetId).toBeNull();
+    expect(unbound.boxMode).toBe("region");
+    expect(unbound.dirtyQuestionIds.size).toBe(0);
+    expect(pendingLooseImages(unbound).map((image) => image.id)).toEqual(["li-bound", "li-2"]);
+  });
+
+  it("APPLY_SERVER_LOOSE_IMAGE 绑成材料的图：材料先挂上这张图；撤销时拿掉", () => {
+    const payload = materialPayload();
+    payload.looseImages = loosePayload().looseImages;
+    const state = initReviewState(payload);
+    expect(state.materials["m-1"]?.assets).toEqual([]);
+    const bound = run(state, {
+      type: "APPLY_SERVER_LOOSE_IMAGE",
+      looseImage: wireLoose({ ...state.looseImages["li-2"]!, status: "bound", boundMaterialId: "m-1", boundAssetId: "ma-1" }),
+    });
+    expect(bound.materials["m-1"]?.assets).toEqual([
+      { id: "ma-1", pageNumber: 2, bbox: { x: 10, y: 40, width: 60, height: 8 }, url: null },
+    ]);
+    const unbound = run(bound, {
+      type: "APPLY_SERVER_LOOSE_IMAGE",
+      looseImage: wireLoose({ ...bound.looseImages["li-2"]!, status: "pending", boundMaterialId: null, boundAssetId: null }),
+    });
+    expect(unbound.materials["m-1"]?.assets).toEqual([]);
+  });
+
+  it("hydrate：材料的图映射成 {id, pageNumber, bbox, url} 并按页 × 自上而下排", () => {
+    const payload = materialPayload();
+    payload.sections[1]!.materials![0]!.assets = [
+      { id: "ma-2", pageNumber: 2, bbox: { x: 1, y: 30, width: 5, height: 5 }, imageUrl: "https://minio.local/ma-2.jpg" },
+      { id: "ma-1", pageNumber: 2, bbox: { x: 1, y: 10, width: 5, height: 5 } },
+    ];
+    const state = initReviewState(payload);
+    expect(state.materials["m-1"]?.assets.map((asset) => [asset.id, asset.url])).toEqual([
+      ["ma-1", null],
+      ["ma-2", "https://minio.local/ma-2.jpg"],
+    ]);
+  });
+
+  it("MERGE：待绑定图片取服务端的新一份；面板开着的那张还在就保留，没了就关", () => {
+    const opened = run(initReviewState(loosePayload()), { type: "SELECT_LOOSE_IMAGE", looseImageId: "li-2" });
+    const next = loosePayload();
+    next.looseImages = next.looseImages!.map((image) => (image.id === "li-ignored" ? { ...image, status: "pending" } : image));
+    const merged = run(opened, { type: "MERGE_SERVER_QUESTIONS", payload: next });
+    expect(merged.looseImages["li-ignored"]?.status).toBe("pending");
+    expect(merged.selectedLooseImageId).toBe("li-2");
+    const gone = loosePayload();
+    gone.looseImages = gone.looseImages!.filter((image) => image.id !== "li-2");
+    expect(run(opened, { type: "MERGE_SERVER_QUESTIONS", payload: gone }).selectedLooseImageId).toBeNull();
+  });
+});
+
+describe("10e §四.4：答案区可拖动", () => {
+  it("SELECT_ANSWER_BOX：选中答案区（boxMode answer、当前页跟过去）；那一页没有答案区是空操作", () => {
+    const state = run(initReviewState(answerPayload()), { type: "SELECT_QUESTION", questionId: "q-3" });
+    const selected = run(state, { type: "SELECT_ANSWER_BOX", questionId: "q-1", pageNumber: 1 });
+    expect(selected.selectedQuestionId).toBe("q-1");
+    expect(selected.boxMode).toBe("answer");
+    expect(selected.currentPage).toBe(1);
+    expect(run(state, { type: "SELECT_ANSWER_BOX", questionId: "q-1", pageNumber: 2 })).toBe(state);
+  });
+
+  it("按下答案区（START_DRAG answer）就是选中它；拖动走 PATCH_ANSWER_BOX：进脏标记、整段翻 manual、题框不动", () => {
+    const state = initReviewState(answerPayload());
+    const answer = answerOn(state, "q-1", 1);
+    const started = run(state, {
+      type: "START_DRAG",
+      drag: { mode: "move", questionId: "q-1", targetKind: "answer", targetId: answer.id, pageNumber: 1, box: answer.bbox },
+    });
+    expect(started.boxMode).toBe("answer");
+    expect(started.dirtyQuestionIds.size).toBe(0); // 只是按下：什么都没改
+
+    const box = { x: 8, y: 44, width: 84, height: 12 };
+    const moved = run(started, { type: "PATCH_ANSWER_BOX", questionId: "q-1", pageNumber: 1, box });
+    expect(answerOn(moved, "q-1", 1)).toEqual({ id: "answer:q-1:1", pageNumber: 1, bbox: box, source: "manual" });
+    expect(moved.dirtyQuestionIds.has("q-1")).toBe(true);
+    expect(moved.adjustedQuestionIds.has("q-1")).toBe(false); // 「按新题框重新识别」只看题框
+    expect(moved.drag?.box).toEqual(box);
+    expect(q(moved, "q-1").regions).toBe(q(state, "q-1").regions);
+    expect(regionOn(moved, "q-1", 1).source).toBe("auto_text");
+
+    // PATCH_BOX 在拖答案区时也落到答案区上（拖拽链路里 targetKind 说了算）。
+    const viaBox = run(started, { type: "PATCH_BOX", box });
+    expect(answerOn(viaBox, "q-1", 1).bbox).toEqual(box);
+    expect(regionOn(viaBox, "q-1", 1).bbox).toEqual(regionOn(state, "q-1", 1).bbox);
+  });
+
+  it("几何没变的 PATCH_ANSWER_BOX / PATCH_BOX 是空操作：原 state、不标脏、不翻 manual（从没拖过的自动框不会被 PUT）", () => {
+    const state = initReviewState(answerPayload());
+    const answer = answerOn(state, "q-1", 1);
+    expect(run(state, { type: "PATCH_ANSWER_BOX", questionId: "q-1", pageNumber: 1, box: { ...answer.bbox } })).toBe(state);
+
+    const region = regionOn(state, "q-1", 1);
+    const dragging = run(state, {
+      type: "START_DRAG",
+      drag: { mode: "move", questionId: "q-1", targetKind: "region", targetId: region.id, pageNumber: 1, box: region.bbox },
+    });
+    const same = run(dragging, { type: "PATCH_BOX", box: { ...region.bbox, x: region.bbox.x + 1e-9 } });
+    expect(same).toBe(dragging);
+    expect(same.dirtyQuestionIds.size).toBe(0);
+    expect(regionOn(same, "q-1", 1).source).toBe("auto_text");
+
+    const asset = assetOf(state, "q-1", "a-stem");
+    const assetMode = run(state, { type: "SELECT_ASSET", questionId: "q-1", assetId: "a-stem" });
+    expect(run(assetMode, { type: "PATCH_BOX", box: { ...asset.bbox } })).toBe(assetMode);
+  });
+
+  it("ADD_ANSWER_REGION：默认落在题框最后一段所在页、紧贴题框下沿；进脏标记并选中；那一页已有就只选中", () => {
+    const state = initReviewState(answerPayload());
+    // q-3 的题框在第 1、2 页（第 2 页那段 y=50 高 30）→ 答案区落第 2 页 y = 81。
+    const added = run(state, { type: "ADD_ANSWER_REGION", questionId: "q-3" });
+    expect(q(added, "q-3").answerRegions).toEqual([
+      { id: "answer:q-3:2", pageNumber: 2, bbox: { x: 5, y: 81, width: 80, height: 12 }, source: "manual" },
+    ]);
+    expect(added.dirtyQuestionIds.has("q-3")).toBe(true);
+    expect(added.selectedQuestionId).toBe("q-3");
+    expect(added.boxMode).toBe("answer");
+    expect(added.currentPage).toBe(2);
+    const again = run(added, { type: "ADD_ANSWER_REGION", questionId: "q-3" });
+    expect(q(again, "q-3").answerRegions).toHaveLength(1);
+    expect(again.boxMode).toBe("answer");
+  });
+
+  it("defaultAnswerBBox：没有题框 → 页面中部；贴底的题框之下放不下 → 整体上移到页内", () => {
+    expect(defaultAnswerBBox({ regions: [] }, 1)).toEqual({ x: 8, y: 50, width: 84, height: 12 });
+    const low = { regions: [{ ...regionOn(HYDRATED, "q-1", 1), bbox: { x: 8, y: 70, width: 84, height: 25 } }] };
+    expect(defaultAnswerBBox(low, 1)).toEqual({ x: 8, y: 88, width: 84, height: 12 });
+  });
+
+  it("REMOVE_ANSWER_REGION 与答案区模式下的 DELETE_SELECTED：只删当前页那块答案区，题框不动；编辑对象回到题框", () => {
+    const state = run(initReviewState(answerPayload()), { type: "SELECT_ANSWER_BOX", questionId: "q-1", pageNumber: 1 });
+    const deleted = run(state, { type: "DELETE_SELECTED" });
+    expect(q(deleted, "q-1").answerRegions).toEqual([]);
+    expect(q(deleted, "q-1").regions).toHaveLength(1);
+    expect(deleted.dirtyQuestionIds.has("q-1")).toBe(true);
+    expect(deleted.boxMode).toBe("region");
+    expect(run(deleted, { type: "REMOVE_ANSWER_REGION", questionId: "q-1", pageNumber: 1 })).toBe(deleted);
+  });
+
+  it("投影：拖答案区的第一帧之后，数据侧连对象身份都不换（逐帧不重渲染列表 / 编辑器）", () => {
+    const state = initReviewState(answerPayload());
+    const answer = answerOn(state, "q-1", 1);
+    let view = run(state, {
+      type: "START_DRAG",
+      drag: { mode: "move", questionId: "q-1", targetKind: "answer", targetId: answer.id, pageNumber: 1, box: answer.bbox },
+    });
+    let data = projectReviewState(state, view);
+    view = run(view, { type: "PATCH_ANSWER_BOX", questionId: "q-1", pageNumber: 1, box: { ...answer.bbox, y: 41 } });
+    data = projectReviewState(data, view); // 第一帧：标脏 + 翻 manual，是真的数据变化
+    const afterFirstFrame = data;
+    view = run(view, { type: "PATCH_ANSWER_BOX", questionId: "q-1", pageNumber: 1, box: { ...answer.bbox, y: 42 } });
+    expect(projectReviewState(afterFirstFrame, view)).toBe(afterFirstFrame);
+  });
+
+  it("MERGE：答案区模式下这一页的答案区在服务端没了 → 回到题框模式", () => {
+    const state = run(initReviewState(answerPayload()), { type: "SELECT_ANSWER_BOX", questionId: "q-1", pageNumber: 1 });
+    const next = answerPayload();
+    wireQ(next, "q-1").answerRegions = [];
+    expect(run(state, { type: "MERGE_SERVER_QUESTIONS", payload: next }).boxMode).toBe("region");
+    expect(run(state, { type: "MERGE_SERVER_QUESTIONS", payload: answerPayload() }).boxMode).toBe("answer");
+  });
+});
+
+describe("10e：框几何的比较（保存时哪个 part 要 PUT）", () => {
+  const a = { pageNumber: 1, bbox: { x: 8, y: 8, width: 84, height: 36 } };
+  const b = { pageNumber: 2, bbox: { x: 8, y: 2, width: 84, height: 20 } };
+
+  it("按页码对齐：顺序不同不算改动；浮点噪声（≤1e-6）不算改动", () => {
+    expect(sameBoxesByPage([a, b], [b, a])).toBe(true);
+    expect(sameBoxesByPage([{ ...a, bbox: { ...a.bbox, y: 8 + 1e-9 } }], [a])).toBe(true);
+    expect(sameBoxesByPage([], [])).toBe(true);
+  });
+
+  it("换页、改框、增删一块都算改动", () => {
+    expect(sameBoxesByPage([a], [b])).toBe(false);
+    expect(sameBoxesByPage([{ ...a, bbox: { ...a.bbox, height: 37 } }], [a])).toBe(false);
+    expect(sameBoxesByPage([a, b], [a])).toBe(false);
+    expect(sameBoxesByPage([], [a])).toBe(false);
+  });
+});
+
+describe("10e §四.4：答案区模式与翻页", () => {
+  it("答案区模式下翻到一页没有这道题的答案区：编辑对象回到题框；翻回有答案区的页（或本来就在题框模式）不动", () => {
+    const state = run(initReviewState(answerPayload()), { type: "SELECT_ANSWER_BOX", questionId: "q-1", pageNumber: 1 });
+    expect(run(state, { type: "SET_CURRENT_PAGE", pageNumber: 1 }).boxMode).toBe("answer");
+    const turned = run(state, { type: "SET_CURRENT_PAGE", pageNumber: 2 });
+    expect(turned.boxMode).toBe("region");
+    expect(turned.currentPage).toBe(2);
+    expect(run(HYDRATED, { type: "SET_CURRENT_PAGE", pageNumber: 2 }).boxMode).toBe("region");
+    // 删除键此刻删的是题框那一页的框，不会空转。
+    expect(run(turned, { type: "DELETE_SELECTED" })).toBe(turned); // q-1 在第 2 页没有题框：真正的空操作
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/rebuild/10e §八.2：左栏「题图绑定」、勾选清单、图的当前框（决策 32 修订、37、38）
+// ---------------------------------------------------------------------------
+
+/**
+ * 在主夹具上加一节「四、阅读理解」（s-4，第 2 页，第 9~15 题；wire 顺序故意打乱）：
+ * - li-a：第 10、11 题之间的一张（上一题 q-10、下一题 q-11 推荐）→ 清单 10~14、默认勾 11、12；
+ * - li-m：已绑成材料 m-4（成员 q-11、q-12）的图，材料里那张图被拖过（ma-4 的框与待绑定时不同）；
+ * - li-q：已绑到 q-1 的图（建出的是 a-stem）；li-x：已忽略的图（第 1 页最上）。
+ */
+function bindingPayload(): Payload {
+  const payload = basePayload();
+  const numbers = ["12", "9", "15", "10", "11", "14", "13"];
+  const questions = numbers.map((number) =>
+    wireQuestion({
+      id: `q-${number}`,
+      sectionId: "s-4",
+      number,
+      pageNumber: 2,
+      stem: `第 ${number} 题题干`,
+      regions: [
+        wireRegion({ id: `r-${number}`, pageNumber: 2, bbox: { x: 8, y: Number(number) * 5, width: 70, height: 4 } }),
+      ],
+    }),
+  );
+  payload.sections.push(
+    wireSection({
+      id: "s-4",
+      label: "四、阅读理解",
+      ordinal: 4,
+      pageFrom: 2,
+      pageTo: 2,
+      questions,
+      materials: [
+        {
+          id: "m-4",
+          sectionId: "s-4",
+          ordinal: 0,
+          content: "",
+          pageNumber: 2,
+          regions: [],
+          origin: "manual",
+          questionIds: ["q-11", "q-12"],
+          assets: [{ id: "ma-4", pageNumber: 2, bbox: { x: 20, y: 30, width: 40, height: 10 } }],
+        },
+      ],
+    }),
+  );
+  wireQ(payload, "q-11").materialId = "m-4";
+  wireQ(payload, "q-12").materialId = "m-4";
+  payload.looseImages = [
+    wireLoose({
+      id: "li-a",
+      pageNumber: 2,
+      bbox: { x: 15, y: 52, width: 60, height: 2 },
+      candidates: [
+        { questionId: "q-10", sectionId: "s-4", number: "10", relation: "before", suggested: false },
+        { questionId: "q-11", sectionId: "s-4", number: "11", relation: "after", suggested: true },
+      ],
+    }),
+    wireLoose({
+      id: "li-m",
+      pageNumber: 2,
+      bbox: { x: 15, y: 20, width: 60, height: 8 },
+      status: "bound",
+      boundMaterialId: "m-4",
+      boundAssetId: "ma-4",
+    }),
+    wireLoose({ id: "li-q", pageNumber: 1, bbox: { x: 10, y: 50, width: 30, height: 5 }, status: "bound", boundQuestionId: "q-1", boundAssetId: "a-stem" }),
+    wireLoose({ id: "li-x", pageNumber: 1, bbox: { x: 10, y: 5, width: 30, height: 5 }, status: "ignored" }),
+  ];
+  return payload;
+}
+
+describe("10e §八.2：题图绑定的选择器", () => {
+  it("looseImageRailItems：全部三种状态按页码 × 自上而下；已绑定写出目标（材料写成员题号并标 viaMaterial）", () => {
+    const state = initReviewState(bindingPayload());
+    expect(
+      looseImageRailItems(state).map((item) => [item.image.id, item.image.status, item.targetLabel, item.viaMaterial]),
+    ).toEqual([
+      ["li-x", "ignored", null, false],
+      ["li-q", "bound", "第 1 题", false],
+      ["li-m", "bound", "第 11、12 题", true],
+      ["li-a", "pending", null, false],
+    ]);
+    expect(looseImageRailItems(HYDRATED)).toEqual([]);
+  });
+
+  it("looseImageTargetQuestionIds / looseImageTargetLabel：题 → 那一道；材料 → 成员（material_order）；材料还没到本地 → 「共用材料」", () => {
+    const state = initReviewState(bindingPayload());
+    expect(looseImageTargetQuestionIds(state, state.looseImages["li-m"]!)).toEqual(["q-11", "q-12"]);
+    expect(looseImageTargetQuestionIds(state, state.looseImages["li-q"]!)).toEqual(["q-1"]);
+    expect(looseImageTargetQuestionIds(state, state.looseImages["li-a"]!)).toEqual([]);
+    const fresh = { ...state.looseImages["li-a"]!, status: "bound" as const, boundMaterialId: "m-new", boundAssetId: "ma-new" };
+    expect(looseImageTargetQuestionIds(state, fresh)).toEqual([]);
+    expect(looseImageTargetLabel(state, fresh)).toBe("共用材料");
+    expect(looseImageTargetLabel(state, state.looseImages["li-x"]!)).toBeNull();
+  });
+
+  it("questionsInPaperOrder：分节按 sectionOrder、节内按题号（不是列表的一致性顺序）", () => {
+    const state = initReviewState(bindingPayload());
+    expect(questionsInPaperOrder(state).map((question) => question.number)).toEqual([
+      "1", "2", "3", "4", "9", "10", "11", "12", "13", "14", "15",
+    ]);
+  });
+
+  it("looseImageChoices：本节从「上一题」起到「下一题」之后第 3 题（卷面顺序），候选带关系与「推荐」", () => {
+    const state = initReviewState(bindingPayload());
+    const choices = looseImageChoices(state, state.looseImages["li-a"]!);
+    expect(choices.map((choice) => [choice.question.number, choice.relation, choice.suggested])).toEqual([
+      ["10", "before", false],
+      ["11", "after", true],
+      ["12", null, false],
+      ["13", null, false],
+      ["14", null, false],
+    ]);
+    expect(LOOSE_CHOICE_TAIL).toBe(3);
+  });
+
+  it("looseImageChoices 的边界：只有「下一题」从它起算、节尾截断；只有「上一题」只列它；没有候选为空；别节的候选放最前", () => {
+    const state = initReviewState(bindingPayload());
+    const onlyAfter = looseImageChoices(state, {
+      candidates: [{ questionId: "q-13", sectionId: "s-4", number: "13", relation: "after", suggested: false }],
+    });
+    expect(onlyAfter.map((choice) => choice.question.number)).toEqual(["13", "14", "15"]);
+    const onlyBefore = looseImageChoices(state, {
+      candidates: [{ questionId: "q-15", sectionId: "s-4", number: "15", relation: "before", suggested: false }],
+    });
+    expect(onlyBefore.map((choice) => choice.question.number)).toEqual(["15"]);
+    expect(looseImageChoices(state, { candidates: [] })).toEqual([]);
+    // 节首的图：「上一题」是上一节（s-2）的最后一道，放最前；本节从「下一题」起。
+    const leading = looseImageChoices(state, {
+      candidates: [
+        { questionId: "q-4", sectionId: "s-2", number: "4", relation: "before", suggested: false },
+        { questionId: "q-9", sectionId: "s-4", number: "9", relation: "after", suggested: false },
+      ],
+    });
+    expect(leading.map((choice) => [choice.question.id, choice.relation])).toEqual([
+      ["q-4", "before"],
+      ["q-9", "after"],
+      ["q-10", null],
+      ["q-11", null],
+      ["q-12", null],
+    ]);
+  });
+
+  it("looseImageDefaultSelection：待绑定 → 下一题 + 再下一题；已绑定 → 当前所属的题；已忽略 / 没有下一题 → 不预勾", () => {
+    const state = initReviewState(bindingPayload());
+    expect(looseImageDefaultSelection(state, state.looseImages["li-a"]!)).toEqual(["q-11", "q-12"]);
+    expect(looseImageDefaultSelection(state, state.looseImages["li-m"]!)).toEqual(["q-11", "q-12"]);
+    expect(looseImageDefaultSelection(state, state.looseImages["li-q"]!)).toEqual(["q-1"]);
+    expect(looseImageDefaultSelection(state, state.looseImages["li-x"]!)).toEqual([]);
+    const last = {
+      ...state.looseImages["li-a"]!,
+      candidates: [{ questionId: "q-15", sectionId: "s-4", number: "15", relation: "after" as const, suggested: false }],
+    };
+    expect(looseImageDefaultSelection(state, last)).toEqual(["q-15"]);
+    const noAfter = {
+      ...state.looseImages["li-a"]!,
+      candidates: [{ questionId: "q-15", sectionId: "s-4", number: "15", relation: "before" as const, suggested: false }],
+    };
+    expect(looseImageDefaultSelection(state, noAfter)).toEqual([]);
+  });
+
+  it("looseImageCurrentBox：已绑定取建出的那张图（题图被拖过就是拖过之后的框 / 材料的图）；找不到或未绑定取自己的框", () => {
+    const state = initReviewState(bindingPayload());
+    expect(looseImageCurrentBox(state, state.looseImages["li-m"]!)).toEqual({
+      pageNumber: 2,
+      bbox: { x: 20, y: 30, width: 40, height: 10 },
+    });
+    expect(looseImageCurrentBox(state, state.looseImages["li-q"]!)).toEqual({
+      pageNumber: 1,
+      bbox: { x: 12.344, y: 8.445, width: 33.124, height: 15.975 },
+    });
+    // 拖动那张题图：当前框跟着走。
+    const dragged = run(run(state, { type: "SELECT_ASSET", questionId: "q-1", assetId: "a-stem" }), {
+      type: "START_DRAG",
+      drag: { mode: "move", questionId: "q-1", targetKind: "asset", targetId: "a-stem", pageNumber: 1, box: assetOf(state, "q-1", "a-stem").bbox },
+    });
+    const moved = run(dragged, { type: "PATCH_BOX", box: { x: 30, y: 60, width: 33.124, height: 15.975 } });
+    expect(looseImageCurrentBox(moved, moved.looseImages["li-q"]!).bbox).toEqual({ x: 30, y: 60, width: 33.124, height: 15.975 });
+    expect(looseImageCurrentBox(state, state.looseImages["li-a"]!)).toEqual({ pageNumber: 2, bbox: { x: 15, y: 52, width: 60, height: 2 } });
+    const missing = { ...state.looseImages["li-a"]!, status: "bound" as const, boundQuestionId: "q-9", boundAssetId: "nope" };
+    expect(looseImageCurrentBox(state, missing).bbox).toEqual({ x: 15, y: 52, width: 60, height: 2 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 回归：选项差异是 [key, content] 二元组，采纳后必须落成 {key, content}（否则保存 422、入库卡住）
+// ---------------------------------------------------------------------------
+
+describe("normalizeOptions", () => {
+  it("二元组与对象两种形状都收成 {key, content}；content 缺失记空串，key 为空的丢弃", () => {
+    expect(
+      normalizeOptions([
+        ["A", ""],
+        ["B", "乙"],
+        { key: "C", content: "丙" },
+        { key: "D" },
+        ["", "无键"],
+        null,
+        "E",
+      ]),
+    ).toEqual([
+      { key: "A", content: "" },
+      { key: "B", content: "乙" },
+      { key: "C", content: "丙" },
+      { key: "D", content: "" },
+    ]);
+  });
+
+  it("不是数组 → null（调用方保留原选项）；空数组 → 空选项", () => {
+    expect(normalizeOptions(null)).toBeNull();
+    expect(normalizeOptions("A B")).toBeNull();
+    expect(normalizeOptions([])).toEqual([]);
+  });
+});
+
+describe("采纳选项差异", () => {
+  function withOptionsDiff(): ReviewState {
+    const question = q(HYDRATED, "q-1");
+    const next: ReviewQuestion = {
+      ...question,
+      options: [{ key: "A", content: "A" }],
+      fieldDiffs: [
+        {
+          field: "options",
+          textValue: [
+            ["A", ""],
+            ["B", "乙"],
+          ],
+          visionValue: [["A", "A"]],
+          similarity: 0,
+          suspicious: false,
+          resolution: null,
+        },
+      ],
+    };
+    return { ...HYDRATED, questions: { ...HYDRATED.questions, "q-1": next } };
+  }
+
+  it("RESOLVE_CONFLICT_FIELD 用文字层：选项落成对象数组，不是二元组", () => {
+    const next = run(withOptionsDiff(), {
+      type: "RESOLVE_CONFLICT_FIELD",
+      questionId: "q-1",
+      field: "options",
+      resolution: "text",
+    });
+    expect(q(next, "q-1").options).toEqual([
+      { key: "A", content: "" },
+      { key: "B", content: "乙" },
+    ]);
+  });
+
+  it("ADOPT_ALL 用视觉：同样落成对象数组", () => {
+    const next = run(withOptionsDiff(), { type: "ADOPT_ALL", source: "vision" });
+    expect(q(next, "q-1").options).toEqual([{ key: "A", content: "A" }]);
   });
 });

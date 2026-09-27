@@ -25,6 +25,7 @@ function section(over: Partial<ReviewSection> = {}): ReviewSection {
     subject: "数学",
     ordinal: 0,
     isQuestionSection: true,
+    subjectNeedsReview: false,
     pageFrom: 1,
     pageTo: 2,
     missingNumbers: [],
@@ -144,5 +145,38 @@ describe("SectionHeader", () => {
       subject.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(handlers.onChangeSubject).toHaveBeenCalledWith(null);
+  });
+});
+
+describe("SectionHeader · 10d §四 学科待确认", () => {
+  it("subjectNeedsReview 时在学科下拉旁挂徽标，点它回调 onConfirmSubject；改下拉照旧走 onChangeSubject", async () => {
+    const handlers = noop();
+    const onConfirmSubject = vi.fn();
+    await render({
+      section: section({ subjectNeedsReview: true }),
+      questionCount: 3,
+      ...handlers,
+      onConfirmSubject,
+    });
+    const badge = container.querySelector<HTMLButtonElement>("button[data-subject-review]")!;
+    expect(badge.textContent).toContain("学科待确认");
+    expect(badge.title).toContain("认可当前学科");
+    await act(async () => {
+      badge.click();
+    });
+    expect(onConfirmSubject).toHaveBeenCalledTimes(1);
+
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="分节学科"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(select, "物理");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(handlers.onChangeSubject).toHaveBeenCalledWith("物理");
+  });
+
+  it("没有待确认标记时不渲染徽标", async () => {
+    await render({ section: section(), questionCount: 3, ...noop(), onConfirmSubject: vi.fn() });
+    expect(container.querySelector("[data-subject-review]")).toBeNull();
   });
 });

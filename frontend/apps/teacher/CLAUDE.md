@@ -12,6 +12,22 @@
 > 双路差异面板、图片资产画廊、就绪提示条与入库门槛）。原首页仪表盘移到 `src/Home.tsx` 并挂在
 > `/dashboard`（不在导航里，等 11/12 阶段接真实统计）。**仍是占位**：题库、组卷、班级、作业、
 > 设置各页（`PlaceholderPage`）。路由注册与页面结构见 `App.tsx` 与 `src/features/*/index.ts`。
+>
+> **10d（2026-09-27，`docs/rebuild/10d`）**：`features/review/` 新增 `MissingCheckBar`（漏题检查）、`MaterialEditor`/
+> `MaterialCreatePanel`（共用材料）、`Disclosure`（逐题复位的折叠块）、`stageScroll.ts`（定位滚动的纯计算）；`PageStage`
+> 画全题框线（状态色、`auto_vision` 虚线、答案区浅线、材料蓝框）并提供定位 + 高亮；单个 keydown 监听里加了 ↑/↓/J/K 切题、
+> Enter 通过并跳下一题；`documentEventNotice.ts` 的阶段/逐题文案对齐后端真实取值。`features/upload/` 的
+> `buildTextParseResult` 上送 `spans`/`diagnostics`/`materials`。
+>
+> **10e（2026-09-27，`docs/rebuild/10e` §四）**：`features/review/` 新增 `LooseImagePanel`（待绑定图片的绑定面板，
+> 右栏与材料面板同位）、`answerConnectors.ts`（题框 → 答案区连线的纯几何）、`reviewViewPrefs.ts`（「显示连线」的
+> 本机偏好，读写包 try/catch）；reducer 加 `looseImages`/`selectedLooseImageId` 与 `boxMode = "answer"`
+> （`PATCH_ANSWER_BOX`/`ADD_ANSWER_REGION`/`REMOVE_ANSWER_REGION`），几何没变的框动作是空操作；`useDragBox` 有 3px
+> 点击死区、拖答案区派发 `PATCH_ANSWER_BOX`；保存按 part 分别比较、答案区 `PUT {part: "answer"}`；`QuestionEditor`
+> 的数字微调改为订阅视图侧（`useOptionalReviewView`）。
+>
+> **10e §八**：左栏「题图绑定」（`LooseImageRail`）；绑定面板改勾选清单（默认勾下一题 + 再下一题，≥ 2 题发 `{questionIds}` 由服务端落成共用材料的图，
+> 已绑定的「修改绑定」走 `rebind`，页面上点已绑定的图回到面板）；`imageConnectors.ts`（右侧题图 → 题目连线，同一层 SVG）；右栏双路差异排第一。
 
 ## 登录壳
 

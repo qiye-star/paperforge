@@ -31,10 +31,13 @@
  * 四个入口（全部标记为已入库 / 答案导入 / 试卷详情 / 全部移出题库）都是 T18 的编排，本组件只给
  * 回调挂点。**「导入答案」不再以"已入库题目数 > 0"为前提**：那是旧实现的客户端门槛，规格没有
  * 这条要求，而答案导入的候选题本来就由服务端按节给出（没有入库题时对话框自己会呈现空态）。
+ *
+ * **「视图」菜单**（10e §四.3，决策 36）：「显示连线」开关（题框与答案区之间的细线）。只是本机偏好——值与读写
+ * `localStorage` 都在容器里（`reviewViewPrefs.ts`），本组件只画勾选框、回调新值；不传回调就不渲染这个菜单。
  */
 
 import type { Dispatch } from "react";
-import { CheckCheck, FileUp, Info, MoreHorizontal, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { CheckCheck, Eye, FileUp, Info, MoreHorizontal, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 
 import {
   ZOOM_MAX,
@@ -74,6 +77,10 @@ export interface ReviewStatusBarProps {
   busy?: boolean;
   /** 尚未入库的题数——「全部标记为已入库」的文案与禁用态。 */
   unapprovedCount?: number;
+  /** 视图菜单：「显示连线」的当前值。 */
+  showConnectors?: boolean;
+  /** 视图菜单：切换「显示连线」。不传就不渲染视图菜单。 */
+  onToggleConnectors?: (next: boolean) => void;
 }
 
 /** 文档类型的展示文案；未知/为空时原样显示 `未知`，不吞掉新值。 */
@@ -102,6 +109,8 @@ export function ReviewStatusBar({
   onDeleteDocument,
   busy = false,
   unapprovedCount = 0,
+  showConnectors = true,
+  onToggleConnectors,
 }: ReviewStatusBarProps) {
   const mode = parseMode(stats);
   const kindLabel = document.contentKind ? (KIND_LABELS[document.contentKind] ?? document.contentKind) : "未知";
@@ -173,6 +182,28 @@ export function ReviewStatusBar({
             <ZoomIn size={15} />
           </button>
         </div>
+
+        {onToggleConnectors ? (
+          <details className="review-more-menu review-view-menu" data-view-menu>
+            <summary className="btn btn-small">
+              <Eye size={15} /> 视图
+            </summary>
+            <div>
+              <label className="review-view-option">
+                <input
+                  type="checkbox"
+                  data-view-connectors
+                  checked={showConnectors}
+                  onChange={(event) => onToggleConnectors(event.target.checked)}
+                />
+                <span>
+                  <strong>显示连线</strong>
+                  <small>题框与答案区之间的细线（只记在本机）</small>
+                </span>
+              </label>
+            </div>
+          </details>
+        ) : null}
 
         <details className="review-more-menu">
           <summary className="btn btn-small">

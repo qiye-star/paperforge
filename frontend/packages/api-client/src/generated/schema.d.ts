@@ -369,6 +369,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/{document_id}/loose-images/{loose_image_id}/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 绑定待绑定图片：勾 1 题建题图；勾多题或选一则材料，绑成共用材料的图（从页图按框裁剪）
+         * @description 顺序：文档 404 → 图片 404（行锁）→ 非 ``pending`` 409 → 落点校验（``_plan_bind``：题 / 材料不在本文档
+         *     404，``questionIds`` 不合规 422）→ 页图 → 裁剪 → 落存储 → 建图 + 记绑定（``_bind_to``）。
+         */
+        post: operations["bindLooseImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/loose-images/{loose_image_id}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 忽略待绑定图片（不是题目内容：广告、装饰图）——不再阻断入库，可撤销 */
+        post: operations["ignoreLooseImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/loose-images/{loose_image_id}/rebind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 改绑已绑定的图片：同一事务里删掉原来建出的图、清理变空的材料，再按新目标绑定（目标不变则原样返回）
+         * @description docs/rebuild/10e §8.1（决策 37）。顺序：文档 404 → 图片 404（行锁）→ 非 ``bound`` 409 → 新落点校验
+         *     （``_plan_bind``，任何写之前）→ 与原落点相同（``BindTarget.matches``）则原样返回，不裁剪、不动任何行 →
+         *     否则同一事务里释放原绑定（``_release_loose_image``：删原图、清理变空的材料）再按新落点绑定（``_bind_to``）。
+         *
+         *     「相同」按解析后的落点比：同一道题；同一则材料——``materialId`` 相同，或 ``questionIds`` 按决策 37 仍落到
+         *     原来那则材料（所选题都是它的成员；它拿掉这张图就只剩空壳时，还要正好是它的全部成员——见
+         *     ``plan_bind_target``）。
+         */
+        post: operations["rebindLooseImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/loose-images/{loose_image_id}/unbind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 撤销：已绑定 / 已忽略的图片回到待绑定（已绑定时删掉绑定建出的那张图，材料因此变空时拆开）
+         * @description ``bound`` / ``ignored`` → ``pending``（``_release_loose_image``）。``bound`` 时删掉绑定建出的那一行图
+         *     （题图或材料的图）；绑的是材料、材料因此只剩空壳（正文空、没有框、没有别的图）时拆开它，小题回到普通题
+         *     （决策 37）。
+         */
+        post: operations["unbindLooseImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/materials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设为共用材料：给同一节里选中的几道题建一则共用材料（来源 manual） */
+        post: operations["createDocumentMaterial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/materials/{material_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 拆开共用材料：删掉材料本身，成员题回到普通题（题目不受影响） */
+        delete: operations["deleteDocumentMaterial"];
+        options?: never;
+        head?: never;
+        /** 改共用材料的正文或成员（教师改过的材料来源记为 manual，重新识别不再覆盖） */
+        patch: operations["patchDocumentMaterial"];
+        trace?: never;
+    };
     "/documents/{document_id}/pages": {
         parameters: {
             query?: never;
@@ -663,8 +784,53 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 设置本租户默认模型 */
+        /**
+         * 设置本租户默认模型
+         * @description 全校生效的设置，只有学校管理员能改（docs/rebuild/10c §2.4）；教师按全系统「越权走 404」。
+         */
         put: operations["setDefaultModelProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用填写的 Key 拉取服务商模型列表
+         * @description 上游失败（Key 无效、超时……）不报错，回退目录建议模型并给 ``warningCode``；只有输入本身
+         *
+         *     有问题（格式、非 HTTPS、内网地址、未知模板）才返回 422。Key 不落库、不进日志、不计量。
+         */
+        post: operations["discoverModels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 服务商模板
+         * @description 模板与 models.dev 快照都随代码发布（docs/rebuild/10c §一），不查库、不外连。
+         */
+        get: operations["listModelPresets"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -688,6 +854,28 @@ export interface paths {
         head?: never;
         /** 修改模型配置 */
         patch: operations["updateModelProfile"];
+        trace?: never;
+    };
+    "/models/{profile_id}/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用已保存的 Key 拉取服务商模型列表
+         * @description 编辑已有配置时用：Key 与 Base URL **都取已保存的值**，不接受请求体覆盖——否则等于允许
+         *
+         *     任何能管理这条配置的人把已存的 Key 发到自己指定的地址去。
+         */
+        post: operations["discoverModelProfileModels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/models/{profile_id}/test": {
@@ -1168,14 +1356,14 @@ export interface paths {
         };
         get?: never;
         /**
-         * 整体替换题目的分段框选（数组顺序即 position，并同步题目主页面与主框）
+         * 整体替换题目的题面框或答案区（part；数组顺序即 position，题面框同步题目主页面与主框）
          * @description 整体替换该题的分段框选——docs/rebuild/10 §2.4 的框选调整落库点。
          *
          *     语义与顺序：
          *
          *     1. **题目 404**（跨租户同响应）。
          *     2. **请求内重复页码 422（预检查）**：``question_regions`` 有
-         *        ``UniqueConstraint(question_id, page_number)``。不先在这里给出干净错误，下面的
+         *        ``UniqueConstraint(question_id, page_number, part)``（10e）。不先在这里给出干净错误，下面的
          *        delete + insert 会撞约束冒成一个 500；预检查也保证这个 422 之前一行都没动。
          *     3. **bbox 合法性 422**（纯计算，先于任何 IO）：复用 ``normalize._validated_box``——
          *        它与识题管道 / 窄范围重识别用的是**同一份**判据（本文件 T8 的 re-extract 已经 import
@@ -1188,11 +1376,53 @@ export interface paths {
          *        ``questions.page_number`` / ``questions.bbox`` 同步成第一个 region（规格验收 22
          *        「题目的主页面为第一个 region」）——这正是让 T8 的 re-extract 重新可用的那一步。
          *        **空数组时只清 region、绝不动题目的主页面/主框**：清空框选不等于抹掉题目的主框。
+         *        10e：只删、只插请求里 ``part`` 那一种；主页面/主框只跟题面框（``part = question``）同步，
+         *        写答案区从不动它。
          *
          *     失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。
          */
         put: operations["updateQuestionRegions"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/{question_id}/tag-suggestions/{suggestion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 忽略一条「AI 建议」标签（删掉这条建议，不影响题上已有的标签） */
+        delete: operations["dismissQuestionTagSuggestion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/questions/{question_id}/tag-suggestions/{suggestion_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 采纳一条「AI 建议」标签（挂到题上、来源记为 manual，并删掉这条建议）
+         * @description 教师点了采纳，这就是教师的决定——来源记 ``manual``，不是 ``ai``。
+         *
+         *     按名 get-or-create 与 ``PUT /questions/{id}/tags`` 同一路径；题上已经挂着同名标签时幂等
+         *     （只删建议）。回执同 ``PUT`` 端点：落定后的整题标签，前端可直接替换本地状态。
+         */
+        post: operations["acceptQuestionTagSuggestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1448,6 +1678,9 @@ export interface paths {
          *
          *     参数**——月边界由服务端按 Asia/Shanghai 固定计算（``docs/rebuild/04`` R4 移交行的
          *     要求），客户端不再能把账单月份挪走。这是对旧系统的破坏性变更，见 07 执行记录。
+         *
+         *     10c 起一次返回用量页要的全部数字（按天序列、去重页数、每页成本、今日），口径集中在
+         *     ``jianti_domains.billing.usage_summary``。
          */
         get: operations["getUsageSummary"];
         put?: never;
@@ -1562,6 +1795,19 @@ export interface components {
          * @enum {string}
          */
         AnswerImportStatus: "processing" | "complete" | "failed";
+        /**
+         * AnswerRegionOut
+         * @description 一道题的答案区（正确答案 + 答案解析）。10e（决策 35）起读 ``question_regions`` 的 ``part = answer``
+         *     （可拖动、``manual`` 永不被重新识别覆盖）；还没有这种行的旧文档回退到 10d 的变体载荷 ``spans``
+         *     （``source = auto_text``），见 ``_answer_regions_by_question``。
+         */
+        AnswerRegionOut: {
+            bbox: components["schemas"]["BBox"];
+            /** Pagenumber */
+            pageNumber: number;
+            /** @default auto_text */
+            source: components["schemas"]["RegionSource"];
+        };
         /**
          * AnswerSource
          * @description docs/rebuild/08b：路径 A 从解析文字里反推出的答案标记为 inferred，
@@ -1848,6 +2094,62 @@ export interface components {
             /** Questionsretained */
             questionsRetained: boolean;
         };
+        /** DiscoverModelsOut */
+        DiscoverModelsOut: {
+            /** Catalogfetchedat */
+            catalogFetchedAt: string | null;
+            /** Items */
+            items: components["schemas"]["DiscoveredModelOut"][];
+            /** Listed */
+            listed: boolean;
+            /** Usdtocnyrate */
+            usdToCnyRate: number;
+            /** Warningcode */
+            warningCode: ("list_auth_failed" | "list_not_supported" | "list_rate_limited" | "list_provider_error" | "list_rejected" | "list_network_error" | "list_timeout" | "list_invalid_response" | "list_too_large" | "list_redirected" | "list_empty" | "list_not_supported_by_preset") | null;
+        };
+        /**
+         * DiscoverModelsRequest
+         * @description ``api_key`` 只用于这一次请求，不落库、不进日志（docs/rebuild/10c §2.2）。
+         */
+        DiscoverModelsRequest: {
+            /** Apikey */
+            apiKey?: string | null;
+            /** Baseurl */
+            baseUrl: string;
+            /** Presetid */
+            presetId?: string | null;
+            provider: components["schemas"]["ModelProtocol"];
+        };
+        /** DiscoveredModelOut */
+        DiscoveredModelOut: {
+            /** Cachedinputpricecny */
+            cachedInputPriceCny: number | null;
+            /** Cachedoutputpricecny */
+            cachedOutputPriceCny: number | null;
+            /** Catalogmatched */
+            catalogMatched: boolean;
+            /** Contextwindow */
+            contextWindow: number | null;
+            /** Displayname */
+            displayName: string | null;
+            /** Id */
+            id: string;
+            /** Inputpricecny */
+            inputPriceCny: number | null;
+            /** Maxoutput */
+            maxOutput: number | null;
+            /** Outputpricecny */
+            outputPriceCny: number | null;
+            /** Reasoning */
+            reasoning: boolean | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "live" | "catalog";
+            /** Vision */
+            vision: boolean | null;
+        };
         /**
          * DocumentCreateRequest
          * @description ``POST /documents`` 的请求体——docs/rebuild/10 §1.3 第 2 步。
@@ -2006,8 +2308,12 @@ export interface components {
         };
         /** DocumentReviewOut */
         DocumentReviewOut: {
+            /** Diagnostics */
+            diagnostics?: components["schemas"]["ReviewDiagnosticOut"][];
             document: components["schemas"]["DocumentOut"];
             integrityFailure: components["schemas"]["IntegrityFailureOut"] | null;
+            /** Looseimages */
+            looseImages?: components["schemas"]["LooseImageOut"][];
             /** Pages */
             pages: components["schemas"]["ReviewPageOut"][];
             /** Reviewready */
@@ -2067,6 +2373,11 @@ export interface components {
             pageTo: number | null;
             /** Subject */
             subject: string | null;
+            /**
+             * Subjectneedsreview
+             * @default false
+             */
+            subjectNeedsReview: boolean;
         };
         /**
          * DocumentSectionPatchRequest
@@ -2098,6 +2409,8 @@ export interface components {
             isQuestionSection: boolean;
             /** Label */
             label: string;
+            /** Materials */
+            materials?: components["schemas"]["MaterialOut"][];
             /** Missingnumbers */
             missingNumbers: number[];
             /** Ordinal */
@@ -2110,6 +2423,11 @@ export interface components {
             questions: components["schemas"]["QuestionReviewOut"][];
             /** Subject */
             subject: string | null;
+            /**
+             * Subjectneedsreview
+             * @default false
+             */
+            subjectNeedsReview: boolean;
         };
         /**
          * DocumentStatus
@@ -2175,7 +2493,7 @@ export interface components {
          *     顺序即优先级：与 lib/document-integrity.ts:69-75 的 if/else 链逐条对应。
          * @enum {string}
          */
-        IntegrityCode: "missing_pages" | "unexpected_pages" | "incomplete_pages" | "invalid_question_numbers" | "no_questions";
+        IntegrityCode: "missing_pages" | "unexpected_pages" | "incomplete_pages" | "invalid_question_numbers" | "no_questions" | "pending_images";
         /**
          * IntegrityFailureOut
          * @description ``reviewReady=false`` 时排第一位的阻断原因（优先级链见 ``integrity_failure()``）。
@@ -2199,6 +2517,96 @@ export interface components {
             /** Logouturl */
             logoutUrl: string | null;
         };
+        /**
+         * LooseImageBindRequest
+         * @description ``bind`` 与 ``rebind`` 的请求体：``questionId`` / ``materialId`` / ``questionIds`` 三选一——一个都不给、
+         *     给了两个以上 422（docs/rebuild/10e §8.1，决策 37）。
+         *
+         *     ``questionIds``（1~50，不重复；必须都是本文档同一节的题，否则 422，与 ``createDocumentMaterial``
+         *     同一口径）：1 个等价 ``questionId``；≥ 2 个落成共用材料的图——所选题都在同一则材料里就挂到那则材料，
+         *     否则新建人工材料（成员＝所选题，按题号顺序），规则见
+         *     ``jianti_domains.ingestion.loose_images.plan_bind_target``。
+         */
+        LooseImageBindRequest: {
+            /** Materialid */
+            materialId?: string | null;
+            /** Questionid */
+            questionId?: string | null;
+            /** Questionids */
+            questionIds?: string[] | null;
+        };
+        /**
+         * LooseImageCandidateOut
+         * @description 绑定面板的一个候选题：空档上方（``before``）或下方（``after``）那道题。``suggested`` 只是建议
+         *     （下一题题干带引用提示词，决策 32），面板上标「推荐」但不预选。
+         */
+        LooseImageCandidateOut: {
+            /** Number */
+            number: string;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "before" | "after";
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            /** Suggested */
+            suggested: boolean;
+        };
+        /**
+         * LooseImageOut
+         * @description 一张待绑定图片。三种状态都返回：``pending`` 要处理，``bound``/``ignored`` 可撤销。
+         *
+         *     ``bbox`` 是它在原卷页上的位置（0-100 百分比、原点左上，与题框同一坐标系），审核台据此在页上画框。
+         *     ``boundAssetId`` 是绑定时建出的那张图——``boundQuestionId`` 非空时是该题的题图，``boundMaterialId``
+         *     非空时是该材料的图。
+         */
+        LooseImageOut: {
+            bbox: components["schemas"]["BBox"];
+            /** Boundassetid */
+            boundAssetId: string | null;
+            /** Boundmaterialid */
+            boundMaterialId: string | null;
+            /** Boundquestionid */
+            boundQuestionId: string | null;
+            /** Candidates */
+            candidates?: components["schemas"]["LooseImageCandidateOut"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Pagenumber */
+            pageNumber: number;
+            reason: components["schemas"]["LooseImageReason"];
+            status: components["schemas"]["LooseImageStatus"];
+        };
+        /**
+         * LooseImageReason
+         * @description docs/rebuild/10e §1.2：路径 A 为什么把这张图判成空档（不自动归属任何一题）。
+         *
+         *     ``after_answer``：上一题的答案/解析已经结束、下一题题号之前；``cued_next_stem``：纯试卷里
+         *     上一题文字之后、下一题题干带引用提示词；``section_leading``：节首、不在任何共用材料范围里。
+         * @enum {string}
+         */
+        LooseImageReason: "after_answer" | "cued_next_stem" | "section_leading";
+        /**
+         * LooseImageStatus
+         * @description docs/rebuild/10e §2.1（决策 31/33）：待绑定图片的处理状态。
+         *
+         *     ``pending`` 还没处理（阻断入库）；``bound`` 已绑到一道题或一则共用材料；``ignored`` 教师判定
+         *     不是题目内容（广告、装饰图）。后两者是教师的决定，重新识别不重置。
+         * @enum {string}
+         */
+        LooseImageStatus: "pending" | "bound" | "ignored";
         /**
          * ManualQuestionCreateRequest
          * @description ``POST /documents/{id}/questions`` 的请求体。
@@ -2238,6 +2646,102 @@ export interface components {
             stem: string;
             type: components["schemas"]["QuestionType"];
         };
+        /**
+         * MaterialAssetOut
+         * @description 共用材料的一张图（docs/rebuild/10e §三，决策 34）——目前只由「待绑定图片 → 绑成材料的图」产生。
+         *
+         *     ``imageUrl`` 现场签发、不落库（预签名 URL 会过期），与题图的 ``imageUrl`` 同一口径。
+         */
+        MaterialAssetOut: {
+            bbox: components["schemas"]["BBox"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Imageurl */
+            imageUrl?: string | null;
+            /** Pagenumber */
+            pageNumber: number;
+        };
+        /**
+         * MaterialCreateRequest
+         * @description 「设为共用材料」：选中同一节里的几道题，给它们一则共用材料。
+         */
+        MaterialCreateRequest: {
+            /**
+             * Content
+             * @default
+             */
+            content: string;
+            /** Questionids */
+            questionIds: string[];
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+        };
+        /**
+         * MaterialOrigin
+         * @description docs/rebuild/10d §三（决策 26）：路径 A 从哪种版面信号认出这则共用材料。
+         *
+         *     ``leading``：节内第一个题号之前的正文；``instruction``：英语卷「Read the following passage…
+         *     Question 25-27」这类显式说明（成员范围由说明给出）；``between``：答案区之后、下一个题号之前的
+         *     长段正文；``manual``：教师在审核台上「设为共用材料」建的。
+         * @enum {string}
+         */
+        MaterialOrigin: "leading" | "instruction" | "between" | "manual";
+        /**
+         * MaterialOut
+         * @description 一则共用材料（docs/rebuild/10d §三，决策 26）：正文 + 原卷框 + 按顺序的成员题 id。
+         *
+         *     10e：``assets`` 是材料的图（组卷时随材料组印一次，不复制到每道小题）。
+         */
+        MaterialOut: {
+            /** Assets */
+            assets?: components["schemas"]["MaterialAssetOut"][];
+            /** Content */
+            content: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ordinal */
+            ordinal: number;
+            origin: components["schemas"]["MaterialOrigin"];
+            /** Pagenumber */
+            pageNumber: number;
+            /** Questionids */
+            questionIds: string[];
+            /** Regions */
+            regions: components["schemas"]["MaterialRegionOut"][];
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+        };
+        /**
+         * MaterialPatchRequest
+         * @description 改材料正文 / 成员（整体替换，数组顺序即 ``material_order``）。成员不能改成空——要解散用 DELETE。
+         */
+        MaterialPatchRequest: {
+            /** Content */
+            content?: string | null;
+            /** Questionids */
+            questionIds?: string[] | null;
+        };
+        /**
+         * MaterialRegionOut
+         * @description 共用材料在原卷上的一段框（与 ``question_regions.bbox`` 同一坐标系）。
+         */
+        MaterialRegionOut: {
+            bbox: components["schemas"]["BBox"];
+            /** Pagenumber */
+            pageNumber: number;
+        };
         /** MeResponse */
         MeResponse: {
             /** Tenants */
@@ -2255,6 +2759,49 @@ export interface components {
             tenantId: string;
             /** Tenantname */
             tenantName: string;
+        };
+        /** ModelPresetListOut */
+        ModelPresetListOut: {
+            /** Catalogfetchedat */
+            catalogFetchedAt: string | null;
+            /** Items */
+            items: components["schemas"]["ModelPresetOut"][];
+            /** Usdtocnyrate */
+            usdToCnyRate: number;
+        };
+        /** ModelPresetOut */
+        ModelPresetOut: {
+            /** Apikeyurl */
+            apiKeyUrl: string | null;
+            /** Baseurl */
+            baseUrl: string;
+            /** Catalogproviderid */
+            catalogProviderId: string | null;
+            /** Docsurl */
+            docsUrl: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Liststrategy
+             * @enum {string}
+             */
+            listStrategy: "openai" | "anthropic" | "ollama" | "none";
+            /** Logo */
+            logo: string | null;
+            /** Name */
+            name: string;
+            /** Note */
+            note: string | null;
+            protocol: components["schemas"]["ModelProtocol"];
+            /**
+             * Region
+             * @enum {string}
+             */
+            region: "cn" | "global" | "local";
+            /** Requiresapikey */
+            requiresApiKey: boolean;
+            /** Visionmodelcount */
+            visionModelCount: number;
         };
         /** ModelProfileIn */
         ModelProfileIn: {
@@ -2333,6 +2880,8 @@ export interface components {
             model: string;
             /** Outputpricepermillion */
             outputPricePerMillion: number | null;
+            /** Presetid */
+            presetId: string | null;
             provider: components["schemas"]["ModelProtocol"];
             scope: components["schemas"]["ModelProfileScope"];
             /** Timeoutms */
@@ -2354,6 +2903,9 @@ export interface components {
          * @description PATCH——全部字段可选，不传即不改。``api_key`` 传了才重新加密覆盖，不传保留原样
          *
          *     （不支持把 API Key 清空成"无"——那样这条配置直接不可用，没有意义）。
+         *
+         *     四个价格字段例外：**显式传 ``null`` 表示清空**（docs/rebuild/10c §2.5），不传才是不改——
+         *     否则教师没法撤掉一个预填错的参考价。
          */
         ModelProfileUpdateIn: {
             /** Apikey */
@@ -2376,6 +2928,7 @@ export interface components {
             model?: string | null;
             /** Outputpricepermillion */
             outputPricePerMillion?: number | null;
+            provider?: components["schemas"]["ModelProtocol"] | null;
             /** Timeoutms */
             timeoutMs?: number | null;
         };
@@ -2682,6 +3235,11 @@ export interface components {
             field: string;
             /** Similarity */
             similarity?: number | null;
+            /**
+             * Suspicious
+             * @default false
+             */
+            suspicious: boolean;
             /** Textvalue */
             textValue?: unknown | null;
             /** Visionvalue */
@@ -2715,7 +3273,7 @@ export interface components {
             /** Answer */
             answer: string;
             answerStatus: components["schemas"]["AnswerStatus"];
-            bbox: components["schemas"]["BBox"];
+            bbox: components["schemas"]["BBox"] | null;
             /** Confidence */
             confidence: number;
             /**
@@ -2827,14 +3385,18 @@ export interface components {
             pageId: string | null;
             /** Pagenumber */
             pageNumber: number;
+            part: components["schemas"]["RegionPart"];
             /** Position */
             position: number;
+            source: components["schemas"]["RegionSource"];
         };
         /**
          * QuestionRegionsOut
-         * @description 写回执——回传落库后的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。
+         * @description 写回执——回传落库后**这个 part** 的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。
          */
         QuestionRegionsOut: {
+            /** @default question */
+            part: components["schemas"]["RegionPart"];
             /**
              * Questionid
              * Format: uuid
@@ -2845,9 +3407,15 @@ export interface components {
         };
         /**
          * QuestionRegionsUpdateRequest
-         * @description 整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空全部框选）。
+         * @description 整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空这个 part 的全部框选）。
+         *
+         *     ``part``（10e §三，决策 35）：只整段替换这一个 part——缺省（省略或 ``null``）即 ``question``（题面框，
+         *     10d 之前的请求形状原样有效）；``answer`` 是答案区，空数组即删掉答案区。另一个 part 的行一律不动。
+         *     声明成可空而不是 ``= RegionPart.QUESTION``：生成的 TS 类型里带非空默认值的字段是必填的，那会让
+         *     既有调用方（只传 ``regions``）在类型层面失效。
          */
         QuestionRegionsUpdateRequest: {
+            part?: components["schemas"]["RegionPart"] | null;
             /** Regions */
             regions: components["schemas"]["QuestionRegionIn"][];
         };
@@ -2865,11 +3433,13 @@ export interface components {
             analysis: string;
             /** Answer */
             answer: string;
+            /** Answerregions */
+            answerRegions?: components["schemas"]["AnswerRegionOut"][];
             answerSource?: components["schemas"]["AnswerSource"] | null;
             answerStatus: components["schemas"]["AnswerStatus"];
             /** Assets */
             assets?: components["schemas"]["QuestionAssetOut"][];
-            bbox: components["schemas"]["BBox"];
+            bbox: components["schemas"]["BBox"] | null;
             /** Confidence */
             confidence: number;
             /**
@@ -2886,6 +3456,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Materialid */
+            materialId?: string | null;
+            /** Materialorder */
+            materialOrder?: number | null;
             /** Needshumanreview */
             needsHumanReview: boolean | null;
             /** Number */
@@ -2906,6 +3480,8 @@ export interface components {
             status: components["schemas"]["QuestionStatus"];
             /** Stem */
             stem: string;
+            /** Tagsuggestions */
+            tagSuggestions?: components["schemas"]["TagSuggestionOut"][];
             /** Tags */
             tags?: components["schemas"]["TagOut"][];
             type: components["schemas"]["QuestionType"];
@@ -3096,6 +3672,26 @@ export interface components {
             expiresIn: number;
         };
         /**
+         * RegionPart
+         * @description docs/rebuild/10e §2.1（决策 35）：``question_regions`` 的一段属于题面还是答案区。
+         *
+         *     与路径 A 的 ``spans[*].part`` 是同一组取值（``ingestion.schema.SpanPart`` 就是它）——
+         *     路径 A 算出的每一段原样落成一行 region。``question`` 是题干 + 选项，``answer`` 是正确答案 +
+         *     答案解析；一题在同一页上至多各一段（唯一约束 ``(question_id, page_number, part)``）。
+         * @enum {string}
+         */
+        RegionPart: "question" | "answer";
+        /**
+         * RegionSource
+         * @description docs/rebuild/10d §1.2（决策 29）：``question_regions`` 的来源。
+         *
+         *     ``auto_text`` 由路径 A 的题目位置生成（确定性）；``auto_vision`` 是扫描件上模型估算的
+         *     y 范围（虚线框，只用于核对）；``manual`` 是教师在审核台上画的或拖过的框——重新识别
+         *     永不覆盖 ``manual``。
+         * @enum {string}
+         */
+        RegionSource: "auto_text" | "auto_vision" | "manual";
+        /**
          * RepriceResultOut
          * @description 契约占位的 response model——07 §4.4 说重算是"一条命令"，验收用的是
          *
@@ -3109,6 +3705,33 @@ export interface components {
             oldTotalCny: number | null;
             /** Rowcount */
             rowCount: number;
+        };
+        /**
+         * ReviewDiagnosticOut
+         * @description 审核台「漏题检查」的一条（docs/rebuild/10d §1.3）。前端按 ``kind`` 组织文案，``text`` 是证据原文。
+         */
+        ReviewDiagnosticOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "swallowed_question" | "unrecognized_anchor" | "vision_extra" | "page_without_boxes" | "pending_image";
+            /** Looseimageid */
+            looseImageId?: string | null;
+            /** Number */
+            number: string | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Questionid */
+            questionId: string | null;
+            /** Sectionid */
+            sectionId: string | null;
+            /** Sectionlabel */
+            sectionLabel: string | null;
+            /** Text */
+            text: string;
+            /** Y */
+            y: number | null;
         };
         /** ReviewPageOut */
         ReviewPageOut: {
@@ -3163,6 +3786,34 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** @default manual */
+            source: components["schemas"]["TagSource"];
+        };
+        /**
+         * TagSource
+         * @description docs/rebuild/10d §四（决策 28）：``question_tags`` 这一对配对是谁挂上的。
+         *
+         *     ``ai`` 由识题后的标签分类调用在置信度 ≥ 0.7 时直接挂上；``manual`` 是教师挂的（含采纳
+         *     「AI 建议」——教师点了采纳，就是教师的决定）。
+         * @enum {string}
+         */
+        TagSource: "manual" | "ai";
+        /**
+         * TagSuggestionOut
+         * @description 「AI 建议」标签（10d §四）：置信度不够、没有直接挂上，由教师采纳或忽略。
+         */
+        TagSuggestionOut: {
+            /** Confidence */
+            confidence: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
         };
         /** TenantListResponse */
         TenantListResponse: {
@@ -3261,8 +3912,28 @@ export interface components {
             /** Submissionid */
             submissionId?: string | null;
         };
+        /** UsageDayOut */
+        UsageDayOut: {
+            /** Date */
+            date: string;
+            /** Items */
+            items: components["schemas"]["UsageDayPointOut"][];
+        };
+        /** UsageDayPointOut */
+        UsageDayPointOut: {
+            /** Callcount */
+            callCount: number;
+            /** Costcny */
+            costCny: number | null;
+            /** Profilekey */
+            profileKey: string;
+            /** Tokens */
+            tokens: number;
+        };
         /** UsageProfileSummaryOut */
         UsageProfileSummaryOut: {
+            /** Averagecostperpage */
+            averageCostPerPage: number | null;
             /** Cachedinputtokens */
             cachedInputTokens: number;
             /** Cachedoutputtokens */
@@ -3271,16 +3942,32 @@ export interface components {
             callCount: number;
             /** Costcny */
             costCny: number | null;
+            /** Deleted */
+            deleted: boolean;
+            /** Displayname */
+            displayName: string | null;
             /** Inputtokens */
             inputTokens: number;
             /** Model */
             model: string;
             /** Outputtokens */
             outputTokens: number;
+            /** Pagecostcny */
+            pageCostCny: number;
+            /** Pricedpages */
+            pricedPages: number;
+            /** Processedpages */
+            processedPages: number;
             /** Profilekey */
             profileKey: string;
             /** Provider */
             provider: string;
+            /** Todaycostcny */
+            todayCostCny: number | null;
+            /** Todaytokens */
+            todayTokens: number;
+            /** Totaltokens */
+            totalTokens: number;
         };
         /**
          * UsagePurpose
@@ -3289,7 +3976,7 @@ export interface components {
          *     不是 docs/rebuild/07 §4.3 的速记名——完整取舍见该文档的执行记录。
          * @enum {string}
          */
-        UsagePurpose: "page_extraction" | "variation_generation" | "variation_review" | "submission_grading" | "connection_test";
+        UsagePurpose: "page_extraction" | "variation_generation" | "variation_review" | "submission_grading" | "connection_test" | "tagging";
         /** UsageRecordOut */
         UsageRecordOut: {
             /** Cachedinputpricepermillion */
@@ -3330,33 +4017,55 @@ export interface components {
             pageCount: number;
             /** Pagenumber */
             pageNumber: number | null;
+            /** Profiledisplayname */
+            profileDisplayName?: string | null;
             /** Provider */
             provider: string;
             purpose: components["schemas"]["UsagePurpose"];
             scope: components["schemas"]["ModelProfileScope"];
+            /** Userdisplayname */
+            userDisplayName?: string | null;
             /** Userid */
             userId: string | null;
         };
         /** UsageSummaryOut */
         UsageSummaryOut: {
+            /** Daily */
+            daily: components["schemas"]["UsageDayOut"][];
             /** Items */
             items: components["schemas"]["UsageProfileSummaryOut"][];
             /** Month */
             month: string;
+            /** Today */
+            today: string | null;
             totals: components["schemas"]["UsageTotalsOut"];
         };
         /** UsageTotalsOut */
         UsageTotalsOut: {
+            /** Averagecostperpage */
+            averageCostPerPage: number | null;
             /** Cachedinputtokens */
             cachedInputTokens: number;
             /** Cachedoutputtokens */
             cachedOutputTokens: number;
+            /** Callcount */
+            callCount: number;
             /** Costcny */
             costCny: number | null;
             /** Inputtokens */
             inputTokens: number;
             /** Outputtokens */
             outputTokens: number;
+            /** Pricedpages */
+            pricedPages: number;
+            /** Processedpages */
+            processedPages: number;
+            /** Todaycostcny */
+            todayCostCny: number | null;
+            /** Todaytokens */
+            todayTokens: number;
+            /** Totaltokens */
+            totalTokens: number;
         };
         /** UserOut */
         UserOut: {
@@ -3955,6 +4664,264 @@ export interface operations {
             };
         };
     };
+    bindLooseImage: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                loose_image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LooseImageBindRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LooseImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ignoreLooseImage: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                loose_image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LooseImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebindLooseImage: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                loose_image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LooseImageBindRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LooseImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unbindLooseImage: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                loose_image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LooseImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createDocumentMaterial: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteDocumentMaterial: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                material_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patchDocumentMaterial: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+                material_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirmPageUpload: {
         parameters: {
             query?: never;
@@ -4426,6 +5393,74 @@ export interface operations {
             };
         };
     };
+    discoverModels: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverModelsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listModelPresets: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPresetListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     deleteModelProfile: {
         parameters: {
             query?: never;
@@ -4483,6 +5518,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discoverModelProfileModels: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverModelsOut"];
                 };
             };
             /** @description Validation Error */
@@ -5379,6 +6448,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionRegionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismissQuestionTagSuggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acceptQuestionTagSuggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagOut"][];
                 };
             };
             /** @description Validation Error */

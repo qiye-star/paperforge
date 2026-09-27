@@ -45,6 +45,48 @@
  * **整题删除不在本阶段范围内**：契约里只有 11 阶段的占位端点（`POST /questions/{id}/delete` 之类
  * 尚未合并），所以这里**不派发任何"本地删掉一道题"的动作**——本地删了刷新就复活，比做不到更糟。
  *
+ * ## 键盘切题 / 通过（docs/rebuild/10d §二.3，扩在**同一个** keydown 监听里）
+ *
+ * - `↑`/`↓`（或 `K`/`J`）：在左侧列表**当前筛选后的顺序**里切到上一道/下一道（`adjacentQuestionId`），
+ *   并在舞台上定位高亮（`revealQuestion`）。到头不回绕。
+ * - `Enter`：通过当前题——走与「保存并通过此题」按钮**同一个** `approveSelectedQuestion`（一条 PATCH，
+ *   连带未保存字段）——落库成功后选中下一道未通过的题（`nextUnapprovedQuestionId`，通过**之前**拍下
+ *   的可见顺序，回绕）。落库期间教师已经切走了就不再替他跳；已通过的题按 Enter 直接去下一道。
+ * - 与删除键共用同一组放行规则：输入框 / 多行文本 / 下拉 / 可编辑区内、模态对话框开着、带修饰键、
+ *   已被 `preventDefault`、IME 组字中，一律不响应。`Enter` 另外**不抢**聚焦在按钮 / 链接 / summary
+ *   上的回车（那是浏览器的「点击」——焦点落在「完成审核并入库」上按回车，不该顺手再通过一道题）；
+ *   唯一的例外是题目列表项与页面题框本身：它们被点过后焦点就停在那里，回车在那里就是「通过这道题」，
+ *   并 `preventDefault` 掉按钮自身的点击激活。按住 Enter 的自动连发不算。
+ *
+ * ## 定位（docs/rebuild/10d §二.2）
+ *
+ * 左侧点题、键盘切题、漏题检查条、就绪提示条的「跳转修正」都走 `revealQuestion`：派发
+ * `SELECT_QUESTION`，再调 `PageStage` 的命令式句柄把首段框滚到视口 20% 处并高亮。反方向（在页面上点框）
+ * 由 `PageStage` 只选中、`QuestionList` 跟着选中项把列表项滚到可见。
+ *
+ * ## 10e：待绑定图片与答案区（docs/rebuild/10e §四）
+ *
+ * - **待绑定图片**的绑定 / 改绑 / 忽略 / 撤销（多题绑定成共用材料的图由服务端一步完成，见下面 §八.2）
+ *   都是立即落库的请求（`runLooseRequest`），回执经 `APPLY_SERVER_LOOSE_IMAGE` 落本地；绑定建出 / 删掉的那张题图
+ *   **同步进基线**（`applyLooseImageReceipt`）——它是服务端自己建删的，不是待保存的改动。409
+ *   `loose_image_status_conflict` 只按 code 处理：说出来并重取。
+ * - **答案区**与题框走同一个 `PUT /questions/{id}/regions`，但各是一个 part：差异清单按 part 分别算
+ *   （`sameBoxesByPage`），只有动过的那个 part 才 PUT（答案区带 `part: "answer"`）。「没动过的框绝不 PUT」由三处
+ *   共同保证：`useDragBox` 的点击死区、reducer 里几何没变的 `PATCH_BOX`/`PATCH_ANSWER_BOX` 是空操作、按页对齐的
+ *   几何比较——否则一次「通过」就会把自动框冻成 manual（10e 验收前真卷上的回归，见 `ReviewPage.test.tsx`）。
+ * - 「显示连线」是本机偏好（`reviewViewPrefs.ts`），不进 reducer。
+ *
+ * ## 10e §八.2：一图多题、改绑、左栏入口、右栏排版（决策 32 修订、37~39）
+ *
+ * - 绑定面板是勾选清单：`bindLooseImageNow` 按所选题数发 `{questionId}`（1 题）或 `{questionIds}`（≥ 2 题，服务端
+ *   落成共用材料的图，必要时新建 / 清理材料），`{materialId}` 绑到本节已有材料；已绑定的图「修改绑定」走
+ *   `rebindLooseImageNow`（`POST …/rebind`，服务端原子地删旧图、清空材料、按新目标绑）。回执照旧经
+ *   `applyLooseImageReceipt` 落本地并同步基线；服务端建出 / 删掉的**材料**不在回执里，靠 `bind`/`rebind` mutation 自带的
+ *   `qk.documentReview` 失效 → 重取 → MERGE 收敛（材料归属不进保存基线，MERGE 对脏题也跟服务端）。
+ * - 左栏「题图绑定」（`QuestionList` 里的 `LooseImageRail`）点一条走 `revealLooseImage`；页面上点从待绑定图片绑过来的图
+ *   同样打开绑定面板（`PageStage` 里判断）。
+ * - 右栏：选中题时双路差异在最上方（`DataDiffPanel` 排第一），其后才是操作条、编辑器、本题图片。
+ *
  * ## 两处契约事实，都影响了这里的实现
  *
  * 1. `POST /questions/{id}/re-extract` **没有请求体**，识别什么完全由服务端已经保存的
@@ -58,12 +100,20 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } f
 import type { Dispatch, RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Check, FilePlus2, RefreshCw, Save } from "lucide-react";
+import { ArrowLeft, Check, FilePlus2, Layers, RefreshCw, Save } from "lucide-react";
 
 import {
+  LOOSE_IMAGE_STATUS_CONFLICT,
   qk,
+  useBindLooseImage,
   useBindUnknownAnswer,
+  useCreateDocumentMaterial,
+  useDeleteDocumentMaterial,
   useDocumentEvents,
+  useIgnoreLooseImage,
+  usePatchDocumentMaterial,
+  useRebindLooseImage,
+  useUnbindLooseImage,
   type components,
   type DocumentEventName,
   type EventSourceFactory,
@@ -76,6 +126,12 @@ import { flattenReviewQuestions } from "../upload/lib/answerImportQuestions";
 import { AssetGallery } from "./AssetGallery";
 import { CropPreview } from "./CropPreview";
 import { DiffPanel } from "./DiffPanel";
+import { Disclosure } from "./Disclosure";
+import { formatDocumentEvent } from "./documentEventNotice";
+import { LooseImagePanel, type LooseImageBindTarget } from "./LooseImagePanel";
+import { MaterialCreatePanel, type MaterialCandidate } from "./MaterialCreatePanel";
+import { MaterialEditor } from "./MaterialEditor";
+import { MissingCheckBar } from "./MissingCheckBar";
 import { PageStage, type PageStageHandle } from "./PageStage";
 import { QuestionEditor } from "./QuestionEditor";
 import { QuestionList } from "./QuestionList";
@@ -83,11 +139,25 @@ import { ReviewReadinessBanner } from "./ReviewReadinessBanner";
 import { ReviewStatusBar } from "./ReviewStatusBar";
 import { ReviewStateProviders, useReviewData, useReviewView } from "./reviewContexts";
 import {
+  adjacentQuestionId,
+  compareQuestionNumbers,
   defaultRegionBBox,
   initReviewState,
+  looseImageChoices,
+  looseImageDefaultSelection,
+  looseImageSectionId,
+  looseImageTargetLabel,
+  looseImagesByAssetId,
+  nextUnapprovedQuestionId,
+  normalizeOptions,
+  questionListOrder,
+  questionNextToMaterial,
+  questionsInPaperOrder,
   reviewReducer,
-  type BBox,
+  sameBBox,
+  sameBoxesByPage,
   type ReviewAction,
+  type ReviewAnswerRegion,
   type ReviewDocument,
   type ReviewDocumentPayload,
   type ReviewQuestion,
@@ -95,7 +165,9 @@ import {
   type ReviewSection,
   type ReviewState,
   type ReviewApiError,
+  type WireLooseImage,
 } from "./reviewMachine";
+import { readShowConnectors, writeShowConnectors } from "./reviewViewPrefs";
 import {
   isMissingDocumentError,
   toReviewApiError,
@@ -122,6 +194,17 @@ type QuestionRegionIn = components["schemas"]["QuestionRegionIn"];
 type BatchQuestionUpdateItem = components["schemas"]["BatchQuestionUpdateItem"];
 type DocumentSectionPatchRequest = components["schemas"]["DocumentSectionPatchRequest"];
 type DeleteDocumentMode = components["schemas"]["DeleteDocumentRequest"]["mode"];
+type LooseImageBindRequest = components["schemas"]["LooseImageBindRequest"];
+
+/**
+ * 绑定面板的目标 → `bind` / `rebind` 的请求体（三选一，10e §8.1）：1 题 `{questionId}`；≥ 2 题 `{questionIds}`（服务端
+ * 按共用材料保存，决策 37）；本节已有材料 `{materialId}`。
+ */
+function looseBindBody(target: LooseImageBindTarget): LooseImageBindRequest {
+  if (target.kind === "material") return { materialId: target.materialId };
+  const [only, ...rest] = target.questionIds;
+  return only !== undefined && rest.length === 0 ? { questionId: only } : { questionIds: target.questionIds };
+}
 
 // ---------------------------------------------------------------------------
 // 展示文案
@@ -141,117 +224,13 @@ const STATUS_LABELS: Record<string, string> = {
   failed: "识别失败",
 };
 
-/** 服务端 `phase` 的中文标签；未知阶段原样回显（不吞掉新值）。 */
-const PHASE_LABELS: Record<string, string> = {
-  queued: "排队中",
-  rendering: "渲染页面",
-  vision: "视觉识别",
-  text: "文字层解析",
-  crossvalidate: "交叉校验",
-  persisting: "写入题目",
-  done: "识别完成",
-};
-
-/** 作业级 `status` 的中文标签。 */
-const JOB_STATUS_LABELS: Record<string, string> = {
-  queued: "排队中",
-  running: "识别中",
-  retrying: "重试中",
-  succeeded: "识别完成",
-  failed: "识别失败",
-  cancelled: "已取消",
-};
-
-function readString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-/**
- * 把一条 SSE 事件（`ProgressEvent` 的 snake_case JSON，见 `jianti_adapters/queue/events.py`）
- * 变成状态条旁边的一行人话。
- *
- * **不抛异常、不改状态**：畸形事件返回空串直接忽略——实时流里的一个坏帧不该让整个审核台崩掉。
- * `snapshot` 返回空串：它由 `useDocumentEvents` 自己写进 `qk.documentProgress(id)`，这里不重复。
- */
-function formatDocumentEvent(name: DocumentEventName, data: string): string {
-  if (name === "snapshot") return "";
-  let event: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(data);
-    if (parsed && typeof parsed === "object") event = parsed as Record<string, unknown>;
-  } catch {
-    return "";
-  }
-
-  const phase = readString(event.phase);
-  const message = readString(event.message);
-  const number = readString(event.number);
-  const completed = readNumber(event.completed_count);
-  const total = readNumber(event.total);
-  const percent = readNumber(event.percent);
-  const status = readString(event.status);
-  const attempt = readNumber(event.attempt);
-  const failure = readString(event.last_error);
-
-  if (name === "done") return "识别完成，正在刷新审核结果…";
-  if (name === "phase") {
-    const label = phase ? (PHASE_LABELS[phase] ?? phase) : "识别中";
-    return percent === null ? `进度：${label}` : `进度：${label} ${percent}%`;
-  }
-  if (name === "question") {
-    const counter = completed !== null && total !== null ? `（${completed}/${total}）` : "";
-    return number ? `已识别第 ${number} 题${counter}` : `已识别新题目${counter}`;
-  }
-  // job：作业级事件（重试、失败、取消），教师最需要看到的是"为什么又没成"。
-  const parts = [status ? (JOB_STATUS_LABELS[status] ?? `作业状态 ${status}`) : "作业状态更新"];
-  if (attempt !== null && attempt > 0) parts.push(`第 ${attempt} 次尝试`);
-  parts.push(failure ?? message ?? "");
-  return parts.filter((part) => part.length > 0).join(" · ");
-}
-
 // ---------------------------------------------------------------------------
 // 差异比较（决定「哪些字段真的脏了」——PATCH 只带脏字段）
+//
+// 框的几何比较只有一处：`reviewMachine.ts` 的 `sameBoxesByPage`（按页码对齐、只看 pageNumber + bbox，不比 id /
+// 顺序 / source）。题框（`part = question`）与答案区（`part = answer`，10e）各比各的：没动过的 part 绝不 PUT——
+// 否则一次「通过」就会把自动框冻成 manual，重新识别再也覆盖不了它（10e 验收前的真实回归）。
 // ---------------------------------------------------------------------------
-
-/** 百分比坐标的浮点比较容差：服务端可能把 bbox 规整到两位小数，1e-6 足够区分。 */
-function sameNumber(a: number, b: number): boolean {
-  return Math.abs(a - b) <= 1e-6;
-}
-
-function sameBBox(a: BBox, b: BBox): boolean {
-  return (
-    sameNumber(a.x, b.x) &&
-    sameNumber(a.y, b.y) &&
-    sameNumber(a.width, b.width) &&
-    sameNumber(a.height, b.height)
-  );
-}
-
-/**
- * 框选几何是否未变。
- *
- * **只比 `pageNumber` + `bbox`**，绝不比 `region.id`：本地新建的分段 id 是 `local:…`，服务端回的
- * 是 uuid，拿 id 比会让每一次重取都"看起来变了"，于是一道没动过的题也发 `PUT regions`。
- * 顺序参与比较——服务端按 `position` 回，本地也按 `position` 排（`sortRegions`），数组顺序就是
- * `position`，所以逐下标比即可。
- */
-function sameRegionGeometry(
-  current: readonly ReviewRegion[],
-  base: readonly ReviewRegion[],
-): boolean {
-  if (current.length !== base.length) return false;
-  for (let index = 0; index < current.length; index += 1) {
-    const left = current[index];
-    const right = base[index];
-    if (!left || !right) return false;
-    if (left.pageNumber !== right.pageNumber || !sameBBox(left.bbox, right.bbox)) return false;
-  }
-  return true;
-}
 
 /**
  * 只带**脏字段**的题目 PATCH 体。
@@ -279,9 +258,39 @@ function buildQuestionPatch(
   if (question.analysis !== base.analysis) body.analysis = question.analysis;
   if (question.score !== base.score) body.score = question.score;
   if (question.sectionId !== base.sectionId) body.sectionId = question.sectionId;
-  if (question.options !== base.options) body.options = question.options ?? [];
+  // 发出去之前再收一次形状（见 `normalizeOptions`）：任何一条路径把差异里的 `[key, content]` 二元组塞进了
+  // `question.options`，都不该让整批保存 422、连带「完成审核并入库」卡住。
+  if (question.options !== base.options) body.options = normalizeOptions(question.options) ?? [];
   if (question.status !== base.status) body.status = question.status;
   return body;
+}
+
+/**
+ * 一次保存失败时，落不下去的是哪几道题（题号，按发送顺序去重）。
+ *
+ * `validation_failed` 的 `extra.errors[*].loc` 形如 `["body", "updates", i, ...]`（批量）或 `["body", ...]`（单题）：
+ * 批量取第 3 段的下标映射回发出去的那一题；单题就是唯一那一题。认不出下标时返回空数组，调用方退回服务端的 `detail`。
+ */
+function failedQuestionNumbers(
+  error: ReviewApiError,
+  sent: readonly { questionId: string }[],
+  questions: Readonly<Record<string, { number: string }>>,
+): string[] {
+  if (error.code !== "validation_failed") return [];
+  const errors = Array.isArray(error.extra.errors) ? (error.extra.errors as { loc?: unknown }[]) : [];
+  const indexes = new Set<number>();
+  for (const item of errors) {
+    const loc = Array.isArray(item.loc) ? item.loc : [];
+    if (loc[1] === "updates" && typeof loc[2] === "number") indexes.add(loc[2]);
+    else if (sent.length === 1) indexes.add(0);
+  }
+  const numbers: string[] = [];
+  for (const index of [...indexes].sort((a, b) => a - b)) {
+    const id = sent[index]?.questionId;
+    const number = id ? questions[id]?.number : undefined;
+    if (number && !numbers.includes(number)) numbers.push(number);
+  }
+  return numbers;
 }
 
 interface AssetOps {
@@ -302,7 +311,8 @@ interface AssetOps {
  */
 function hasUnpersistedChanges(question: ReviewQuestion, base: ReviewQuestion): boolean {
   if (Object.keys(buildQuestionPatch(question, base)).length > 0) return true;
-  if (!sameRegionGeometry(question.regions, base.regions)) return true;
+  if (!sameBoxesByPage(question.regions, base.regions)) return true;
+  if (!sameBoxesByPage(question.answerRegions, base.answerRegions)) return true;
   const assets = buildAssetOps(question, base);
   return assets.deletes.length > 0 || assets.updates.length > 0;
 }
@@ -347,6 +357,8 @@ interface PendingPersist {
   body: QuestionPatchRequest;
   /** 非 null 表示框选变了，要 `PUT /questions/{id}/regions`（整体替换）。 */
   regions: ReviewRegion[] | null;
+  /** 非 null 表示答案区变了，要 `PUT /questions/{id}/regions {part: "answer"}`（空数组＝删掉答案区）。 */
+  answerRegions: ReviewAnswerRegion[] | null;
   assetDeletes: string[];
   assetUpdates: { assetId: string; body: QuestionAssetPatchRequest }[];
 }
@@ -356,6 +368,11 @@ function toRegionInput(region: ReviewRegion): QuestionRegionIn {
   return { bbox: region.bbox, pageNumber: region.pageNumber, pageId: region.pageId };
 }
 
+/** 答案区没有 pageId（线上 `AnswerRegionOut` 只给页码），服务端按页码解析。 */
+function toAnswerRegionInput(region: ReviewAnswerRegion): QuestionRegionIn {
+  return { bbox: region.bbox, pageNumber: region.pageNumber };
+}
+
 /** 分节三个可写字段的投影——分节基线与待发 PATCH 体都用它，字段只有这三处。 */
 function sectionFields(section: ReviewSection): DocumentSectionPatchRequest {
   return { label: section.label, subject: section.subject, isQuestionSection: section.isQuestionSection };
@@ -363,6 +380,10 @@ function sectionFields(section: ReviewSection): DocumentSectionPatchRequest {
 
 /**
  * 分节当前的待发 PATCH 体：与**服务端基线**一致就返回 `null`（撤销回原值＝不再需要保存）。
+ *
+ * 「学科待确认」的节（10d §四）**不带 `subject`**：服务端只要看到请求体里有 `subject` 就把这个标记
+ * 清掉（教师改过学科＝教师的决定），而改名 / 切换「题目节」并不等于确认了学科。确认学科走
+ * `confirmSectionSubject` 的立即 PATCH（改学科下拉、点「学科待确认」都会触发），那一条才带 `subject`。
  */
 function sectionPatchFrom(
   section: ReviewSection,
@@ -377,6 +398,9 @@ function sectionPatchFrom(
   ) {
     return null;
   }
+  if (section.subjectNeedsReview) {
+    return { label: current.label, isQuestionSection: current.isQuestionSection };
+  }
   return current;
 }
 
@@ -390,8 +414,41 @@ function fallbackSection(sectionId: string): ReviewSection {
     pageFrom: null,
     pageTo: null,
     missingNumbers: [],
+    subjectNeedsReview: false,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 键盘：唯一一个 keydown 监听认的四种意图
+// ---------------------------------------------------------------------------
+
+type KeyIntent = "delete" | "previous" | "next" | "approve";
+
+/** 按键 → 意图。`K`/`J` 大小写都认（开着大写锁定也能用）；Shift 组合在监听器里统一放行。 */
+function keyIntent(key: string): KeyIntent | null {
+  switch (key) {
+    case "Delete":
+    case "Backspace":
+      return "delete";
+    case "ArrowUp":
+    case "k":
+    case "K":
+      return "previous";
+    case "ArrowDown":
+    case "j":
+    case "J":
+      return "next";
+    case "Enter":
+      return "approve";
+    default:
+      return null;
+  }
+}
+
+/** 焦点在这些控件上时，回车是浏览器的「激活」（点击按钮 / 打开链接 / 开合 details），不是「通过此题」。 */
+const ENTER_OWNED_BY_CONTROL = "button, a[href], summary, [role='button'], [role='radio'], [role='menuitem']";
+/** 例外：题目列表项与页面题框——点过之后焦点停在那里，回车在那里就是「通过这道题」。 */
+const ENTER_APPROVES_ON = ".question-list-item, .question-box";
 
 /** 保存状态的展示文案（顶栏那一小块）。 */
 function saveStateText(state: ReviewState, pendingSectionCount: number): string {
@@ -550,8 +607,12 @@ function ReviewSession({
    * 初值就是 hydrate 出来的服务端版本；保存成功后推进到**发出去的那个对象**；重取（MERGE）后
    * 非脏题推进到服务端新版本。脏题的基线**不动**——等它真的保存成功再推，否则"改了一半被 SSE
    * 刷新"会假装已经保存过。
+   *
+   * 初值是 `state.questions` 的**一份拷贝**：基线会被逐题改写（保存成功、重取、10e 的待绑定图片回执），与 reducer
+   * 的初始 state 共用同一个对象就等于在原地改 reducer 的 state。
    */
-  const baselineRef = useRef<Record<string, ReviewQuestion>>(state.questions);
+  const [initialBaseline] = useState(() => ({ ...state.questions }));
+  const baselineRef = useRef<Record<string, ReviewQuestion>>(initialBaseline);
   /** 分节基线：只需三个可写字段，不是整份 `ReviewSection`。 */
   const sectionBaselineRef = useRef<Record<string, DocumentSectionPatchRequest>>(
     Object.fromEntries(Object.entries(state.sections).map(([id, section]) => [id, sectionFields(section)])),
@@ -572,6 +633,18 @@ function ReviewSession({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [boundNumbers, setBoundNumbers] = useState<string[]>([]);
   const [bindError, setBindError] = useState<string | null>(null);
+  /** 「设为共用材料」面板开着（10d §三）——非模态，内联在右栏顶上。 */
+  const [materialCreateOpen, setMaterialCreateOpen] = useState(false);
+  /** 有共用材料的请求在路上（建 / 改 / 拆），材料面板与建材料面板据此禁用按钮。 */
+  const [materialBusy, setMaterialBusy] = useState(false);
+  /** 有待绑定图片的请求在路上（绑定 / 忽略 / 撤销 / 新建材料再绑），绑定面板与「解除绑定」据此禁用按钮。 */
+  const [looseBusy, setLooseBusy] = useState(false);
+  /** 「显示连线」（10e 视图菜单）：只记在本机，读写都包 try/catch（`reviewViewPrefs.ts`），默认开。 */
+  const [showConnectors, setShowConnectors] = useState(readShowConnectors);
+  const toggleConnectors = useCallback((next: boolean) => {
+    setShowConnectors(next);
+    writeShowConnectors(next);
+  }, []);
 
   /**
    * 是否有模态对话框开着（答案导入 / 试卷详情）。
@@ -604,6 +677,13 @@ function ReviewSession({
     documentId,
     importId,
   );
+  const { mutateAsync: createMaterialAsync } = useCreateDocumentMaterial(documentId);
+  const { mutateAsync: patchMaterialAsync } = usePatchDocumentMaterial(documentId);
+  const { mutateAsync: deleteMaterialAsync } = useDeleteDocumentMaterial(documentId);
+  const { mutateAsync: bindLooseImageAsync } = useBindLooseImage(documentId);
+  const { mutateAsync: rebindLooseImageAsync } = useRebindLooseImage(documentId);
+  const { mutateAsync: ignoreLooseImageAsync } = useIgnoreLooseImage(documentId);
+  const { mutateAsync: unbindLooseImageAsync } = useUnbindLooseImage(documentId);
 
   /**
    * 落库函数集合的 ref。
@@ -624,6 +704,13 @@ function ReviewSession({
     approveAsync,
     deleteDocumentAsync,
     bindAnswerAsync,
+    createMaterialAsync,
+    patchMaterialAsync,
+    deleteMaterialAsync,
+    bindLooseImageAsync,
+    rebindLooseImageAsync,
+    ignoreLooseImageAsync,
+    unbindLooseImageAsync,
     runAnswerImport: answerImport.run,
   });
   opsRef.current = {
@@ -638,6 +725,13 @@ function ReviewSession({
     approveAsync,
     deleteDocumentAsync,
     bindAnswerAsync,
+    createMaterialAsync,
+    patchMaterialAsync,
+    deleteMaterialAsync,
+    bindLooseImageAsync,
+    rebindLooseImageAsync,
+    ignoreLooseImageAsync,
+    unbindLooseImageAsync,
     runAnswerImport: answerImport.run,
   };
 
@@ -670,7 +764,7 @@ function ReviewSession({
   const persistQuestions = useCallback(
     async (
       questionIds: readonly string[],
-      options: { batch: boolean; emptyMessage?: string },
+      options: { batch: boolean; emptyMessage?: string; failureSuffix?: string },
     ): Promise<boolean> => {
       const ops = opsRef.current;
       const current = stateRef.current;
@@ -682,11 +776,15 @@ function ReviewSession({
         if (!question) continue;
         const base = baseline[id] ?? question;
         const body = buildQuestionPatch(question, base);
-        const regions = sameRegionGeometry(question.regions, base.regions) ? null : question.regions;
+        const regions = sameBoxesByPage(question.regions, base.regions) ? null : question.regions;
+        const answerRegions = sameBoxesByPage(question.answerRegions, base.answerRegions)
+          ? null
+          : question.answerRegions;
         const assets = buildAssetOps(question, base);
         if (
           Object.keys(body).length === 0 &&
           regions === null &&
+          answerRegions === null &&
           assets.deletes.length === 0 &&
           assets.updates.length === 0
         ) {
@@ -697,6 +795,7 @@ function ReviewSession({
           sent: question,
           body,
           regions,
+          answerRegions,
           assetDeletes: assets.deletes,
           assetUpdates: assets.updates,
         });
@@ -736,6 +835,13 @@ function ReviewSession({
               body: { regions: item.regions.map(toRegionInput) },
             });
           }
+          // 10e：答案区是同一个端点的另一个 part——只整段替换答案区，题框不动（反之亦然）。
+          if (item.answerRegions) {
+            await ops.updateRegionsAsync({
+              questionId: item.questionId,
+              body: { part: "answer", regions: item.answerRegions.map(toAnswerRegionInput) },
+            });
+          }
           for (const assetId of item.assetDeletes) {
             await ops.deleteAssetAsync({ questionId: item.questionId, assetId });
           }
@@ -768,7 +874,15 @@ function ReviewSession({
         return true;
       } catch (error) {
         const apiError = toReviewApiError(error);
-        rawDispatch({ type: "SET_SAVE_STATE", status: "error", message: apiError.detail });
+        // 「请求参数不合法」这种服务端原话教师看不出是哪道题——能定位就点名题号。
+        const failed = failedQuestionNumbers(apiError, pending, current.questions);
+        const reason =
+          failed.length > 0 ? `第 ${failed.join("、")} 题没能保存（${apiError.detail}）` : apiError.detail;
+        rawDispatch({
+          type: "SET_SAVE_STATE",
+          status: "error",
+          message: options.failureSuffix ? `${reason}，${options.failureSuffix}` : reason,
+        });
         // 题号冲突 / 并发冲突内联在编辑器上方——它必须贴着题号输入框，才能让教师立刻改。
         if (apiError.code === "duplicate_question_number" || apiError.code === "conflict") {
           setEditorError(apiError);
@@ -804,18 +918,40 @@ function ReviewSession({
     [rawDispatch],
   );
 
+  /**
+   * 把回执里的「学科待确认」镜像进本地（10d §四）。回执缺这个字段（旧服务端）时不动本地值——
+   * 不凭空推断服务端的状态。
+   */
+  const applySectionReviewFlag = useCallback(
+    (sectionId: string, saved: { subjectNeedsReview?: boolean } | null | undefined) => {
+      if (typeof saved?.subjectNeedsReview !== "boolean") return;
+      rawDispatch({
+        type: "SET_SECTION_SUBJECT_REVIEW",
+        sectionId,
+        subjectNeedsReview: saved.subjectNeedsReview,
+      });
+    },
+    [rawDispatch],
+  );
+
   /** 发掉攒着的分节 PATCH。返回发出去的节数；`null`＝有失败（调用方据此中止后续入库）。 */
   const flushSections = useCallback(async (): Promise<number | null> => {
     const entries = [...pendingSectionsRef.current.entries()];
     if (entries.length === 0) return 0;
     try {
       for (const [sectionId, body] of entries) {
-        await opsRef.current.patchSectionAsync({ sectionId, body });
+        const saved = await opsRef.current.patchSectionAsync({ sectionId, body });
+        applySectionReviewFlag(sectionId, saved);
         // 只有这次发出去的是**同一个对象**时才清账：等待期间教师又改了同一个节（pending 里换成
         // 了新对象）就保留新的，不能被这次回执顺手删掉。
         if (pendingSectionsRef.current.get(sectionId) === body) {
           pendingSectionsRef.current.delete(sectionId);
-          sectionBaselineRef.current[sectionId] = body;
+          // 基线记完整三字段：「学科待确认」的节发出去的体里没有 subject（见 `sectionPatchFrom`），
+          // 但服务端的 subject 本来就没变，基线照旧是当前值。
+          sectionBaselineRef.current[sectionId] = {
+            ...sectionFields(stateRef.current.sections[sectionId] ?? fallbackSection(sectionId)),
+            ...body,
+          };
         }
       }
       syncPendingSections();
@@ -829,7 +965,44 @@ function ReviewSession({
       });
       return null;
     }
-  }, [rawDispatch, syncPendingSections]);
+  }, [applySectionReviewFlag, rawDispatch, syncPendingSections]);
+
+  /**
+   * 确认一节的学科（10d §四「节标题显示『学科待确认』并可一键选定」）：**立即**把这一节当前的三个字段
+   * PATCH 上去——请求体带 `subject`，服务端据此清掉「学科待确认」——再把回执里的标记镜像进本地。
+   *
+   * 两个入口：点「学科待确认」徽标（认可当前学科）；在「学科待确认」的节上改学科下拉（改了就是选定了，
+   * 见 `wrappedDispatch`）。其余的分节改动照旧攒到保存时一起发。
+   *
+   * 这一节攒着的待发 PATCH 被这一次一并带上了（体是当前的全部字段），所以只要等待期间教师没再改它
+   * （待发项还是发之前那一份），就顺手清账、推进基线。
+   */
+  const confirmSectionSubject = useCallback(
+    async (sectionId: string) => {
+      const section = stateRef.current.sections[sectionId];
+      if (!section) return;
+      const body = sectionFields(section);
+      const pendingBefore = pendingSectionsRef.current.get(sectionId);
+      rawDispatch({ type: "SET_SAVE_STATE", status: "saving", message: "正在确认学科…" });
+      try {
+        const saved = await opsRef.current.patchSectionAsync({ sectionId, body });
+        applySectionReviewFlag(sectionId, saved);
+        if (pendingSectionsRef.current.get(sectionId) === pendingBefore) {
+          pendingSectionsRef.current.delete(sectionId);
+          sectionBaselineRef.current[sectionId] = body;
+        }
+        syncPendingSections();
+        rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "学科已确认" });
+      } catch (error) {
+        rawDispatch({
+          type: "SET_SAVE_STATE",
+          status: "error",
+          message: toReviewApiError(error).detail,
+        });
+      }
+    },
+    [applySectionReviewFlag, rawDispatch, syncPendingSections],
+  );
 
   /**
    * 唯一的 dispatch 出口。
@@ -857,6 +1030,11 @@ function ReviewSession({
           if (patch) pendingSectionsRef.current.set(sectionId, patch);
           else pendingSectionsRef.current.delete(sectionId);
           syncPendingSections();
+          // 10d §四：「学科待确认」的节上改了学科＝教师选定了学科，立即落库让服务端清掉标记
+          // （否则徽标要一直挂到下一次点保存）。
+          if (action.type === "SET_SECTION_SUBJECT" && section.subjectNeedsReview) {
+            void confirmSectionSubject(sectionId);
+          }
           return;
         }
 
@@ -889,7 +1067,7 @@ function ReviewSession({
           rawDispatch(action);
       }
     },
-    [applyDispatch, persistQuestions, rawDispatch, syncPendingSections],
+    [applyDispatch, confirmSectionSubject, persistQuestions, rawDispatch, syncPendingSections],
   );
 
   // ---- 重取 → MERGE ---------------------------------------------------------
@@ -943,57 +1121,29 @@ function ReviewSession({
     pollIntervalMs,
   });
 
-  // ---- 键盘删除（全页唯一一个 keydown 监听）---------------------------------
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Delete" && event.key !== "Backspace") return;
-      // 模态对话框（答案导入 / 试卷详情）开着时一律放行：焦点多在对话框的控件上，这时按删除键
-      // 会隔着模态把当前页的框选/资产删掉并落库。容器自己知道开没开，不靠 DOM 嗅探（见上方 ref）。
-      if (dialogOpenRef.current) return;
-      // 带修饰键的删除是别的意图（Shift+Delete 是剪切、Ctrl/Alt/Meta+Delete 是平台/输入法手势），
-      // 不是"删掉当前框选"；已被上游 `preventDefault` 的事件也不再处理。裸 Delete/Backspace 照旧。
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-        return;
-      }
-      const target = event.target;
-      // 输入框/多行文本/下拉/可编辑区里的删除键归浏览器——排除掉它们，否则在题干里退格会删框选。
-      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) {
-        return;
-      }
-      const questionId = stateRef.current.selectedQuestionId;
-      if (!questionId) return;
-      const before = stateRef.current;
-      const next = reviewReducer(before, { type: "DELETE_SELECTED" });
-      // 空操作（这一页本来就没有框 / 没选中资产）→ 不拦截按键、也不发请求。
-      if (next === before) return;
-      event.preventDefault();
-      stateRef.current = next;
-      rawDispatch({ type: "DELETE_SELECTED" });
-      void persistQuestions([questionId], { batch: false, emptyMessage: "已删除" });
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-    // 依赖里只有稳定值：state / 落库函数都从 ref 与稳定回调里取，监听器不会因为重渲染重挂。
-  }, [persistQuestions, rawDispatch]);
-
   // ---- 顶层动作 ------------------------------------------------------------
 
-  const saveNow = useCallback(async (): Promise<boolean> => {
-    const flushed = await flushSections();
-    if (flushed === null) return false;
-    return persistQuestions([...stateRef.current.dirtyQuestionIds], {
-      batch: false,
-      emptyMessage: flushed > 0 ? "分节与题目已保存" : "没有需要保存的改动",
-    });
-  }, [flushSections, persistQuestions]);
+  const saveNow = useCallback(
+    async (failureSuffix?: string): Promise<boolean> => {
+      const flushed = await flushSections();
+      if (flushed === null) return false;
+      return persistQuestions([...stateRef.current.dirtyQuestionIds], {
+        batch: false,
+        emptyMessage: flushed > 0 ? "分节与题目已保存" : "没有需要保存的改动",
+        failureSuffix,
+      });
+    },
+    [flushSections, persistQuestions],
+  );
 
   const approveNow = useCallback(async () => {
     const current = stateRef.current;
     // 有待落库的东西先保存再入库：不保存的话服务端拿旧内容跑就绪校验，回一个 review_not_ready，
     // 教师看到的是"缺页"这种驴唇不对马嘴的提示。
     if (current.dirtyQuestionIds.size > 0 || pendingSectionsRef.current.size > 0) {
-      const saved = await saveNow();
+      // 保存失败就停（服务端会拿旧内容跑就绪校验），但必须说清楚「入库没进行」——以前只剩一句
+      // 「请求参数不合法」，看上去就是点了没反应。
+      const saved = await saveNow("入库没有进行，请先处理这些题再点「完成审核并入库」");
       if (!saved) return;
     }
     rawDispatch({ type: "SET_API_ERROR", error: null });
@@ -1025,14 +1175,286 @@ function ReviewSession({
     }
   }, [rawDispatch, saveNow]);
 
-  const jumpToQuestion = useCallback(
-    (questionId: string) => {
+  /**
+   * 选中一道题并在舞台上定位到它（10d §二.2）：左侧列表点题、键盘切题、漏题检查条、就绪提示条的
+   * 「跳转修正」都走这一个出口。首段框滚到视口 20% 处 + 高亮脉冲；没有框的题由 `PageStage` 退回
+   * 旧行为（跳到所在页页首）。
+   */
+  const revealQuestion = useCallback(
+    (questionId: string, behavior: ScrollBehavior = "smooth") => {
       const question = stateRef.current.questions[questionId];
       if (!question) return;
       applyDispatch({ type: "SELECT_QUESTION", questionId, pageNumber: question.page });
-      stageRef.current?.showPage(question.page, "smooth");
+      stageRef.current?.revealQuestion(questionId, behavior);
     },
     [applyDispatch],
+  );
+
+  /** 定位到某页某高度（漏题检查条里没有 questionId 的诊断），不改选中项。 */
+  const revealPoint = useCallback((pageNumber: number, y: number | null) => {
+    stageRef.current?.revealPoint(pageNumber, y);
+  }, []);
+
+  // ---- 共用材料（10d §三）：选中 / 改正文 / 移出 / 拆开 / 新建，全部立即落库 ----------------
+
+  /** 选中一则材料（右栏换成材料面板）并把它的首段框定位到视口 20% 处——列表材料头的点击走这里。 */
+  const revealMaterial = useCallback(
+    (materialId: string) => {
+      if (!stateRef.current.materials[materialId]) return;
+      applyDispatch({ type: "SELECT_MATERIAL", materialId });
+      stageRef.current?.revealMaterial(materialId);
+    },
+    [applyDispatch],
+  );
+
+  /** 材料面板的「返回题目」：清掉材料选中，右栏回到当前题的编辑器。 */
+  const closeMaterial = useCallback(() => {
+    rawDispatch({ type: "SELECT_MATERIAL", materialId: null });
+  }, [rawDispatch]);
+
+  /**
+   * 材料请求的公共外壳：忙碌标记 + 保存状态文案 + 错误落到顶栏。材料没有本地脏态——每个动作都是一次
+   * 立即的请求，回执（或删除成功）直接改本地，查询层随后失效审核组合让服务端给权威状态。
+   */
+  const runMaterialRequest = useCallback(
+    async <T,>(pendingMessage: string, doneMessage: string, request: () => Promise<T>): Promise<T | null> => {
+      setMaterialBusy(true);
+      rawDispatch({ type: "SET_SAVE_STATE", status: "saving", message: pendingMessage });
+      try {
+        const result = await request();
+        rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: doneMessage });
+        return result;
+      } catch (error) {
+        rawDispatch({ type: "SET_SAVE_STATE", status: "error", message: toReviewApiError(error).detail });
+        return null;
+      } finally {
+        setMaterialBusy(false);
+      }
+    },
+    [rawDispatch],
+  );
+
+  const saveMaterialContent = useCallback(
+    async (materialId: string, content: string) => {
+      const saved = await runMaterialRequest("正在保存材料正文…", "材料正文已保存", () =>
+        opsRef.current.patchMaterialAsync({ materialId, body: { content } }),
+      );
+      if (saved) rawDispatch({ type: "APPLY_SERVER_MATERIAL", material: saved });
+    },
+    [rawDispatch, runMaterialRequest],
+  );
+
+  /** 移出一道成员：`PATCH` 去掉它之后的完整成员表（整体替换）。最后一道不走这里（面板换成「拆开」）。 */
+  const removeMaterialMember = useCallback(
+    async (materialId: string, questionId: string) => {
+      const material = stateRef.current.materials[materialId];
+      if (!material) return;
+      const questionIds = material.questionIds.filter((id) => id !== questionId);
+      if (questionIds.length === 0 || questionIds.length === material.questionIds.length) return;
+      const saved = await runMaterialRequest("正在移出…", "已移出共用材料", () =>
+        opsRef.current.patchMaterialAsync({ materialId, body: { questionIds } }),
+      );
+      if (saved) rawDispatch({ type: "APPLY_SERVER_MATERIAL", material: saved });
+    },
+    [rawDispatch, runMaterialRequest],
+  );
+
+  /** 拆开：确认后 `DELETE`，材料删掉、成员回到普通题；右栏回到题目编辑器。 */
+  const splitMaterial = useCallback(
+    async (materialId: string) => {
+      const material = stateRef.current.materials[materialId];
+      if (!material) return;
+      const confirmed = window.confirm(
+        `拆开这则共用材料？材料正文会删除，${material.questionIds.length} 道小题回到普通题（题目本身不受影响）。`,
+      );
+      if (!confirmed) return;
+      const done = await runMaterialRequest("正在拆开…", "已拆开共用材料", async () => {
+        await opsRef.current.deleteMaterialAsync(materialId);
+        return true;
+      });
+      if (done) rawDispatch({ type: "REMOVE_MATERIAL", materialId });
+    },
+    [rawDispatch, runMaterialRequest],
+  );
+
+  const openMaterialCreate = useCallback(() => setMaterialCreateOpen(true), []);
+  const closeMaterialCreate = useCallback(() => setMaterialCreateOpen(false), []);
+
+  /** 「设为共用材料」：`POST` 后把回执并进本地、选中并定位新材料，面板收起。 */
+  const createMaterial = useCallback(
+    async (sectionId: string, input: { content: string; questionIds: string[] }) => {
+      const saved = await runMaterialRequest("正在创建共用材料…", "已设为共用材料", () =>
+        opsRef.current.createMaterialAsync({
+          sectionId,
+          content: input.content,
+          questionIds: input.questionIds,
+        }),
+      );
+      if (!saved) return;
+      applyDispatch({ type: "APPLY_SERVER_MATERIAL", material: saved });
+      setMaterialCreateOpen(false);
+      revealMaterial(saved.id);
+    },
+    [applyDispatch, revealMaterial, runMaterialRequest],
+  );
+
+  // ---- 待绑定图片（10e §四.1）：绑到题 / 绑成材料的图 / 忽略 / 撤销，全部立即落库 ------------------------
+
+  /** 定位到一张待绑定图片并打开它的绑定面板——漏题检查条、就绪提示条都走这里（页面上点框只打开、不滚动）。 */
+  const revealLooseImage = useCallback(
+    (looseImageId: string) => {
+      if (!stateRef.current.looseImages[looseImageId]) return;
+      applyDispatch({ type: "SELECT_LOOSE_IMAGE", looseImageId });
+      stageRef.current?.revealLooseImage(looseImageId);
+    },
+    [applyDispatch],
+  );
+
+  /** 绑定面板的「返回题目」。 */
+  const closeLooseImage = useCallback(() => {
+    rawDispatch({ type: "SELECT_LOOSE_IMAGE", looseImageId: null });
+  }, [rawDispatch]);
+
+  /**
+   * 回执落本地：`APPLY_SERVER_LOOSE_IMAGE` 把绑定建出（或删掉）的那张图同步到归属的题上；**基线同步同一处变化**——
+   * 那张图是服务端自己建 / 删的，不是本地待落库的改动。不同步的话，撤销之后（本地没了、基线还在）下一次保存会去
+   * `DELETE` 一张服务端已经删掉的图。只动增删的那一张，这道题别的未保存编辑（基线落后的部分）原样保留。
+   */
+  const applyLooseImageReceipt = useCallback(
+    (receipt: WireLooseImage): ReviewState => {
+      const before = stateRef.current;
+      const previous = before.looseImages[receipt.id];
+      const next = applyDispatch({ type: "APPLY_SERVER_LOOSE_IMAGE", looseImage: receipt });
+      const owners = new Set(
+        [previous?.boundQuestionId, receipt.boundQuestionId].filter((id): id is string => Boolean(id)),
+      );
+      for (const questionId of owners) {
+        const was = before.questions[questionId];
+        const now = next.questions[questionId];
+        const base = baselineRef.current[questionId];
+        if (!was || !now || !base || was.assets === now.assets) continue;
+        const nowIds = new Set(now.assets.map((asset) => asset.id));
+        const wasIds = new Set(was.assets.map((asset) => asset.id));
+        const baseIds = new Set(base.assets.map((asset) => asset.id));
+        baselineRef.current[questionId] = {
+          ...base,
+          assets: [
+            ...base.assets.filter((asset) => nowIds.has(asset.id) || !wasIds.has(asset.id)),
+            ...now.assets.filter((asset) => !wasIds.has(asset.id) && !baseIds.has(asset.id)),
+          ],
+        };
+      }
+      return next;
+    },
+    [applyDispatch],
+  );
+
+  /**
+   * 待绑定图片请求的公共外壳（同 `runMaterialRequest`）。409 `loose_image_status_conflict`＝别处已经处理过这张图、
+   * 本地是旧的：错误照常说出来，并重取一次让服务端给权威状态。只按 `code` 分支。
+   */
+  const runLooseRequest = useCallback(
+    async <T,>(pendingMessage: string, doneMessage: string, request: () => Promise<T>): Promise<T | null> => {
+      setLooseBusy(true);
+      rawDispatch({ type: "SET_SAVE_STATE", status: "saving", message: pendingMessage });
+      try {
+        const result = await request();
+        rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: doneMessage });
+        return result;
+      } catch (error) {
+        const apiError = toReviewApiError(error);
+        if (apiError.code === LOOSE_IMAGE_STATUS_CONFLICT) {
+          void queryClient.invalidateQueries({ queryKey: qk.documentReview(documentId) });
+        }
+        rawDispatch({ type: "SET_SAVE_STATE", status: "error", message: apiError.detail });
+        return null;
+      } finally {
+        setLooseBusy(false);
+      }
+    },
+    [documentId, queryClient, rawDispatch],
+  );
+
+  /**
+   * 绑定 / 改绑成功之后：回执落本地（`applyLooseImageReceipt`），再决定右栏看什么——
+   *
+   * - 落成一道题的题图 → **选中绑定建出的那张图**（右栏回到题目编辑器、图片画廊展开到它、页面上是它的编辑框），不滚动；
+   * - 绑到本节一则已有材料（`{materialId}`）→ 打开那则材料的面板（缩略图就在里面）；
+   * - 勾了几道题（`{questionIds}`，决策 37）→ 停在这张图的绑定面板上（显示已绑定到哪几道题、右侧连线加粗）。材料可能是
+   *   服务端这次新建的，本地要等失效重取回来才有它；不管重取先到还是回执先到，右栏都停在同一处，面板随之预勾材料的成员。
+   *
+   * 「待绑定图片 N」随回执立刻减一。
+   */
+  const settleLooseBinding = useCallback(
+    (receipt: WireLooseImage, target: LooseImageBindTarget) => {
+      const next = applyLooseImageReceipt(receipt);
+      const ownerId = receipt.boundQuestionId;
+      const assetId = receipt.boundAssetId;
+      const materialId = receipt.boundMaterialId;
+      if (ownerId && assetId && next.questions[ownerId]?.assets.some((asset) => asset.id === assetId)) {
+        applyDispatch({ type: "SELECT_ASSET", questionId: ownerId, assetId });
+      } else if (target.kind === "material" && materialId && next.materials[materialId]) {
+        applyDispatch({ type: "SELECT_MATERIAL", materialId });
+      } else {
+        applyDispatch({ type: "SELECT_LOOSE_IMAGE", looseImageId: receipt.id });
+      }
+    },
+    [applyDispatch, applyLooseImageReceipt],
+  );
+
+  /** 待绑定的图 →「绑定到所选 N 题」/「设为已有共用材料的图」（`POST …/bind`）。 */
+  const bindLooseImageNow = useCallback(
+    async (looseImageId: string, target: LooseImageBindTarget) => {
+      const shared = target.kind === "material" || target.questionIds.length > 1;
+      const receipt = await runLooseRequest("正在绑定图片…", shared ? "已设为共用材料的图" : "图片已绑定到题目", () =>
+        opsRef.current.bindLooseImageAsync({ looseImageId, body: looseBindBody(target) }),
+      );
+      if (receipt) settleLooseBinding(receipt, target);
+    },
+    [runLooseRequest, settleLooseBinding],
+  );
+
+  /** 已绑定的图 →「修改绑定」（`POST …/rebind`，服务端同一事务里删旧图、清理变空的材料、按新目标绑定）。 */
+  const rebindLooseImageNow = useCallback(
+    async (looseImageId: string, target: LooseImageBindTarget) => {
+      const receipt = await runLooseRequest("正在修改绑定…", "已修改绑定", () =>
+        opsRef.current.rebindLooseImageAsync({ looseImageId, body: looseBindBody(target) }),
+      );
+      if (receipt) settleLooseBinding(receipt, target);
+    },
+    [runLooseRequest, settleLooseBinding],
+  );
+
+  /** 忽略（不是题目内容）：成功后收起面板。 */
+  const ignoreLooseImageNow = useCallback(
+    async (looseImageId: string) => {
+      const receipt = await runLooseRequest("正在忽略这张图…", "已忽略这张图", () =>
+        opsRef.current.ignoreLooseImageAsync(looseImageId),
+      );
+      if (!receipt) return;
+      applyLooseImageReceipt(receipt);
+      applyDispatch({ type: "SELECT_LOOSE_IMAGE", looseImageId: null });
+    },
+    [applyDispatch, applyLooseImageReceipt, runLooseRequest],
+  );
+
+  /**
+   * 「解除绑定」/「撤销忽略」（题目图片画廊、材料面板、绑定面板、选中那张图时按 Delete）：图片回到待绑定，打开它的
+   * 绑定面板让教师接着决定它属于谁。
+   */
+  const unbindLooseImageNow = useCallback(
+    async (looseImageId: string) => {
+      const ignored = stateRef.current.looseImages[looseImageId]?.status === "ignored";
+      const receipt = await runLooseRequest(
+        ignored ? "正在撤销忽略…" : "正在解除绑定…",
+        ignored ? "已撤销忽略" : "已解除绑定",
+        () => opsRef.current.unbindLooseImageAsync(looseImageId),
+      );
+      if (!receipt) return;
+      applyLooseImageReceipt(receipt);
+      applyDispatch({ type: "SELECT_LOOSE_IMAGE", looseImageId });
+    },
+    [applyDispatch, applyLooseImageReceipt, runLooseRequest],
   );
 
   const manualInsert = useCallback(async () => {
@@ -1150,15 +1572,18 @@ function ReviewSession({
    *
    * dispatch 不能等：`useReducer` 是异步的，而 `persistQuestions` 读 `stateRef`。所以用
    * `applyDispatch`（派发的同时同步推进 `stateRef`，与删除键那条路径同一手法）。
+   *
+   * 返回「这道题现在是否已落库为通过」——键盘 `Enter` 据此决定要不要跳到下一道未通过的题
+   * （落库失败时停在原题上，错误就贴在它的编辑器上方）。
    */
-  const approveSelectedQuestion = useCallback(async () => {
+  const approveSelectedQuestion = useCallback(async (): Promise<boolean> => {
     const current = stateRef.current;
     const questionId = current.selectedQuestionId;
     const question = questionId ? current.questions[questionId] : undefined;
-    if (!questionId || !question) return;
+    if (!questionId || !question) return false;
     if (question.status === "approved") {
       rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "本题已在题库中" });
-      return;
+      return true;
     }
     setApprovingQuestion(true);
     try {
@@ -1168,11 +1593,144 @@ function ReviewSession({
         field: "status",
         value: "approved",
       });
-      await persistQuestions([questionId], { batch: false, emptyMessage: "已通过此题" });
+      return await persistQuestions([questionId], { batch: false, emptyMessage: "已通过此题" });
     } finally {
       setApprovingQuestion(false);
     }
   }, [applyDispatch, persistQuestions, rawDispatch]);
+
+  /**
+   * `Enter`：通过当前题，成功后选中下一道未通过的题（10d §二.3）。
+   *
+   * 可见顺序在**通过之前**拍下：「待审」筛选下刚通过的题会立刻从列表里消失，拿通过之后的顺序就找不到
+   * 起点。落库期间教师已经切到别的题（↑/↓、点了列表）→ 不再替他跳。已通过的题直接去下一道。
+   */
+  const approveAndAdvance = useCallback(async () => {
+    const before = stateRef.current;
+    const questionId = before.selectedQuestionId;
+    const question = questionId ? before.questions[questionId] : undefined;
+    if (!questionId || !question) return;
+    const order = questionListOrder(before);
+    if (question.status !== "approved") {
+      const approved = await approveSelectedQuestion();
+      if (!approved || stateRef.current.selectedQuestionId !== questionId) return;
+    }
+    const next = nextUnapprovedQuestionId(stateRef.current, order, questionId);
+    if (next) revealQuestion(next);
+  }, [approveSelectedQuestion, revealQuestion]);
+
+  // ---- 键盘（全页唯一一个 keydown 监听）：删除框选 + 10d 切题 / 通过 -----------
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const intent = keyIntent(event.key);
+      if (!intent) return;
+      // 模态对话框（答案导入 / 试卷详情）开着时一律放行：焦点多在对话框的控件上，这时按删除键
+      // 会隔着模态把当前页的框选/资产删掉并落库、按回车会隔着模态通过一道题。容器自己知道开没开，
+      // 不靠 DOM 嗅探（见上方 ref）。
+      if (dialogOpenRef.current) return;
+      // 带修饰键的按键是别的意图（Shift+Delete 是剪切、Ctrl/Alt/Meta+… 是平台/输入法手势、
+      // Shift+↑/↓ 是选区），已被上游 `preventDefault` 的事件、IME 组字中的按键也不再处理。
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing
+      ) {
+        return;
+      }
+      const target = event.target;
+      // 输入框/多行文本/下拉/可编辑区里的按键归浏览器——否则在题干里退格会删框选、在题号框里
+      // 按 ↓ 会切题、在解析里回车会通过这道题。
+      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) {
+        return;
+      }
+
+      // 选中的是共用材料（右栏是材料面板）：删除键与回车都没有对象——不删题框、不通过题；
+      // 方向键从材料头所在的位置往上 / 往下走（`questionNextToMaterial`）。
+      const selectedMaterialId = stateRef.current.selectedMaterialId;
+      if (selectedMaterialId) {
+        if (intent !== "previous" && intent !== "next") return;
+        const targetId = questionNextToMaterial(
+          stateRef.current,
+          selectedMaterialId,
+          intent === "next" ? 1 : -1,
+        );
+        if (!targetId) return;
+        event.preventDefault();
+        revealQuestion(targetId, event.repeat ? "auto" : "smooth");
+        return;
+      }
+
+      // 打开着待绑定图片的绑定面板（10e）：同理，删除键与回车没有对象；方向键从选中题往上 / 往下走（面板随之收起）。
+      if (stateRef.current.selectedLooseImageId) {
+        if (intent !== "previous" && intent !== "next") return;
+        const current = stateRef.current;
+        const targetId = adjacentQuestionId(current, current.selectedQuestionId, intent === "next" ? 1 : -1);
+        if (!targetId) return;
+        event.preventDefault();
+        revealQuestion(targetId, event.repeat ? "auto" : "smooth");
+        return;
+      }
+
+      if (intent === "delete") {
+        const questionId = stateRef.current.selectedQuestionId;
+        if (!questionId) return;
+        const before = stateRef.current;
+        // 10e：选中的题图是从待绑定图片绑过来的 → Delete＝解除绑定（图片回到待绑定），而不是删资产——直接删会让那张
+        // 待绑定图片停在「已绑定」却找不到它的图。
+        if (before.boxMode === "asset" && before.selectedAssetId) {
+          const fromLoose = looseImagesByAssetId(before).get(before.selectedAssetId);
+          if (fromLoose) {
+            event.preventDefault();
+            void unbindLooseImageNow(fromLoose.id);
+            return;
+          }
+        }
+        const next = reviewReducer(before, { type: "DELETE_SELECTED" });
+        // 空操作（这一页本来就没有框 / 没选中资产）→ 不拦截按键、也不发请求。
+        if (next === before) return;
+        event.preventDefault();
+        stateRef.current = next;
+        rawDispatch({ type: "DELETE_SELECTED" });
+        void persistQuestions([questionId], { batch: false, emptyMessage: "已删除" });
+        return;
+      }
+
+      if (intent === "previous" || intent === "next") {
+        const current = stateRef.current;
+        const targetId = adjacentQuestionId(
+          current,
+          current.selectedQuestionId,
+          intent === "next" ? 1 : -1,
+        );
+        // 到头了 → 不拦截（让浏览器照常处理这次方向键）。
+        if (!targetId) return;
+        event.preventDefault();
+        // 按住方向键的自动连发用即时滚动：平滑滚动排队叠加只会让画面一直追不上。
+        revealQuestion(targetId, event.repeat ? "auto" : "smooth");
+        return;
+      }
+
+      // intent === "approve"
+      if (event.repeat) return;
+      if (
+        target instanceof Element &&
+        target.closest(ENTER_OWNED_BY_CONTROL) &&
+        !target.closest(ENTER_APPROVES_ON)
+      ) {
+        return;
+      }
+      if (!stateRef.current.selectedQuestionId) return;
+      event.preventDefault();
+      void approveAndAdvance();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // 依赖里只有稳定值：state / 落库函数都从 ref 与稳定回调里取，监听器不会因为重渲染重挂。
+  }, [approveAndAdvance, persistQuestions, rawDispatch, revealQuestion, unbindLooseImageNow]);
 
   /**
    * 批量「全部标记为已入库」：一次 `POST /questions/batch-update`，逐题 `status:"approved"`。
@@ -1332,6 +1890,8 @@ function ReviewSession({
             onRemoveAllFromBank={removeAllFromBank}
             onApproveAll={approveAll}
             onDeleteDocument={deleteDocumentNow}
+            showConnectors={showConnectors}
+            onToggleConnectors={toggleConnectors}
           />
           {sseNotice ? (
             <p className="review-sse-notice" data-sse-notice role="status">
@@ -1341,12 +1901,46 @@ function ReviewSession({
           <DataBulkNotice />
         </div>
 
-        <DataReadinessBanner documentId={documentId} onJumpToQuestion={jumpToQuestion} />
+        <DataMissingCheckBar
+          onRevealQuestion={revealQuestion}
+          onRevealPoint={revealPoint}
+          onRevealLooseImage={revealLooseImage}
+        />
+
+        <DataReadinessBanner
+          documentId={documentId}
+          onJumpToQuestion={revealQuestion}
+          onJumpToLooseImage={revealLooseImage}
+        />
 
         <div className="review-body">
-          <DataQuestionList />
-          <ViewPageStage stageRef={stageRef} />
+          <DataQuestionList
+            onSelectQuestion={revealQuestion}
+            onConfirmSectionSubject={confirmSectionSubject}
+            onSelectMaterial={revealMaterial}
+            onSelectLooseImage={revealLooseImage}
+          />
+          <ViewPageStage stageRef={stageRef} showConnectors={showConnectors} />
           <div className="editor-column no-print">
+            {/* 决策 39：选中题时双路差异在右栏最上方（冲突题默认展开），其后才是操作条、编辑器、本题图片。 */}
+            <DataDiffPanel />
+            <DataLooseImagePanel
+              busy={looseBusy}
+              onBind={bindLooseImageNow}
+              onRebind={rebindLooseImageNow}
+              onIgnore={ignoreLooseImageNow}
+              onUnbind={unbindLooseImageNow}
+              onClose={closeLooseImage}
+            />
+            <DataMaterialEditor
+              busy={materialBusy || looseBusy}
+              onSaveContent={saveMaterialContent}
+              onRemoveMember={removeMaterialMember}
+              onSplit={splitMaterial}
+              onSelectQuestion={revealQuestion}
+              onClose={closeMaterial}
+              onUnbindLooseImage={unbindLooseImageNow}
+            />
             <DataEditorActions
               reextracting={reextractingId !== null}
               approvingQuestion={approvingQuestion}
@@ -1354,11 +1948,17 @@ function ReviewSession({
               onManualInsert={manualInsert}
               onReExtract={reExtractSelected}
               onApproveQuestion={approveSelectedQuestion}
+              onCreateMaterial={openMaterialCreate}
+            />
+            <DataMaterialCreatePanel
+              open={materialCreateOpen}
+              busy={materialBusy}
+              onSubmit={createMaterial}
+              onCancel={closeMaterialCreate}
             />
             <DataQuestionEditor onTagsSettled={settleQuestionTags} />
-            <DataAssetGallery />
+            <DataAssetGallery looseBusy={looseBusy} onUnbindLooseImage={unbindLooseImageNow} />
             <ViewCropPreview />
-            <DataDiffPanel />
           </div>
         </div>
 
@@ -1445,7 +2045,7 @@ const DataSaveControls = memo(function DataSaveControls({
         className="btn btn-small"
         data-review-save
         disabled={state.saveState.status === "saving"}
-        onClick={onSave}
+        onClick={() => onSave()}
       >
         <Save size={14} /> 保存{dirty > 0 ? `（${dirty}）` : ""}
       </button>
@@ -1472,6 +2072,8 @@ interface DataStatusBarProps {
   onRemoveAllFromBank: () => void;
   onApproveAll: () => void;
   onDeleteDocument: (mode: DeleteDocumentMode) => void;
+  showConnectors: boolean;
+  onToggleConnectors: (next: boolean) => void;
 }
 
 const DataStatusBar = memo(function DataStatusBar({
@@ -1482,6 +2084,8 @@ const DataStatusBar = memo(function DataStatusBar({
   onRemoveAllFromBank,
   onApproveAll,
   onDeleteDocument,
+  showConnectors,
+  onToggleConnectors,
 }: DataStatusBarProps) {
   const { state, dispatch } = useReviewData();
   return (
@@ -1497,6 +2101,8 @@ const DataStatusBar = memo(function DataStatusBar({
       onDeleteDocument={onDeleteDocument}
       busy={busy}
       unapprovedCount={unapprovedCount}
+      showConnectors={showConnectors}
+      onToggleConnectors={onToggleConnectors}
     />
   );
 });
@@ -1530,9 +2136,11 @@ const DataBulkNotice = memo(function DataBulkNotice() {
 const DataReadinessBanner = memo(function DataReadinessBanner({
   documentId,
   onJumpToQuestion,
+  onJumpToLooseImage,
 }: {
   documentId: string;
   onJumpToQuestion: (questionId: string) => void;
+  onJumpToLooseImage: (looseImageId: string) => void;
 }) {
   const { state } = useReviewData();
   if (!state.lastApiError) return null;
@@ -1541,13 +2149,209 @@ const DataReadinessBanner = memo(function DataReadinessBanner({
       error={state.lastApiError}
       documentId={documentId}
       onJumpToQuestion={onJumpToQuestion}
+      looseImages={state.looseImages}
+      onJumpToLooseImage={onJumpToLooseImage}
     />
   );
 });
 
-const DataQuestionList = memo(function DataQuestionList() {
+/**
+ * 漏题检查条（10d §二.4）——状态行下方一行。数据侧：计数只随 `sectionGaps`/`diagnostics`/待绑定图片变，
+ * 拖拽帧不重渲染；定位回调都是稳定引用。
+ */
+const DataMissingCheckBar = memo(function DataMissingCheckBar({
+  onRevealQuestion,
+  onRevealPoint,
+  onRevealLooseImage,
+}: {
+  onRevealQuestion: (questionId: string) => void;
+  onRevealPoint: (pageNumber: number, y: number | null) => void;
+  onRevealLooseImage: (looseImageId: string) => void;
+}) {
+  const { state } = useReviewData();
+  return (
+    <MissingCheckBar
+      state={state}
+      onRevealQuestion={onRevealQuestion}
+      onRevealPoint={onRevealPoint}
+      onRevealLooseImage={onRevealLooseImage}
+    />
+  );
+});
+
+const DataQuestionList = memo(function DataQuestionList({
+  onSelectQuestion,
+  onConfirmSectionSubject,
+  onSelectMaterial,
+  onSelectLooseImage,
+}: {
+  /** 点题 → 选中 + 舞台定位（`revealQuestion`，稳定引用——memo 因此在拖拽帧里照样跳过）。 */
+  onSelectQuestion: (questionId: string) => void;
+  /** 点「学科待确认」→ 立即确认该节学科（`confirmSectionSubject`，稳定引用）。 */
+  onConfirmSectionSubject: (sectionId: string) => void;
+  /** 点共用材料的分组头 → 选中材料 + 定位（`revealMaterial`，稳定引用）。 */
+  onSelectMaterial: (materialId: string) => void;
+  /** 点左栏「题图绑定」的一张图 → 定位 + 打开绑定面板（`revealLooseImage`，稳定引用）。 */
+  onSelectLooseImage: (looseImageId: string) => void;
+}) {
   const { state, dispatch } = useReviewData();
-  return <QuestionList state={state} dispatch={dispatch} />;
+  return (
+    <QuestionList
+      state={state}
+      dispatch={dispatch}
+      onSelectQuestion={onSelectQuestion}
+      onConfirmSectionSubject={onConfirmSectionSubject}
+      onSelectMaterial={onSelectMaterial}
+      onSelectLooseImage={onSelectLooseImage}
+    />
+  );
+});
+
+/**
+ * 共用材料面板（10d §三）——选中了材料时，右栏只显示它（题目那一侧的编辑器、画廊、差异面板、
+ * 操作条都让位，见各自的 `selectedMaterialId` 判断）。回调都是容器里的稳定引用。
+ */
+const DataMaterialEditor = memo(function DataMaterialEditor({
+  busy,
+  onSaveContent,
+  onRemoveMember,
+  onSplit,
+  onSelectQuestion,
+  onClose,
+  onUnbindLooseImage,
+}: {
+  busy: boolean;
+  onSaveContent: (materialId: string, content: string) => Promise<void>;
+  onRemoveMember: (materialId: string, questionId: string) => Promise<void>;
+  onSplit: (materialId: string) => Promise<void>;
+  onSelectQuestion: (questionId: string) => void;
+  onClose: () => void;
+  onUnbindLooseImage: (looseImageId: string) => Promise<void>;
+}) {
+  const { state } = useReviewData();
+  const material = state.selectedMaterialId ? state.materials[state.selectedMaterialId] : undefined;
+  if (!material) return null;
+  const members = material.questionIds.flatMap((id) => {
+    const question = state.questions[id];
+    return question ? [question] : [];
+  });
+  return (
+    <MaterialEditor
+      key={material.id}
+      material={material}
+      sectionLabel={state.sections[material.sectionId]?.label ?? "未分节"}
+      members={members}
+      busy={busy}
+      onSaveContent={(content) => void onSaveContent(material.id, content)}
+      onRemoveMember={(questionId) => void onRemoveMember(material.id, questionId)}
+      onSplit={() => void onSplit(material.id)}
+      onSelectQuestion={onSelectQuestion}
+      onClose={onClose}
+      looseImagesByAssetId={looseImagesByAssetId(state)}
+      onUnbindLooseImage={(looseImageId) => void onUnbindLooseImage(looseImageId)}
+    />
+  );
+});
+
+/**
+ * 待绑定图片的绑定面板（10e §四.1、§八.2.2）——打开了某张图时右栏只显示它（题目编辑器、材料面板、画廊都让位）。勾选
+ * 清单（`looseImageChoices`）、预勾（`looseImageDefaultSelection`）、本卷全部题目（卷面顺序）、本节材料都在这里从
+ * 数据侧 state 解出来，面板本身只管勾选与展示。回调都是容器里的稳定引用。
+ *
+ * `key` 带上状态与当前目标：绑定 / 解除 / 撤销忽略之后、或重取回来（多题绑定新建的材料到了）目标变了，面板重新挂载，
+ * 预勾跟着换成新的；同一状态下的普通重取不重挂，教师正勾着的不会被冲掉。
+ */
+const DataLooseImagePanel = memo(function DataLooseImagePanel({
+  busy,
+  onBind,
+  onRebind,
+  onIgnore,
+  onUnbind,
+  onClose,
+}: {
+  busy: boolean;
+  onBind: (looseImageId: string, target: LooseImageBindTarget) => Promise<void>;
+  onRebind: (looseImageId: string, target: LooseImageBindTarget) => Promise<void>;
+  onIgnore: (looseImageId: string) => Promise<void>;
+  onUnbind: (looseImageId: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { state } = useReviewData();
+  const image = state.selectedLooseImageId ? state.looseImages[state.selectedLooseImageId] : undefined;
+  if (!image) return null;
+  const page = state.pageOrder.map((id) => state.pages[id]).find((item) => item?.pageNumber === image.pageNumber);
+  const questions = questionsInPaperOrder(state).map((question) => ({
+    question,
+    sectionLabel: state.sections[question.sectionId]?.label ?? "未分节",
+  }));
+  const sectionId = looseImageSectionId(state, image);
+  const section = sectionId ? (state.sections[sectionId] ?? null) : null;
+  const sectionMaterials = state.materialOrder.flatMap((id) => {
+    const material = state.materials[id];
+    return material && material.sectionId === sectionId ? [material] : [];
+  });
+  const initialSelection = looseImageDefaultSelection(state, image);
+  const mountKey = `${image.id}:${image.status}:${image.status === "bound" ? initialSelection.join(",") : ""}`;
+  return (
+    <LooseImagePanel
+      key={mountKey}
+      image={image}
+      pageImageUrl={page?.imageUrl ?? null}
+      choices={looseImageChoices(state, image)}
+      initialSelection={initialSelection}
+      questions={questions}
+      section={section}
+      sectionMaterials={sectionMaterials}
+      boundLabel={looseImageTargetLabel(state, image)}
+      busy={busy}
+      onBind={(target) => void onBind(image.id, target)}
+      onRebind={(target) => void onRebind(image.id, target)}
+      onIgnore={() => void onIgnore(image.id)}
+      onUnbind={() => void onUnbind(image.id)}
+      onClose={onClose}
+    />
+  );
+});
+
+/**
+ * 「设为共用材料」面板（10d §三）：列出当前题所在节的全部小题（按题号），当前题默认勾上。
+ * `key={section.id}`：换到另一节的题时勾选重置。
+ */
+const DataMaterialCreatePanel = memo(function DataMaterialCreatePanel({
+  open,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  open: boolean;
+  busy: boolean;
+  onSubmit: (sectionId: string, input: { content: string; questionIds: string[] }) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const { state } = useReviewData();
+  if (!open || state.selectedMaterialId || state.selectedLooseImageId) return null;
+  const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
+  const section = question ? state.sections[question.sectionId] : undefined;
+  if (!question || !section) return null;
+  const inMaterial = new Set(Object.values(state.materials).flatMap((material) => material.questionIds));
+  const candidates: MaterialCandidate[] = state.questionOrder
+    .flatMap((id) => {
+      const item = state.questions[id];
+      return item && item.sectionId === section.id ? [item] : [];
+    })
+    .sort((a, b) => compareQuestionNumbers(a.number.trim(), b.number.trim()))
+    .map((item) => ({ question: item, inMaterial: inMaterial.has(item.id) }));
+  return (
+    <MaterialCreatePanel
+      key={section.id}
+      section={section}
+      candidates={candidates}
+      initialSelected={[question.id]}
+      busy={busy}
+      onSubmit={(input) => void onSubmit(section.id, input)}
+      onCancel={onCancel}
+    />
+  );
 });
 
 const DataQuestionEditor = memo(function DataQuestionEditor({
@@ -1556,6 +2360,7 @@ const DataQuestionEditor = memo(function DataQuestionEditor({
   onTagsSettled: (questionId: string) => void;
 }) {
   const { state, dispatch } = useReviewData();
+  if (state.selectedMaterialId || state.selectedLooseImageId) return null;
   const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
   if (!question) {
     return (
@@ -1577,6 +2382,7 @@ const DataQuestionEditor = memo(function DataQuestionEditor({
       grade={state.document.grade ?? null}
       dispatch={dispatch}
       onTagsSettled={onTagsSettled}
+      documentId={state.document.id}
       currentPage={state.currentPage}
       pageNumbers={state.pageOrder.flatMap((id) => {
         const page = state.pages[id];
@@ -1588,26 +2394,75 @@ const DataQuestionEditor = memo(function DataQuestionEditor({
   );
 });
 
-const DataAssetGallery = memo(function DataAssetGallery() {
+/**
+ * 图片资产画廊——10d §二.5：默认折叠（`key` 按题，不跨题记忆）。教师在舞台上点中了本题的一张图片
+ * （`boxMode === "asset"`）时展开，因为那一刻要改的就是它的用途/字母；之后不会被自动收起。
+ */
+const DataAssetGallery = memo(function DataAssetGallery({
+  looseBusy,
+  onUnbindLooseImage,
+}: {
+  looseBusy: boolean;
+  /** 从待绑定图片绑过来的图的「解除绑定」（10e，稳定引用）。 */
+  onUnbindLooseImage: (looseImageId: string) => Promise<void>;
+}) {
   const { state, dispatch } = useReviewData();
-  const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
+  const question =
+    state.selectedQuestionId && !state.selectedMaterialId && !state.selectedLooseImageId
+      ? state.questions[state.selectedQuestionId]
+      : undefined;
   if (!question) return null;
+  const assetSelected =
+    state.boxMode === "asset" &&
+    state.selectedAssetId !== null &&
+    question.assets.some((asset) => asset.id === state.selectedAssetId);
   return (
-    <AssetGallery
-      question={question}
-      selectedAssetId={state.selectedAssetId}
-      dispatch={dispatch}
-    />
+    <Disclosure
+      key={question.id}
+      className="editor-fold editor-fold-assets"
+      dataKey="assets"
+      initialOpen={assetSelected}
+      revealKey={assetSelected ? state.selectedAssetId : null}
+      summary={
+        <>
+          <span className="editor-fold-title">本题图片</span>
+          <small>{question.assets.length ? `共 ${question.assets.length} 张` : "暂无图片"}</small>
+        </>
+      }
+    >
+      <AssetGallery
+        question={question}
+        selectedAssetId={state.selectedAssetId}
+        dispatch={dispatch}
+        looseImagesByAssetId={looseImagesByAssetId(state)}
+        onUnbindLooseImage={(looseImageId) => void onUnbindLooseImage(looseImageId)}
+        looseBusy={looseBusy}
+      />
+    </Disclosure>
   );
 });
 
+/**
+ * 双路差异面板——10d §二.5：只在**冲突题**上默认展开。`key` 按题：开合与手工修正的草稿都不跨题
+ * 残留（此前同一个实例在题与题之间复用，上一题打开的手工修正输入框会带到下一题）。
+ */
 const DataDiffPanel = memo(function DataDiffPanel() {
   const { state, dispatch } = useReviewData();
-  const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
+  const question =
+    state.selectedQuestionId && !state.selectedMaterialId && !state.selectedLooseImageId
+      ? state.questions[state.selectedQuestionId]
+      : undefined;
   if (!question) return null;
   // 没有任何差异行就不占版面（DiffPanel 自己也会渲染空态，但那是它渲染之后才知道的）。
   if (question.fieldDiffs.length === 0) return null;
-  return <DiffPanel question={question} dispatch={dispatch} />;
+  return (
+    <DiffPanel
+      key={question.id}
+      question={question}
+      dispatch={dispatch}
+      defaultExpanded={question.consistency === "conflict"}
+    />
+  );
 });
 
 interface DataEditorActionsProps {
@@ -1618,6 +2473,8 @@ interface DataEditorActionsProps {
   onReExtract: () => void;
   /** 单题「保存并通过此题」——把当前题标为已入库并立即落库（`status:"approved"`）。 */
   onApproveQuestion: () => void;
+  /** 打开「设为共用材料」面板（10d §三）。 */
+  onCreateMaterial: () => void;
 }
 
 const DataEditorActions = memo(function DataEditorActions({
@@ -1627,8 +2484,11 @@ const DataEditorActions = memo(function DataEditorActions({
   onManualInsert,
   onReExtract,
   onApproveQuestion,
+  onCreateMaterial,
 }: DataEditorActionsProps) {
   const { state } = useReviewData();
+  // 选中的是共用材料：题目操作条让位给材料面板。
+  if (state.selectedMaterialId || state.selectedLooseImageId) return null;
   const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
   const adjusted = question ? state.adjustedQuestionIds.has(question.id) : false;
   // 已经入库的题不再提示"通过"，按钮改为禁用并把当前状态说出来，避免重复点击发空 PATCH。
@@ -1668,6 +2528,16 @@ const DataEditorActions = memo(function DataEditorActions({
         >
           <RefreshCw size={13} /> {reextracting ? "识别中…" : "按新题框重新识别"}
         </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          data-review-create-material
+          disabled={!question}
+          title="把本节里共用同一段材料的几道小题设为一组（阅读材料、实验情境……）"
+          onClick={onCreateMaterial}
+        >
+          <Layers size={13} /> 设为共用材料
+        </button>
       </div>
     </div>
   );
@@ -1680,14 +2550,23 @@ const DataEditorActions = memo(function DataEditorActions({
 // 框，`CropPreview` 要按最新的 bbox 裁剪。把它们 memo 掉就退回"拖拽时预览不动"的旧 bug 了。
 // ---------------------------------------------------------------------------
 
-function ViewPageStage({ stageRef }: { stageRef: RefObject<PageStageHandle | null> }) {
+function ViewPageStage({
+  stageRef,
+  showConnectors,
+}: {
+  stageRef: RefObject<PageStageHandle | null>;
+  showConnectors: boolean;
+}) {
   const { state, dispatch } = useReviewView();
-  return <PageStage state={state} dispatch={dispatch} ref={stageRef} />;
+  return <PageStage state={state} dispatch={dispatch} showConnectors={showConnectors} ref={stageRef} />;
 }
 
 function ViewCropPreview() {
   const { state } = useReviewView();
-  const question = state.selectedQuestionId ? state.questions[state.selectedQuestionId] : undefined;
+  const question =
+    state.selectedQuestionId && !state.selectedMaterialId && !state.selectedLooseImageId
+      ? state.questions[state.selectedQuestionId]
+      : undefined;
   if (!question) return null;
   const page = state.pageOrder.flatMap((id) => {
     const item = state.pages[id];
