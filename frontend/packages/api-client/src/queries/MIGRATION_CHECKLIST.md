@@ -11,11 +11,11 @@ docs/rebuild/09 阶段范围收窄到 AppShell 外壳，不建业务页面（那
 |---|---|---|---|
 | `AppShell.tsx:117` | 切换个人/学校模式 | `qk.tenantSettings()` | 本阶段不适用——契约里还没有 PATCH，模式切换按钮本身没搬（见 docs/rebuild/09 范围决策 3），10 阶段补 PATCH 时一起接 |
 | `AssignmentCreator.tsx:34` | 创建作业后跳转 | 13 阶段自己的 `qk.assignments()`（本阶段的 `qk` 里还没有这个 key，13 阶段按需加） | 待 13 阶段 |
-| `PaperLibrary.tsx:118` | 重命名试卷 | `qk.paperLibrary()` / `qk.paper(id)` | 待 12 阶段 |
-| `PaperLibrary.tsx:129` | 移动试卷（文件夹） | `qk.paperLibrary()` | 待 12 阶段 |
-| `PaperLibrary.tsx:136` | 删除试卷 | `qk.paperLibrary()` | 待 12 阶段 |
-| `PaperLibrary.tsx:144` | 复制试卷 | `qk.paperLibrary()` | 待 12 阶段 |
-| `PaperLibrary.tsx:152` | 其他试卷库批量操作 | `qk.paperLibrary()` | 待 12 阶段 |
+| `PaperLibrary.tsx:118` | 重命名试卷 | `invalidatePapers` / `qk.paperLibrary()` | **已替换（12，`queries/papers.ts::useUpdatePaperMeta`）** |
+| `PaperLibrary.tsx:129` | 移动试卷（文件夹） | `invalidatePapers` / `qk.paperLibrary()` | **已替换（12，`queries/papers.ts::useUpdatePaperMeta`）** |
+| `PaperLibrary.tsx:136` | 删除试卷 | `invalidatePapers` / `qk.paperLibrary()` | **已替换（12，`queries/papers.ts::useDeletePaper`）** |
+| `PaperLibrary.tsx:144` | 复制试卷 | `invalidatePapers` / `qk.paperLibrary()` | **已替换（12，`queries/papers.ts::useCopyPaper`）** |
+| `PaperLibrary.tsx:152` | 其他试卷库批量操作 | `invalidatePapers` / `qk.paperLibrary()` | **已替换（12，`queries/papers.ts::useCreatePaper`/`useSavePaper`，及 `queries/paperFolders.ts` 的三个文件夹 mutation）** |
 | `QuestionBank.tsx:363`（`window.location.reload()`） | 采用变式后整页刷新 | `qk.bankOverview(filters)` / `qk.question(id)` | 待 11 阶段 |
 | `RecentDocuments.tsx:120` | 删除文档 | `qk.documents()` | 待 10 阶段 |
 | `RecentDocuments.tsx:167` | 重试识别 | `qk.documents()` / `qk.document(id)` | 待 10 阶段 |

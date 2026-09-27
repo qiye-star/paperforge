@@ -124,6 +124,35 @@ describe("fetchApprovedQuestions", () => {
     const url = new URL(calls[0]!.url, "http://x");
     expect(url.searchParams.getAll("ids")).toEqual(["q-1", "q-2", "q-3"]);
   });
+
+  it("250 个 id → 3 次请求（100/100/50），结果按首次出现顺序合并去重（R18）", async () => {
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calls.push({ url, init });
+        const requestedIds = new URL(url, "http://x").searchParams.getAll("ids");
+        const questions = requestedIds.map((id) => ({ id }) as unknown as BankQuestion);
+        // 模拟第 3 批里有一道题被服务端换成了主版本（R22），恰好与第 1 批的 q-1 撞了同一张卡片——
+        // 去重必须把这张多出来的重复卡片丢掉，且不能打乱 q-1 已经确定的（首次出现的）位置。
+        if (requestedIds[0] === "q-201") questions.push({ id: "q-1" } as unknown as BankQuestion);
+        return new Response(JSON.stringify(questions), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    const ids = Array.from({ length: 250 }, (_, index) => `q-${index + 1}`);
+    const result = await fetchApprovedQuestions(ids);
+
+    expect(calls).toHaveLength(3);
+    expect(calls.map((call) => new URL(call.url, "http://x").searchParams.getAll("ids").length)).toEqual([
+      100, 100, 50,
+    ]);
+    expect(result).toHaveLength(250);
+    expect(result.map((question) => question.id)).toEqual(ids);
+  });
 });
 
 describe("updateTeacherProfile", () => {

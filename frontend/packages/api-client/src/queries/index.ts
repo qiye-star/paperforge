@@ -44,3 +44,7 @@ export * from "./questionFolders";
 export * from "./questionBulk";
 // docs/rebuild/11 §4.1/§4.3（Task 11b）：变式生成、按运行/幂等键查询、采用与放弃。
 export * from "./variations";
+// docs/rebuild/12 §4.1（Task 9）：试卷读写、卷库文件夹、我的模板。
+export * from "./papers";
+export * from "./paperFolders";
+export * from "./paperTemplates";

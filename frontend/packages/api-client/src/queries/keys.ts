@@ -38,4 +38,9 @@ export const qk = {
   // docs/rebuild/11 §4.1（Task 11b）：变式运行——按 runId 直查，与按幂等键查（生成期间轮询，Task 16）分开建 key。
   variationRun: (id: string) => ["variation-runs", id] as const,
   variationRunByKey: (key: string) => ["variation-runs", "by-key", key] as const,
+  // docs/rebuild/12 §4.1（Task 9）：打印数据每次打开都重新签名（staleTime/gcTime 0），单独按
+  // variant 建 key，避免学生卷/解析卷互相顶掉对方的缓存条目。
+  paperPrintData: (id: string, variant: "student" | "answers") => ["papers", id, "print", variant] as const,
+  // 我的模板按当前试卷的学科/学段过滤（R22）。
+  paperTemplates: (subject: string, stage: string) => ["paper-templates", subject, stage] as const,
 } as const;
