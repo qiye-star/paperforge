@@ -674,6 +674,15 @@ async def find_merge_targets(
 
 
 @dataclass(frozen=True, slots=True)
+class GeneratedFrom:
+    """变式题是从哪道题生成的：父题（``parent_question_id``）**现在**所在的文档、节与题号。"""
+
+    document_name: str
+    section_label: str
+    number: str
+
+
+@dataclass(frozen=True, slots=True)
 class SourceRow:
     question_id: UUID
     document_id: UUID
@@ -681,9 +690,14 @@ class SourceRow:
     section_label: str
     number: str
     uploaded_at: datetime
+    #: 合成文档恒为真——它没有原卷，``source_removed_at`` 在这里兼作写锁（变式采用时写入）。
     source_removed: bool
     has_answer: bool
     answer: str
+    #: ``generated`` = 变式采用时合成的文档（``mime_type = application/x-jianti-generated``）。
+    origin: Literal["original", "generated"]
+    #: 只有 ``generated`` 才可能有；父题已被删除（``parent_question_id`` 置空）时为 ``None``。
+    generated_from: GeneratedFrom | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -699,7 +713,8 @@ class Provenance:
 async def load_source_rows(
     session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
 ) -> dict[UUID, SourceRow]:
-    """一次 join 取这批题各自的来源（文档名、节、题号、上传时间）。"""
+    """一次 join 取这批题各自的来源（文档名、节、题号、上传时间）；其中有合成文档里的变式题时，再一次 join
+    取它们父题的出处（``generated_from``）——没有变式题就只有第一条查询。"""
     if not question_ids:
         return {}
     rows = (
@@ -710,9 +725,11 @@ async def load_source_rows(
                 Question.number,
                 Question.answer,
                 Question.answer_status,
+                Question.parent_question_id,
                 Document.name,
                 Document.created_at,
                 Document.source_removed_at,
+                Document.mime_type,
                 DocumentSection.label,
             )
             .join(Document, Document.id == Question.document_id)
@@ -720,8 +737,28 @@ async def load_source_rows(
             .where(Question.tenant_id == tenant_id, Question.id.in_(list(dict.fromkeys(question_ids))))
         )
     ).all()
-    return {
-        question_id: SourceRow(
+    parent_ids = [
+        row.parent_question_id
+        for row in rows
+        if row.mime_type == GENERATED_DOCUMENT_MIME and row.parent_question_id is not None
+    ]
+    parents = await _load_generated_from(session, tenant_id=tenant_id, question_ids=parent_ids)
+    result: dict[UUID, SourceRow] = {}
+    for (
+        question_id,
+        document_id,
+        number,
+        answer,
+        answer_status,
+        parent_id,
+        name,
+        created_at,
+        removed_at,
+        mime_type,
+        label,
+    ) in rows:
+        generated = mime_type == GENERATED_DOCUMENT_MIME
+        result[question_id] = SourceRow(
             question_id=question_id,
             document_id=document_id,
             document_name=name,
@@ -731,25 +768,37 @@ async def load_source_rows(
             source_removed=removed_at is not None,
             has_answer=has_answer(answer_status=answer_status, answer=answer),
             answer=answer,
+            origin="generated" if generated else "original",
+            generated_from=parents.get(parent_id) if generated and parent_id is not None else None,
         )
-        for (
-            question_id,
-            document_id,
-            number,
-            answer,
-            answer_status,
-            name,
-            created_at,
-            removed_at,
-            label,
-        ) in rows
+    return result
+
+
+async def _load_generated_from(
+    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+) -> dict[UUID, GeneratedFrom]:
+    """变式父题的出处（文档名、节、题号），按父题 id。父题一定是原卷题（变式不能再生成变式）。"""
+    if not question_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(Question.id, Document.name, DocumentSection.label, Question.number)
+            .join(Document, Document.id == Question.document_id)
+            .join(DocumentSection, DocumentSection.id == Question.section_id)
+            .where(Question.tenant_id == tenant_id, Question.id.in_(list(dict.fromkeys(question_ids))))
+        )
+    ).all()
+    return {
+        question_id: GeneratedFrom(document_name=name, section_label=label, number=number)
+        for question_id, name, label, number in rows
     }
 
 
 async def load_provenance(
     session: AsyncSession, *, tenant_id: UUID, questions: Sequence[Question]
 ) -> dict[UUID, Provenance]:
-    """这批题各自的来源与合并信息（§4.5 ``sources`` / ``merge``）。固定三条查询，不随题数增长。"""
+    """这批题各自的来源与合并信息（§4.5 ``sources`` / ``merge``）。固定三条查询（其中有变式题时多一条
+    取父题出处），不随题数增长。"""
     group_ids = list(
         {question.merge_group_id for question in questions if question.merge_group_id is not None}
     )

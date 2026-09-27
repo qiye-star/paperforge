@@ -594,6 +594,8 @@ describe("QuestionList · 10f §六 合并小标记", () => {
     number: "2",
     uploadedAt: "2026-09-27T02:49:00Z",
     sourceRemoved: false,
+    origin: "original" as const,
+    generatedFrom: null,
     hasAnswer: true,
   };
 

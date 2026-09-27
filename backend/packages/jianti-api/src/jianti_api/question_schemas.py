@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import Field, field_validator
@@ -57,11 +57,20 @@ class TagOut(CamelModel):
     source: TagSource = TagSource.MANUAL
 
 
+class QuestionGeneratedFromOut(CamelModel):
+    """变式题是从哪道题生成的：父题现在所在的文档、节与题号。"""
+
+    document_name: str
+    section_label: str
+    number: str
+
+
 class QuestionSourceOut(CamelModel):
     """10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。
 
     副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``
-    的 ``formatQuestionSource``）。
+    的 ``formatQuestionSource``）。``origin = generated`` 的来源是变式采用时合成的文档：没有原卷、没有审核台，
+    ``uploadedAt`` 是采用时间，显示时用 ``generatedFrom`` 写出处。
     """
 
     question_id: UUID
@@ -70,9 +79,13 @@ class QuestionSourceOut(CamelModel):
     section_label: str
     number: str
     uploaded_at: datetime
-    #: 原卷 PDF 已被「只移除原卷」删掉（题目还在）。
+    #: 原卷 PDF 已被「只移除原卷」删掉（题目还在）。合成文档恒为真（它没有原卷，这一位兼作写锁）。
     source_removed: bool
     has_answer: bool
+    #: ``generated`` = 变式采用时合成的文档（与 ``BankQuestionDocumentOut.origin`` 同一判定）。
+    origin: Literal["original", "generated"]
+    #: 只有 ``generated`` 才有：父题的出处；父题已被删除时为 ``null``。
+    generated_from: QuestionGeneratedFromOut | None
 
 
 class QuestionMergeOut(CamelModel):
@@ -178,6 +191,16 @@ def source_out(row: SourceRow) -> QuestionSourceOut:
         uploaded_at=row.uploaded_at,
         source_removed=row.source_removed,
         has_answer=row.has_answer,
+        origin=row.origin,
+        generated_from=(
+            QuestionGeneratedFromOut(
+                document_name=row.generated_from.document_name,
+                section_label=row.generated_from.section_label,
+                number=row.generated_from.number,
+            )
+            if row.generated_from is not None
+            else None
+        ),
     )
 
 

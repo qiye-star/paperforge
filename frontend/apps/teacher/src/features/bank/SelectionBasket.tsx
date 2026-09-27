@@ -19,7 +19,7 @@ import { useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, FilePlus2, ShoppingBasket, Trash2, X } from "lucide-react";
 import { Link } from "react-router";
 import { MathText } from "@jianti/ui";
-import { typeLabels } from "@jianti/domain";
+import { formatQuestionSource, typeLabels } from "@jianti/domain";
 
 import { buildDeleteConfirmMessage, type BankQuestionOut } from "./BulkActions";
 
@@ -33,6 +33,29 @@ export interface SelectionBasketProps {
   onClear: () => void;
   /** 「永久删除」——确认后才会调用，见文件头注释。 */
   onDelete: () => void;
+}
+
+/**
+ * 一条已选题的文字：类型 · 原题号、题干、来源文档名。变式题（住在合成文档里）同题卡顶部的规则：不写「原题号」（那是
+ * 合成文档里的序号）与合成文档名；篮子里没有单独的来源行，出处就写在这里——`formatQuestionSource` 的
+ * 「AI 变式 · 由《2021答案》数学部分第 11 题生成」。
+ */
+function BasketItemText({ question }: { question: BankQuestionOut }) {
+  const generated = question.document.origin === "generated";
+  const own = question.sources?.[0];
+  const source = generated ? (own ? formatQuestionSource(own).title : null) : question.document.documentName;
+  return (
+    <div>
+      <span>
+        {typeLabels[question.type]}
+        {generated ? null : ` · 原题号 ${question.number}`}
+      </span>
+      <p>
+        <MathText text={question.stem} />
+      </p>
+      {source ? <small>{source}</small> : null}
+    </div>
+  );
 }
 
 export function SelectionBasket({ items, onMove, onRemove, onClear, onDelete }: SelectionBasketProps) {
@@ -94,15 +117,7 @@ export function SelectionBasket({ items, onMove, onRemove, onClear, onDelete }: 
           {items.map((question, index) => (
             <li key={question.id}>
               <b>{index + 1}</b>
-              <div>
-                <span>
-                  {typeLabels[question.type]} · 原题号 {question.number}
-                </span>
-                <p>
-                  <MathText text={question.stem} />
-                </p>
-                <small>{question.document.documentName}</small>
-              </div>
+              <BasketItemText question={question} />
               <div className="basket-item-actions">
                 <button
                   type="button"

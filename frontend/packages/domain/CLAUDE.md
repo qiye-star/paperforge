@@ -12,6 +12,8 @@
 > （「2021答案 · 数学部分 · 第 11 题」/「9月27日 10:49 上传[ · 原卷已移除]」，本机时区，无时区后缀按 UTC），另有
 > `questionSourceDocumentTitle`（去 `.pdf`）与 `questionSourceLocation`（节名 · 第 N 题）供审核台拼「《2021答案》· …」。
 > 入参是结构类型 `QuestionSourceFields`（本包不能 import 生成类型）；审核台、题库卡片、组卷已选题共用这一处。
+> 11 验收后：`origin = "generated"`（变式采用时的合成文档）另写「AI 变式 · 由《2021答案》数学部分第 11 题生成」/「9月27日 23:48」
+> （出处取 `generatedFrom`，父题已删退回合成文档名；不写「上传」「原卷已移除」——合成文档的 `sourceRemoved` 恒为真，是写锁）。
 
 ## `pdf/`：双路解析路径 A（08b）
 

@@ -417,6 +417,8 @@ describe("MissingCheckBar · 10f §六 入库后合并", () => {
       number: "2",
       uploadedAt: "2026-09-27T02:49:00Z",
       sourceRemoved: false,
+      origin: "original" as const,
+      generatedFrom: null,
       hasAnswer: true,
     },
     hasAnswer: true,

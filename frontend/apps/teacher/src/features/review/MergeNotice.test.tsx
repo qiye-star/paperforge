@@ -28,6 +28,8 @@ function source(over: Partial<ReviewQuestionSource> & { questionId: string }): R
     number: "11",
     uploadedAt: LOCAL_1049,
     sourceRemoved: false,
+    origin: "original",
+    generatedFrom: null,
     hasAnswer: true,
     ...over,
   };

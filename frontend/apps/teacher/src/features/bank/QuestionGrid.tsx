@@ -8,9 +8,10 @@
  * `useOptOutQuestionMerge`，12 阶段的 `QuestionPicker` 复用同一套组件时不需要这两个能力，
  * 容器可以传空实现）。
  */
-import { ChevronLeft, ChevronRight, Check, FolderOpen, LoaderCircle } from "lucide-react";
+import { ChevronLeft, ChevronRight, Check, FolderOpen, LoaderCircle, SearchX } from "lucide-react";
 
 import type { components } from "@jianti/api-client";
+import type { BankEmptyReason } from "./bankFilters";
 import { QuestionCard } from "./QuestionCard";
 
 export type BankQuestionOut = components["schemas"]["BankQuestionOut"];
@@ -35,7 +36,15 @@ export interface QuestionGridProps {
   onPageChange: (page: number) => void;
   /** 追加在 `.bank-content` 后面的类名——题库页的资源管理器布局传 `explorer-content`，弹窗里复用时不传。 */
   className?: string;
+  /** 列表为空时说哪一句（`bankFilters.ts::bankEmptyReason`）；缺省「没有符合条件的题目」。 */
+  emptyReason?: BankEmptyReason;
 }
+
+const EMPTY_TITLES: Record<BankEmptyReason, string> = {
+  folder: "这个文件夹还是空的",
+  unfiled: "没有未分类的题目",
+  filtered: "没有符合条件的题目",
+};
 
 export function QuestionGrid({
   items,
@@ -53,6 +62,7 @@ export function QuestionGrid({
   pagination,
   onPageChange,
   className,
+  emptyReason = "filtered",
 }: QuestionGridProps) {
   const allPageSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id));
 
@@ -105,8 +115,8 @@ export function QuestionGrid({
 
       {!items.length && !isFetching ? (
         <div className="empty-state explorer-empty">
-          <FolderOpen size={42} />
-          <h2>这个文件夹还是空的</h2>
+          {emptyReason === "filtered" ? <SearchX size={42} /> : <FolderOpen size={42} />}
+          <h2>{EMPTY_TITLES[emptyReason]}</h2>
         </div>
       ) : null}
 

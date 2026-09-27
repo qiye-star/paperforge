@@ -9,8 +9,9 @@
  * 「来源行」（10f §七、决策 43）：`sources[0]` 是主版本（服务端 `load_provenance` 保证），卡片底部始终显示它的
  * `formatQuestionSource`；在合并组里（`merge` 非空）时这一行也带「拆开」（同审核台 `MergeNotice`「本题是主版本」
  * 分支——没有「设为主版本」，它已经是了，但「拆开」照给，后端 `optOutQuestionMerge` 对主版本一样生效）。`sources`
- * 还有其余来源时折叠成「另见 N 份」，展开才看得到；这几行非主版本给「设为主版本」、每条都给「拆开」。生成的合成
- * 文档（`document.origin === "generated"`）没有审核台，来源是它自己时不给链接，只是纯文字。
+ * 还有其余来源时折叠成「另见 N 份」，展开才看得到；这几行非主版本给「设为主版本」、每条都给「拆开」。变式采用时
+ * 合成的文档（来源的 `origin === "generated"`）没有审核台，不给链接，只是纯文字；它的来源行由 `formatQuestionSource`
+ * 写成「AI 变式 · 由《2021答案》数学部分第 11 题生成」+ 采用时间（没有「原卷已移除」）。
  */
 import { useState } from "react";
 import { Link } from "react-router";
@@ -59,19 +60,18 @@ const VARIATION_BLOCKED_TITLES: Record<NonNullable<BankQuestionOut["variationBlo
 /** 拆开没有撤销入口——确认文案照抄审核台 `ReviewPage.tsx::optOutMergeNow` 的「已在组里」分支。 */
 const OPT_OUT_CONFIRM_MESSAGE = "把这道题从题库的合并卡片里拆出来？它会单独成卡，以后也不再自动合并（不能撤销）。";
 
-/** 生成的合成文档没有审核台：来源恰好是这道题自己所在的那份生成文档时不给链接，只显示文字。 */
-function sourceIsLinkable(source: QuestionSourceOut, question: BankQuestionOut): boolean {
-  const isOwnDocument = source.documentId === question.document.documentId;
-  return !(isOwnDocument && question.document.origin === "generated");
+/** 变式采用时合成的文档没有审核台：这样的来源不给链接，只显示文字。 */
+function sourceIsLinkable(source: QuestionSourceOut): boolean {
+  return source.origin !== "generated";
 }
 
 function sourceReviewHref(source: QuestionSourceOut): string {
   return `${reviewRoutePath(source.documentId)}?question=${encodeURIComponent(source.questionId)}`;
 }
 
-function SourceLabel({ source, question }: { source: QuestionSourceOut; question: BankQuestionOut }) {
+function SourceLabel({ source }: { source: QuestionSourceOut }) {
   const { title } = formatQuestionSource(source);
-  if (!sourceIsLinkable(source, question)) return <span data-question-source-link={source.questionId}>{title}</span>;
+  if (!sourceIsLinkable(source)) return <span data-question-source-link={source.questionId}>{title}</span>;
   return (
     <Link to={sourceReviewHref(source)} data-question-source-link={source.questionId}>
       {title}
@@ -98,7 +98,7 @@ function CardSourceRow({
 
   return (
     <div className="question-source-row" data-question-source-main={main.questionId}>
-      <SourceLabel source={main} question={question} />
+      <SourceLabel source={main} />
       <small>{detail}</small>
       {question.merge?.answersDisagree ? (
         <em className="merge-notice-warning" data-source-answers-disagree>
@@ -135,7 +135,7 @@ function CardSourceRow({
         <ul className="question-source-others" data-question-source-others>
           {others.map((source) => (
             <li key={source.questionId} data-question-source-other={source.questionId}>
-              <SourceLabel source={source} question={question} />
+              <SourceLabel source={source} />
               <small>{formatQuestionSource(source).detail}</small>
               {source.questionId !== mainQuestionId ? (
                 <button
@@ -348,13 +348,16 @@ export function QuestionCard({
   onSetMain,
   onOptOut,
 }: QuestionCardProps) {
+  // 变式题住在合成文档里：文档名「AI 变式 · 2021答案.pdf」与题号（合成文档里的序号）都不是原题的，出处交给底部来源行
+  // （「由《2021答案》数学部分第 11 题生成」）；年份 / 地区 / 教材 / 学校 / 考试类型是从原卷继承的，照常显示。
+  const generated = question.document.origin === "generated";
   const sourceLabel = [
     question.document.year,
     question.document.region,
     question.document.textbook,
     question.document.school,
     question.document.examType,
-    question.document.documentName,
+    generated ? null : question.document.documentName,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -381,10 +384,10 @@ export function QuestionCard({
           <span>
             {question.document.grade} · {question.document.subject}
           </span>
-          <span className="source-label" title={question.document.documentName}>
+          <span className="source-label" title={generated ? undefined : question.document.documentName}>
             {sourceLabel}
           </span>
-          <span className="source-question-number">· 原题号 {question.number}</span>
+          {generated ? null : <span className="source-question-number">· 原题号 {question.number}</span>}
           <VariationBadges question={question} />
           {question.answerStatus === "missing" ? (
             <span className="pill gray" data-answer-missing>

@@ -137,6 +137,8 @@ function source(questionId: string, documentName: string): QuestionSourceOut {
     questionId,
     sectionLabel: "一、选择题",
     sourceRemoved: false,
+    origin: "original",
+    generatedFrom: null,
     uploadedAt: "2026-09-20T08:00:00Z",
   };
 }
@@ -507,6 +509,38 @@ describe("BankPage——检索状态进 URL", () => {
 
     expect(currentParams().toString()).toBe("folderId=f-1");
     expect(searchInput()?.value).toBe("");
+  });
+});
+
+describe("BankPage——空状态文案", () => {
+  const empty = { items: [], pagination: { page: 1, pageCount: 0, pageSize: 30, total: 0 } };
+
+  function emptyStateText(): string {
+    return query(".bank-explorer .empty-state")?.textContent ?? "";
+  }
+
+  it("有检索条件、没有结果：「没有符合条件的题目」（不说「文件夹」）", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview(empty)));
+    await renderPage("/bank?q=函数");
+    await waitFor(() => emptyStateText() !== "", "空状态出现");
+    expect(emptyStateText()).toContain("没有符合条件的题目");
+    expect(emptyStateText()).not.toContain("文件夹");
+  });
+
+  it("没选文件夹、也没有检索条件：同样是「没有符合条件的题目」", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview(empty)));
+    await renderPage("/bank");
+    await waitFor(() => emptyStateText() !== "", "空状态出现");
+    expect(emptyStateText()).toContain("没有符合条件的题目");
+  });
+
+  it("在自建文件夹里、没有检索条件：「这个文件夹还是空的」", async () => {
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(overview({ ...empty, folders: [makeFolder({ id: "f-1", name: "期中卷" })] })),
+    );
+    await renderPage("/bank?folderId=f-1");
+    await waitFor(() => emptyStateText() !== "", "空状态出现");
+    expect(emptyStateText()).toContain("这个文件夹还是空的");
   });
 });
 

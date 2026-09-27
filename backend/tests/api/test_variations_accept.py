@@ -631,6 +631,53 @@ async def test_promoted_variation_is_in_the_bank_and_cannot_seed_another_generat
     assert again.json()["extra"]["reason"] == "is_variation"
 
 
+async def test_promoted_variation_source_names_the_question_it_was_generated_from(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    scripted: dict[str, Any],
+) -> None:
+    """合成文档那条来源标 ``origin = generated`` 并带父题的出处（文档、节、题号），卡片据此写「由《…》
+    第 N 题生成」而不是合成文档自己的名字 + 节名 + 题号。``sourceRemoved`` 照旧为真（合成文档的写锁），
+    前端按 ``origin`` 不显示「原卷已移除」。原卷题那条是 ``original``、``generatedFrom`` 为空；父题不在了
+    （``parent_question_id`` 被置空）时 ``generatedFrom`` 也为空。
+    """
+    await _seed_profile(session_factory)
+    source = await _seed_source(session_factory, seeded_teacher, number="11")
+    run = await _generated_run(client, mint_token(), source)
+    accepted = await _accept(client, mint_token(), run["runId"], [run["candidates"][0]["id"]])
+    assert accepted.status_code == 200, accepted.text
+    promoted = accepted.json()["questions"][0]
+
+    expected_from = {"documentName": "示例试卷", "sectionLabel": "第一部分", "number": "11"}
+    [own] = promoted["sources"]
+    assert own["origin"] == "generated"
+    assert own["generatedFrom"] == expected_from
+    assert (own["documentName"], own["sectionLabel"], own["number"]) == ("AI 变式 · 示例试卷", "AI 变式", "1")
+    assert own["sourceRemoved"] is True
+
+    overview = await client.get("/bank/overview", headers=_auth(mint_token()))
+    assert overview.status_code == 200, overview.text
+    items = {item["id"]: item for item in overview.json()["items"]}
+    assert items[promoted["id"]]["sources"][0]["origin"] == "generated"
+    assert items[promoted["id"]]["sources"][0]["generatedFrom"] == expected_from
+    [original] = items[str(source.question.id)]["sources"]
+    assert original["origin"] == "original"
+    assert original["generatedFrom"] is None
+
+    async with session_factory() as session:
+        await session.execute(
+            update(Question).where(Question.id == UUID(promoted["id"])).values(parent_question_id=None)
+        )
+        await session.commit()
+    detail = await client.get(f"/questions/{promoted['id']}", headers=_auth(mint_token()))
+    assert detail.status_code == 200, detail.text
+    [orphan] = detail.json()["sources"]
+    assert orphan["origin"] == "generated"
+    assert orphan["generatedFrom"] is None
+
+
 async def test_long_source_document_name_is_truncated_to_180_characters(
     client: AsyncClient,
     session_factory: SessionFactory,

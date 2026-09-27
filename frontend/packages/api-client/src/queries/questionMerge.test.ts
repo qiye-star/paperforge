@@ -34,6 +34,8 @@ const SOURCE = {
   number: "11",
   uploadedAt: "2026-09-27T02:49:00Z",
   sourceRemoved: false,
+  origin: "original" as const,
+  generatedFrom: null,
   hasAnswer: true,
 };
 

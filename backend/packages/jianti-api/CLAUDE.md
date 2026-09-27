@@ -49,6 +49,8 @@
 > `deps.py::scoped_model`（`MeteredModel` 套短会话 `ScopedQuotaRepository`/`ScopedUsageRepository`，专供
 > 会跑几分钟模型调用的端点用，避免 `Depends(model)` 那样让请求 session 在模型调用期间挂着不提交）；
 > `files_acl.py` 新增批量的 `sign_document_download_urls`（题库总览一次性签完一页题的全部图，不再逐个查）。
+> 11 验收后：`QuestionSourceOut` 加 `origin`（`original`/`generated`）与 `generatedFrom`（`QuestionGeneratedFromOut`：变式父题的
+> 文档名 / 节 / 题号，父题已删为 `null`），`sourceRemoved` 不变（合成文档恒为真）。
 
 ## 结构
 

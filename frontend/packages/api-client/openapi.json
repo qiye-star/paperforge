@@ -5017,6 +5017,30 @@
         "title": "QuestionFolderUpdateRequest",
         "type": "object"
       },
+      "QuestionGeneratedFromOut": {
+        "description": "变式题是从哪道题生成的：父题现在所在的文档、节与题号。",
+        "properties": {
+          "documentName": {
+            "title": "Documentname",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "sectionLabel": {
+            "title": "Sectionlabel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documentName",
+          "sectionLabel",
+          "number"
+        ],
+        "title": "QuestionGeneratedFromOut",
+        "type": "object"
+      },
       "QuestionMergeOut": {
         "description": "10f §4.5（决策 42）：这道题所在的合并组（同一道题的几份）。\n\n不在组里时 ``QuestionOut.merge`` 为 ``null``。",
         "properties": {
@@ -5754,7 +5778,7 @@
         "type": "object"
       },
       "QuestionSourceOut": {
-        "description": "10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。\n\n副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``\n的 ``formatQuestionSource``）。",
+        "description": "10f §4.5（决策 43）：一道题的来源——哪份文档、哪一节、第几题、什么时候上传的。\n\n副本可能同名，只有上传时间分得开，所以 ``uploadedAt`` 始终给出（显示规则见 ``@jianti/domain``\n的 ``formatQuestionSource``）。``origin = generated`` 的来源是变式采用时合成的文档：没有原卷、没有审核台，\n``uploadedAt`` 是采用时间，显示时用 ``generatedFrom`` 写出处。",
         "properties": {
           "documentId": {
             "format": "uuid",
@@ -5765,12 +5789,30 @@
             "title": "Documentname",
             "type": "string"
           },
+          "generatedFrom": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionGeneratedFromOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hasAnswer": {
             "title": "Hasanswer",
             "type": "boolean"
           },
           "number": {
             "title": "Number",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "original",
+              "generated"
+            ],
+            "title": "Origin",
             "type": "string"
           },
           "questionId": {
@@ -5800,7 +5842,9 @@
           "number",
           "uploadedAt",
           "sourceRemoved",
-          "hasAnswer"
+          "hasAnswer",
+          "origin",
+          "generatedFrom"
         ],
         "title": "QuestionSourceOut",
         "type": "object"
