@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from typing import Any, NamedTuple
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import pytest_asyncio
@@ -72,6 +73,7 @@ class SeededPrintPaper(NamedTuple):
     question_id: UUID
     fill_question_id: UUID
     answer_asset_id: UUID
+    answer_asset_storage_key: str
     question_asset_id: UUID
     option_asset_ids: dict[str, UUID]
     material_id: UUID
@@ -151,6 +153,7 @@ async def print_paper(session_factory: SessionFactory, seeded_teacher: SeededTea
         question_asset_id = uuid4()
         option_asset_ids = {"A": uuid4(), "B": uuid4(), "D": uuid4()}
         answer_asset_id = uuid4()
+        answer_asset_storage_key = _crop_key(document.id, question.id, answer_asset_id)
         session.add(
             QuestionAsset(
                 id=question_asset_id,
@@ -191,7 +194,7 @@ async def print_paper(session_factory: SessionFactory, seeded_teacher: SeededTea
                 kind=AssetKind.FIGURE,
                 role=AssetRole.ANSWER,
                 label="答案图",
-                crop_key=_crop_key(document.id, question.id, answer_asset_id),
+                crop_key=answer_asset_storage_key,
                 native_width=400,
                 native_height=300,
                 bbox=_BBOX,
@@ -256,6 +259,7 @@ async def print_paper(session_factory: SessionFactory, seeded_teacher: SeededTea
             question_id=question.id,
             fill_question_id=fill_question.id,
             answer_asset_id=answer_asset_id,
+            answer_asset_storage_key=answer_asset_storage_key,
             question_asset_id=question_asset_id,
             option_asset_ids=option_asset_ids,
             material_id=material.id,
@@ -289,6 +293,11 @@ async def test_student_variant_has_no_answer_text_analysis_or_answer_assets(
     assert FILL_ANSWER_TEXT not in body_text
     assert FILL_ANALYSIS_TEXT not in body_text
     assert str(print_paper.answer_asset_id) not in body_text
+    # 答案图的原始存储 key（含 asset id）也不能以任何形式出现——既不是裸字符串，也不是
+    # 签名 URL 查询串里 URL 编码之后的形式（这条图本该在剥变体那一步就从待签名列表里消失，
+    # 不是"签出来了、只是前端不显示"）。
+    assert print_paper.answer_asset_storage_key not in body_text
+    assert quote(print_paper.answer_asset_storage_key, safe="") not in body_text
 
     payload = response.json()
     assert payload["variant"] == "student"
@@ -325,6 +334,8 @@ async def test_student_variant_material_has_content_and_assets(
     assert material["content"] == MATERIAL_CONTENT
     assert len(material["assets"]) == 1
     assert material["assets"][0]["url"] is not None
+    # 材料图同样按 600 秒签（不是题图专属的路径）。
+    assert "expires=600" in material["assets"][0]["url"]
 
 
 # ── 解析卷 ────────────────────────────────────────────────────────────────────
@@ -419,3 +430,120 @@ async def test_item_still_prints_after_question_reverts_to_needs_human_review(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert any(i["questionId"] == str(print_paper.question_id) for i in payload["items"])
+
+
+# ── 脏存储态设置回落（控制方 review：settings_from_stored 必须与 PaperSettingsIO 边界一致，
+# 见 jianti_domains.papers.settings 与 tests/unit/test_paper_settings.py）────────────────────
+
+_ONE_SECTION_SETTINGS: dict[str, Any] = {
+    "version": 1,
+    "presetKey": "zhongkao_math",
+    "subject": "数学",
+    "stage": "middle",
+    "columns": 1,
+    "showCandidateInfo": True,
+    "notice": "",
+    "sections": [
+        {
+            "id": "choice",
+            "title": "选择题",
+            "acceptedTypes": ["single"],
+            "defaultScore": 5,
+            "scoreSequence": [],
+        }
+    ],
+}
+
+#: 三种"psql 直接插进去的脏行"形状——完全不合 v1 形状、subject 只有空白、分值字符串是 "NaN"。
+DIRTY_SETTINGS_CASES: dict[str, dict[str, Any]] = {
+    "empty_object": {},
+    "whitespace_subject": {**_ONE_SECTION_SETTINGS, "subject": "   "},
+    "nan_score": {
+        **_ONE_SECTION_SETTINGS,
+        "sections": [{**_ONE_SECTION_SETTINGS["sections"][0], "defaultScore": "NaN"}],
+    },
+}
+
+
+class SeededDirtySettingsPapers(NamedTuple):
+    paper_ids: dict[str, UUID]
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def dirty_settings_papers(
+    session_factory: SessionFactory, seeded_teacher: SeededTeacher
+) -> SeededDirtySettingsPapers:
+    """三份 ``papers.settings`` 直接写成脏 JSON 的卷（不经 ``POST /papers``，那条写路径本来就会拒绝
+    这些值——这里模拟的是已经在库里的历史脏数据，或者运维用 ``psql`` 手改过的行）。每份卷各带一道
+    合法的题，好让 ``GET /papers/{id}``/打印数据能正常组装出条目，不被"零条目"的另一条规则挡住。
+    """
+    async with session_factory() as session:
+        document = Document(
+            tenant_id=seeded_teacher.home_tenant.id,
+            name="脏设置种子卷",
+            mime_type="application/pdf",
+            page_count=1,
+            status=DocumentStatus.COMPLETE,
+        )
+        session.add(document)
+        await session.flush()
+        section = DocumentSection(
+            tenant_id=seeded_teacher.home_tenant.id, document_id=document.id, ordinal=1, label="第一节"
+        )
+        session.add(section)
+        await session.flush()
+        question = Question(
+            tenant_id=seeded_teacher.home_tenant.id,
+            document_id=document.id,
+            section_id=section.id,
+            number="1",
+            type=QuestionType.SINGLE,
+            stem="脏设置种子题",
+            page_number=1,
+            bbox=_BBOX,
+            status=QuestionStatus.APPROVED,
+        )
+        session.add(question)
+        await session.flush()
+
+        paper_ids: dict[str, UUID] = {}
+        for label, settings in DIRTY_SETTINGS_CASES.items():
+            paper = Paper(
+                tenant_id=seeded_teacher.home_tenant.id,
+                title=f"脏设置卷·{label}",
+                subtitle="",
+                settings=settings,
+            )
+            session.add(paper)
+            await session.flush()
+            session.add(
+                PaperItem(
+                    tenant_id=seeded_teacher.home_tenant.id,
+                    paper_id=paper.id,
+                    question_id=question.id,
+                    position=0,
+                    score=5,
+                    section_id="whatever",
+                )
+            )
+            paper_ids[label] = paper.id
+        await session.commit()
+    return SeededDirtySettingsPapers(paper_ids=paper_ids)
+
+
+async def test_dirty_stored_settings_fall_back_to_classroom_quiz_on_get_paper(
+    client: AsyncClient, dirty_settings_papers: SeededDirtySettingsPapers, mint_token: MintTokenFn
+) -> None:
+    for label, paper_id in dirty_settings_papers.paper_ids.items():
+        response = await client.get(f"/papers/{paper_id}", headers=_auth(mint_token))
+        assert response.status_code == 200, (label, response.text)
+        assert response.json()["settings"]["presetKey"] == "classroom_quiz", label
+
+
+async def test_dirty_stored_settings_fall_back_to_classroom_quiz_on_print_data(
+    client: AsyncClient, dirty_settings_papers: SeededDirtySettingsPapers, mint_token: MintTokenFn
+) -> None:
+    for label, paper_id in dirty_settings_papers.paper_ids.items():
+        response = await _print_data(client, mint_token, paper_id, variant="student")
+        assert response.status_code == 200, (label, response.text)
+        assert response.json()["settings"]["presetKey"] == "classroom_quiz", label

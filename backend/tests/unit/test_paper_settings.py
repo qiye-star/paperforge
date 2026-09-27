@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 from decimal import Decimal
 from typing import Any
 
+from jianti_api.paper_schemas import settings_to_io
 from jianti_domains.enums import QuestionType
 from jianti_domains.papers.presets import FALLBACK_PRESET, PaperPreset
 from jianti_domains.papers.settings import (
@@ -140,18 +142,61 @@ def test_out_of_range_section_score_falls_back() -> None:
 # ── 宽容读取的边界须与 PaperSettingsIO 一致（控制方 review，R2） ────────────────
 
 
-def test_subject_over_20_chars_falls_back() -> None:
-    stored = settings_to_stored(_settings())
-    stored["subject"] = "数" * 21
-    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+def _non_fallback_settings() -> PaperSettings:
+    """一份**处处**都不等于回落默认值的合法设置——``preset_key``/``subject``/``stage``/``sections``
+
+    全部换成非 ``classroom_quiz`` 默认值。用它做脏数据测试的基底，这样"回落判定" 只看
+    ``sections == FALLBACK_SECTIONS`` 这类局部字段也测得出来：如果某条边界检查被误删，
+    解析出来的设置会保留这份基底的非默认值，而不是巧合地和回落值长得一样
+    （控制方 review：之前 ``_settings()`` 默认值本身就等于回落值，`subject`/`notice`
+    单独超限的两个测试即使去掉对应检查也会"意外"通过）。
+    """
+    return _settings(
+        preset_key=PaperPreset.ZHONGKAO_MATH,
+        subject="英语",
+        stage="high",
+        columns=2,
+        show_candidate_info=False,
+        notice="非空注意事项",
+        sections=(
+            SectionSettings("s1", "选择题", (QuestionType.SINGLE,), Decimal("5")),
+            SectionSettings("s2", "解答题", (QuestionType.ANSWER,), Decimal("10")),
+        ),
+    )
+
+
+def _assert_fell_back_to_classroom_quiz(restored: PaperSettings) -> None:
+    assert restored.preset_key == FALLBACK_PRESET
+    assert restored.subject == "数学"
+    assert restored.stage == "middle"
     assert restored.sections == FALLBACK_SECTIONS
+
+
+def test_subject_over_20_chars_falls_back() -> None:
+    stored = settings_to_stored(_non_fallback_settings())
+    stored["subject"] = "英" * 21
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    _assert_fell_back_to_classroom_quiz(restored)
+
+
+def test_whitespace_only_subject_falls_back() -> None:
+    """控制方 review 发现的漏洞：trim 前长度合法（非空白字符数 ≥ 1 的检查用的是原始字符串），
+
+    trim 后为空——``PaperSettingsIO.subject`` 是 ``strip_whitespace=True``，会在
+    ``settings_to_io`` 里把这种设置拒成 Pydantic ``ValidationError``（未捕获时是 500）。
+    """
+    stored = settings_to_stored(_non_fallback_settings())
+    stored["subject"] = "   "
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    _assert_fell_back_to_classroom_quiz(restored)
+    settings_to_io(restored)  # 不抛
 
 
 def test_notice_over_1000_chars_falls_back() -> None:
-    stored = settings_to_stored(_settings())
+    stored = settings_to_stored(_non_fallback_settings())
     stored["notice"] = "写" * 1001
     restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
-    assert restored.sections == FALLBACK_SECTIONS
+    _assert_fell_back_to_classroom_quiz(restored)
 
 
 def test_score_sequence_over_200_entries_falls_back() -> None:
@@ -187,6 +232,58 @@ def test_score_string_infinity_falls_back_instead_of_raising() -> None:
     stored["sections"][0]["defaultScore"] = "Infinity"  # type: ignore[index]
     restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
     assert restored.sections == FALLBACK_SECTIONS
+
+
+# ── settings_to_io(settings_from_stored(x)) 必须永不抛（控制方 review） ────────────
+#
+# 这两者串起来正是 GET /papers/{id} 与打印数据两条读路径实际调用的组合
+# （``jianti_adapters.papers.repository.paper_settings`` → ``jianti_api.paper_schemas.
+# settings_to_io``）。``settings_from_stored`` 的宽容读取只要有一条边界比 ``PaperSettingsIO``
+# 更宽松，这里就会以 Pydantic ``ValidationError``（未捕获时是 500）的方式炸出来——不能只在
+# ``settings_from_stored`` 自己的单测里断言"沿用了回落值"，那测不出两者边界不对齐的问题
+# （见 finding 2 的教训：``_settings()`` 的默认值本身恰好等于回落值，局部断言测不出漏洞）。
+
+
+def _dirty_stored_variants() -> list[object]:
+    base = settings_to_stored(_non_fallback_settings())
+
+    def _with(**overrides: object) -> dict[str, Any]:
+        variant = copy.deepcopy(base)
+        variant.update(overrides)
+        return variant
+
+    def _with_section0(**overrides: object) -> dict[str, Any]:
+        variant = copy.deepcopy(base)
+        variant["sections"][0].update(overrides)  # type: ignore[index]
+        return variant
+
+    duplicate_ids = copy.deepcopy(base)
+    duplicate_ids["sections"][1]["id"] = duplicate_ids["sections"][0]["id"]  # type: ignore[index]
+
+    return [
+        _with(subject="   "),  # 空白学科（trim 前长度合法）
+        _with(subject="英" * 21),  # 学科超长
+        _with(notice="写" * 1001),  # 注意事项超长
+        _with_section0(title="   "),  # 板块标题 trim 后为空
+        _with_section0(title=""),  # 板块标题本来就是空
+        _with_section0(scoreSequence=[1.0] * 201),  # 分值序列超长
+        _with_section0(defaultScore="NaN"),  # 分值字符串 NaN
+        _with_section0(defaultScore="Infinity"),  # 分值字符串 Infinity
+        duplicate_ids,  # 板块 id 重复
+        _with(presetKey="not_a_real_preset"),  # 未知预设
+        None,
+        "garbage",
+        [],
+        42,
+        True,
+    ]
+
+
+def test_settings_to_io_never_raises_on_dirty_stored_settings() -> None:
+    for dirty in _dirty_stored_variants():
+        restored = settings_from_stored(dirty, fallback_subject="数学", fallback_stage="middle")
+        io = settings_to_io(restored)  # 必须不抛 ValidationError
+        assert io.version == 1
 
 
 # ── resolve_section ──────────────────────────────────────────────────

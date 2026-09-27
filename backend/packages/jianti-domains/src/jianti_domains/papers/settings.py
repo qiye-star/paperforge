@@ -172,8 +172,15 @@ def settings_from_stored(
             preset_key = PaperPreset(preset_raw)
         except ValueError as exc:
             raise _StoredSettingsError from exc
-        subject = raw.get("subject")
-        if not isinstance(subject, str) or not (1 <= len(subject) <= _SUBJECT_MAX_LENGTH):
+        subject_raw = raw.get("subject")
+        if not isinstance(subject_raw, str):
+            raise _StoredSettingsError
+        # ``PaperSettingsIO.subject`` 是 ``StringConstraints(strip_whitespace=True, min_length=1,
+        # max_length=20)``——校验的是 trim 之后的长度；宽容读取必须复现同一条边界，否则一个纯空白
+        # 学科（trim 前长度合法）会在 ``settings_to_io`` 里被 Pydantic 拒绝，变成未捕获的 500
+        # （同 ``_parse_section`` 的 ``title`` 处理，理由一致）。
+        subject = subject_raw.strip()
+        if not (1 <= len(subject) <= _SUBJECT_MAX_LENGTH):
             raise _StoredSettingsError
         stage_raw = raw.get("stage")
         if not isinstance(stage_raw, str) or stage_raw not in EDUCATION_STAGES:
