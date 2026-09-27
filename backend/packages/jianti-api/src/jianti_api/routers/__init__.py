@@ -52,6 +52,7 @@ from jianti_api.routers import (
     models,
     papers,
     platform,
+    question_folders,
     questions,
     queue,
     tags,
@@ -74,6 +75,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 与 documents.router 共用 prefix，段数不同、无路径冲突）。documents 之后注册即可。
     answer_imports.router,
     bank.router,
+    # 11 阶段 Task 6：题库文件夹的创建/改名移动/删除（``/question-folders``，独立前缀，
+    # 与 bank.router 的 ``/bank`` 无冲突）。
+    question_folders.router,
     papers.router,
     tenant.router,
     files.router,
@@ -93,6 +97,7 @@ __all__ = [
     "models",
     "papers",
     "platform",
+    "question_folders",
     "questions",
     "queue",
     "tags",

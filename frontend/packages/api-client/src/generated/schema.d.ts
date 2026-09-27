@@ -1113,6 +1113,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/question-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 新建题库文件夹
+         * @description 顺序：名称规范化（纯计算）→ 并发锁（见 ``FolderRepository.lock_for_write``）→ 深度/父存在
+         *
+         *     校验 → 同级重名校验 → 落库。任何一步失败都不写任何行。
+         */
+        post: operations["createQuestionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/question-folders/{folder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除题库文件夹（须为空：无子文件夹、无任何状态的题）
+         * @description ``questions.folder_id`` 是 ``ON DELETE SET NULL``——数据库不会替我们拦「文件夹只挂着题」
+         *
+         *     的情形，必须应用层显式查一次（``has_children_or_questions``，任何状态的题都算，不止卡片）。
+         */
+        delete: operations["deleteQuestionFolder"];
+        options?: never;
+        head?: never;
+        /**
+         * 改名 / 移动题库文件夹
+         * @description ``parentId`` 是否在请求体里出现（``model_fields_set``）决定要不要移动；出现且值与当前
+         *
+         *     不同才真的跑 ``check_move`` 与并发锁（未变化时是纯改名，或整个请求都是幂等的原样重放）。
+         *     改名/移动前都要查一次同级重名（哪怕名字没变，排除自身之后这条查询天然为假，代价可忽略）。
+         */
+        patch: operations["updateQuestionFolder"];
+        trace?: never;
+    };
     "/questions": {
         parameters: {
             query?: never;
@@ -3314,6 +3365,13 @@ export interface components {
             /** Visionvalue */
             visionValue?: unknown | null;
         };
+        /** QuestionFolderCreateRequest */
+        QuestionFolderCreateRequest: {
+            /** Name */
+            name: string;
+            /** Parentid */
+            parentId?: string | null;
+        };
         /** QuestionFolderOut */
         QuestionFolderOut: {
             /**
@@ -3327,6 +3385,19 @@ export interface components {
             parentId: string | null;
             /** Questioncount */
             questionCount: number;
+        };
+        /**
+         * QuestionFolderUpdateRequest
+         * @description ``name``/``parent_id`` 都可选——只传其中一个就只改那一项。区分「``parentId`` 缺省」与
+         *
+         *     「显式 ``null``」靠端点里读 ``model_fields_set``，不能只看这个字段的值（两种情况这里都是
+         *     ``None``）。
+         */
+        QuestionFolderUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Parentid */
+            parentId?: string | null;
         };
         /**
          * QuestionMergeOut
@@ -6168,6 +6239,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlatformUsageSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createQuestionFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionFolderCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionFolderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteQuestionFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateQuestionFolder: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionFolderUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionFolderOut"];
                 };
             };
             /** @description Validation Error */

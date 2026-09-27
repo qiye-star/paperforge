@@ -212,6 +212,9 @@ class CommittedTenantFactory:
     #: 每条语句都是静态字面量，不用 f-string 拼表名（ruff S608 同款理由，见
     #: alembic/versions/0002_invariants.py 的模块 docstring）。
     _CLEANUP_TENANT_SCOPED_SQL = (
+        # 11 阶段 Task 6：question_folders 并发测试建的根级文件夹。删在 questions 之前——
+        # questions.folder_id 是 ON DELETE SET NULL 不阻塞，但顺序上先删依赖方更清楚。
+        text("DELETE FROM question_folders WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM questions WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM extraction_runs WHERE tenant_id = ANY(:ids)"),
         text("DELETE FROM document_jobs WHERE tenant_id = ANY(:ids)"),

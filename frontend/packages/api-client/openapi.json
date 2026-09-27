@@ -4164,6 +4164,32 @@
         "title": "QuestionDiffField",
         "type": "object"
       },
+      "QuestionFolderCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "QuestionFolderCreateRequest",
+        "type": "object"
+      },
       "QuestionFolderOut": {
         "properties": {
           "id": {
@@ -4199,6 +4225,37 @@
           "questionCount"
         ],
         "title": "QuestionFolderOut",
+        "type": "object"
+      },
+      "QuestionFolderUpdateRequest": {
+        "additionalProperties": false,
+        "description": "``name``/``parent_id`` 都可选——只传其中一个就只改那一项。区分「``parentId`` 缺省」与\n\n「显式 ``null``」靠端点里读 ``model_fields_set``，不能只看这个字段的值（两种情况这里都是\n``None``）。",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          }
+        },
+        "title": "QuestionFolderUpdateRequest",
         "type": "object"
       },
       "QuestionMergeOut": {
@@ -10870,6 +10927,238 @@
         "summary": "跨租户账单聚合（契约占位，实现见 14）",
         "tags": [
           "platform"
+        ]
+      }
+    },
+    "/question-folders": {
+      "post": {
+        "description": "顺序：名称规范化（纯计算）→ 并发锁（见 ``FolderRepository.lock_for_write``）→ 深度/父存在\n\n校验 → 同级重名校验 → 落库。任何一步失败都不写任何行。",
+        "operationId": "createQuestionFolder",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionFolderCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionFolderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新建题库文件夹",
+        "tags": [
+          "question-folders"
+        ]
+      }
+    },
+    "/question-folders/{folder_id}": {
+      "delete": {
+        "description": "``questions.folder_id`` 是 ``ON DELETE SET NULL``——数据库不会替我们拦「文件夹只挂着题」\n\n的情形，必须应用层显式查一次（``has_children_or_questions``，任何状态的题都算，不止卡片）。",
+        "operationId": "deleteQuestionFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除题库文件夹（须为空：无子文件夹、无任何状态的题）",
+        "tags": [
+          "question-folders"
+        ]
+      },
+      "patch": {
+        "description": "``parentId`` 是否在请求体里出现（``model_fields_set``）决定要不要移动；出现且值与当前\n\n不同才真的跑 ``check_move`` 与并发锁（未变化时是纯改名，或整个请求都是幂等的原样重放）。\n改名/移动前都要查一次同级重名（哪怕名字没变，排除自身之后这条查询天然为假，代价可忽略）。",
+        "operationId": "updateQuestionFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionFolderUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionFolderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改名 / 移动题库文件夹",
+        "tags": [
+          "question-folders"
         ]
       }
     },

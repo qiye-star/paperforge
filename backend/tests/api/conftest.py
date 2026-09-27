@@ -43,6 +43,7 @@ from jianti_adapters.db.models.bank import (
     Question,
     QuestionAsset,
     QuestionExtractionVariant,
+    QuestionFolder,
     QuestionMaterial,
     QuestionMergeGroup,
     QuestionRegion,
@@ -284,6 +285,10 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     material_assets_table = cast(Table, MaterialAsset.__table__)
     # 10f §4.2：``questions.merge_group_id`` 指向它，``listQuestions`` 的「只返回卡片」谓词也要查它。
     question_merge_groups_table = cast(Table, QuestionMergeGroup.__table__)
+    # 11 阶段 Task 6：``/question-folders`` 三个端点 + ``questions.folder_id`` 外键。索引
+    # ``ix_question_folders_tenant_id_parent_id`` 是无条件的普通（非唯一）索引，不需要进
+    # _SQLITE_INCOMPATIBLE_INDEXES。
+    question_folders_table = cast(Table, QuestionFolder.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -331,6 +336,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     document_images_table,
                     material_assets_table,
                     question_merge_groups_table,
+                    question_folders_table,
                 ],
             )
         yield engine
