@@ -61,9 +61,12 @@ function comparableStem(value: string) {
 
 - ``confirm``——视觉明确认可路径 A 的转录，``BOTH_AGREE``，不产出 diff。
 - ``correct``——视觉指出了具体哪些字段不对；复用上面已有的 ``_compare_fields()``/
-  ``compare_images()`` 生成 diff 供审核页展示差异，但**不再用 diff 是否为空来决定
-  一致性等级**（那是旧协议的判法）——``correct`` 这个动作本身就已经宣告"不一致"，
-  ``CONFLICT`` 由动作决定，diff 只负责解释为什么。
+  ``compare_images()`` 生成 diff 供审核页展示差异，一致性等级由 diff 决定：有 diff 判
+  ``CONFLICT``，**7 个字段全部一致（空 diff）判 ``BOTH_AGREE``**——决策 25（10d）。原设计是
+  「``correct`` 这个动作本身就宣告不一致」，但真实跑批（2023答案，DeepSeek-V4.1-Flash）里模型
+  对 71 条全部回 ``correct``，其中 50 条纠正后与文字层逐字段一致：动作本身不可靠，审核台上这些
+  "冲突"没有任何差异可处理。清单驱动协议里两侧天然已经配好对（按 manifestId），用 diff 判定
+  不会重新引入旧协议"配不上对就被当成一致"的问题——那个问题出在配对，不在判定。
 - ``not_visible``——视觉在页面上确实没找到路径 A 认为存在的这道题。这不是"视觉的流
   里沉默"（那是 ``TEXT_ONLY`` 的语义，见 ``_ingest_text_only_questions``），而是视觉
   明确表过态"我看了，没有"——两条路径对"这道题是否存在/是否是这个样子"有实质分歧，
@@ -95,6 +98,12 @@ from jianti_domains.ingestion.schema import ParsedImage, ParsedQuestion
 #: 相似度阈值——08b 文档 §6.2：「相似度阈值 0.95 而非 0.8；答案字段用精确比较」。
 SIMILARITY_THRESHOLD: Final = 0.95
 
+#: 10d §五「可疑纠正」：题干被改到与文字层相似度低于这个值——不像是"修正 OCR 误差"，更像是
+#: 视觉读错了题或串了题。这类 diff 带 ``suspicious``，审核台单独标注。
+SUSPICIOUS_SIMILARITY: Final = 0.6
+
+_DIGITS_RE: Final = re.compile(r"\d+(?:\.\d+)?")
+
 #: comparableStem 的标点/空白字符集合，逐字符对齐 lib/question-variations.ts:16-18
 #: 的正则——中英文标点、直/弯引号、中英文括号全部覆盖，见模块 docstring。
 _PUNCT_AND_SPACE: Final = re.compile(
@@ -104,6 +113,20 @@ _PUNCT_AND_SPACE: Final = re.compile(
 #: 答案字母集合比较只认 A-H（旧提示词/新提示词的选项字母上限，见 prompts.py），
 #: 大小写不敏感——比较前统一转大写。
 _ANSWER_LETTER_RE: Final = re.compile(r"[A-H]")
+#: 10d：答案里「作为选项字母出现」的字母——行首或分隔符（┋、逗号、顿号、空白）之后、后面紧跟句点/顿号/
+#: 分隔符/行尾。「C. Beijing」只取 C，不把 Beijing 的 B 也算进去；「C.不太可能」取 C；「A┋C」取 A、C。
+_OPTION_KEY_IN_ANSWER_RE: Final = re.compile(r"(?:^|(?<=[┋,，、;；\s]))([A-H])(?=[.．、]|[┋,，、;；\s]|$)")
+_BARE_LETTERS_RE: Final = re.compile(r"[A-H]+")
+
+
+def answer_letters(answer: str) -> frozenset[str]:
+    """选择题答案的字母集合。纯字母（「AC」「DE」）按每个字母算；否则只取作为选项字母出现的那些；
+    两种都取不到时退回旧口径（全部 A-H 字母），不让一个格式奇怪的答案变成空集而"碰巧一致"。"""
+    compact = re.sub(r"\s+", "", answer.upper())
+    if _BARE_LETTERS_RE.fullmatch(compact):
+        return frozenset(compact)
+    keys = frozenset(_OPTION_KEY_IN_ANSWER_RE.findall(answer.upper().strip()))
+    return keys or frozenset(_ANSWER_LETTER_RE.findall(answer.upper()))
 
 #: 图片按 bbox 重叠度匹配时的最低重叠比例（IoU）——低于此值不认为是同一张图，
 #: 判定为单侧独有。取值比 0 宽松、比"必须完全重合"严格得多，因为路径 A 是精确坐标、
@@ -155,8 +178,8 @@ def _compare_answer(text_answer: str, vision_answer: str, question_type: Questio
     字段会永远比较不出任何结果。
     """
     if question_type in (QuestionType.SINGLE, QuestionType.MULTIPLE):
-        text_letters = frozenset(_ANSWER_LETTER_RE.findall(text_answer.upper()))
-        vision_letters = frozenset(_ANSWER_LETTER_RE.findall(vision_answer.upper()))
+        text_letters = answer_letters(text_answer)
+        vision_letters = answer_letters(vision_answer)
         return text_letters == vision_letters
     return normalize_text(text_answer) == normalize_text(vision_answer)
 
@@ -190,6 +213,8 @@ class FieldDiff:
     text_value: Any | None
     vision_value: Any | None
     similarity: float | None = None
+    #: 10d §五：这条差异里视觉一侧的值像是凭空出来的（见 ``_compare_fields``），审核台标「可疑纠正」。
+    suspicious: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,9 +305,17 @@ def compare_images(
     return tuple(results)
 
 
+def _introduces_new_numbers(text_value: str, vision_value: str) -> bool:
+    """视觉一侧出现了文字层里完全没有的数字——文字层是原卷逐字的文本，数字对不上最可能是视觉读错
+    或编造（「分值0.5分」「300:1」这类数字都在文字层里）。"""
+    return bool(set(_DIGITS_RE.findall(vision_value)) - set(_DIGITS_RE.findall(text_value)))
+
+
 def _compare_fields(
     text_q: ParsedQuestion, vision_q: ParsedQuestion, *, content_kind: ContentKind
 ) -> list[FieldDiff]:
+    """逐字段比对。``suspicious``（10d §五）只在三种情形下标：题干相似度 < ``SUSPICIOUS_SIMILARITY``；
+    题干/选项/答案里出现了文字层没有的数字；选择题答案里出现了本题没有的选项字母。"""
     diffs: list[FieldDiff] = []
 
     if text_q.section_label != vision_q.section_label:
@@ -295,26 +328,39 @@ def _compare_fields(
 
     stem_similarity = _similarity(text_q.stem, vision_q.stem)
     if stem_similarity < SIMILARITY_THRESHOLD:
-        diffs.append(FieldDiff("stem", text_q.stem, vision_q.stem, similarity=stem_similarity))
+        suspicious = stem_similarity < SUSPICIOUS_SIMILARITY or _introduces_new_numbers(
+            text_q.stem, vision_q.stem
+        )
+        diffs.append(
+            FieldDiff("stem", text_q.stem, vision_q.stem, similarity=stem_similarity, suspicious=suspicious)
+        )
 
     if len(text_q.options) != len(vision_q.options):
         diffs.append(FieldDiff("option_count", len(text_q.options), len(vision_q.options)))
     else:
         options_ok, options_similarity = _compare_options(text_q.options, vision_q.options)
         if not options_ok:
+            text_contents = " ".join(o.content for o in text_q.options)
+            vision_contents = " ".join(o.content for o in vision_q.options)
             diffs.append(
                 FieldDiff(
                     "options",
                     tuple((o.key, o.content) for o in text_q.options),
                     tuple((o.key, o.content) for o in vision_q.options),
                     similarity=options_similarity,
+                    suspicious=_introduces_new_numbers(text_contents, vision_contents),
                 )
             )
 
     # 决策 21 / 08b 文档 §7.2：questions_only 文档整体豁免答案字段，不产出这条 diff。
     if content_kind is not ContentKind.QUESTIONS_ONLY:
         if not _compare_answer(text_q.answer, vision_q.answer, text_q.type):
-            diffs.append(FieldDiff("answer", text_q.answer, vision_q.answer))
+            suspicious = _introduces_new_numbers(text_q.answer, vision_q.answer)
+            if text_q.type in (QuestionType.SINGLE, QuestionType.MULTIPLE) and text_q.options:
+                keys = {o.key.upper() for o in text_q.options}
+                letters = set(answer_letters(vision_q.answer))
+                suspicious = suspicious or bool(letters - keys)
+            diffs.append(FieldDiff("answer", text_q.answer, vision_q.answer, suspicious=suspicious))
 
     if text_q.score != vision_q.score:
         diffs.append(FieldDiff("score", text_q.score, vision_q.score))
@@ -417,4 +463,6 @@ def derive_agreement(
     if corrected_question is None:
         raise ValueError("VerifyAction.CORRECT 需要提供 corrected_question，不能是 None")
     diffs = tuple(_compare_fields(text_question, corrected_question, content_kind=content_kind))
-    return QuestionComparison(ExtractionAgreement.CONFLICT, diffs, answer_source)
+    # 决策 25（10d）：纠正后 7 个字段全部一致 = 两路一致（08b §6.1「全字段一致」的定义本身）。
+    agreement = ExtractionAgreement.CONFLICT if diffs else ExtractionAgreement.BOTH_AGREE
+    return QuestionComparison(agreement, diffs, answer_source)

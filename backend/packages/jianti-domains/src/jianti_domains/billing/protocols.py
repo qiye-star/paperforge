@@ -50,6 +50,17 @@ def endpoint_for_protocol(base_url: str, protocol: ModelProtocol) -> str:
     return urlunsplit((scheme, netloc, path, query, fragment))
 
 
+def models_endpoint_for(base_url: str) -> str:
+    """模型列表端点：去掉教师可能误贴的 ``/chat/completions`` 等调用后缀，再拼 ``/models``。"""
+    scheme, netloc, path, query, fragment = urlsplit(base_url)
+    path = path.rstrip("/")
+    for suffix in _ENDPOINT_SUFFIX.values():
+        if path.endswith(suffix):
+            path = path[: -len(suffix)]
+            break
+    return urlunsplit((scheme, netloc, path + "/models", query, fragment))
+
+
 @dataclass(frozen=True, slots=True)
 class HttpRequestSpec:
     """``build_request()`` 的产物。刻意**不**放进 ``ports.py``——它是 billing 与

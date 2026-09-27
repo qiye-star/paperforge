@@ -63,6 +63,25 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 08b 的「回退方案」字面实现）+ `jianti_api/routers/documents.py` 的
 > `ConfirmPageUploadRequest`/`QueueDocumentRequest` 各新增可选字段承接路径 A 的产出。
 > 执行记录见 `docs/rebuild/08b` 文末。
+>
+> 10d 新增（审核台细化与识题精度，决策 25~30，`docs/rebuild/10d`）：迁移 `0008`~`0010`（`question_regions.source`、
+> `question_tags.source` + `question_tag_suggestions` + `document_sections.subject_needs_review` + 用途 `tagging`、
+> `question_materials` + `questions.material_id`/`material_order`）；识题管道按路径 A 的 `spans` 落 `auto_text` 框
+> （扫描件按 `regionHints` 落 `auto_vision`），`done` 之后落共用材料；空纠正判 `both_agree`、差异带 `suspicious`；
+> 识题流跑完、终态对账之前跑一次纯文本分类调用（`ingestion/classification.py` + `SqlClassificationRepository`，
+> 开关 `EXTRACTION_CLASSIFICATION_ENABLED`）；顶层 `jianti_domains/taxonomy.py`（与前端 `education-taxonomy.ts`
+> 由 `test_taxonomy_parity.py` 钉死一致）；`jianti-admin seed-tag-catalog`；`scripts/score_against_gold.py`
+> 对照 `docs/pdf_test/gold/` 按字段打分。
+>
+> 10e 后端（题图归属与答案区，决策 31~36，`docs/rebuild/10e` §二/§三）：迁移 `0011`（`document_images` 待绑定图片、
+> `material_assets` 材料的图、`question_regions.part` + 唯一约束 `(question_id, page_number, part)`）；识题管道在 `done`
+> 之后落待绑定图片（`ingestion/loose_images.py`，已绑定 / 已忽略的按 `(页码, image_key)` 保留）、按 part 落题面框与答案区
+> （`ingestion/regions.py`，某 part 有 `manual` 就整段不动）、`roleHint = answer` → 答案图；入库门槛第六档 `pending_images`
+> （`review_not_ready.extra.pendingImageIds` 恒在）；审核组合 `looseImages`/`answerRegions` 读库/`materials[*].assets`/
+> `pending_image` 诊断；端点 `bindLooseImage`/`ignoreLooseImage`/`unbindLooseImage`，`PUT /questions/{id}/regions` 加 `part`。
+> 10e §8.1（一图多题，决策 37）：`bind` 收 `questionIds`（1 题 = 题图；≥ 2 题 = 共用材料的图——都在同一则材料里就挂过去，
+> 否则新建人工材料，移空的空壳材料删掉；规则在 `ingestion/loose_images.plan_bind_target`）；新端点 `rebindLooseImage`
+> （原子改绑，落点不变原样返回）；`unbind`/`rebind` 拆掉只剩空壳（正文空、无框、无图）的材料。
 
 ## 依赖方向（由工具强制，不靠自觉）
 
@@ -103,6 +122,7 @@ uv run alembic upgrade head                  # 迁移，读 jianti_core.config.s
 uv run jianti-admin repair --list            # 运维修复命令（docs/rebuild/04 §4.6）
 uv run jianti-admin gc-objects --dry-run     # 对象回收，mark-sweep（docs/rebuild/06 §4.6）
 uv run jianti-admin reprice --profile-id <id> --dry-run   # 历史用量重算（docs/rebuild/07 §4.4）
+uv run jianti-admin backfill-creator --tenant-id <id> --user-id <id>   # 补记漏掉的上传者（docs/rebuild/10c 执行后修复）
 uv run uvicorn jianti_api.main:app --reload --port 8000
 uv run arq jianti_worker.settings.WorkerSettings
 ```

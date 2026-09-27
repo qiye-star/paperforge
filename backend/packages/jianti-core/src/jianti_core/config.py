@@ -7,7 +7,7 @@
 都不会把明文印出来，读取真实值要显式 ``.get_secret_value()``。
 """
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     # AES-GCM，密钥 = SHA-256(secret)（见 lib/secret-box.ts）。
     model_key_encryption_secret: SecretStr = SecretStr("")
 
+    # 模型目录（models.dev 快照，美元价）换算成人民币参考价预填时用的汇率（docs/rebuild/10c §2.2）。
+    # 只影响预填，不影响计费——计费用的是配置里保存的人民币单价快照。
+    model_catalog_usd_to_cny_rate: float = Field(7.2, gt=0)
+
     # ── 应用 ─────────────────────────────────────
     app_base_url: str = "http://localhost"
     extraction_default_concurrency: int = 2
@@ -111,12 +115,19 @@ class Settings(BaseSettings):
     extraction_dispatch_fanout: int = 64
     #: worker 优雅关闭的最长等待秒数。必须严格小于 compose 的 ``stop_grace_period: 120s``。
     extraction_shutdown_wait_seconds: int = 100
-    #: 08b 第二阶段：清单驱动核实协议的总开关，默认关闭。打开后 `assemble_extraction_
+    #: 08b 第二阶段：清单驱动核实协议的总开关，**默认打开**。打开时 `assemble_extraction_
     #: request` 在路径 A 有可用解析结果时改用 `VERIFY_SYSTEM_PROMPT`（视觉逐条核实
     #: 已知清单，而不是整卷自行分节、自报总数）；关闭时（或路径 A 结果不可用/被服务端
     #: 降级复核判定不可信）行为与 08 阶段完全一致。旧协议永久保留，这个开关只决定
     #: 走哪一条，不删除、不替换任何现有代码路径。
-    extraction_verify_protocol_enabled: bool = False
+    #:
+    #: 默认值在 10 阶段验收时从 False 改为 True：08b 的验收门「文字层完好的卷 both_agree
+    #: ≥ 60%」是在打开这个开关的前提下测出来的；旧协议按「节名 + 题号」事后配对，两路各自
+    #: 给节起名（「英语部分」对「第一部分 英语选择题」）时一题都配不上，真实卷实测 0%。
+    extraction_verify_protocol_enabled: bool = True
+    #: docs/rebuild/10d §四（决策 27）：识题成功后是否再跑一次「学科判定 + 标签分类」纯文本调用。
+    #: 失败不影响识题结果；关掉即回滚到「节学科只来自路径 A、题目没有自动标签」。
+    extraction_classification_enabled: bool = True
 
 
 settings = Settings()

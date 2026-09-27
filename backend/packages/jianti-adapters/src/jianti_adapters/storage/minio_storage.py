@@ -97,9 +97,17 @@ class MinioStorage:
         policy.add_equals_condition("x-amz-meta-tenant-id", str(tenant_id))
         policy.add_content_length_range_condition(0, max_bytes)
         try:
-            fields = await asyncio.to_thread(self._presign.presigned_post_policy, policy)
+            signature_fields = await asyncio.to_thread(self._presign.presigned_post_policy, policy)
         except S3Error as exc:
             raise _wrap_s3_error(exc) from exc
+        # minio-py 只返回签名字段（不像 boto3 的 generate_presigned_post 会把 equals 条件的值
+        # 一并放进 fields）。缺了这三个表单字段 MinIO 直接 400 MalformedPOSTRequest。
+        fields = {
+            "key": key,
+            "Content-Type": content_type,
+            "x-amz-meta-tenant-id": str(tenant_id),
+            **signature_fields,
+        }
         return PresignedUpload(
             method="POST",
             url=self._public_base_url(bucket_name),

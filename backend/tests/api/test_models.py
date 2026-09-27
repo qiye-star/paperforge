@@ -225,7 +225,11 @@ async def test_cross_tenant_profile_is_not_found(
 
 
 async def test_default_literal_path_is_not_swallowed_by_profile_id_route(
-    client: AsyncClient, mint_token: MintTokenFn, seeded_teacher: SeededTeacher, session_factory
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_school_admin,
+    session_factory,
 ) -> None:
     """``PUT /models/default`` 必须命中字面量路由，不能被 ``/models/{profile_id}``
 
@@ -235,7 +239,8 @@ async def test_default_literal_path_is_not_swallowed_by_profile_id_route(
     profile = await _seed_profile(
         session_factory, tenant_id=seeded_teacher.home_tenant.id, scope=ModelProfileScope.TENANT
     )
-    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    # 全校默认只有校管能设（docs/rebuild/10c §2.4）。
+    token = mint_token(sub=seeded_school_admin.casdoor_id)
     response = await client.put(
         "/models/default", headers=_auth_headers(token), json={"profileId": str(profile.id)}
     )
@@ -244,9 +249,9 @@ async def test_default_literal_path_is_not_swallowed_by_profile_id_route(
 
 
 async def test_set_default_rejects_profile_outside_visible_set(
-    client: AsyncClient, mint_token: MintTokenFn, seeded_teacher: SeededTeacher
+    client: AsyncClient, mint_token: MintTokenFn, seeded_school_admin
 ) -> None:
-    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    token = mint_token(sub=seeded_school_admin.casdoor_id)
     response = await client.put(
         "/models/default", headers=_auth_headers(token), json={"profileId": str(uuid4())}
     )

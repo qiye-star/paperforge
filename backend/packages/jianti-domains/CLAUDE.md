@@ -20,6 +20,19 @@
 > [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)、
 > [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)、
 > [`docs/rebuild/08b`](../../../docs/rebuild/08b-双路解析与交叉校验.md)文末执行记录。
+>
+> 10d（`docs/rebuild/10d`）：顶层 `taxonomy.py`（学科/学段/预置标签，前后端一致性测试）；`ingestion/schema.py`
+> 新增 `ParsedSpan`/`ParseDiagnostic`/`ParsedMaterial`；`ingestion/review_view.py` 的 `review_diagnostics`（漏题检查）；
+> `ingestion/classification.py`（学科判定 + 词表编号标签，纯逻辑 + 经 Port 编排）；`crossvalidate.py` 的空纠正判一致、
+> `suspicious` 差异与 `answer_letters`（只取作为选项字母出现的字母）；`normalize.py` 的 `regionHints` → 估算框；
+> `review.decide_review` 新增 `answer_required`/`text_flagged`——有答案的卷里答案为空、路径 A 报了吞题的题，两路一致也不自动入库。
+>
+> 10e（`docs/rebuild/10e`）：顶层 `enums.py` 新增 `RegionPart`（`schema.SpanPart` 即它）/`LooseImageStatus`/`LooseImageReason`；
+> `ingestion/schema.py` 的 `ParsedLooseImage`、`ParseResult.loose_images`（`parse_result_json` 容错反序列化，`roleHint` 未知取值当没给）；
+> 新 `ingestion/loose_images.py`（候选组装：下一题在前、推荐只标下一题；重新识别替换计划：已决定的保留、`pending` 原地更新 / 删除；
+> §8.1 的 `plan_bind_target`——一图多题的落点，决策 37——与 `is_bare_material` 空壳材料判定）；
+> 新 `ingestion/regions.py`（按 part 替换自动框、主框只跟题面框）；`integrity.py` 第六档 `PENDING_IMAGES`（优先级最低）；
+> `review_view` 的 `pending_image` 诊断；`ports.py` 的 `LooseImageDraft`/`RegionDraft.part`/`replace_loose_images`。
 
 ## 结构
 

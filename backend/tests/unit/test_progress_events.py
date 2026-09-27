@@ -22,7 +22,7 @@ import pytest
 
 from jianti_adapters.ingestion.repository import ProgressPublisher
 from jianti_adapters.queue.events import ProgressEvent, doc_channel, queue_channel, seq_key
-from jianti_adapters.queue.progress import ProgressBus
+from jianti_adapters.queue.progress import ProgressBus, progress_percent
 from jianti_core.time import now
 
 # ── 内存假 Redis（测试专用，见模块 docstring） ──────────────────────────────
@@ -350,3 +350,11 @@ async def test_snapshot_is_emitted_before_any_delta() -> None:
     assert received[0].kind == "snapshot"
     assert received[0].seq == seq0
     assert [event.seq for event in received[1:]] == [seq0 + 1]
+
+
+def test_progress_percent_is_shared_by_snapshot_and_question_events() -> None:
+    assert progress_percent(0, None) == 0
+    assert progress_percent(3, 0) == 0
+    assert progress_percent(1, 3) == 33
+    assert progress_percent(2, 8) == 25
+    assert progress_percent(9, 8) == 100

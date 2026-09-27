@@ -41,6 +41,7 @@ from typing import Any
 from uuid import UUID
 
 from jianti_adapters.db.session import session_scope
+from jianti_adapters.ingestion.classification_repository import SqlClassificationRepository
 from jianti_adapters.ingestion.cropper import PillowCropper
 from jianti_adapters.ingestion.repository import SqlExtractionRepository
 from jianti_adapters.models.factory import get_model_gateway
@@ -55,6 +56,7 @@ from jianti_core.errors import JiantiError, LeaseLostError, WorkerInternalError
 from jianti_core.logging import tenant_id_var
 from jianti_core.time import now
 from jianti_core.types import Role, TenantContext
+from jianti_domains.ingestion.classification import classify_document
 from jianti_domains.ingestion.service import (
     ExtractionFailure,
     ExtractionState,
@@ -182,6 +184,8 @@ async def _run_claimed(*, worker_id: str, claimed: ClaimedJob, repo: SqlExtracti
             state = await run_extraction_stream(
                 plan, model=model, repo=repo, storage=storage, cropper=cropper
             )
+            if app_settings.extraction_classification_enabled and state.received_done:
+                await _classify(claimed=claimed, worker_id=worker_id, repo=repo, model=model, profile=profile)
             result = await reconcile_document(repo=repo, storage=storage, state=state)
             return str(result.decision.job_status.value)
     except LeaseLostError:
@@ -214,6 +218,49 @@ async def _run_claimed(*, worker_id: str, claimed: ClaimedJob, repo: SqlExtracti
         wrapped = WorkerInternalError(f"识题任务内部错误：{type(exc).__name__}: {exc}")
         result = await _report_failure(wrapped, state=state, claimed=claimed, repo=repo, storage=storage)
         return str(result.decision.job_status.value)
+
+
+async def _classify(
+    *,
+    claimed: ClaimedJob,
+    worker_id: str,
+    repo: SqlExtractionRepository,
+    model: ModelPort,
+    profile: ResolvedModelProfile,
+) -> None:
+    """docs/rebuild/10d §四：识题流跑完（收到 ``done``）之后、终态对账之前，判节学科 + 打标签。
+
+    放在对账**之前**：还在租约与心跳之内，写入受同一条租约纪律保护；终态 ``done`` 事件发出时
+    标签已经落库，审核台那一次重取就能看到，不需要第二个事件。**失败绝不影响识题结果**——
+    除了租约丢失（原样上抛，交给外层同一套处理）与取消，任何异常只记日志。
+    """
+    try:
+        await repo.write_progress(phase="classifying", message="正在识别学科与知识点标签")
+        outcome = await classify_document(
+            repo=SqlClassificationRepository(
+                tenant_id=claimed.tenant_id, document_id=claimed.document_id, lease_owner=worker_id
+            ),
+            model=model,
+            profile=profile,
+            document_id=claimed.document_id,
+        )
+    except (LeaseLostError, asyncio.CancelledError):
+        raise
+    except Exception:
+        logger.exception(
+            "学科/标签分类失败（不影响识题结果）：document_id=%s tenant_id=%s",
+            claimed.document_id,
+            claimed.tenant_id,
+        )
+        return
+    logger.info(
+        "学科/标签分类完成：document_id=%s calls=%s applied=%s suggestions=%s dropped=%s",
+        claimed.document_id,
+        outcome.calls,
+        len(outcome.applied),
+        len(outcome.suggestions),
+        outcome.dropped,
+    )
 
 
 async def _report_failure(

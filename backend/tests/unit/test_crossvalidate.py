@@ -12,6 +12,7 @@ import pytest
 
 from jianti_domains.enums import AnswerSource, AssetRole, ContentKind, ExtractionAgreement, QuestionType
 from jianti_domains.ingestion.crossvalidate import (
+    FieldDiff,
     VerifyAction,
     compare_images,
     compare_question,
@@ -19,7 +20,7 @@ from jianti_domains.ingestion.crossvalidate import (
     normalize_text,
     question_match_key,
 )
-from jianti_domains.ingestion.schema import ParsedImage, ParsedOption
+from jianti_domains.ingestion.schema import ParsedImage, ParsedOption, ParsedQuestion
 
 from ._extraction_factories import parsed_question
 
@@ -245,6 +246,15 @@ class TestAnswerField:
         )
         assert any(d.field == "answer" for d in result.field_diffs)
 
+    def test_choice_answer_with_option_text_compares_only_the_option_letter(self) -> None:
+        """10d：文字层答案常带选项正文（「C. Beijing」），视觉常只给字母——Beijing 的 B 不能算进字母集合。"""
+        result = compare_question(
+            parsed_question(type=QuestionType.SINGLE, answer="C. Beijing"),
+            parsed_question(type=QuestionType.SINGLE, answer="C"),
+            content_kind=ContentKind.WITH_ANSWERS,
+        )
+        assert not any(d.field == "answer" for d in result.field_diffs)
+
     def test_non_choice_question_falls_back_to_normalized_text_comparison(self) -> None:
         """主观题没有字母可提取——退回归一化后的文本精确比较（本模块对文档口径的合理
         扩展，见 crossvalidate.py::_compare_answer 的说明）。
@@ -379,16 +389,25 @@ class TestDeriveAgreement:
         assert result.agreement is ExtractionAgreement.CONFLICT
         assert any(d.field == "stem" for d in result.field_diffs)
 
-    def test_correct_agreement_is_conflict_even_when_the_only_diff_looks_trivial(self) -> None:
-        """CORRECT 这个动作本身就宣告了不一致——不能因为 diff 算出来是空的就退回
-        BOTH_AGREE（那会重新引入旧协议"用 diff 是否为空决定一致性"的判法）。"""
+    def test_correct_with_no_field_difference_is_both_agree(self) -> None:
+        """决策 25（10d）：模型回 CORRECT，但纠正后 7 个字段全部一致（真实跑批 2023答案 71 条里有
+        50 条是这样）——按 08b §6.1「全字段一致」判 BOTH_AGREE，不再一律判 CONFLICT。"""
         text_q = parsed_question()
         corrected_q = parsed_question()  # 逐字段相同，compare_fields 应该算出空 diff
         result = derive_agreement(
             VerifyAction.CORRECT, text_q, corrected_q, content_kind=ContentKind.WITH_ANSWERS
         )
-        assert result.agreement is ExtractionAgreement.CONFLICT
+        assert result.agreement is ExtractionAgreement.BOTH_AGREE
         assert result.field_diffs == ()
+
+    def test_correct_that_only_changes_quotes_and_spacing_is_both_agree(self) -> None:
+        """2023答案 英语第 13 题实测：纠正只把弯引号换成直引号、补了一个空格——归一化后相同。"""
+        text_q = parsed_question(stem="If “taxi” has two syllables. Howmany syllables?")
+        corrected_q = parsed_question(stem='If "taxi" has two syllables. How many syllables?')
+        result = derive_agreement(
+            VerifyAction.CORRECT, text_q, corrected_q, content_kind=ContentKind.WITH_ANSWERS
+        )
+        assert result.agreement is ExtractionAgreement.BOTH_AGREE
 
     def test_correct_without_corrected_question_raises(self) -> None:
         text_q = parsed_question()
@@ -399,3 +418,32 @@ class TestDeriveAgreement:
         text_q = parsed_question(answer_source=AnswerSource.INFERRED)
         result = derive_agreement(VerifyAction.CONFIRM, text_q, None, content_kind=ContentKind.WITH_ANSWERS)
         assert result.answer_source is AnswerSource.INFERRED
+
+
+class TestSuspiciousDiffs:
+    """10d §五「可疑纠正」：视觉一侧的值像是凭空出来的差异单独标出来。"""
+
+    @staticmethod
+    def _diff(field: str, text_q: ParsedQuestion, vision_q: ParsedQuestion) -> FieldDiff:
+        result = compare_question(text_q, vision_q, content_kind=ContentKind.WITH_ANSWERS)
+        return next(diff for diff in result.field_diffs if diff.field == field)
+
+    def test_ocr_level_stem_difference_is_not_suspicious(self) -> None:
+        text_q = parsed_question(stem="已知集合A等于1到5的整数")
+        vision_q = parsed_question(stem="已知集合B等于1到5的整数")
+        assert self._diff("stem", text_q, vision_q).suspicious is False
+
+    def test_rewritten_stem_is_suspicious(self) -> None:
+        text_q = parsed_question(stem="下列拼音错误的一项是")
+        vision_q = parsed_question(stem="计算圆的面积并化简")
+        assert self._diff("stem", text_q, vision_q).suspicious is True
+
+    def test_numbers_missing_from_the_text_layer_are_suspicious(self) -> None:
+        text_q = parsed_question(stem="比例是300:1，求实际距离")
+        vision_q = parsed_question(stem="比例是500:1，求实际距离")
+        assert self._diff("stem", text_q, vision_q).suspicious is True
+
+    def test_answer_letter_outside_the_options_is_suspicious(self) -> None:
+        in_range = self._diff("answer", parsed_question(answer="A"), parsed_question(answer="B"))
+        out_of_range = self._diff("answer", parsed_question(answer="A"), parsed_question(answer="E"))
+        assert (in_range.suspicious, out_of_range.suspicious) == (False, True)

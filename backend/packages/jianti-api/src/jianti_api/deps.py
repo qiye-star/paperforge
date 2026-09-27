@@ -36,7 +36,7 @@ from jianti_adapters.auth.sync import get_user_by_casdoor_id
 from jianti_adapters.auth.verify import is_ops_organization, verify_token
 from jianti_adapters.db.models.identity import User
 from jianti_adapters.db.session import session_scope
-from jianti_adapters.models.factory import get_model_gateway
+from jianti_adapters.models.factory import get_model_discovery, get_model_gateway
 from jianti_adapters.models.metered import MeteredModel
 from jianti_adapters.models.repository import SqlQuotaRepository, SqlUsageRepository
 from jianti_adapters.queue.pool import get_task_queue
@@ -45,6 +45,7 @@ from jianti_adapters.storage.factory import get_storage
 from jianti_core.errors import ForbiddenError, NotFoundError, UnauthenticatedError
 from jianti_core.logging import tenant_id_var
 from jianti_core.types import TenantContext
+from jianti_domains.billing.ports import ModelListingPort
 from jianti_domains.identity.policy import Action, can
 from jianti_domains.identity.ports import Membership
 from jianti_domains.ports import ModelPort, StoragePort, TaskQueuePort
@@ -94,6 +95,13 @@ async def model(
         sink=SqlUsageRepository(session, ctx.tenant_id),
         ctx=ctx,
     )
+
+
+async def model_discovery() -> ModelListingPort:
+    """拉取服务商模型列表（docs/rebuild/10c）。不计量、不经过 ``MeteredModel``——列模型不消耗
+    token。测试用 ``app.dependency_overrides[model_discovery]`` 覆盖。
+    """
+    return get_model_discovery()
 
 
 async def task_queue() -> TaskQueuePort:

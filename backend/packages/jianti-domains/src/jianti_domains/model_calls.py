@@ -63,6 +63,8 @@ class UsagePurpose(StrEnum):
     VARIATION_REVIEW = "variation_review"
     SUBMISSION_GRADING = "submission_grading"
     CONNECTION_TEST = "connection_test"
+    #: docs/rebuild/10d §四（决策 27）：识题之后的学科判定 + 标签分类，纯文本调用。
+    TAGGING = "tagging"
 
 
 # ── 常量 ────────────────────────────────────────────────────────

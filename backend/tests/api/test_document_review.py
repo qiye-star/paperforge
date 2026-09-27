@@ -445,14 +445,22 @@ async def test_review_conflict_question_carries_field_diff_and_answer_source(
 
     assert question["agreement"] == "conflict"
     assert question["answerSource"] == "inferred"
+    # 库里这份 field_diff 是 10d 之前的形状（没有 suspicious 键）——读出来补成 false。
     assert question["fieldDiff"] == [
-        {"field": "answer", "textValue": "A", "visionValue": "B", "similarity": 0.0},
-        {"field": "stem", "textValue": "文字层题干", "visionValue": "视觉题干", "similarity": 0.82},
+        {"field": "answer", "textValue": "A", "visionValue": "B", "similarity": 0.0, "suspicious": False},
+        {
+            "field": "stem",
+            "textValue": "文字层题干",
+            "visionValue": "视觉题干",
+            "similarity": 0.82,
+            "suspicious": False,
+        },
         {
             "field": "options",
             "textValue": [["A", "甲"], ["B", "乙"]],
             "visionValue": [["A", "甲"], ["B", "丙"]],
             "similarity": None,
+            "suspicious": False,
         },
     ]
     # T3 的 tags 字段在复合视图里的每一道题上都在（本用例没种标签 → 空列表）。
@@ -633,3 +641,43 @@ async def test_review_carries_the_existing_question_out_fields(
     assert question["type"] == QuestionType.SINGLE.value
     assert question["bbox"] == _BBOX
     assert question["documentId"] == str(seeded_review.document.id)
+
+
+async def test_review_question_without_a_bbox_is_null_not_500(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_review: SeededReview,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """识题管道按 08 的约定**不输出**题目整体范围，入库的 ``bbox`` 是 ``{}``——审核复合视图
+
+    必须照常返回（``bbox: null``，框选交给教师），而不是整页 500（10c 验收实测到的）。
+    """
+    source = seeded_review.questions["1"]
+    async with session_factory() as session:
+        session.add(
+            Question(
+                tenant_id=source.tenant_id,
+                document_id=source.document_id,
+                section_id=source.section_id,
+                number="9",
+                type=QuestionType.SINGLE,
+                stem="管道产出的题，没有整体范围",
+                answer="A",
+                page_number=1,
+                bbox={},
+                status=QuestionStatus.NEEDS_ATTENTION,
+                needs_human_review=True,
+                confidence=0.9,
+            )
+        )
+        await session.commit()
+
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    url = f"/documents/{seeded_review.document.id}/review"
+    response = await client.get(url, headers=_auth_headers(token))
+    assert response.status_code == 200
+    questions = _questions_by_number(response.json())
+    assert questions["9"]["bbox"] is None
+    assert questions["1"]["bbox"] == _BBOX

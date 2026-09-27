@@ -20,8 +20,8 @@ from typing import Annotated, Any, Final
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import ConfigDict, Field, model_validator
-from sqlalchemy import delete, func, select
+from pydantic import ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
@@ -38,6 +38,9 @@ from jianti_adapters.db.enums import (
     QuestionStatus,
     QuestionType,
     QuestionVisibility,
+    RegionPart,
+    RegionSource,
+    TagSource,
 )
 from jianti_adapters.db.models.bank import (
     Question,
@@ -47,10 +50,11 @@ from jianti_adapters.db.models.bank import (
     QuestionTag,
     Tag,
 )
-from jianti_adapters.db.models.ingestion import Document, DocumentSection
+from jianti_adapters.db.models.ingestion import Document, DocumentImage, DocumentSection
 from jianti_adapters.db.models.ingestion import Page as PageRow
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.ingestion.cropper import PillowCropper
+from jianti_adapters.ingestion.repository import UNDECIDED_LOOSE_IMAGE
 from jianti_adapters.models.registry import resolve_profile
 from jianti_api.deps import get_session, model, require, storage
 from jianti_api.files_acl import sign_download_urls
@@ -83,7 +87,7 @@ from jianti_domains.ingestion.parse_result_json import (
     deserialize_parsed_question,
     serialize_parsed_question,
 )
-from jianti_domains.ingestion.ports import ImageCropPort, PercentBox
+from jianti_domains.ingestion.ports import CropResult, ImageCropPort, PercentBox
 from jianti_domains.ingestion.prompts import SYSTEM_PROMPT, build_user_text, page_label
 from jianti_domains.ingestion.stream_parser import ExtractionStreamParser, QuestionRecord
 from jianti_domains.model_calls import ModelCallRequest, ModelImage, UsageContext, UsagePurpose
@@ -127,6 +131,10 @@ class QuestionRegionOut(CamelModel):
     page_number: int
     bbox: BBox
     position: int
+    #: 10d（决策 29）：``auto_text``/``auto_vision`` 由识题管道生成，``manual`` 由教师画或拖过。
+    source: RegionSource
+    #: 10e（决策 35）：题面框（``question``）还是答案区（``answer``）。审核组合的 ``regions`` 只有题面框。
+    part: RegionPart
 
 
 class TagOut(CamelModel):
@@ -138,6 +146,9 @@ class TagOut(CamelModel):
 
     id: UUID
     name: str
+    #: 10d §四：``ai`` = 识题后的标签分类直接挂上的，``manual`` = 教师挂的（含采纳的「AI 建议」）。
+    #: 词表读取（``GET /tags``）没有"谁挂的"这回事，恒为 ``manual``。
+    source: TagSource = TagSource.MANUAL
 
 
 class QuestionOut(CamelModel):
@@ -152,7 +163,9 @@ class QuestionOut(CamelModel):
     analysis: str
     answer_status: AnswerStatus
     page_number: int
-    bbox: BBox
+    #: null = 还没有整体范围。识题管道按 08 的约定不输出题目整体范围（入库存 ``{}``），
+    #: 由教师在审核台框选；审核复合视图里真正的框选在 ``regions``。
+    bbox: BBox | None
     status: QuestionStatus
     needs_human_review: bool | None
     confidence: float
@@ -166,6 +179,11 @@ class QuestionOut(CamelModel):
     #: relationship（本阶段不允许改模型），所以不存在能直接 ``model_validate`` 出来的
     #: ``tags`` 属性；读取路径由 ``_question_out()`` 显式补上（见下方标签加载一节）。
     tags: list[TagOut] = Field(default_factory=list)
+
+    @field_validator("bbox", mode="before")
+    @classmethod
+    def _empty_bbox_is_unknown(cls, value: object) -> object:
+        return None if value == {} else value
 
 
 async def load_question_tags(
@@ -192,7 +210,7 @@ async def load_question_tags(
     if not question_ids:
         return {}
     stmt = (
-        select(QuestionTag.question_id, Tag.id, Tag.name)
+        select(QuestionTag.question_id, Tag.id, Tag.name, QuestionTag.source)
         .join(Tag, Tag.id == QuestionTag.tag_id)
         .where(
             QuestionTag.tenant_id == tenant_id,
@@ -201,8 +219,8 @@ async def load_question_tags(
         .order_by(Tag.name, Tag.id)
     )
     grouped: dict[UUID, list[TagOut]] = {}
-    for question_id, tag_id, name in (await session.execute(stmt)).all():
-        grouped.setdefault(question_id, []).append(TagOut(id=tag_id, name=name))
+    for question_id, tag_id, name, source in (await session.execute(stmt)).all():
+        grouped.setdefault(question_id, []).append(TagOut(id=tag_id, name=name, source=source))
     return grouped
 
 
@@ -991,6 +1009,86 @@ class QuestionAssetPatchRequest(CamelModel):
         return self
 
 
+async def crop_page_image(
+    store: StoragePort,
+    crop_tool: ImageCropPort,
+    *,
+    page: PageRow,
+    tenant_id: UUID,
+    bbox: BBox,
+) -> CropResult:
+    """从一页页图上按百分比 ``bbox`` 裁出一张图（**只裁、不落存储**）——``createQuestionAsset`` 与
+    10e 的「绑定待绑定图片」（``POST /documents/{id}/loose-images/{id}/bind``）共用这一段。
+
+    裁剪走 ``ImageCropPort``（真实实现 ``PillowCropper``，内部 ``asyncio.to_thread``），不在这里手写
+    Pillow 调用。
+    """
+    page_bucket = bucket_for(parse_key(page.storage_key), tenant_id=tenant_id)
+    # ``stat()`` 只看元数据不搬字节：``get_bytes(max_bytes=...)`` 是**截断**不是拒绝
+    # （真实 MinIO 实现里 ``effective_length = length if length is not None else max_bytes``），
+    # 25MB 的页图传 20MB 上限只会静默拿到前 20MB 字节。所以"对象在不在"必须先问 stat。
+    if await store.stat(page.storage_key, bucket=page_bucket) is None:
+        raise StorageObjectMissingError(f"第 {page.page_number} 页的存储对象缺失，无法裁剪")
+    page_bytes = await store.get_bytes(
+        page.storage_key, bucket=page_bucket, max_bytes=LIMITS[Purpose.PAGE].max_bytes
+    )
+    return await crop_tool.crop(
+        page_bytes, PercentBox(x=bbox.x, y=bbox.y, width=bbox.width, height=bbox.height)
+    )
+
+
+async def build_cropped_question_asset(
+    session: AsyncSession,
+    ctx: TenantContext,
+    store: StoragePort,
+    crop_tool: ImageCropPort,
+    *,
+    question_id: UUID,
+    document_id: UUID,
+    page: PageRow,
+    bbox: BBox,
+    role: AssetRole,
+    option_key: str | None = None,
+    label: str | None = None,
+    kind: AssetKind | None = None,
+) -> QuestionAsset:
+    """裁剪 → 落存储 → 构造一行**尚未 add 进 session** 的 ``QuestionAsset``（``position`` 追加在末尾）。
+
+    调用方负责 ``session.add`` + flush（``createQuestionAsset`` 要把它包进 SAVEPOINT 翻译 ``optionKey`` 的
+    唯一约束冲突；绑定待绑定图片没有选项键，直接 add）。存储对象先写、数据库行后写——行写失败留下的孤儿
+    对象交给 06 §4.6 的 mark-sweep 回收（见 ``create_question_asset`` 的说明）。
+    """
+    crop_result = await crop_page_image(store, crop_tool, page=page, tenant_id=ctx.tenant_id, bbox=bbox)
+
+    asset_id = uuid4()
+    key = crop_key(document_id, question_id, asset_id)
+    await store.put_bytes(
+        key,
+        crop_result.data,
+        bucket=bucket_for(parse_key(key), tenant_id=ctx.tenant_id),
+        content_type=crop_result.content_type,
+    )
+
+    return QuestionAsset(
+        id=asset_id,
+        tenant_id=ctx.tenant_id,
+        question_id=question_id,
+        page_id=page.id,
+        kind=kind or AssetKind.FIGURE,
+        role=role,
+        option_key=option_key,
+        # ``label`` 列 NOT NULL，但请求里可以省略——沿用"题图"/"答案图"两档默认文案。
+        label=label or _default_asset_label(role),
+        source_key=None,
+        crop_key=key,
+        source=AssetSource.RENDERED_CROP,
+        native_width=crop_result.width,
+        native_height=crop_result.height,
+        bbox=bbox.model_dump(by_alias=True),
+        position=await _next_asset_position(session, tenant_id=ctx.tenant_id, question_id=question_id),
+    )
+
+
 @router.get(
     "/{question_id}/assets",
     response_model=list[QuestionAssetOut],
@@ -1092,54 +1190,19 @@ async def create_question_asset(
     ):
         raise ConflictError(f"选项 {payload.option_key} 已被本题的另一张图片占用")
 
-    page_bucket = bucket_for(parse_key(page.storage_key), tenant_id=ctx.tenant_id)
-    # ``stat()`` 只看元数据不搬字节：``get_bytes(max_bytes=...)`` 是**截断**不是拒绝
-    # （真实 MinIO 实现里 ``effective_length = length if length is not None else max_bytes``），
-    # 25MB 的页图传 20MB 上限只会静默拿到前 20MB 字节。所以"对象在不在"必须先问 stat。
-    if await store.stat(page.storage_key, bucket=page_bucket) is None:
-        raise StorageObjectMissingError(f"第 {page.page_number} 页的存储对象缺失，无法裁剪")
-    page_bytes = await store.get_bytes(
-        page.storage_key, bucket=page_bucket, max_bytes=LIMITS[Purpose.PAGE].max_bytes
-    )
-
-    crop_result = await crop_tool.crop(
-        page_bytes,
-        PercentBox(
-            x=payload.bbox.x,
-            y=payload.bbox.y,
-            width=payload.bbox.width,
-            height=payload.bbox.height,
-        ),
-    )
-
-    asset_id = uuid4()
-    key = crop_key(document_id, question_id, asset_id)
-    await store.put_bytes(
-        key,
-        crop_result.data,
-        bucket=bucket_for(parse_key(key), tenant_id=ctx.tenant_id),
-        content_type=crop_result.content_type,
-    )
-
-    asset = QuestionAsset(
-        id=asset_id,
-        tenant_id=ctx.tenant_id,
+    asset = await build_cropped_question_asset(
+        session,
+        ctx,
+        store,
+        crop_tool,
         question_id=question_id,
-        page_id=page.id,
-        kind=payload.kind or AssetKind.FIGURE,
+        document_id=document_id,
+        page=page,
+        bbox=payload.bbox,
         role=payload.role,
         option_key=payload.option_key,
-        # ``label`` 列 NOT NULL，但请求里可以省略——沿用"题图"/"答案图"两档默认文案。
-        label=payload.label or _default_asset_label(payload.role),
-        source_key=None,
-        crop_key=key,
-        source=AssetSource.RENDERED_CROP,
-        native_width=crop_result.width,
-        native_height=crop_result.height,
-        bbox=payload.bbox.model_dump(by_alias=True),
-        position=await _next_asset_position(
-            session, tenant_id=ctx.tenant_id, question_id=question_id
-        ),
+        label=payload.label,
+        kind=payload.kind,
     )
 
     # SAVEPOINT 在 add 之前开好：``begin_nested()`` 会先把当前 pending 状态 flush 一次，
@@ -1273,6 +1336,17 @@ async def delete_question_asset(
     """
     asset = await _load_question_asset(session, ctx, question_id=question_id, asset_id=asset_id)
     await session.delete(asset)
+    # 10e：这张图若是「绑定待绑定图片」建出来的，那张待绑定图片退回 pending——删掉了图，绑定也就不在了，
+    # 不留一个 ``bound`` 却指着虚空的状态（与 ``unbindLooseImage`` 的结果一致，只是入口不同）。
+    await session.execute(
+        update(DocumentImage)
+        .where(
+            DocumentImage.tenant_id == ctx.tenant_id,
+            DocumentImage.bound_question_id == question_id,
+            DocumentImage.bound_asset_id == asset_id,
+        )
+        .values(**UNDECIDED_LOOSE_IMAGE, updated_at=now())
+    )
 
 
 # ── 分段框选的写端点（docs/rebuild/10 §2.4、实施计划 §1.2）─────────────────
@@ -1304,16 +1378,24 @@ class QuestionRegionIn(CamelModel):
 
 
 class QuestionRegionsUpdateRequest(CamelModel):
-    """整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空全部框选）。"""
+    """整体替换请求：数组顺序即 ``position``（0 起），允许空数组（清空这个 part 的全部框选）。
+
+    ``part``（10e §三，决策 35）：只整段替换这一个 part——缺省（省略或 ``null``）即 ``question``（题面框，
+    10d 之前的请求形状原样有效）；``answer`` 是答案区，空数组即删掉答案区。另一个 part 的行一律不动。
+    声明成可空而不是 ``= RegionPart.QUESTION``：生成的 TS 类型里带非空默认值的字段是必填的，那会让
+    既有调用方（只传 ``regions``）在类型层面失效。
+    """
 
     model_config = ConfigDict(extra="forbid")
     regions: list[QuestionRegionIn] = Field(max_length=_MAX_QUESTION_REGIONS)
+    part: RegionPart | None = None
 
 
 class QuestionRegionsOut(CamelModel):
-    """写回执——回传落库后的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。"""
+    """写回执——回传落库后**这个 part** 的 region 列表（按 ``position`` 排序），前端可直接替换本地状态。"""
 
     question_id: UUID
+    part: RegionPart = RegionPart.QUESTION
     regions: list[QuestionRegionOut] = Field(default_factory=list)
 
 
@@ -1359,7 +1441,7 @@ async def _load_document_pages_by_number(
     "/{question_id}/regions",
     response_model=QuestionRegionsOut,
     operation_id="updateQuestionRegions",
-    summary="整体替换题目的分段框选（数组顺序即 position，并同步题目主页面与主框）",
+    summary="整体替换题目的题面框或答案区（part；数组顺序即 position，题面框同步题目主页面与主框）",
 )
 async def update_question_regions(
     question_id: UUID,
@@ -1373,7 +1455,7 @@ async def update_question_regions(
 
     1. **题目 404**（跨租户同响应）。
     2. **请求内重复页码 422（预检查）**：``question_regions`` 有
-       ``UniqueConstraint(question_id, page_number)``。不先在这里给出干净错误，下面的
+       ``UniqueConstraint(question_id, page_number, part)``（10e）。不先在这里给出干净错误，下面的
        delete + insert 会撞约束冒成一个 500；预检查也保证这个 422 之前一行都没动。
     3. **bbox 合法性 422**（纯计算，先于任何 IO）：复用 ``normalize._validated_box``——
        它与识题管道 / 窄范围重识别用的是**同一份**判据（本文件 T8 的 re-extract 已经 import
@@ -1386,6 +1468,8 @@ async def update_question_regions(
        ``questions.page_number`` / ``questions.bbox`` 同步成第一个 region（规格验收 22
        「题目的主页面为第一个 region」）——这正是让 T8 的 re-extract 重新可用的那一步。
        **空数组时只清 region、绝不动题目的主页面/主框**：清空框选不等于抹掉题目的主框。
+       10e：只删、只插请求里 ``part`` 那一种；主页面/主框只跟题面框（``part = question``）同步，
+       写答案区从不动它。
 
     失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。
     """
@@ -1398,6 +1482,7 @@ async def update_question_regions(
     question_id_value = question.id
 
     regions = payload.regions
+    part = payload.part or RegionPart.QUESTION
 
     # 1) 请求内重复页码——预检查，绝不落库。
     duplicates = _duplicate_page_numbers(regions)
@@ -1440,6 +1525,7 @@ async def update_question_regions(
             delete(QuestionRegion).where(
                 QuestionRegion.tenant_id == ctx.tenant_id,
                 QuestionRegion.question_id == question_id_value,
+                QuestionRegion.part == part,
             )
         )
         for position, (page, box) in enumerate(resolved):
@@ -1451,11 +1537,14 @@ async def update_question_regions(
                     page_number=page.page_number,
                     bbox=box,
                     position=position,
+                    # 10d：教师经这个端点写的框一律是人工框，重新识别永不覆盖。
+                    source=RegionSource.MANUAL,
+                    part=part,
                 )
             )
-        # 主页面/主框同步成第一个 region。**空数组时 resolved 为空**，这一步整块跳过——清空
-        # region 不等于抹掉题目的主框，题目仍保留它原本的 page_number/bbox。
-        if resolved:
+        # 主页面/主框同步成第一个题面 region。**空数组时 resolved 为空**，这一步整块跳过——清空
+        # region 不等于抹掉题目的主框，题目仍保留它原本的 page_number/bbox。答案区从不是主框。
+        if resolved and part is RegionPart.QUESTION:
             first_page, first_box = resolved[0]
             question.page_number = first_page.page_number
             question.bbox = first_box
@@ -1471,6 +1560,7 @@ async def update_question_regions(
                     select(QuestionRegion.page_number).where(
                         QuestionRegion.tenant_id == ctx.tenant_id,
                         QuestionRegion.question_id == question_id_value,
+                        QuestionRegion.part == part,
                     )
                 )
             ).scalars()
@@ -1488,6 +1578,7 @@ async def update_question_regions(
                 .where(
                     QuestionRegion.tenant_id == ctx.tenant_id,
                     QuestionRegion.question_id == question_id_value,
+                    QuestionRegion.part == part,
                 )
                 .order_by(QuestionRegion.position, QuestionRegion.page_number, QuestionRegion.id)
             )
@@ -1497,6 +1588,7 @@ async def update_question_regions(
     )
     return QuestionRegionsOut(
         question_id=question_id_value,
+        part=part,
         regions=[QuestionRegionOut.model_validate(row) for row in rows],
     )
 
@@ -1544,7 +1636,8 @@ async def _load_reextract_regions(
     """这道题当前要重识别的区域，按 ``(page_number, bbox)`` 返回。
 
     顺序与 ``documents._load_questions_regions`` 一致（``position, page_number, id``）——
-    跨页题的"第几块"是教师框选时的顺序，模型收到的图片顺序应当与之一致。
+    跨页题的"第几块"是教师框选时的顺序，模型收到的图片顺序应当与之一致。只取题面框（10e 起
+    ``question_regions`` 里还有答案区）——窄范围重识别识别的是题目本身。
     """
     regions = (
         (
@@ -1553,6 +1646,7 @@ async def _load_reextract_regions(
                 .where(
                     QuestionRegion.tenant_id == ctx.tenant_id,
                     QuestionRegion.question_id == question.id,
+                    QuestionRegion.part == RegionPart.QUESTION,
                 )
                 .order_by(QuestionRegion.position, QuestionRegion.page_number, QuestionRegion.id)
             )

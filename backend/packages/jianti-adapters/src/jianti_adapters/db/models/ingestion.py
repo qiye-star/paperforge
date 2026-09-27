@@ -20,6 +20,8 @@ from jianti_adapters.db.enums import (
     DocumentJobStatus,
     DocumentStatus,
     ExtractionRunStatus,
+    LooseImageReason,
+    LooseImageStatus,
 )
 from jianti_adapters.db.mixins import CreatedByMixin, TenantScoped, TimestampMixin, UUIDPrimaryKey
 from jianti_adapters.db.types import enum_col
@@ -91,6 +93,9 @@ class DocumentSection(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
     ordinal: Mapped[int]
     label: Mapped[str]
     subject: Mapped[str | None]
+    #: docs/rebuild/10d §四（决策 30）：标签分类调用判出的学科与路径 A 的候选不一致——审核台在节标题上
+    #: 显示「学科待确认」，教师改过学科（``PATCH /documents/{id}/sections/{sid}``）即清掉。
+    subject_needs_review: Mapped[bool] = mapped_column(default=False)
     is_question_section: Mapped[bool] = mapped_column(default=True)
     page_from: Mapped[int | None]
     page_to: Mapped[int | None]
@@ -120,6 +125,48 @@ class Page(UUIDPrimaryKey, TenantScoped, Base):
     created_at: Mapped[datetime] = mapped_column(default=now)
 
     __table_args__ = (UniqueConstraint("document_id", "page_number"),)
+
+
+class DocumentImage(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """待绑定图片（docs/rebuild/10e §2.1，决策 31~33）：路径 A 判成「空档」、不自动归属任何一题的图。
+
+    ``(document_id, page_number, image_key)`` 是跨多次识别的稳定键——``image_key`` 是路径 A 的
+    ``imageId``（pdf.js 页内对象 id，**不是**存储 key）。``status`` 为 ``bound``/``ignored`` 是教师的决定，
+    重新识别不重置（``SqlExtractionRepository.replace_loose_images``）。``candidates`` 是落库时解析好的
+    ``[{questionId, relation, suggested}]``。``bound_asset_id`` 指向绑定时建出的那张图——
+    ``question_assets`` 或 ``material_assets`` 之一（看 ``bound_question_id``/``bound_material_id`` 哪个
+    非空），所以没有外键。
+    """
+
+    __tablename__ = "document_images"
+
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    page_id: Mapped[UUID | None] = mapped_column(ForeignKey("pages.id", ondelete="SET NULL"))
+    page_number: Mapped[int]
+    image_key: Mapped[str]
+    bbox: Mapped[dict[str, Any]]
+    native_width: Mapped[int | None]
+    native_height: Mapped[int | None]
+    reason: Mapped[LooseImageReason] = mapped_column(
+        enum_col(LooseImageReason, "document_images_reason", length=16)
+    )
+    candidates: Mapped[list[Any]] = mapped_column(default=list)
+    status: Mapped[LooseImageStatus] = mapped_column(
+        enum_col(LooseImageStatus, "document_images_status", length=16), default=LooseImageStatus.PENDING
+    )
+    bound_question_id: Mapped[UUID | None] = mapped_column(ForeignKey("questions.id", ondelete="SET NULL"))
+    bound_material_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("question_materials.id", ondelete="SET NULL")
+    )
+    bound_asset_id: Mapped[UUID | None]
+    decided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        UniqueConstraint("document_id", "page_number", "image_key"),
+        Index("ix_document_images_bound_question_id", "bound_question_id"),
+        Index("ix_document_images_bound_material_id", "bound_material_id"),
+    )
 
 
 class ExtractionRun(UUIDPrimaryKey, TenantScoped, Base):

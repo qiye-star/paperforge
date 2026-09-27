@@ -41,13 +41,20 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import Any, Final
 
 from jianti_core.errors import ExtractionProtocolError
 from jianti_domains.enums import AssetKind, AssetRole, QuestionType
 from jianti_domains.ingestion.integrity import is_valid_question_number
-from jianti_domains.ingestion.schema import ParsedImage, ParsedOption, ParsedQuestion, ParsedSection
+from jianti_domains.ingestion.schema import (
+    ParsedImage,
+    ParsedOption,
+    ParsedQuestion,
+    ParsedSection,
+    ParsedSpan,
+    SpanPart,
+)
 
 _TYPE_VALUES: frozenset[str] = frozenset(t.value for t in QuestionType)
 _KIND_VALUES: frozenset[str] = frozenset(k.value for k in AssetKind)
@@ -341,6 +348,41 @@ def normalize_sections(raw: object) -> tuple[ParsedSection, ...]:
     return tuple(sections)
 
 
+#: 10d §五（D5）：估算框的左右边距——模型只给纵向范围，横向一律取版心。
+_HINT_X: Final = 4.0
+_HINT_WIDTH: Final = 92.0
+#: 纵向范围小于 1% 的提示当作噪音丢弃。
+_HINT_MIN_HEIGHT: Final = 1.0
+
+
+def _normalize_region_hints(raw: object, *, page_count: int) -> tuple[ParsedSpan, ...]:
+    """视觉给的粗略纵向范围 → 题面段 spans（``part=question``），落库为 ``auto_vision`` 虚线框。
+
+    严格校验、宁缺毋滥：页码越界、非有限数、``yStart >= yEnd``、越出 0~100、高度 < 1% 的条目
+    一律丢弃；同一页只取第一条（``question_regions`` 在 (question_id, page_number) 上唯一）。
+    """
+    if not isinstance(raw, list):
+        return ()
+    spans: dict[int, ParsedSpan] = {}
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        page = item.get("page")
+        y_start, y_end = _finite_number(item.get("yStart")), _finite_number(item.get("yEnd"))
+        if isinstance(page, bool) or not isinstance(page, int) or not 1 <= page <= page_count:
+            continue
+        if y_start is None or y_end is None or not 0 <= y_start < y_end <= 100:
+            continue
+        if y_end - y_start < _HINT_MIN_HEIGHT or page in spans:
+            continue
+        spans[page] = ParsedSpan(
+            page_number=page,
+            part=SpanPart.QUESTION,
+            bbox={"x": _HINT_X, "y": float(y_start), "width": _HINT_WIDTH, "height": float(y_end - y_start)},
+        )
+    return tuple(spans[page] for page in sorted(spans))
+
+
 def normalize_question(
     raw: dict[str, Any],
     *,
@@ -400,5 +442,6 @@ def normalize_question(
         # 概念，从不产出"从解析文字回抽"这个信号（那是路径 A 独有的步骤，见
         # schema.py::ParsedQuestion.answer_source 的说明）。
         answer_source=None,
+        spans=_normalize_region_hints(raw.get("regionHints"), page_count=page_count),
     )
     return question, {"discardedAssets": discarded_assets}

@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -34,10 +34,27 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from jianti_adapters.db.engine import get_engine
-from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionTag, Tag
+from jianti_adapters.db.models.bank import (
+    Question,
+    QuestionAsset,
+    QuestionMaterial,
+    QuestionRegion,
+    QuestionTag,
+    QuestionTagSuggestion,
+    Tag,
+    TagCatalog,
+)
 from jianti_adapters.db.models.billing import TenantSettings
-from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, ExtractionRun, Page
+from jianti_adapters.db.models.ingestion import (
+    Document,
+    DocumentImage,
+    DocumentJob,
+    DocumentSection,
+    ExtractionRun,
+    Page,
+)
 from jianti_adapters.db.session import session_scope
+from jianti_adapters.ingestion.classification_repository import SqlClassificationRepository
 from jianti_adapters.ingestion.repository import (
     ProgressPublisher,
     SqlExtractionRepository,
@@ -59,14 +76,29 @@ from jianti_domains.enums import (
     DocumentStatus,
     ExtractionAgreement,
     ExtractionRunStatus,
+    LooseImageReason,
+    LooseImageStatus,
+    MaterialOrigin,
     QuestionStatus,
     QuestionType,
+    RegionPart,
+    RegionSource,
+    TagSource,
+)
+from jianti_domains.ingestion.classification import (
+    ClassificationOutcome,
+    SectionSubjectDecision,
+    TagAssignment,
 )
 from jianti_domains.ingestion.integrity import review_ready
 from jianti_domains.ingestion.ports import (
     AssetDraft,
     ExtractionRepositoryPort,
+    LooseImageCandidate,
+    LooseImageDraft,
+    MaterialDraft,
     QuestionDraft,
+    RegionDraft,
     TerminalDecision,
 )
 from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedSection
@@ -139,6 +171,9 @@ async def committed_seed(
                 # 带走它——tags.tenant_id 对 tenants 是 RESTRICT（TenantScoped 默认），
                 # 不先删这一张表，下面的 DELETE FROM tenants 会被这条 FK 挡住。
                 await cleanup.execute(text("DELETE FROM tags WHERE tenant_id = ANY(:ids)"), {"ids": ids})
+                await cleanup.execute(
+                    text("DELETE FROM tag_catalog WHERE tenant_id = ANY(:ids)"), {"ids": ids}
+                )
                 await cleanup.execute(
                     text("DELETE FROM tenant_settings WHERE tenant_id = ANY(:ids)"), {"ids": ids}
                 )
@@ -445,6 +480,333 @@ async def test_lease_loss_rolls_back_the_whole_transaction_and_emits_no_progress
     ).all()
     assert count == []
     assert progress.calls == []
+
+
+async def test_persist_question_publishes_a_structured_question_event(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """10 阶段验收：审核台要逐题显示「第 N 题 ✓」和百分比，事件里必须带题号/完成数/总数/百分比
+    （`ProgressBus` 据此判成 `question`），不能只有一句文案。"""
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(bundle.document, status="queued", question_total=8)
+    await committed_seed.session.commit()
+
+    progress = _RecordingProgress()
+    repo = _repo(bundle, progress=progress)
+    completed = [{"section": "default", "number": "1"}, {"section": "default", "number": "2"}]
+    await repo.persist_question(_draft(section_id=bundle.section.id, number="2"), completed=completed)
+
+    assert progress.calls[-1] == {
+        "tenant_id": bundle.tenant.id,
+        "document_id": bundle.document.id,
+        "phase": "receiving",
+        "message": "已识别 2/8 题",
+        "number": "2",
+        "completed_count": 2,
+        "total": 8,
+        "percent": 25,
+    }
+
+
+async def test_persist_question_omits_total_and_percent_before_the_total_is_known(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    await committed_seed.document_job(bundle.document, status="queued", question_total=None)
+    await committed_seed.session.commit()
+
+    progress = _RecordingProgress()
+    repo = _repo(bundle, progress=progress)
+    await repo.persist_question(
+        _draft(section_id=bundle.section.id, number="1"), completed=[{"section": "default", "number": "1"}]
+    )
+
+    last = progress.calls[-1]
+    assert (last["number"], last["completed_count"]) == ("1", 1)
+    assert "total" not in last and "percent" not in last
+
+
+# ── 10d：自动框落库（决策 29）─────────────────────────────────────────
+
+
+def _auto_region(bundle: Bundle, *, y: float = 10.0) -> RegionDraft:
+    return RegionDraft(
+        page_id=bundle.page.id,
+        page_number=bundle.page.page_number,
+        bbox={"x": 5.0, "y": y, "width": 90.0, "height": 12.0},
+        source=RegionSource.AUTO_TEXT,
+    )
+
+
+async def _regions(session: AsyncSession, question_id: UUID) -> list[QuestionRegion]:
+    return list(
+        (
+            await session.execute(
+                select(QuestionRegion)
+                .where(QuestionRegion.question_id == question_id)
+                .order_by(QuestionRegion.position)
+            )
+        ).scalars()
+    )
+
+
+async def test_persist_question_writes_auto_regions_and_syncs_the_main_box(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    document_id = bundle.document.id
+    repo = _repo(bundle)
+    draft = replace(_draft(section_id=bundle.section.id, number="1"), regions=(_auto_region(bundle, y=22.0),))
+
+    result = await repo.persist_question(draft, completed=[{"section": "default", "number": "1"}])
+
+    committed_seed.session.expire_all()
+    regions = await _regions(committed_seed.session, result.question_id)
+    assert [(r.page_number, r.source, r.bbox["y"]) for r in regions] == [(1, RegionSource.AUTO_TEXT, 22.0)]
+    question = await _question_row(committed_seed.session, document_id)
+    assert question.bbox["y"] == 22.0
+
+
+async def test_reextraction_replaces_auto_regions_but_never_touches_manual_ones(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    # 下面有 commit/expire_all，ORM 对象的属性会过期；需要的 id 与草稿先全部算好。
+    document_id = bundle.document.id
+    section_id = bundle.section.id
+    at_10, at_30, at_70 = (_auto_region(bundle, y=y) for y in (10.0, 30.0, 70.0))
+    repo = _repo(bundle)
+    completed = [{"section": "default", "number": "1"}]
+    first = await repo.persist_question(
+        replace(_draft(section_id=section_id, number="1"), regions=(at_10,)), completed=completed
+    )
+    # 第二次识别：位置变了 → auto 框被替换。
+    await repo.persist_question(
+        replace(_draft(section_id=section_id, number="1"), regions=(at_30,)), completed=completed
+    )
+    committed_seed.session.expire_all()
+    assert [r.bbox["y"] for r in await _regions(committed_seed.session, first.question_id)] == [30.0]
+
+    # 教师把框拖过（manual）→ 之后的重新识别一行都不动，主框也不被抹成 {}。
+    manual_box = {"x": 1.0, "y": 50.0, "width": 50.0, "height": 5.0}
+    await committed_seed.session.execute(
+        update(QuestionRegion)
+        .where(QuestionRegion.question_id == first.question_id)
+        .values(source=RegionSource.MANUAL, bbox=manual_box)
+    )
+    await committed_seed.session.execute(
+        update(Question).where(Question.id == first.question_id).values(bbox=manual_box)
+    )
+    await committed_seed.session.commit()
+    await repo.persist_question(
+        replace(_draft(section_id=section_id, number="1"), regions=(at_70,)), completed=completed
+    )
+    committed_seed.session.expire_all()
+    regions = await _regions(committed_seed.session, first.question_id)
+    assert [(r.source, r.bbox["y"]) for r in regions] == [(RegionSource.MANUAL, 50.0)]
+    question = await _question_row(committed_seed.session, document_id)
+    assert question.bbox["y"] == 50.0
+
+
+async def test_persist_without_position_data_keeps_existing_auto_regions(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    """这次识题没有位置数据（视觉独有 / 扫描件）不能把上一次的框抹掉。"""
+    bundle = await _bundle(committed_seed)
+    repo = _repo(bundle)
+    completed = [{"section": "default", "number": "1"}]
+    first = await repo.persist_question(
+        replace(_draft(section_id=bundle.section.id, number="1"), regions=(_auto_region(bundle, y=12.0),)),
+        completed=completed,
+    )
+    await repo.persist_question(_draft(section_id=bundle.section.id, number="1"), completed=completed)
+
+    committed_seed.session.expire_all()
+    assert [r.bbox["y"] for r in await _regions(committed_seed.session, first.question_id)] == [12.0]
+
+
+# ── 10d：学科判定 + 标签分类落库（决策 27/28/30）──────────────────────
+
+
+async def test_classification_input_locks_only_questions_that_already_have_tags(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed, grade="六年级")
+    tenant_id, document_id = bundle.tenant.id, bundle.document.id
+    open_q = await committed_seed.question(
+        bundle.document, bundle.section, "1", options=[{"key": "A", "content": "甲"}]
+    )
+    approved_q = await committed_seed.question(bundle.document, bundle.section, "2", status="approved")
+    tagged_q = await committed_seed.question(bundle.document, bundle.section, "3")
+    tag = Tag(tenant_id=tenant_id, name="已有标签")
+    committed_seed.session.add(tag)
+    await committed_seed.session.flush()
+    committed_seed.session.add(QuestionTag(tenant_id=tenant_id, question_id=tagged_q.id, tag_id=tag.id))
+    committed_seed.session.add_all(
+        [
+            TagCatalog(tenant_id=tenant_id, subject="数学", stage="primary", name="行程问题"),
+            TagCatalog(tenant_id=tenant_id, subject="数学", stage="high", name="别的学段"),
+        ]
+    )
+    await committed_seed.session.commit()
+    ids = (open_q.id, approved_q.id, tagged_q.id)
+
+    repo = SqlClassificationRepository(tenant_id=tenant_id, document_id=document_id)
+    data = await repo.load_classification_input()
+
+    assert data.grade == "六年级"
+    # approved 不算锁（识题当下的 approved 多数是本次自动入库的）；只有已经有标签的题才锁。
+    assert [(q.id, q.locked) for q in data.questions] == [(ids[0], False), (ids[1], False), (ids[2], True)]
+    assert data.questions[0].options == ("A. 甲",)
+    # 只取文档学段（六年级 → primary）的自定义标签。
+    assert data.custom_vocabulary == {"数学": ("行程问题",)}
+
+
+async def test_apply_classification_writes_subjects_ai_tags_and_suggestions_but_rechecks_locks(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    tenant_id, document_id, section_id = bundle.tenant.id, bundle.document.id, bundle.section.id
+    open_q = await committed_seed.question(bundle.document, bundle.section, "1")
+    raced_q = await committed_seed.question(bundle.document, bundle.section, "2")
+    await committed_seed.session.commit()
+    open_id, raced_id = open_q.id, raced_q.id
+    stale = QuestionTagSuggestion(
+        tenant_id=tenant_id, question_id=open_id, name="上一次的建议", confidence=0.2
+    )
+    committed_seed.session.add(stale)
+    # 分类调用期间教师给第 2 题手工挂了标签——落库时必须跳过它。
+    manual = Tag(tenant_id=tenant_id, name="教师挂的")
+    committed_seed.session.add(manual)
+    await committed_seed.session.flush()
+    committed_seed.session.add(QuestionTag(tenant_id=tenant_id, question_id=raced_id, tag_id=manual.id))
+    await committed_seed.session.commit()
+
+    outcome = ClassificationOutcome(
+        subjects=(SectionSubjectDecision(section_id=section_id, subject="语文", needs_review=True),),
+        applied=(
+            TagAssignment(open_id, "文言文阅读", 0.9, "文言"),
+            TagAssignment(raced_id, "古诗词鉴赏", 0.95, ""),
+        ),
+        suggestions=(
+            TagAssignment(open_id, "名著阅读", 0.4, "沾边"),
+            TagAssignment(raced_id, "说明文阅读", 0.3, ""),
+        ),
+        dropped=0,
+        calls=2,
+    )
+    repo = SqlClassificationRepository(tenant_id=tenant_id, document_id=document_id)
+    await repo.apply_classification(outcome)
+
+    session = committed_seed.session
+    session.expire_all()
+    section_row = (
+        await session.execute(select(DocumentSection).where(DocumentSection.id == section_id))
+    ).scalar_one()
+    assert (section_row.subject, section_row.subject_needs_review) == ("语文", True)
+    links = (
+        await session.execute(
+            select(QuestionTag.question_id, Tag.name, QuestionTag.source)
+            .join(Tag, Tag.id == QuestionTag.tag_id)
+            .where(QuestionTag.question_id.in_([open_id, raced_id]))
+            .order_by(Tag.name)
+        )
+    ).all()
+    assert [(row.question_id, row.name, row.source) for row in links] == [
+        (raced_id, "教师挂的", TagSource.MANUAL),
+        (open_id, "文言文阅读", TagSource.AI),
+    ]
+    suggestions = (
+        await session.execute(
+            select(QuestionTagSuggestion.question_id, QuestionTagSuggestion.name).where(
+                QuestionTagSuggestion.question_id.in_([open_id, raced_id])
+            )
+        )
+    ).all()
+    # 上一次的建议被这一次整体替换；被教师抢先处理的题一条建议都不写。
+    assert [(row.question_id, row.name) for row in suggestions] == [(open_id, "名著阅读")]
+
+
+# ── 10d §三：共用材料落库（决策 26）──────────────────────────────────
+
+
+async def _members(session: AsyncSession, document_id: UUID) -> list[tuple[str, str | None, int | None]]:
+    rows = (
+        await session.execute(
+            select(Question.number, QuestionMaterial.content, Question.material_order)
+            .outerjoin(QuestionMaterial, QuestionMaterial.id == Question.material_id)
+            .where(Question.document_id == document_id)
+            .order_by(Question.number)
+        )
+    ).all()
+    return [(row.number, row.content, row.material_order) for row in rows]
+
+
+async def test_replace_materials_links_members_and_rerun_replaces_only_automatic_ones(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    document_id, section_id, tenant_id = bundle.document.id, bundle.section.id, bundle.tenant.id
+    for number in ("1", "2", "3", "4"):
+        await committed_seed.question(bundle.document, bundle.section, number)
+    await committed_seed.session.commit()
+    repo = _repo(bundle)
+
+    def draft(content: str, members: tuple[str, ...]) -> MaterialDraft:
+        return MaterialDraft(
+            section_id=section_id,
+            ordinal=1,
+            content=content,
+            page_number=1,
+            regions=({"pageNumber": 1, "bbox": {"x": 5.0, "y": 8.0, "width": 90.0, "height": 20.0}},),
+            member_numbers=members,
+            origin=MaterialOrigin.LEADING,
+        )
+
+    await repo.replace_materials([draft("第一版材料", ("1", "2"))])
+    committed_seed.session.expire_all()
+    assert await _members(committed_seed.session, document_id) == [
+        ("1", "第一版材料", 0),
+        ("2", "第一版材料", 1),
+        ("3", None, None),
+        ("4", None, None),
+    ]
+
+    # 教师把第 3、4 题设为一则人工材料；再识别一次（这次路径 A 认为 2~4 共用一则材料）：
+    # 自动材料整体替换，人工材料与它的成员一行不动。
+    manual = QuestionMaterial(
+        tenant_id=tenant_id,
+        document_id=document_id,
+        section_id=section_id,
+        ordinal=2,
+        content="教师的材料",
+        page_number=1,
+        regions=[],
+        origin=MaterialOrigin.MANUAL,
+    )
+    committed_seed.session.add(manual)
+    await committed_seed.session.flush()
+    await committed_seed.session.execute(
+        update(Question)
+        .where(Question.document_id == document_id, Question.number.in_(["3", "4"]))
+        .values(material_id=manual.id, material_order=0)
+    )
+    await committed_seed.session.commit()
+
+    await repo.replace_materials([draft("第二版材料", ("2", "3", "4"))])
+    committed_seed.session.expire_all()
+    assert await _members(committed_seed.session, document_id) == [
+        ("1", None, None),
+        ("2", "第二版材料", 0),
+        ("3", "教师的材料", 0),
+        ("4", "教师的材料", 0),
+    ]
+    remaining = (
+        await committed_seed.session.execute(
+            select(QuestionMaterial.content).where(QuestionMaterial.document_id == document_id)
+        )
+    ).scalars()
+    assert sorted(remaining) == ["教师的材料", "第二版材料"]
 
 
 # ── 7：ensure_sections 幂等 ──────────────────────────────────────────
@@ -1238,3 +1600,227 @@ async def test_concurrent_enqueue_calls_never_raise_or_duplicate_rows(
 
     assert len(job_rows) == 1
     assert sorted(page_number for page_number in run_rows if page_number is not None) == [2, 3]
+
+
+# ── 10e：答案区按 part 落库、待绑定图片的替换与保留（决策 31~35）──────────
+
+
+def _answer_region(bundle: Bundle, *, y: float) -> RegionDraft:
+    return replace(_auto_region(bundle, y=y), part=RegionPart.ANSWER)
+
+
+async def _region_rows(
+    session: AsyncSession, question_id: UUID
+) -> list[tuple[RegionPart, RegionSource, float]]:
+    return [(row.part, row.source, row.bbox["y"]) for row in await _regions(session, question_id)]
+
+
+async def test_persist_question_replaces_auto_regions_per_part(committed_seed: _TrackingSeedFactory) -> None:
+    bundle = await _bundle(committed_seed)
+    document_id, section_id = bundle.document.id, bundle.section.id
+    q_at_10, a_at_40 = _auto_region(bundle, y=10.0), _answer_region(bundle, y=40.0)
+    q_at_20, a_at_50 = _auto_region(bundle, y=20.0), _answer_region(bundle, y=50.0)
+    repo = _repo(bundle)
+    completed = [{"section": "default", "number": "1"}]
+    first = await repo.persist_question(
+        replace(_draft(section_id=section_id, number="1"), regions=(q_at_10, a_at_40)), completed=completed
+    )
+    committed_seed.session.expire_all()
+    assert sorted(await _region_rows(committed_seed.session, first.question_id)) == [
+        (RegionPart.ANSWER, RegionSource.AUTO_TEXT, 40.0),
+        (RegionPart.QUESTION, RegionSource.AUTO_TEXT, 10.0),
+    ]
+    # 主框只跟题面框同步（同一页上题面框与答案区各一段——唯一约束带 part）。
+    assert (await _question_row(committed_seed.session, document_id)).bbox["y"] == 10.0
+
+    # 教师拖过题面框（manual）：重新识别只换答案区，题面框与主框一行不动。
+    manual_box = {"x": 1.0, "y": 12.0, "width": 50.0, "height": 5.0}
+    await committed_seed.session.execute(
+        update(QuestionRegion)
+        .where(QuestionRegion.question_id == first.question_id, QuestionRegion.part == RegionPart.QUESTION)
+        .values(source=RegionSource.MANUAL, bbox=manual_box)
+    )
+    await committed_seed.session.execute(
+        update(Question).where(Question.id == first.question_id).values(bbox=manual_box)
+    )
+    await committed_seed.session.commit()
+    await repo.persist_question(
+        replace(_draft(section_id=section_id, number="1"), regions=(q_at_20, a_at_50)), completed=completed
+    )
+    committed_seed.session.expire_all()
+    assert sorted(await _region_rows(committed_seed.session, first.question_id)) == [
+        (RegionPart.ANSWER, RegionSource.AUTO_TEXT, 50.0),
+        (RegionPart.QUESTION, RegionSource.MANUAL, 12.0),
+    ]
+    assert (await _question_row(committed_seed.session, document_id)).bbox["y"] == 12.0
+
+    # 教师再拖过答案区：两段都是 manual，重新识别整题的框都不动。
+    await committed_seed.session.execute(
+        update(QuestionRegion)
+        .where(QuestionRegion.question_id == first.question_id)
+        .values(source=RegionSource.MANUAL)
+    )
+    await committed_seed.session.commit()
+    await repo.persist_question(
+        replace(_draft(section_id=section_id, number="1"), regions=(q_at_10, a_at_40)), completed=completed
+    )
+    committed_seed.session.expire_all()
+    assert sorted(await _region_rows(committed_seed.session, first.question_id)) == [
+        (RegionPart.ANSWER, RegionSource.MANUAL, 50.0),
+        (RegionPart.QUESTION, RegionSource.MANUAL, 12.0),
+    ]
+
+
+def _loose_draft(
+    page_id: UUID, key: str, *, y: float, candidates: tuple[LooseImageCandidate, ...] = ()
+) -> LooseImageDraft:
+    return LooseImageDraft(
+        page_id=page_id,
+        page_number=1,
+        image_key=key,
+        bbox={"x": 15.0, "y": y, "width": 69.0, "height": 4.5},
+        native_width=None,
+        native_height=None,
+        reason=LooseImageReason.AFTER_ANSWER,
+        candidates=candidates,
+    )
+
+
+async def _loose_rows(session: AsyncSession, document_id: UUID) -> dict[str, DocumentImage]:
+    rows = (
+        await session.execute(select(DocumentImage).where(DocumentImage.document_id == document_id))
+    ).scalars()
+    return {row.image_key: row for row in rows}
+
+
+async def test_replace_loose_images_keeps_teacher_decisions_across_reruns(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    # 下面有 commit/expire_all，ORM 对象的属性会过期；需要的 id 先全部取成局部变量。
+    document_id, section_id, page_id = bundle.document.id, bundle.section.id, bundle.page.id
+    q10 = await committed_seed.question(bundle.document, bundle.section, "10")
+    q11 = await committed_seed.question(bundle.document, bundle.section, "11")
+    await committed_seed.session.commit()
+    q10_id, q11_id = q10.id, q11.id
+    candidates = (
+        LooseImageCandidate(section_id=section_id, number="11", relation="after", suggested=True),
+        LooseImageCandidate(section_id=section_id, number="10", relation="before", suggested=False),
+        LooseImageCandidate(section_id=section_id, number="99", relation="after", suggested=False),
+    )
+    repo = _repo(bundle)
+
+    await repo.replace_loose_images(
+        [
+            _loose_draft(page_id, "bound_later", y=10.0, candidates=candidates),
+            _loose_draft(page_id, "ignored_later", y=20.0),
+            _loose_draft(page_id, "still_pending", y=30.0),
+            _loose_draft(page_id, "vanishes", y=40.0),
+        ]
+    )
+    session = committed_seed.session
+    session.expire_all()
+    rows = await _loose_rows(session, document_id)
+    assert {key: row.status for key, row in rows.items()} == dict.fromkeys(
+        ("bound_later", "ignored_later", "still_pending", "vanishes"), LooseImageStatus.PENDING
+    )
+    # 候选解析成题目 id，解析不到的第 99 题丢弃。
+    assert rows["bound_later"].candidates == [
+        {"questionId": str(q11_id), "relation": "after", "suggested": True},
+        {"questionId": str(q10_id), "relation": "before", "suggested": False},
+    ]
+    pending_id = rows["still_pending"].id
+    assert [image.page_number for image in (await repo.load_integrity()).pending_images] == [1, 1, 1, 1]
+
+    # 教师：一张绑到第 11 题、一张忽略。
+    await session.execute(
+        update(DocumentImage)
+        .where(DocumentImage.id == rows["bound_later"].id)
+        .values(status=LooseImageStatus.BOUND, bound_question_id=q11_id, bound_asset_id=uuid4())
+    )
+    await session.execute(
+        update(DocumentImage)
+        .where(DocumentImage.id == rows["ignored_later"].id)
+        .values(status=LooseImageStatus.IGNORED)
+    )
+    await session.commit()
+
+    # 重新识别：已决定的两张这次都换了位置（一张甚至不再上报），pending 的换了位置 / 消失 / 新增。
+    await repo.replace_loose_images(
+        [
+            _loose_draft(page_id, "bound_later", y=11.0),
+            _loose_draft(page_id, "still_pending", y=33.0),
+            _loose_draft(page_id, "brand_new", y=50.0),
+        ]
+    )
+    session.expire_all()
+    rows = await _loose_rows(session, document_id)
+    assert {key: (row.status, row.bbox["y"]) for key, row in rows.items()} == {
+        "bound_later": (LooseImageStatus.BOUND, 10.0),  # 不重置、不更新
+        "ignored_later": (LooseImageStatus.IGNORED, 20.0),  # 这次没报也保留
+        "still_pending": (LooseImageStatus.PENDING, 33.0),  # 原地更新
+        "brand_new": (LooseImageStatus.PENDING, 50.0),
+    }
+    assert rows["bound_later"].bound_question_id == q11_id
+    assert rows["still_pending"].id == pending_id
+    integrity = await repo.load_integrity()
+    assert {image.id for image in integrity.pending_images} == {pending_id, rows["brand_new"].id}
+
+
+async def test_rerun_keeps_the_image_a_teacher_bound_and_finish_run_releases_dropped_bindings(
+    committed_seed: _TrackingSeedFactory,
+) -> None:
+    bundle = await _bundle(committed_seed)
+    document_id, section_id, tenant_id = bundle.document.id, bundle.section.id, bundle.tenant.id
+    kept = await committed_seed.question(bundle.document, bundle.section, "1")
+    dropped_question = await committed_seed.question(bundle.document, bundle.section, "2")
+    pipeline_asset = await committed_seed.question_asset(kept, crop_key="documents/x/crops/q/pipeline.jpg")
+    bound_asset = await committed_seed.question_asset(kept, crop_key="documents/x/crops/q/teacher.jpg")
+    doomed_asset = await committed_seed.question_asset(
+        dropped_question, crop_key="documents/x/crops/q/doomed.jpg"
+    )
+    await committed_seed.session.commit()
+    ids = (kept.id, dropped_question.id, pipeline_asset.id, bound_asset.id, doomed_asset.id)
+    for key, question_id, asset_id in (("teacher", ids[0], ids[3]), ("doomed", ids[1], ids[4])):
+        committed_seed.session.add(
+            DocumentImage(
+                tenant_id=tenant_id,
+                document_id=document_id,
+                page_id=bundle.page.id,
+                page_number=1,
+                image_key=key,
+                bbox={"x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0},
+                reason=LooseImageReason.AFTER_ANSWER,
+                candidates=[],
+                status=LooseImageStatus.BOUND,
+                bound_question_id=question_id,
+                bound_asset_id=asset_id,
+            )
+        )
+    await committed_seed.session.commit()
+    repo = _repo(bundle)
+
+    # 重新识别第 1 题：管道自己的图整体替换，教师绑上去的那张保留。
+    await repo.persist_question(
+        _draft(section_id=section_id, number="1"), completed=[{"section": "default", "number": "1"}]
+    )
+    session = committed_seed.session
+    session.expire_all()
+    remaining = set(
+        (await session.execute(select(QuestionAsset.id).where(QuestionAsset.question_id == ids[0]))).scalars()
+    )
+    assert remaining == {ids[3]}
+
+    # 第 2 题这次没识别出来 → finish_run 删掉它；绑在它上面的图退回 pending（绑在第 1 题上的不动）。
+    dropped = await repo.finish_run(
+        raw_json={"pipelineVersion": "test"}, keep=[(section_id, "1")], meta=ParsedDocumentMeta()
+    )
+    assert dropped == ["documents/x/crops/q/doomed.jpg"]
+    session.expire_all()
+    rows = await _loose_rows(session, document_id)
+    assert (rows["doomed"].status, rows["doomed"].bound_question_id, rows["doomed"].bound_asset_id) == (
+        LooseImageStatus.PENDING,
+        None,
+        None,
+    )
+    assert (rows["teacher"].status, rows["teacher"].bound_question_id) == (LooseImageStatus.BOUND, ids[0])

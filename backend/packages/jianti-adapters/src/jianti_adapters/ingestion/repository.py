@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, delete, select, text, true, tuple_, update
@@ -32,14 +32,24 @@ from jianti_adapters.db.models.bank import (
     Question,
     QuestionAsset,
     QuestionExtractionVariant,
+    QuestionMaterial,
+    QuestionRegion,
     QuestionTag,
     Tag,
 )
 from jianti_adapters.db.models.billing import TenantSettings
-from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, ExtractionRun, Page
+from jianti_adapters.db.models.ingestion import (
+    Document,
+    DocumentImage,
+    DocumentJob,
+    DocumentSection,
+    ExtractionRun,
+    Page,
+)
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.queue import lease
 from jianti_adapters.queue.circuit import reset_extraction_failure_streak
+from jianti_adapters.queue.progress import progress_percent
 from jianti_core.config import settings
 from jianti_core.time import now
 from jianti_domains.enums import (
@@ -49,21 +59,37 @@ from jianti_domains.enums import (
     ExtractionAgreement,
     ExtractionRunStatus,
     ExtractionVariantSource,
+    LooseImageStatus,
+    MaterialOrigin,
     QuestionStatus,
+    RegionSource,
 )
-from jianti_domains.ingestion.integrity import DocumentIntegrity, SectionIntegrity
+from jianti_domains.ingestion.integrity import (
+    DocumentIntegrity,
+    PendingImage,
+    SectionIntegrity,
+    build_integrity,
+)
+from jianti_domains.ingestion.loose_images import (
+    ExistingLooseImage,
+    plan_loose_image_replacement,
+    resolve_candidates,
+)
 from jianti_domains.ingestion.parse_result_json import deserialize_parse_result
 from jianti_domains.ingestion.ports import (
     ActiveRun,
     ClaimOutcome,
     CompletedRun,
     ExtractionContext,
+    LooseImageDraft,
+    MaterialDraft,
     PersistedQuestion,
     QuestionDraft,
     SectionRow,
     SourcePage,
     TerminalDecision,
 )
+from jianti_domains.ingestion.regions import main_box_region, plan_region_replacement
 from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedSection
 
 #: finalize() 之后 document_jobs.finished_at 只在任务真的到了终态时才盖章——
@@ -88,6 +114,18 @@ _MAX_SCHOOL_LEN = 120
 #: 相似之处,不会被误当成一条真实记录来解读。
 _PLACEHOLDER_PROVIDER = "pending"
 _PLACEHOLDER_MODEL = "pending"
+
+#: 10e：把一张待绑定图片退回「还没处理」的列值——绑定的目标（题 / 材料 / 建出的图）要被删掉时用，不留一个
+#: ``bound`` 却指着虚空的状态；``unbindLooseImage`` 也用它。``updated_at`` 由调用点一并写。公开名：
+#: ``jianti_api`` 的几个删除端点共用这一份。
+UNDECIDED_LOOSE_IMAGE: Final[Mapping[str, Any]] = {
+    "status": LooseImageStatus.PENDING,
+    "bound_question_id": None,
+    "bound_material_id": None,
+    "bound_asset_id": None,
+    "decided_by": None,
+    "decided_at": None,
+}
 
 
 class ProgressPublisher(Protocol):
@@ -283,6 +321,15 @@ class SqlExtractionRepository:
                     {"id": str(self._document_id)},
                 )
             ).mappings().all()
+            # 10e（决策 33）：还没处理的待绑定图片——视图之外单独一条查询，视图（迁移 0002）不动。
+            pending_rows = (
+                await session.execute(
+                    select(DocumentImage.id, DocumentImage.page_number).where(
+                        DocumentImage.document_id == self._document_id,
+                        DocumentImage.status == LooseImageStatus.PENDING,
+                    )
+                )
+            ).all()
 
         sections = tuple(
             SectionIntegrity(
@@ -295,13 +342,14 @@ class SqlExtractionRepository:
             )
             for r in section_rows
         )
-        return DocumentIntegrity(
+        return build_integrity(
             document_id=self._document_id,
             tenant_id=doc_row["tenant_id"],
             page_count=doc_row["page_count"],
             stored_page_numbers=tuple(doc_row["page_numbers"] or ()),
             complete_page_numbers=tuple(complete_page_numbers),
             sections=sections,
+            pending_images=[PendingImage(id=row.id, page_number=row.page_number) for row in pending_rows],
         )
 
     async def load_stored_diagnostics(self) -> Mapping[str, Any] | None:
@@ -570,6 +618,68 @@ class SqlExtractionRepository:
         )
         await session.execute(stmt)
 
+    async def _replace_auto_regions(
+        self, session: AsyncSession, *, question_id: UUID, draft: QuestionDraft, moment: datetime
+    ) -> None:
+        """docs/rebuild/10d §1.2（决策 29）+ 10e §2.2（决策 35）：自动框落库，题面框与答案区
+        **按 part 分别处理**。
+
+        规则在 ``jianti_domains.ingestion.regions.plan_region_replacement``：
+        - ``draft.regions`` 为空：这次识题没有位置数据（视觉独有、扫描件、10d 之前上传的文档），
+          **不动**该题已有的任何 region——不能因为这次没算出位置就抹掉上一次的框。
+        - 某个 part 已有 ``manual`` region：教师画过或拖过，这个 part 一行都不动（与 approved 保护同一思路）。
+        - 其余 part 删掉它的 ``auto_*`` region 再插入新的；题目的主框只跟**题面**的首个框同步——与
+          ``PUT /questions/{id}/regions`` 的「主页面/主框 = 第一个题面 region」同一条不变量。
+
+        只在「非 approved」分支里调用：approved 题整题跳过是调用方已经做了的判断。
+        """
+        if not draft.regions:
+            return
+        manual_parts = set(
+            (
+                await session.execute(
+                    select(QuestionRegion.part)
+                    .where(
+                        QuestionRegion.question_id == question_id,
+                        QuestionRegion.source == RegionSource.MANUAL,
+                    )
+                    .distinct()
+                )
+            ).scalars()
+        )
+        plan = plan_region_replacement(draft.regions, manual_parts)
+        if not plan:
+            return
+        # 显式核心 DELETE 先执行：ORM 的 flush 会先发 INSERT 后发 DELETE，同页号重建会撞上
+        # ``UniqueConstraint(question_id, page_number, part)``（与 regions 端点同一个坑）。
+        await session.execute(
+            delete(QuestionRegion).where(
+                QuestionRegion.question_id == question_id,
+                QuestionRegion.source != RegionSource.MANUAL,
+                QuestionRegion.part.in_(list(plan)),
+            )
+        )
+        for part, regions in plan.items():
+            for position, region in enumerate(regions):
+                session.add(
+                    QuestionRegion(
+                        tenant_id=self._tenant_id,
+                        question_id=question_id,
+                        page_id=region.page_id,
+                        page_number=region.page_number,
+                        bbox=dict(region.bbox),
+                        position=position,
+                        source=region.source,
+                        part=part,
+                        created_at=moment,
+                    )
+                )
+        main_box = main_box_region(plan)
+        if main_box is not None:
+            await session.execute(
+                update(Question).where(Question.id == question_id).values(bbox=dict(main_box.bbox))
+            )
+
     async def persist_question(
         self, draft: QuestionDraft, *, completed: Sequence[Mapping[str, str]]
     ) -> PersistedQuestion:
@@ -634,7 +744,10 @@ class SqlExtractionRepository:
                             "analysis": draft.analysis,
                             "answer_status": draft.answer_status,
                             "page_number": draft.page_number,
-                            "bbox": bbox_payload,
+                            # 10d：草稿没有主框（管道恒给 ``{}``）时不覆盖——主框是「第一个 region」
+                            # 的同步值（regions 端点 / ``_replace_auto_regions``），重新识别不该抹掉
+                            # 教师框出来的主框。
+                            **({"bbox": bbox_payload} if bbox_payload else {}),
                             "status": draft.status,
                             "needs_human_review": draft.needs_human_review,
                             "confidence": draft.confidence,
@@ -648,7 +761,18 @@ class SqlExtractionRepository:
 
                 # DELETE + 重新 INSERT question_assets——比对旧资产做差集简单得多，且
                 # asset_id 每次由 service.py 的裁剪循环重新 uuid4()，不会与被删的旧行冲突。
-                await session.execute(delete(QuestionAsset).where(QuestionAsset.question_id == question_id))
+                # 10e：教师把待绑定图片绑到这道题时建出的那张图**不删**——那是教师的决定（document_images
+                # 仍是 bound、指着它），重新识别不能让它消失。
+                bound_asset_ids = select(DocumentImage.bound_asset_id).where(
+                    DocumentImage.document_id == self._document_id,
+                    DocumentImage.bound_question_id == question_id,
+                    DocumentImage.bound_asset_id.is_not(None),
+                )
+                await session.execute(
+                    delete(QuestionAsset).where(
+                        QuestionAsset.question_id == question_id, QuestionAsset.id.not_in(bound_asset_ids)
+                    )
+                )
                 for asset in draft.assets:
                     session.add(
                         QuestionAsset(
@@ -693,6 +817,8 @@ class SqlExtractionRepository:
                         QuestionTag(tenant_id=self._tenant_id, question_id=question_id, tag_id=tag_id)
                     )
 
+                await self._replace_auto_regions(session, question_id=question_id, draft=draft, moment=moment)
+
                 # 两条路径各占一行 (question_id, source)，各自视 payload 是否存在决定
                 # 要不要写这一行——08/08b 的 vision_only/both_agree/conflict 情形恒有
                 # vision 一侧,但 text_only（路径 A 找到、视觉从未发出对应 question 事件）
@@ -728,19 +854,187 @@ class SqlExtractionRepository:
             # 无论是否命中 approved 跳过分支，进度（已识别到第几题）都要往前走——否则
             # 一份"全是 approved 题目"的重跑会让题号计数永远卡在 0，被误判成"缺失"。
             progress_moment = now()
+            question_total = (
+                await session.execute(
+                    update(DocumentJob)
+                    .where(DocumentJob.document_id == self._document_id)
+                    .values(
+                        completed_question_numbers=[dict(marker) for marker in completed],
+                        stream_phase="receiving",
+                        last_stream_event_at=progress_moment,
+                        updated_at=progress_moment,
+                    )
+                    .returning(DocumentJob.question_total)
+                )
+            ).scalar_one_or_none()
+
+        # 带上结构化的题号/完成数/总数/百分比——`ProgressBus` 据此判成 `question` 事件，审核台才能
+        # 逐题显示「第 N 题 ✓」和百分比（docs/rebuild/10 验收「逐题进度可见，百分比正确」）。之前只发
+        # 一句文案、判成 `phase`，而 SSE 只在建连时发一次快照，题号与百分比在流里根本拿不到。
+        completed_count = len(completed)
+        progress: dict[str, Any] = {"number": draft.number, "completed_count": completed_count}
+        message = f"已识别 {completed_count} 题"
+        if question_total:
+            progress["total"] = question_total
+            progress["percent"] = progress_percent(completed_count, question_total)
+            # 与服务层 ``write_progress`` 的「已识别 N/总数 题」同一写法（10d §五：进度文案统一）。
+            message = f"已识别 {completed_count}/{question_total} 题"
+        await self._publish(phase="receiving", message=message, **progress)
+        return PersistedQuestion(question_id=question_id, skipped_because_approved=skipped)
+
+    async def replace_materials(self, materials: Sequence[MaterialDraft]) -> None:
+        """docs/rebuild/10d §三：删掉本文档所有**非人工**材料（成员题的 ``material_id`` 随 FK 置空），
+        再插入这一次的材料并挂上成员题。挂在教师建的材料（``manual``）下的题一律不动。"""
+        async with session_scope() as session:
+            if self._lease_owner is not None:
+                await lease.assert_lease(session, self._document_id, self._lease_owner, now=now())
+            automatic = select(QuestionMaterial.id).where(
+                QuestionMaterial.tenant_id == self._tenant_id,
+                QuestionMaterial.document_id == self._document_id,
+                QuestionMaterial.origin != MaterialOrigin.MANUAL,
+            )
+            # FK 的 SET NULL 只清 ``material_id``；``material_order`` 要自己清，否则留下一个指向虚空的序号。
             await session.execute(
-                update(DocumentJob)
-                .where(DocumentJob.document_id == self._document_id)
-                .values(
-                    completed_question_numbers=[dict(marker) for marker in completed],
-                    stream_phase="receiving",
-                    last_stream_event_at=progress_moment,
-                    updated_at=progress_moment,
+                update(Question)
+                .where(Question.material_id.in_(automatic))
+                .values(material_id=None, material_order=None)
+            )
+            # 10e：绑图会把材料转成 manual（``bindLooseImage``），正常走不到这里；万一有图绑在一则将被删掉的
+            # 自动材料上，它建出的 material_assets 行会随材料级联删掉——把那张待绑定图片退回 pending，
+            # 不留一个「已绑定、却绑在虚空上」的状态（紧接着的 ``replace_loose_images`` 会按本次结果刷新它）。
+            await session.execute(
+                update(DocumentImage)
+                .where(
+                    DocumentImage.document_id == self._document_id,
+                    DocumentImage.bound_material_id.in_(automatic),
+                )
+                .values(**UNDECIDED_LOOSE_IMAGE, updated_at=now())
+            )
+            await session.execute(
+                delete(QuestionMaterial).where(
+                    QuestionMaterial.tenant_id == self._tenant_id,
+                    QuestionMaterial.document_id == self._document_id,
+                    QuestionMaterial.origin != MaterialOrigin.MANUAL,
                 )
             )
+            if not materials:
+                return
+            manual_ids = select(QuestionMaterial.id).where(
+                QuestionMaterial.document_id == self._document_id,
+                QuestionMaterial.origin == MaterialOrigin.MANUAL,
+            )
+            moment = now()
+            for material in materials:
+                material_id = uuid4()
+                session.add(
+                    QuestionMaterial(
+                        id=material_id,
+                        tenant_id=self._tenant_id,
+                        document_id=self._document_id,
+                        section_id=material.section_id,
+                        ordinal=material.ordinal,
+                        content=material.content,
+                        page_number=material.page_number,
+                        regions=[dict(region) for region in material.regions],
+                        origin=material.origin,
+                        created_at=moment,
+                        updated_at=moment,
+                    )
+                )
+                await session.flush()
+                for order, number in enumerate(material.member_numbers):
+                    await session.execute(
+                        update(Question)
+                        .where(
+                            Question.document_id == self._document_id,
+                            Question.section_id == material.section_id,
+                            Question.number == number,
+                            (Question.material_id.is_(None)) | Question.material_id.not_in(manual_ids),
+                        )
+                        .values(material_id=material_id, material_order=order)
+                    )
 
-        await self._publish(phase="receiving", message=f"已识别 {len(completed)} 题")
-        return PersistedQuestion(question_id=question_id, skipped_because_approved=skipped)
+    async def replace_loose_images(self, images: Sequence[LooseImageDraft]) -> None:
+        """docs/rebuild/10e §2.2：待绑定图片按这一次识别的结果替换——计划由纯函数
+        ``plan_loose_image_replacement`` 给出（已有决定的行保留不动；``pending`` 的原地更新或删除；
+        新的插入）。
+
+        更新与删除都再带一次 ``status = 'pending'`` 谓词：计划是按 SELECT 那一刻的状态做的，教师可能恰好在
+        这之间点了「绑定」——那一行已经是教师的决定，这里不能改它、更不能删它。候选题在这里按本文档的
+        (section_id, number) 解析成题目 id（``resolve_candidates``），解析不到的丢弃。
+        """
+        async with session_scope() as session:
+            if self._lease_owner is not None:
+                await lease.assert_lease(session, self._document_id, self._lease_owner, now=now())
+            rows = (
+                await session.execute(
+                    select(
+                        DocumentImage.id,
+                        DocumentImage.page_number,
+                        DocumentImage.image_key,
+                        DocumentImage.status,
+                    ).where(DocumentImage.document_id == self._document_id)
+                )
+            ).all()
+            existing = [
+                ExistingLooseImage(
+                    id=row.id, page_number=row.page_number, image_key=row.image_key, status=row.status
+                )
+                for row in rows
+            ]
+            plan = plan_loose_image_replacement(existing, images)
+            if not (plan.updates or plan.inserts or plan.deletes):
+                return
+            question_ids = {
+                (row.section_id, row.number): row.id
+                for row in (
+                    await session.execute(
+                        select(Question.section_id, Question.number, Question.id).where(
+                            Question.document_id == self._document_id
+                        )
+                    )
+                ).all()
+            }
+            moment = now()
+            if plan.deletes:
+                await session.execute(
+                    delete(DocumentImage).where(
+                        DocumentImage.id.in_(list(plan.deletes)),
+                        DocumentImage.status == LooseImageStatus.PENDING,
+                    )
+                )
+            for row_id, draft in plan.updates:
+                await session.execute(
+                    update(DocumentImage)
+                    .where(DocumentImage.id == row_id, DocumentImage.status == LooseImageStatus.PENDING)
+                    .values(
+                        page_id=draft.page_id,
+                        bbox=dict(draft.bbox),
+                        native_width=draft.native_width,
+                        native_height=draft.native_height,
+                        reason=draft.reason,
+                        candidates=resolve_candidates(draft.candidates, question_ids),
+                        updated_at=moment,
+                    )
+                )
+            for draft in plan.inserts:
+                session.add(
+                    DocumentImage(
+                        tenant_id=self._tenant_id,
+                        document_id=self._document_id,
+                        page_id=draft.page_id,
+                        page_number=draft.page_number,
+                        image_key=draft.image_key,
+                        bbox=dict(draft.bbox),
+                        native_width=draft.native_width,
+                        native_height=draft.native_height,
+                        reason=draft.reason,
+                        candidates=resolve_candidates(draft.candidates, question_ids),
+                        status=LooseImageStatus.PENDING,
+                        created_at=moment,
+                        updated_at=moment,
+                    )
+                )
 
     async def finish_run(
         self,
@@ -788,6 +1082,17 @@ class SqlExtractionRepository:
                     .all()
                     if key is not None
                 ]
+                # 10e：绑在这些题上的待绑定图片退回 pending——题连同绑定时建出的图（随上面的 crop_key
+                # 一起清理）要被删掉了，``bound`` 却指着一道不存在的题是个说不通的状态；退回 pending
+                # 让教师在审核台上重新决定（入库门槛也会提醒）。
+                await session.execute(
+                    update(DocumentImage)
+                    .where(
+                        DocumentImage.document_id == self._document_id,
+                        DocumentImage.bound_question_id.in_(stale_ids),
+                    )
+                    .values(**UNDECIDED_LOOSE_IMAGE, updated_at=now())
+                )
                 # question_assets.question_id 是 ondelete=CASCADE——删 Question 这一步
                 # 数据库自己会级联删掉对应的 question_assets 行，不需要在这里再发一条
                 # DELETE FROM question_assets。

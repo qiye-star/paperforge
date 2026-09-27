@@ -46,6 +46,15 @@
     uv run jianti-admin reprice --profile-id <id> --dry-run
     uv run jianti-admin reprice --profile-id <id> --from 2026-01-01 --to 2026-01-31 --dry-run
     uv run jianti-admin reprice --profile-id <id> --profile-id <id2> --apply --yes
+
+``jianti-admin backfill-creator``：补齐 ``POST /documents`` 修复前漏记的上传者（识题用量因此不归属任何教师，
+「模型用量」页不涨），见 ``jianti_adapters.admin.backfill_creator`` 模块文档字符串。上传者库里推不出来，
+必须显式给出租户与用户；默认 dry-run，``--apply --yes`` 才写库。
+
+用法::
+
+    uv run jianti-admin backfill-creator --tenant-id <id> --user-id <id>
+    uv run jianti-admin backfill-creator --tenant-id <id> --user-id <id> --apply --yes
 """
 
 from __future__ import annotations
@@ -56,6 +65,13 @@ import sys
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from sqlalchemy import select
+
+from jianti_adapters.admin.backfill_creator import (
+    BackfillTargetError,
+    apply_backfill_plan,
+    build_backfill_plan,
+)
 from jianti_adapters.admin.gc_objects import apply_gc_plan, build_gc_plan
 from jianti_adapters.admin.repairs import REGISTRY, Repair
 from jianti_adapters.admin.reprice import apply_reprice_plan, build_reprice_plan
@@ -65,11 +81,16 @@ from jianti_adapters.admin.seed_demo import (
     ensure_demo_account,
     ensure_demo_tenants,
 )
+from jianti_adapters.admin.seed_tag_catalog import preset_catalog_rows, seed_tag_catalog
+from jianti_adapters.db.models.ingestion import Document, DocumentJob
 from jianti_adapters.db.session import session_scope
+from jianti_adapters.ingestion.classification_repository import SqlClassificationRepository
 from jianti_adapters.storage.factory import get_storage
 from jianti_core.config import settings
 from jianti_domains.billing.periods import reprice_window
+from jianti_domains.ingestion.classification import classify_document
 from jianti_domains.storage_keys import UPLOAD_GRACE_HOURS, Bucket
+from jianti_worker.tasks.extraction import _build_model
 
 
 def _implemented(repair: Repair) -> bool:
@@ -121,6 +142,51 @@ async def _run_check(codes: list[str] | None, *, apply_changes: bool) -> int:
 
 def _seed_demo_flag(flag_name: str) -> str:
     return f"--{flag_name}-casdoor-id"
+
+
+async def _run_reclassify(document_ids: list[str]) -> int:
+    """对已识别完的文档重跑一次学科判定 + 标签分类（docs/rebuild/10d §四）。
+
+    词表变化、分类规则调整之后用。
+
+    与 worker 同一条编排（``classify_document`` + ``SqlClassificationRepository``），
+    模型用该文档识题时的配置；
+    不持租约（这时没有识题任务在跑），已经有标签的题照样跳过。计量用途 ``tagging``，会产生真实调用费用。
+    """
+    for raw_id in document_ids:
+        document_id = UUID(raw_id)
+        async with session_scope() as session:
+            document = (
+                await session.execute(select(Document).where(Document.id == document_id))
+            ).scalar_one()
+            job = (
+                await session.execute(select(DocumentJob).where(DocumentJob.document_id == document_id))
+            ).scalar_one_or_none()
+        model, profile = await _build_model(
+            tenant_id=document.tenant_id,
+            requested_profile_id=job.profile_id if job is not None else None,
+            created_by=document.created_by,
+        )
+        outcome = await classify_document(
+            repo=SqlClassificationRepository(tenant_id=document.tenant_id, document_id=document_id),
+            model=model,
+            profile=profile,
+            document_id=document_id,
+        )
+        print(
+            f"{document.name}：调用 {outcome.calls} 次，挂上 {len(outcome.applied)} 个标签，"
+            f"AI 建议 {len(outcome.suggestions)} 条，丢弃 {outcome.dropped} 条，"
+            f"节学科 {[(d.subject, d.needs_review) for d in outcome.subjects]}"
+        )
+    return 0
+
+
+async def _run_seed_tag_catalog() -> int:
+    """幂等：只补缺的行，从不删除（见 ``jianti_adapters.admin.seed_tag_catalog``）。"""
+    async with session_scope() as session:
+        inserted = await seed_tag_catalog(session)
+    print(f"平台预置标签：共 {len(preset_catalog_rows())} 条，本次新插入 {inserted} 条")
+    return 0
 
 
 async def _run_seed_demo(casdoor_ids: dict[str, str]) -> int:
@@ -261,6 +327,28 @@ async def _run_reprice(
     return 0
 
 
+async def _run_backfill_creator(
+    tenant_id: UUID, user_id: UUID, *, include_unlinked_usage: bool, apply_changes: bool
+) -> int:
+    async with session_scope() as session:
+        try:
+            plan = await build_backfill_plan(
+                session, tenant_id=tenant_id, user_id=user_id, include_unlinked_usage=include_unlinked_usage
+            )
+        except BackfillTargetError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        mode = "将补记" if apply_changes else "[dry-run] 可补记"
+        print(
+            f"{mode}：文档 {plan.documents} 份、题目 {plan.questions} 道、用量 {plan.usage_records} 条"
+            f"（租户 {tenant_id} → 用户 {user_id}）"
+        )
+        if apply_changes:
+            done = await apply_backfill_plan(session, plan)
+            print(f"已补记：文档 {done.documents} 份、题目 {done.questions} 道、用量 {done.usage_records} 条")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="jianti-admin")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -278,6 +366,14 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="SUB",
             help=f"{role.display_name}（{role.flag_name}）的真实 Casdoor sub，走过一次登录后才能拿到",
         )
+
+    subparsers.add_parser(
+        "seed-tag-catalog", help="把系统预置标签播种到平台租户的 tag_catalog（docs/rebuild/10d §四，幂等）"
+    )
+    reclassify = subparsers.add_parser(
+        "reclassify", help="对已识别的文档重跑学科判定 + 标签分类（docs/rebuild/10d §四，会产生模型调用费用）"
+    )
+    reclassify.add_argument("--document-id", action="append", required=True, help="文档 id，可重复传多次")
 
     gc_objects = subparsers.add_parser("gc-objects", help="对象回收，mark-sweep（docs/rebuild/06 §4.6）")
     gc_objects.add_argument(
@@ -308,6 +404,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reprice.add_argument("--apply", action="store_true", help="实际写库，默认只是 --dry-run 报告")
     reprice.add_argument("--yes", action="store_true", help="配合 --apply，确认真的要写库")
+
+    backfill = subparsers.add_parser(
+        "backfill-creator",
+        help="补记修复前漏掉的上传者（文档 / 题目 created_by、识题用量 user_id），需显式指定租户与用户",
+    )
+    backfill.add_argument("--tenant-id", type=UUID, required=True, help="租户 id")
+    backfill.add_argument(
+        "--user-id", type=UUID, required=True, help="记为上传者的用户 id（该租户的在职教师或学校管理员）"
+    )
+    backfill.add_argument(
+        "--include-unlinked-usage",
+        action="store_true",
+        help="连同文档已被删掉、没有用户的识题 / 分类用量一并补记（它们已无文档可循，需显式要求）",
+    )
+    backfill.add_argument("--apply", action="store_true", help="实际写库，默认只是 --dry-run 报告")
+    backfill.add_argument("--yes", action="store_true", help="配合 --apply，确认真的要写库")
     return parser
 
 
@@ -322,6 +434,12 @@ def main(argv: list[str] | None = None) -> int:
             if (value := getattr(args, role.flag_name.replace("-", "_") + "_casdoor_id"))
         }
         return asyncio.run(_run_seed_demo(casdoor_ids))
+
+    if args.command == "seed-tag-catalog":
+        return asyncio.run(_run_seed_tag_catalog())
+
+    if args.command == "reclassify":
+        return asyncio.run(_run_reclassify(args.document_id))
 
     if args.command == "gc-objects":
         if args.apply and not args.yes:
@@ -346,6 +464,19 @@ def main(argv: list[str] | None = None) -> int:
                 from_date=args.from_date,
                 to_date=args.to_date,
                 max_rows=args.max_rows,
+                apply_changes=args.apply,
+            )
+        )
+
+    if args.command == "backfill-creator":
+        if args.apply and not args.yes:
+            print("--apply 必须配合 --yes 一起传，防止手滑。", file=sys.stderr)
+            return 2
+        return asyncio.run(
+            _run_backfill_creator(
+                args.tenant_id,
+                args.user_id,
+                include_unlinked_usage=args.include_unlinked_usage,
                 apply_changes=args.apply,
             )
         )

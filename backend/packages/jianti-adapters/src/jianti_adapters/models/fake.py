@@ -27,10 +27,14 @@ class ScriptedModel:
         *,
         deltas: Sequence[ModelDelta] = (),
         result: ModelCallResult | None = None,
+        results: Sequence[ModelCallResult] = (),
         raises: Exception | None = None,
     ) -> None:
         self._deltas = tuple(deltas)
         self._result = result
+        #: 10d：一次任务里有多次 ``complete()``（学科判定 + 逐节标签分类）时按顺序回放；
+        #: 用完之后回落到 ``result``（仍为 ``None`` 则报错，与单结果模式一致）。
+        self._results = list(results)
         self._raises = raises
         self._calls: list[ModelCallRequest] = []
 
@@ -49,6 +53,8 @@ class ScriptedModel:
         self._calls.append(request)
         if self._raises is not None:
             raise self._raises
+        if self._results:
+            return self._results.pop(0)
         if self._result is None:
             raise ValueError("ScriptedModel 没有配置 result，无法响应 complete() 调用")
         return self._result

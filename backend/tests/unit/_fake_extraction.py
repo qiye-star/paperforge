@@ -27,6 +27,8 @@ from jianti_domains.ingestion.ports import (
     CompletedRun,
     CropResult,
     ExtractionContext,
+    LooseImageDraft,
+    MaterialDraft,
     PercentBox,
     PersistedQuestion,
     QuestionDraft,
@@ -91,6 +93,10 @@ class FakeExtractionRepository:
 
         #: 供测试事后检查都持久化过哪些题目/终态决定。
         self.persisted_questions: list[QuestionDraft] = []
+        #: 10d §三：每次 ``replace_materials`` 调用传进来的整批草稿。
+        self.replaced_materials: list[tuple[MaterialDraft, ...]] = []
+        #: 10e §2.2：每次 ``replace_loose_images`` 调用传进来的整批草稿。
+        self.replaced_loose_images: list[tuple[LooseImageDraft, ...]] = []
         self.finalized: TerminalDecision | None = None
         self.lease_released = False
         self.renew_count = 0
@@ -179,6 +185,14 @@ class FakeExtractionRepository:
 
     async def write_progress(self, *, phase: str, message: str) -> None:
         self._note_write("write_progress", phase=phase, message=message)
+
+    async def replace_materials(self, materials: Sequence[MaterialDraft]) -> None:
+        self._note_write("replace_materials", materials=tuple(materials))
+        self.replaced_materials.append(tuple(materials))
+
+    async def replace_loose_images(self, images: Sequence[LooseImageDraft]) -> None:
+        self._note_write("replace_loose_images", images=tuple(images))
+        self.replaced_loose_images.append(tuple(images))
 
     async def persist_question(
         self,

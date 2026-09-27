@@ -38,11 +38,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import ConfigDict
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
+from jianti_adapters.db.enums import TagSource
+from jianti_adapters.db.models.bank import Question, QuestionTag, QuestionTagSuggestion, Tag
 from jianti_adapters.db.repository import TenantRepository
 from jianti_api.deps import get_session, require
 from jianti_api.routers.questions import TagOut, load_question_tags
@@ -343,3 +344,81 @@ async def set_question_tags(
     await _replace_question_tags(session, tenant_id=ctx.tenant_id, question_id=question_id, tag_ids=tag_ids)
     settled = await load_question_tags(session, [question_id], tenant_id=ctx.tenant_id)
     return settled.get(question_id, [])
+
+
+# ── 10d §四：「AI 建议」标签的采纳与忽略 ────────────────────────────────
+
+
+async def _get_suggestion_or_404(
+    session: AsyncSession, ctx: TenantContext, *, question_id: UUID, suggestion_id: UUID
+) -> QuestionTagSuggestion:
+    """建议必须同时属于这道题与当前租户，否则 404（跨租户与不存在同响应）。"""
+    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    if question is None:
+        raise NotFoundError()
+    suggestion = (
+        await session.execute(
+            select(QuestionTagSuggestion).where(
+                QuestionTagSuggestion.id == suggestion_id,
+                QuestionTagSuggestion.question_id == question_id,
+                QuestionTagSuggestion.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if suggestion is None:
+        raise NotFoundError()
+    return suggestion
+
+
+@router.post(
+    "/questions/{question_id}/tag-suggestions/{suggestion_id}/accept",
+    response_model=list[TagOut],
+    operation_id="acceptQuestionTagSuggestion",
+    summary="采纳一条「AI 建议」标签（挂到题上、来源记为 manual，并删掉这条建议）",
+)
+async def accept_question_tag_suggestion(
+    question_id: UUID,
+    suggestion_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> list[TagOut]:
+    """教师点了采纳，这就是教师的决定——来源记 ``manual``，不是 ``ai``。
+
+    按名 get-or-create 与 ``PUT /questions/{id}/tags`` 同一路径；题上已经挂着同名标签时幂等
+    （只删建议）。回执同 ``PUT`` 端点：落定后的整题标签，前端可直接替换本地状态。
+    """
+    suggestion = await _get_suggestion_or_404(
+        session, ctx, question_id=question_id, suggestion_id=suggestion_id
+    )
+    name = suggestion.name
+    (tag,) = await _get_or_create_tags(session, tenant_id=ctx.tenant_id, names=[name])
+    tag_id = tag.id
+    links = await _load_question_tag_links(session, tenant_id=ctx.tenant_id, question_id=question_id)
+    linked = {link.tag_id for link in links}
+    if tag_id not in linked:
+        session.add(
+            QuestionTag(
+                tenant_id=ctx.tenant_id, question_id=question_id, tag_id=tag_id, source=TagSource.MANUAL
+            )
+        )
+    await session.execute(delete(QuestionTagSuggestion).where(QuestionTagSuggestion.id == suggestion_id))
+    await session.flush()
+    settled = await load_question_tags(session, [question_id], tenant_id=ctx.tenant_id)
+    return settled.get(question_id, [])
+
+
+@router.delete(
+    "/questions/{question_id}/tag-suggestions/{suggestion_id}",
+    status_code=204,
+    operation_id="dismissQuestionTagSuggestion",
+    summary="忽略一条「AI 建议」标签（删掉这条建议，不影响题上已有的标签）",
+)
+async def dismiss_question_tag_suggestion(
+    question_id: UUID,
+    suggestion_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    await _get_suggestion_or_404(session, ctx, question_id=question_id, suggestion_id=suggestion_id)
+    await session.execute(delete(QuestionTagSuggestion).where(QuestionTagSuggestion.id == suggestion_id))
+    await session.flush()

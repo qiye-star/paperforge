@@ -11,6 +11,10 @@
 > 队列无关，只是恰好也放在这个包里（`pyproject.toml` 的 `[project.scripts]`）。
 > AI 批改任务（`grading`）不在本阶段范围，留给后续教学阶段。实施见
 > [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)文末执行记录。
+>
+> 10d（`docs/rebuild/10d`）：`tasks/extraction.py` 在识题流收到 `done` 之后、`reconcile_document` 之前调用
+> `classify_document`（学科判定 + 标签分类，计量用途 `tagging`），失败只记日志不影响识题结果（租约丢失/取消照常上抛）；
+> `admin_cli.py` 新增 `seed-tag-catalog`。
 
 ## 结构
 

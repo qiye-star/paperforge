@@ -13,7 +13,9 @@ from jianti_core.types import Role, TenantContext
 from jianti_domains.billing.access import (
     ProfileOwnership,
     allowed_scopes_for_create,
+    can_be_tenant_default,
     can_manage_profile,
+    can_set_tenant_default,
     can_view_profile,
     usage_visibility,
 )
@@ -158,3 +160,18 @@ def test_school_admin_usage_visibility_is_unrestricted() -> None:
 def test_platform_admin_usage_visibility_is_unrestricted() -> None:
     ctx = _ctx(Role.PLATFORM_ADMIN, uuid4())
     assert usage_visibility(ctx).user_id is None
+
+
+# ── 全校默认模型（docs/rebuild/10c §2.4）：只有校管能设，且只能指向本校共享/平台配置 ─────
+
+
+def test_only_school_admin_can_set_tenant_default() -> None:
+    assert can_set_tenant_default(_ctx(Role.SCHOOL_ADMIN, _SCHOOL_ADMIN_ID)) is True
+    assert can_set_tenant_default(_ctx(Role.TEACHER, _TEACHER_ID)) is False
+    assert can_set_tenant_default(_ctx(Role.STUDENT, _TEACHER_ID)) is False
+
+
+def test_tenant_default_must_be_tenant_or_platform_scope() -> None:
+    assert can_be_tenant_default(_profile(ModelProfileScope.TENANT)) is True
+    assert can_be_tenant_default(_profile(ModelProfileScope.PLATFORM)) is True
+    assert can_be_tenant_default(_profile(ModelProfileScope.PERSONAL, _SCHOOL_ADMIN_ID)) is False

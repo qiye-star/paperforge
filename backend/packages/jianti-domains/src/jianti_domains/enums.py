@@ -121,6 +121,78 @@ class ExtractionAgreement(StrEnum):
     VISION_SINGLE = "vision_single"
 
 
+class RegionSource(StrEnum):
+    """docs/rebuild/10d §1.2（决策 29）：``question_regions`` 的来源。
+
+    ``auto_text`` 由路径 A 的题目位置生成（确定性）；``auto_vision`` 是扫描件上模型估算的
+    y 范围（虚线框，只用于核对）；``manual`` 是教师在审核台上画的或拖过的框——重新识别
+    永不覆盖 ``manual``。
+    """
+
+    AUTO_TEXT = "auto_text"
+    AUTO_VISION = "auto_vision"
+    MANUAL = "manual"
+
+
+class RegionPart(StrEnum):
+    """docs/rebuild/10e §2.1（决策 35）：``question_regions`` 的一段属于题面还是答案区。
+
+    与路径 A 的 ``spans[*].part`` 是同一组取值（``ingestion.schema.SpanPart`` 就是它）——
+    路径 A 算出的每一段原样落成一行 region。``question`` 是题干 + 选项，``answer`` 是正确答案 +
+    答案解析；一题在同一页上至多各一段（唯一约束 ``(question_id, page_number, part)``）。
+    """
+
+    QUESTION = "question"
+    ANSWER = "answer"
+
+
+class LooseImageStatus(StrEnum):
+    """docs/rebuild/10e §2.1（决策 31/33）：待绑定图片的处理状态。
+
+    ``pending`` 还没处理（阻断入库）；``bound`` 已绑到一道题或一则共用材料；``ignored`` 教师判定
+    不是题目内容（广告、装饰图）。后两者是教师的决定，重新识别不重置。
+    """
+
+    PENDING = "pending"
+    BOUND = "bound"
+    IGNORED = "ignored"
+
+
+class LooseImageReason(StrEnum):
+    """docs/rebuild/10e §1.2：路径 A 为什么把这张图判成空档（不自动归属任何一题）。
+
+    ``after_answer``：上一题的答案/解析已经结束、下一题题号之前；``cued_next_stem``：纯试卷里
+    上一题文字之后、下一题题干带引用提示词；``section_leading``：节首、不在任何共用材料范围里。
+    """
+
+    AFTER_ANSWER = "after_answer"
+    CUED_NEXT_STEM = "cued_next_stem"
+    SECTION_LEADING = "section_leading"
+
+
+class MaterialOrigin(StrEnum):
+    """docs/rebuild/10d §三（决策 26）：路径 A 从哪种版面信号认出这则共用材料。
+
+    ``leading``：节内第一个题号之前的正文；``instruction``：英语卷「Read the following passage…
+    Question 25-27」这类显式说明（成员范围由说明给出）；``between``：答案区之后、下一个题号之前的
+    长段正文；``manual``：教师在审核台上「设为共用材料」建的。"""
+
+    LEADING = "leading"
+    INSTRUCTION = "instruction"
+    BETWEEN = "between"
+    MANUAL = "manual"
+
+
+class TagSource(StrEnum):
+    """docs/rebuild/10d §四（决策 28）：``question_tags`` 这一对配对是谁挂上的。
+
+    ``ai`` 由识题后的标签分类调用在置信度 ≥ 0.7 时直接挂上；``manual`` 是教师挂的（含采纳
+    「AI 建议」——教师点了采纳，就是教师的决定）。"""
+
+    MANUAL = "manual"
+    AI = "ai"
+
+
 class AnswerSource(StrEnum):
     """docs/rebuild/08b：路径 A 从解析文字里反推出的答案标记为 inferred，
     权重低于路径 B 从图形标注直接读出的答案。"""

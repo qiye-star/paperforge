@@ -39,11 +39,14 @@ from jianti_adapters.db.enums import (
     UserStatus,
 )
 from jianti_adapters.db.models.bank import (
+    MaterialAsset,
     Question,
     QuestionAsset,
     QuestionExtractionVariant,
+    QuestionMaterial,
     QuestionRegion,
     QuestionTag,
+    QuestionTagSuggestion,
     Tag,
 )
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
@@ -51,6 +54,7 @@ from jianti_adapters.db.models.identity import Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import (
     AnswerImport,
     Document,
+    DocumentImage,
     DocumentJob,
     DocumentSection,
     ExtractionRun,
@@ -267,6 +271,16 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # （双路一致性 agreement / field_diff / answer_source）。它的
     # ``UniqueConstraint(question_id, source)`` 是无条件的普通唯一约束，不需要摘除。
     question_extraction_variants_table = cast(Table, QuestionExtractionVariant.__table__)
+    # 10d §四：审核组合按题读「AI 建议」，采纳/忽略端点读写它。``UniqueConstraint(question_id,
+    # name)`` 是无条件的普通唯一约束，不需要摘除。
+    question_tag_suggestions_table = cast(Table, QuestionTagSuggestion.__table__)
+    # 10d §三：``questions.material_id`` 外键指向它，建 questions 必须连它一起建。
+    question_materials_table = cast(Table, QuestionMaterial.__table__)
+    # 10e §2.1：待绑定图片与材料的图。两张表都只有无条件的普通唯一约束 / 普通索引，不需要摘除；
+    # ``question_regions`` 的删除端点（``deleteQuestionAsset``/``deleteDocumentMaterial``）会顺手更新
+    # ``document_images``，所以建它是所有 api 测试的前提，不只是 10e 的那几条。
+    document_images_table = cast(Table, DocumentImage.__table__)
+    material_assets_table = cast(Table, MaterialAsset.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -309,6 +323,10 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     question_tags_table,
                     answer_imports_table,
                     question_extraction_variants_table,
+                    question_tag_suggestions_table,
+                    question_materials_table,
+                    document_images_table,
+                    material_assets_table,
                 ],
             )
         yield engine

@@ -174,7 +174,7 @@ async def test_list_questions_carries_tags(
     items = {item["id"]: item for item in response.json()["items"]}
 
     tagged = items[str(seeded_questions.questions[0].id)]
-    assert tagged["tags"] == [{"id": str(seeded_tags.first), "name": "标签A"}]
+    assert tagged["tags"] == [{"id": str(seeded_tags.first), "name": "标签A", "source": "manual"}]
 
     # 没有标签的题是空列表，不是 null / 不是缺字段。
     untagged = items[str(seeded_questions.questions[1].id)]
@@ -193,7 +193,7 @@ async def test_get_question_carries_tags(
         f"/questions/{seeded_questions.questions[0].id}", headers=_auth_headers(token)
     )
     assert response.status_code == 200, response.text
-    assert response.json()["tags"] == [{"id": str(seeded_tags.first), "name": "标签A"}]
+    assert response.json()["tags"] == [{"id": str(seeded_tags.first), "name": "标签A", "source": "manual"}]
 
 
 # ── PATCH /questions/{id}：逐字段组的"其余不动" ────────────────

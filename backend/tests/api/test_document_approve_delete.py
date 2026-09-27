@@ -247,6 +247,8 @@ async def test_approve_blocked_by_missing_pages_reports_the_exact_page_numbers(
         "failureCode": "missing_pages",
         "missingPageNumbers": [3, 7],
         "invalidNumbers": [],
+        # 10e §2.3：恒在的第四个键，没有待绑定图片时是空数组。
+        "pendingImageIds": [],
     }
     # 文案必须点名缺的是哪几页（docs/rebuild/06 §1.3 的实例、验收清单"提示具体缺哪几页"）。
     assert "缺少第 3、7 页" in body["detail"]
@@ -315,6 +317,7 @@ async def test_approve_blocked_by_zero_questions_falls_back_to_the_default_detai
         "failureCode": "no_questions",
         "missingPageNumbers": [],
         "invalidNumbers": [],
+        "pendingImageIds": [],
     }
     assert body["detail"] == "原卷尚未满足入库条件"
     assert body["title"] == "原卷尚未满足入库条件"

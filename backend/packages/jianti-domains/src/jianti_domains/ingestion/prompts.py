@@ -73,9 +73,12 @@ _ANSWER_AND_ASSET_RULES: Final[tuple[str, ...]] = (
     "凭常识补写，而是要把图形标注或解析原文里已经包含的信息识别出来，完整填入 answer "
     "字段，不能因为原文没有单独的“答案：”字样就把 answer 留空。",
 
-    # 旧 L7，未改动。
-    "不要输出题目整体范围、题干范围或答案整体范围，也不要输出 regions。教师只有在点击"
-    "重新识别单题时才会按需手工框选。",
+    # 旧 L7——10d §五（决策 29 的 D5）改动：仍然不要精确的整体范围/regions，但允许给一个粗略的
+    # 纵向范围 regionHints，只用来在审核台上画一个「估算」虚线框帮教师核对有没有漏题，不用于裁剪。
+    "不要输出题目整体范围、题干范围或答案整体范围，也不要输出 regions。可以额外输出 "
+    "regionHints：这道题（题干与选项，不含答案解析）在每一页上的大致纵向范围，形如 "
+    '[{"page":1,"yStart":12,"yEnd":35}]，yStart/yEnd 是 0~100 的页面百分比；看不准就不要输出，'
+    "它只用于教师核对，不参与裁剪。",
 
     # 旧 L8，未改动。
     "每题必须输出 firstLinePage，表示该题题号及第一行文字首次出现的原卷页码；sourcePages "
@@ -223,8 +226,8 @@ _LINES: Final[tuple[str, ...]] = (
     '"firstLinePage":1,"sourcePages":[1],"assets":[{"role":"question","kind":"figure",'
     '"label":"几何图","page":1,"bbox":{"x":55,"y":20,"width":25,"height":12}},'
     '{"role":"option","kind":"figure","label":"选项B配图","page":1,"bbox":{"x":10,'
-    '"y":70,"width":15,"height":10},"optionKey":"B"}],"tags":["允许标签之一"],'
-    '"confidence":0.95}}',
+    '"y":70,"width":15,"height":10},"optionKey":"B"}],"regionHints":[{"page":1,"yStart":12,'
+    '"yEnd":35}],"tags":["允许标签之一"],"confidence":0.95}}',
 
     # 旧 L24，未改动。
     '3. 所有题目输出后，最后输出：{"event":"done"}',
@@ -347,7 +350,8 @@ _VERIFY_LINES: Final[tuple[str, ...]] = (
     '{"event":"extra","question":{"sectionLabel":"英语部分","number":"9",'
     '"type":"single","stem":"题干，公式如 $x^2$","score":2,"options":[{"key":"A",'
     '"content":"选项"}],"answer":"逐字转录的答案","analysis":"逐字转录的完整解析",'
-    '"firstLinePage":3,"sourcePages":[3],"assets":[],"tags":[],"confidence":0.9}}',
+    '"firstLinePage":3,"sourcePages":[3],"assets":[],"regionHints":[{"page":3,"yStart":40,'
+    '"yEnd":58}],"tags":[],"confidence":0.9}}',
 
     "全部 verify 与 extra 事件输出完毕后，最后输出：{\"event\":\"done\"}",
 )

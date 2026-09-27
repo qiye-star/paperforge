@@ -26,6 +26,22 @@
 - 其余取值（``CONFLICT``/``VISION_ONLY``/``TEXT_ONLY``，08b 引入）与 ``VISION_SINGLE`` 同一
   归宿：不是"两路一致"就一律 ``PENDING`` + 人工复核，不需要在这里为每个分支单独列一条
   规则——"两路一致"是唯一的自动入库条件，其余情况的处理方式完全相同。
+
+## 两路一致也不自动入库的两种题（10d）
+
+「两路一致」只说明两条路径读到了同样的东西，不说明读到的是一道题。2024答案（考情汇总）实测：
+「1. 考点总结：…」「2. 难度分析：…」这类带编号的说明段被路径 A 切成题、视觉核实时照单 ``confirm``，
+四道没有选项、没有答案的「题」以 ``both_agree`` 自动入库。所以：
+
+- ``answer_required``（调用方在 ``content_kind = with_answers`` 时传 True）且答案为空 → 待审。
+  带答案的卷里没有答案的「题」要么是假题、要么答案只在图里，都该给教师看一眼；
+  ``questions_only`` 卷不受影响（决策 21 的答案豁免）。
+- ``text_flagged``（路径 A 对这道题报了 ``swallowed_question``：题块里有 ≥ 2 处答案标签，
+  多半吞了下一题）→ 待审。2024答案 语文部分的「3. 题目说明」吞掉了整节无题号的题，同样是
+  ``both_agree``。
+
+五份真卷上这两条合计只多拦 6 道题（2024 的 5 道假题 + 2021 一道报了吞题的），
+2020~2023 没有一道真题因此转待审。
 """
 
 from __future__ import annotations
@@ -53,7 +69,13 @@ class ReviewDecision:
 _AUTO_INGEST: Final = frozenset({ExtractionAgreement.BOTH_AGREE})
 
 
-def decide_review(agreement: ExtractionAgreement, question: ParsedQuestion) -> ReviewDecision:
+def decide_review(
+    agreement: ExtractionAgreement,
+    question: ParsedQuestion,
+    *,
+    answer_required: bool = False,
+    text_flagged: bool = False,
+) -> ReviewDecision:
     """题目审核状态的**唯一**决策点。
 
     08 恒传 vision_single（单路视觉），因此全部 pending + needs_human_review。
@@ -63,11 +85,13 @@ def decide_review(agreement: ExtractionAgreement, question: ParsedQuestion) -> R
 
     ``answer_status`` 与 ``agreement`` 无关，只看 ``question.answer`` 本身是否为空/纯
     空白——决策 21：questions_only 文档入库的题目标记 missing，与是否需要人工复核是两个
-    独立的维度（一道题可以是"两路一致、已自动入库、但答案缺失待补录"）。
+    独立的维度（一道题可以是"两路一致、已自动入库、但答案缺失待补录"——仅限 ``answer_required``
+    为 False，即纯试卷）。``answer_required``/``text_flagged`` 见模块 docstring 最后一节。
     """
-    auto_ingest = agreement in _AUTO_INGEST
+    answer_missing = not question.answer.strip()
+    auto_ingest = agreement in _AUTO_INGEST and not text_flagged and not (answer_required and answer_missing)
     status = QuestionStatus.APPROVED if auto_ingest else QuestionStatus.PENDING
-    answer_status = AnswerStatus.MISSING if not question.answer.strip() else AnswerStatus.PRESENT
+    answer_status = AnswerStatus.MISSING if answer_missing else AnswerStatus.PRESENT
     return ReviewDecision(
         status=status,
         needs_human_review=not auto_ingest,

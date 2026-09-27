@@ -59,8 +59,10 @@ def select_profile(
     eligible = [c for c in candidates if c.enabled and (not requires_vision or c.is_multimodal)]
     eligible_by_id = {c.id: c for c in eligible}
 
-    if tenant_default_id is not None and tenant_default_id in eligible_by_id:
-        return eligible_by_id[tenant_default_id]
+    default = eligible_by_id.get(tenant_default_id) if tenant_default_id is not None else None
+    # 10c 之前教师能把全校默认指向自己的个人配置，存量数据里可能还有这种行——忽略它。
+    if default is not None and default.scope is not ModelProfileScope.PERSONAL:
+        return default
 
     for candidate in eligible:
         if candidate.scope is ModelProfileScope.PLATFORM:

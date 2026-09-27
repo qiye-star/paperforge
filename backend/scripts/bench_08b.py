@@ -24,8 +24,8 @@ FastAPI/arq 进程，但走的是与真实 worker 完全相同的 `jianti_domain
     export BENCH_MODEL_NAME=deepseek-flash            # 必填
     export BENCH_MODEL_API_KEY=sk-...                 # 必填，只从环境变量读，
                                                        # 绝不写进代码/提交记录
-    export EXTRACTION_VERIFY_PROTOCOL_ENABLED=true    # 可选，默认 false（走旧协议）；
-                                                       # 08b 第二阶段复测时打开，走清单驱动
+    export EXTRACTION_VERIFY_PROTOCOL_ENABLED=false   # 可选，默认 true（清单核实协议）；
+                                                       # 设 false 复测旧协议作对照，否则走清单驱动
                                                        # 核实协议——直接读同一个
                                                        # `jianti_core.config.settings` 开关，
                                                        # 与真实 worker 完全一致，不是这个

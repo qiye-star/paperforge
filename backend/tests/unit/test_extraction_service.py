@@ -33,7 +33,7 @@ from jianti_core.errors import (
     PayloadTooLargeError,
     StorageObjectMissingError,
 )
-from jianti_domains.enums import DocumentJobStatus, DocumentStatus, ExtractionRunStatus
+from jianti_domains.enums import DocumentJobStatus, DocumentStatus, ExtractionRunStatus, RegionSource
 from jianti_domains.ingestion import service as service_module
 from jianti_domains.ingestion.ports import CompletedRun, ExtractionContext, SourcePage
 from jianti_domains.ingestion.prompts import page_label
@@ -938,3 +938,39 @@ async def test_mid_question_crop_failure_rolls_back_all_prior_crops_for_same_que
     assert not any("/crops/" in key for _bucket, key in storage.raw_objects())
     assert ("第一部分", "1") not in plan.state.completed
     assert repo.persisted_questions == []
+
+
+# ── 10d §五（D5）：没有文字层时，视觉的粗略纵向范围落成 auto_vision 估算框 ──
+
+
+async def test_vision_single_question_gets_auto_vision_regions_from_region_hints() -> None:
+    tenant_id, document_id = uuid4(), uuid4()
+    pages = _pages(document_id, 1)
+    storage = InMemoryStorage()
+    await _seed_pages(storage, tenant_id, pages)
+    ctx = _context(tenant_id=tenant_id, document_id=document_id, pages=pages)
+    repo = FakeExtractionRepository(context=ctx)
+    events = [
+        _meta_event(1, [{"ordinal": 1, "label": "第一部分"}]),
+        _question_event(
+            sectionLabel="第一部分",
+            number="1",
+            type="single",
+            stem="已知集合 A",
+            answer="A",
+            firstLinePage=1,
+            sourcePages=[1],
+            regionHints=[{"page": 1, "yStart": 10, "yEnd": 30}],
+        ),
+        _DONE_EVENT,
+    ]
+    model = ScriptedModel(deltas=[ModelDelta(text=event) for event in events])
+    plan = await assemble_extraction_request(repo=repo, storage=storage, profile=_profile())
+    assert isinstance(plan, AssembledExtraction)
+
+    await run_extraction_stream(plan, model=model, repo=repo, storage=storage, cropper=FakeCropper())
+
+    (draft,) = repo.persisted_questions
+    assert [(r.page_number, r.source, r.bbox["y"], r.bbox["height"]) for r in draft.regions] == [
+        (1, RegionSource.AUTO_VISION, 10.0, 20.0)
+    ]

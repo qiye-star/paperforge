@@ -52,8 +52,12 @@ from jianti_domains.enums import (
     DocumentStatus,
     ExtractionAgreement,
     ExtractionRunStatus,
+    LooseImageReason,
+    MaterialOrigin,
     QuestionStatus,
     QuestionType,
+    RegionPart,
+    RegionSource,
 )
 from jianti_domains.ingestion.integrity import DocumentIntegrity
 from jianti_domains.ingestion.schema import ParsedDocumentMeta, ParsedSection, ParseResult
@@ -166,6 +170,62 @@ class AssetDraft:
 
 
 @dataclass(frozen=True, slots=True)
+class RegionDraft:
+    """一段自动框选（`question_regions` 行）的落库草稿——docs/rebuild/10d §1.2。
+
+    只有 `auto_*` 来源会经过这里；`manual` 框只由 `PUT /questions/{id}/regions` 写入。
+    10e（决策 35）：`part` 区分题面框与答案区，两种按 part 分别替换（见 `regions.plan_region_replacement`）。
+    """
+
+    page_id: UUID | None
+    page_number: int
+    bbox: Mapping[str, float]
+    source: RegionSource
+    part: RegionPart = RegionPart.QUESTION
+
+
+@dataclass(frozen=True, slots=True)
+class LooseImageCandidate:
+    """待绑定图片的一个候选题（docs/rebuild/10e §2.1）：按 (节, 题号) 指认，落库时由仓储解析成题目 id，
+    解析不到的丢弃。``relation`` 是这道题相对图片的位置（空档下方 = ``after``）。"""
+
+    section_id: UUID
+    number: str
+    relation: Literal["before", "after"]
+    suggested: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LooseImageDraft:
+    """一张待绑定图片（`document_images` 行）的落库草稿——docs/rebuild/10e §2.2。
+
+    `(page_number, image_key)` 是跨多次识别的稳定键：已经做过决定（bound/ignored）的行按它保留。
+    """
+
+    page_id: UUID | None
+    page_number: int
+    image_key: str
+    bbox: Mapping[str, float]
+    native_width: int | None
+    native_height: int | None
+    reason: LooseImageReason
+    candidates: tuple[LooseImageCandidate, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MaterialDraft:
+    """一则共用材料的落库草稿（docs/rebuild/10d §三）。``member_numbers`` 在 ``section_id`` 这一节内解析。"""
+
+    section_id: UUID
+    ordinal: int
+    content: str
+    page_number: int
+    regions: tuple[Mapping[str, Any], ...]
+    member_numbers: tuple[str, ...]
+    origin: MaterialOrigin
+
+
+@dataclass(frozen=True, slots=True)
 class QuestionDraft:
     """`persist_question()` 的入参——一道题从解析结果规整成落库形状后的完整草稿。
 
@@ -203,6 +263,9 @@ class QuestionDraft:
     text_variant_payload: Mapping[str, Any] | None = None
     field_diff: Sequence[Mapping[str, Any]] | None = None
     answer_source: AnswerSource | None = None
+    #: 10d：自动框（决策 29）。空元组 = 这次识题没有位置数据，**不动**该题已有的任何 region。
+    #: 非空时：该题已有 `manual` region 则一行都不动，否则替换掉它的 `auto_*` region。
+    regions: tuple[RegionDraft, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,6 +404,21 @@ class ExtractionRepositoryPort(Protocol):
         *,
         completed: Sequence[Mapping[str, str]],
     ) -> PersistedQuestion: ...
+
+    async def replace_materials(self, materials: Sequence[MaterialDraft]) -> None:
+        """docs/rebuild/10d §三：整份文档的**非人工**共用材料整体替换，并按 (section_id, number) 挂上成员题。
+
+        教师建的材料（``origin = manual``）与挂在它下面的题一律不动——同 approved / manual region 的
+        保护思路：重新识别不覆盖教师的决定。"""
+        ...
+
+    async def replace_loose_images(self, images: Sequence[LooseImageDraft]) -> None:
+        """docs/rebuild/10e §2.2：整份文档的待绑定图片按这一次识别的结果替换。
+
+        已经做过决定（``bound``/``ignored``）的图按 ``(page_number, image_key)`` **保留、不重置**；
+        ``pending`` 的更新成本次结果，本次结果里没有、且仍是 ``pending`` 的删除。候选题按
+        (section_id, number) 解析成题目 id，解析不到的候选丢弃（图本身照样落库）。"""
+        ...
 
     async def finish_run(
         self,

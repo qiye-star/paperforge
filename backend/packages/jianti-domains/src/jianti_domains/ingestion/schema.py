@@ -28,7 +28,9 @@ parsed_question()`` 提供，不下沉进 dataclass 本身（那样会让"哪些
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 
 from jianti_domains.enums import (
     AnswerSource,
@@ -36,7 +38,10 @@ from jianti_domains.enums import (
     AssetRole,
     ContentKind,
     ExtractionVariantSource,
+    LooseImageReason,
+    MaterialOrigin,
     QuestionType,
+    RegionPart,
 )
 
 
@@ -114,6 +119,90 @@ class ParsedDocumentMeta:
     content_kind: ContentKind | None = None
 
 
+#: 一道题在原卷上的两段：题面（题干 + 选项）与答案区（正确答案 + 答案解析）。10e（决策 35）起每一段
+#: 原样落成一行 ``question_regions``（``part`` 列），枚举本体因此移到顶层 ``enums.RegionPart``——
+#: 这里保留路径 A 一侧的旧名，两者是同一个对象。
+SpanPart = RegionPart
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedSpan:
+    """路径 A 算出的题目位置——docs/rebuild/10d §1.1。每个 (page_number, part) 至多一条，
+    跨页题每页一条。``bbox`` 是 0-100 百分比、原点左上（``{x, y, width, height}``），与
+    ``question_regions.bbox`` 同一坐标系。视觉路径不产生这个字段（恒为空元组）。
+    """
+
+    page_number: int
+    part: SpanPart
+    bbox: Mapping[str, float]
+
+
+class DiagnosticKind(StrEnum):
+    """路径 A 的解析诊断——docs/rebuild/10d §1.1。"""
+
+    #: 一个题块里「正确答案/【答案】」出现 ≥ 2 次：被吞掉的题把自己的答案标签带进了上一题。
+    SWALLOWED_QUESTION = "swallowed_question"
+    #: 行首形似题号（``^\d{1,2}\s*[.．、]``）但不满足题号锚点规则，且不在答案/解析区里。
+    UNRECOGNIZED_ANCHOR = "unrecognized_anchor"
+
+
+@dataclass(frozen=True, slots=True)
+class ParseDiagnostic:
+    kind: DiagnosticKind
+    section_label: str
+    number: str | None
+    page_number: int
+    y: float
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedMaterial:
+    """一则共用材料（阅读材料 + 多个小题，docs/rebuild/10d §三，决策 26）——路径 A 的产出。
+
+    ``member_numbers`` 是本节内共用这则材料的题号（按出现顺序）；``material_key`` 形如 ``s2-m1``，
+    只在这一次解析结果内唯一，落库后用 ``question_materials.id``。"""
+
+    material_key: str
+    section_label: str
+    content: str
+    page_number: int
+    spans: tuple[ParsedSpan, ...]
+    member_numbers: tuple[str, ...]
+    origin: MaterialOrigin
+
+
+@dataclass(frozen=True, slots=True)
+class LooseImageNeighbor:
+    """空档上方 / 下方那道题（docs/rebuild/10e §1.3 的 ``before``/``after``）——按节名 + 题号指认，
+    落库时才解析成题目 id（解析不到的候选丢弃）。"""
+
+    section_label: str
+    number: str
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedLooseImage:
+    """路径 A 判成「空档」的一张图（docs/rebuild/10e §1.2/§1.3，决策 31/32）：不自动归属任何一题，
+    落成一行 ``document_images``（``pending``），由教师绑到题、绑成共用材料的图，或忽略。
+
+    ``image_id`` 与 ``questions[*].images[*].imageId`` 同一命名（pdf.js 的页内对象 id），与
+    ``page_number`` 一起是这张图跨多次识别的稳定键——已经做过决定的图按它保留。``bbox`` 是 0-100
+    百分比、原点左上（``{x, y, width, height}``），与 ``ParsedImage`` 同一坐标系。
+    ``suggested_after``：下一题题干带引用提示词（决策 32）——只是建议，不据此自动绑定。
+    """
+
+    image_id: str
+    page_number: int
+    bbox: Mapping[str, float]
+    native_width: int | None
+    native_height: int | None
+    before: LooseImageNeighbor | None
+    after: LooseImageNeighbor | None
+    suggested_after: bool
+    reason: LooseImageReason
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedQuestion:
     """一道题的解析结果——question 事件里 ``question`` 对象的落地形状。
@@ -146,6 +235,8 @@ class ParsedQuestion:
     tags: tuple[str, ...]
     confidence: float
     answer_source: AnswerSource | None
+    #: 10d：路径 A 的题目位置（决策 29）。视觉路径与 10d 之前上传的文档恒为空元组。
+    spans: tuple[ParsedSpan, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,3 +263,9 @@ class ParseResult:
     content_kind: ContentKind | None
     sections: tuple[ParsedSection, ...]
     questions: tuple[ParsedQuestion, ...]
+    #: 10d：路径 A 的解析诊断（疑似吞题/疑似漏识别题号），审核台「漏题检查」的数据来源之一。
+    diagnostics: tuple[ParseDiagnostic, ...] = ()
+    #: 10d §三：路径 A 认出的共用材料。
+    materials: tuple[ParsedMaterial, ...] = ()
+    #: 10e §1.3：路径 A 判成空档、不自动归属的图（待绑定图片）。
+    loose_images: tuple[ParsedLooseImage, ...] = ()

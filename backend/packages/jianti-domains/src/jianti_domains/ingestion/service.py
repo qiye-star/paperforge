@@ -52,7 +52,7 @@ from __future__ import annotations
 import base64
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
@@ -76,6 +76,7 @@ from jianti_domains.enums import (
     ExtractionAgreement,
     ExtractionRunStatus,
     QuestionType,
+    RegionSource,
 )
 from jianti_domains.ingestion import doc_kind
 from jianti_domains.ingestion.crossvalidate import (
@@ -85,6 +86,7 @@ from jianti_domains.ingestion.crossvalidate import (
     question_match_key,
 )
 from jianti_domains.ingestion.degrade import should_degrade_to_vision_single
+from jianti_domains.ingestion.loose_images import build_loose_image_drafts
 from jianti_domains.ingestion.manifest import VerificationManifest, build_manifest, find_manifest_item
 from jianti_domains.ingestion.normalize import normalize_question
 from jianti_domains.ingestion.numbering import build_numbering_report, build_verification_report
@@ -93,8 +95,10 @@ from jianti_domains.ingestion.ports import (
     AssetDraft,
     ExtractionRepositoryPort,
     ImageCropPort,
+    MaterialDraft,
     PercentBox,
     QuestionDraft,
+    RegionDraft,
     SourcePage,
     TerminalDecision,
 )
@@ -106,13 +110,15 @@ from jianti_domains.ingestion.prompts import (
     page_label,
 )
 from jianti_domains.ingestion.retry import effective_attempt, retry_delay_seconds, should_pause
-from jianti_domains.ingestion.review import decide_review
+from jianti_domains.ingestion.review import ReviewDecision, decide_review
 from jianti_domains.ingestion.schema import (
+    DiagnosticKind,
     ParsedDocumentMeta,
     ParsedOption,
     ParsedQuestion,
     ParsedSection,
     ParseResult,
+    SpanPart,
 )
 from jianti_domains.ingestion.stream_parser import (
     DoneRecord,
@@ -239,6 +245,9 @@ class ExtractionState:
     #: `_handle_question` 每道视觉题都要查一次，不能每次线性扫描。`text_result is None`
     #: 时恒为空字典。
     text_questions_by_key: dict[tuple[str, str], ParsedQuestion] = field(default_factory=dict)
+    #: 路径 A 报了 `swallowed_question` 的题（`question_match_key`）——两路一致也不自动入库，见
+    #: `review.decide_review` 的 `text_flagged`。
+    flagged_text_keys: frozenset[tuple[str, str]] = frozenset()
     #: 已经被某道视觉题匹配走的路径 A 题目键——`text_questions_by_key` 里剩下没进这个
     #: 集合的题目就是"纯文字题"（text_only：路径 A 找到了，但视觉的流里从未发出对应的
     #: question 事件），由 `_ingest_text_only_questions` 在 `done` 事件时补一趟落库。
@@ -457,6 +466,15 @@ async def assemble_extraction_request(
         if text_result is not None
         else {}
     )
+    flagged_text_keys = (
+        frozenset(
+            question_match_key(d.section_label, d.number)
+            for d in text_result.diagnostics
+            if d.kind is DiagnosticKind.SWALLOWED_QUESTION and d.number is not None
+        )
+        if text_result is not None
+        else frozenset()
+    )
 
     # 08b 第二阶段：只有开关打开且这次真的有可用的路径 A 结果，才切到清单驱动核实
     # 协议——见函数 docstring 关于两个条件的说明。
@@ -535,11 +553,25 @@ async def assemble_extraction_request(
         question_total=question_total,
         text_result=text_result,
         text_questions_by_key=text_questions_by_key,
+        flagged_text_keys=flagged_text_keys,
         content_kind=content_kind,
         protocol="verify" if manifest is not None else "legacy",
         manifest=manifest,
     )
     return AssembledExtraction(request=request, state=state)
+
+
+def _review_decision(
+    state: ExtractionState, agreement: ExtractionAgreement, question: ParsedQuestion
+) -> ReviewDecision:
+    """``decide_review`` 加上 10d 的两个收紧条件——两者都只能从这次识别的上下文里取
+    （文档类型、路径 A 的诊断）。"""
+    return decide_review(
+        agreement,
+        question,
+        answer_required=state.content_kind is ContentKind.WITH_ANSWERS,
+        text_flagged=question_match_key(question.section_label, question.number) in state.flagged_text_keys,
+    )
 
 
 # ── run_extraction_stream ────────────────────────────────────────
@@ -611,8 +643,60 @@ async def _handle_record(
             raise ExtractionProtocolError("模型重复发送 done 事件")
         state.received_done = True
         await _ingest_text_only_questions(state, repo=repo, storage=storage, cropper=cropper)
+        await _persist_materials(state, repo=repo)
+        await _persist_loose_images(state, repo=repo)
         return
     raise AssertionError(f"未知的 StreamRecord 变体：{record!r}")  # pragma: no cover
+
+
+async def _persist_materials(state: ExtractionState, *, repo: ExtractionRepositoryPort) -> None:
+    """docs/rebuild/10d §三：路径 A 认出的共用材料落库，并挂上成员题。
+
+    放在 ``done`` 之后、``_ingest_text_only_questions`` 之后：这时本次识别的全部题目（视觉的与
+    纯文字的）都已落库，按 (节, 题号) 挂成员不会落空。没有路径 A 结果（扫描件、降级）时**不调用**——
+    这次没有材料信息，不能因此抹掉上一次识别出的材料；有结果但一则材料都没有时照样调用，清掉上一次
+    的自动材料。节名解析不到（旧协议下两路节名对不上）的材料跳过。
+    """
+    if state.text_result is None:
+        return
+    drafts: list[MaterialDraft] = []
+    ordinal_by_section: dict[UUID, int] = {}
+    for material in state.text_result.materials:
+        section_id = state.section_ids.get(material.section_label)
+        if section_id is None:
+            continue
+        ordinal_by_section[section_id] = ordinal_by_section.get(section_id, 0) + 1
+        drafts.append(
+            MaterialDraft(
+                section_id=section_id,
+                ordinal=ordinal_by_section[section_id],
+                content=material.content,
+                page_number=material.page_number,
+                regions=tuple(
+                    {"pageNumber": span.page_number, "bbox": dict(span.bbox)}
+                    for span in material.spans
+                    if span.part is SpanPart.QUESTION
+                ),
+                member_numbers=material.member_numbers,
+                origin=material.origin,
+            )
+        )
+    await repo.replace_materials(drafts)
+
+
+async def _persist_loose_images(state: ExtractionState, *, repo: ExtractionRepositoryPort) -> None:
+    """docs/rebuild/10e §2.2：路径 A 判成空档的图落成待绑定图片（与 10d 的材料同一时机、同一口径）。
+
+    放在材料之后：这时本次识别的全部题目都已落库，仓储按 (节, 题号) 解析候选题不会落空。没有路径 A
+    结果（扫描件、降级）时**不调用**——这次没有空档信息，不能因此抹掉上一次的待绑定图片；有结果但一张
+    空档图都没有时照样调用，清掉上一次还是 ``pending`` 的（教师已经处理过的保留，见仓储）。
+    """
+    if state.text_result is None:
+        return
+    drafts = build_loose_image_drafts(
+        state.text_result.loose_images, section_ids=state.section_ids, pages=state.pages
+    )
+    await repo.replace_loose_images(drafts)
 
 
 async def _ingest_text_only_questions(
@@ -648,13 +732,19 @@ async def _ingest_text_only_questions(
             # `_resolve_section`（normalize.py）新建节的方式：优先用路径 A 自己给出的
             # `ParsedSection`（带 subject/is_question_section 等真实信息），找不到时
             # 才退化成一个只有 ordinal/label 的最小节。
-            new_section = next(
-                (s for s in state.text_result.sections if s.label == question.section_label),
-                ParsedSection(
-                    ordinal=max((s.ordinal for s in state.sections), default=0) + 1,
-                    label=question.section_label,
-                ),
+            next_ordinal = max((s.ordinal for s in state.sections), default=0) + 1
+            text_section = next(
+                (s for s in state.text_result.sections if s.label == question.section_label), None
             )
+            if text_section is None:
+                new_section = ParsedSection(ordinal=next_ordinal, label=question.section_label)
+            elif any(s.ordinal == text_section.ordinal for s in state.sections):
+                # `ensure_sections` 按 (document_id, ordinal) upsert——沿用路径 A 的序号会把视觉
+                # 那一节的 label/subject 覆盖掉（真实卷实测：两路各自给节起名，「第二部分 语文
+                # 选择题」被改写成路径 A 推断的「第2节（结构推断）」、学科清空）。序号被占就排到末尾。
+                new_section = replace(text_section, ordinal=next_ordinal)
+            else:
+                new_section = text_section
             new_ids = await repo.ensure_sections([new_section])
             state.section_ids = {**state.section_ids, **new_ids}
             state.sections = (*state.sections, new_section)
@@ -671,7 +761,7 @@ async def _ingest_text_only_questions(
             assets = await _crop_question_assets(
                 question, state=state, storage=storage, cropper=cropper, written_crop_keys=written_crop_keys
             )
-            decision = decide_review(ExtractionAgreement.TEXT_ONLY, question)
+            decision = _review_decision(state, ExtractionAgreement.TEXT_ONLY, question)
             draft = QuestionDraft(
                 section_id=section_id,
                 number=question.number,
@@ -695,6 +785,7 @@ async def _ingest_text_only_questions(
                 vision_variant_payload=None,
                 text_variant_payload=serialize_parsed_question(question),
                 answer_source=question.answer_source,
+                regions=_auto_regions(question, state.pages),
             )
             new_marker = {"section": question.section_label, "number": question.number}
             completed_markers = [*state.completed_markers, new_marker]
@@ -814,12 +905,13 @@ async def _handle_question(
                     "textValue": diff.text_value,
                     "visionValue": diff.vision_value,
                     "similarity": diff.similarity,
+                    "suspicious": diff.suspicious,
                 }
                 for diff in comparison.field_diffs
             ] or None
             answer_source = comparison.answer_source
 
-        decision = decide_review(agreement, question)
+        decision = _review_decision(state, agreement, question)
         draft = QuestionDraft(
             section_id=section_id,
             number=question.number,
@@ -847,6 +939,11 @@ async def _handle_question(
             agreement=agreement,
             field_diff=field_diff,
             answer_source=answer_source,
+            # 有文字侧位置就用它（确定性，auto_text）；否则退到视觉给的粗略纵向范围（D5，auto_vision）。
+            regions=(
+                _auto_regions(text_question, state.pages)
+                or _auto_regions(question, state.pages, RegionSource.AUTO_VISION)
+            ),
         )
 
         new_marker = {"section": question.section_label, "number": question.number}
@@ -987,6 +1084,7 @@ async def _handle_verify(
             "textValue": diff.text_value,
             "visionValue": diff.vision_value,
             "similarity": diff.similarity,
+            "suspicious": diff.suspicious,
         }
         for diff in comparison.field_diffs
     ] or None
@@ -996,7 +1094,7 @@ async def _handle_verify(
         assets = await _crop_question_assets(
             final_question, state=state, storage=storage, cropper=cropper, written_crop_keys=written_crop_keys
         )
-        decision = decide_review(comparison.agreement, final_question)
+        decision = _review_decision(state, comparison.agreement, final_question)
         draft = QuestionDraft(
             section_id=section_id,
             number=final_question.number,
@@ -1019,6 +1117,7 @@ async def _handle_verify(
             agreement=comparison.agreement,
             field_diff=field_diff,
             answer_source=comparison.answer_source,
+            regions=_auto_regions(final_question, state.pages),
         )
         new_marker = {"section": final_question.section_label, "number": final_question.number}
         completed_markers = [*state.completed_markers, new_marker]
@@ -1091,7 +1190,7 @@ async def _handle_extra(
         comparison = compare_question(
             None, question, content_kind=state.content_kind or ContentKind.WITH_ANSWERS
         )
-        decision = decide_review(comparison.agreement, question)
+        decision = _review_decision(state, comparison.agreement, question)
         draft = QuestionDraft(
             section_id=section_id,
             number=question.number,
@@ -1114,6 +1213,7 @@ async def _handle_extra(
             agreement=comparison.agreement,
             field_diff=None,
             answer_source=comparison.answer_source,
+            regions=_auto_regions(question, state.pages, RegionSource.AUTO_VISION),
         )
         new_marker = {"section": question.section_label, "number": question.number}
         completed_markers = [*state.completed_markers, new_marker]
@@ -1206,6 +1306,36 @@ def _page_by_number(state: ExtractionState, page_number: int) -> SourcePage | No
 
 def _default_asset_label(role: AssetRole) -> str:
     return "答案图" if role is AssetRole.ANSWER else "题图"
+
+
+def _auto_regions(
+    question: ParsedQuestion | None,
+    pages: Sequence[SourcePage],
+    source: RegionSource = RegionSource.AUTO_TEXT,
+) -> tuple[RegionDraft, ...]:
+    """docs/rebuild/10d §1.2 + 10e §2.2（决策 35）：文字侧题目的 spans → 自动框，
+    题面段（``part == question``）与答案区（``part == answer``）各自落成一种 part 的 region。
+
+    三种一致性来源都从「这道题的文字侧版本」取位置：核实协议的最终题目（`_apply_corrections`
+    用 ``replace`` 保留了清单条目的 spans）、旧协议配对到的文字题、``text_only`` 的文字题本身。
+    视觉独有的题传 ``None``，没有自动框（视觉的 ``regionHints`` 只有题面段）。页码不在本文档里的段、
+    同一 (页, part) 的重复段直接丢弃——``question_regions`` 在 (question_id, page_number, part) 上唯一。
+    顺序：题面段按页码在前，答案区按页码在后（每个 part 内的 position 由仓储从 0 编号）。
+    """
+    if question is None:
+        return ()
+    page_ids = {page.page_number: page.id for page in pages}
+    regions: dict[tuple[SpanPart, int], RegionDraft] = {}
+    for span in question.spans:
+        key = (span.part, span.page_number)
+        page_id = page_ids.get(span.page_number)
+        if key in regions or page_id is None:
+            continue
+        regions[key] = RegionDraft(
+            page_id=page_id, page_number=span.page_number, bbox=dict(span.bbox), source=source, part=span.part
+        )
+    part_order = {SpanPart.QUESTION: 0, SpanPart.ANSWER: 1}
+    return tuple(regions[key] for key in sorted(regions, key=lambda item: (part_order[item[0]], item[1])))
 
 
 def _option_payload(option: ParsedOption) -> dict[str, Any]:

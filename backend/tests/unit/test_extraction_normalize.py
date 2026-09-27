@@ -344,3 +344,45 @@ def test_normalize_sections_defaults_is_question_section_to_true() -> None:
 def test_normalize_sections_rejects_malformed_input(raw: object) -> None:
     with pytest.raises(ExtractionProtocolError):
         normalize_sections(raw)
+
+
+# ── 10d §五（D5）：视觉的粗略纵向范围 → auto_vision 估算框 ─────────────
+
+
+def test_region_hints_become_question_spans_with_page_width_boxes() -> None:
+    hints = [
+        {"page": 2, "yStart": 60, "yEnd": 95},
+        {"page": 1, "yStart": 12.5, "yEnd": 35},
+        {"page": 1, "yStart": 40, "yEnd": 50},  # 同页第二条：丢弃
+    ]
+    question, _ = normalize_question(
+        _raw(regionHints=hints, sourcePages=[1, 2]), sections=_sections(), page_count=2, allowed_tags=[]
+    )
+    assert [(span.page_number, span.part.value, dict(span.bbox)) for span in question.spans] == [
+        (1, "question", {"x": 4.0, "y": 12.5, "width": 92.0, "height": 22.5}),
+        (2, "question", {"x": 4.0, "y": 60.0, "width": 92.0, "height": 35.0}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        {"page": 3, "yStart": 10, "yEnd": 20},  # 页码越界
+        {"page": 1, "yStart": 30, "yEnd": 20},  # 倒过来
+        {"page": 1, "yStart": -5, "yEnd": 20},  # 越出 0~100
+        {"page": 1, "yStart": 10, "yEnd": 10.5},  # 高度不足 1%
+        {"page": True, "yStart": 10, "yEnd": 20},
+        {"page": 1, "yStart": "10", "yEnd": 20},
+        "不是对象",
+    ],
+)
+def test_bad_region_hints_are_dropped_not_errors(hint: object) -> None:
+    question, _ = normalize_question(
+        _raw(regionHints=[hint]), sections=_sections(), page_count=2, allowed_tags=[]
+    )
+    assert question.spans == ()
+
+
+def test_missing_region_hints_mean_no_spans() -> None:
+    question, _ = normalize_question(_raw(), sections=_sections(), page_count=1, allowed_tags=[])
+    assert question.spans == ()

@@ -56,6 +56,7 @@ REFERENCED_KEY_SOURCES: tuple[KeySource, ...] = (
     KeySource("pages", "storage_key", False),
     KeySource("question_assets", "source_key", False),
     KeySource("question_assets", "crop_key", False),  # generated/ 前缀也写在这一列
+    KeySource("material_assets", "storage_key", False),  # 10e：共用材料的图（crops/ 前缀）
     KeySource("submission_answers", "image_keys", True),
 )
 
@@ -69,6 +70,7 @@ NON_STORAGE_KEY_COLUMNS: frozenset[str] = frozenset(
         "grading_runs.idempotency_key",
         "submission_answers.choice_keys",  # 学生勾选的选项字母，不是存储 key
         "paper_templates.preset_key",  # 排版预设名
+        "document_images.image_key",  # 10e：路径 A 的页内图片 id（pdf.js 对象名），不是存储 key
     }
 )
 

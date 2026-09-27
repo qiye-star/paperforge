@@ -104,6 +104,9 @@ class IntegrityCode(StrEnum):
     INCOMPLETE_PAGES = "incomplete_pages"
     INVALID_QUESTION_NUMBERS = "invalid_question_numbers"
     NO_QUESTIONS = "no_questions"
+    #: docs/rebuild/10e §2.3（决策 33）：还有 ``pending`` 的待绑定图片。优先级最低——前五档是
+    #: 「这份卷子本身不完整」，这一档是「教师还有图没处理」，修完前面的才轮到它。
+    PENDING_IMAGES = "pending_images"
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +143,14 @@ class SectionIntegrity:
 
 
 @dataclass(frozen=True, slots=True)
+class PendingImage:
+    """一张还没处理的待绑定图片（``document_images.status = pending``，docs/rebuild/10e §2.3）。"""
+
+    id: UUID
+    page_number: int
+
+
+@dataclass(frozen=True, slots=True)
 class DocumentIntegrity:
     """一份文档的审核就绪事实。字段是原始集合，派生量一律是 property——
 
@@ -153,6 +164,8 @@ class DocumentIntegrity:
     stored_page_numbers: tuple[int, ...] = field(default=())
     complete_page_numbers: tuple[int, ...] = field(default=())
     sections: tuple[SectionIntegrity, ...] = field(default=())
+    #: 10e：待绑定图片里还是 ``pending`` 的那些（按页码、id 排好序）。
+    pending_images: tuple[PendingImage, ...] = field(default=())
 
     @property
     def missing_page_numbers(self) -> tuple[int, ...]:
@@ -201,6 +214,11 @@ class DocumentIntegrity:
         """节内缺号不参与判定（决策 18）——只看「有题」和「题号都合法」。"""
         return self.question_count > 0 and self.invalid_number_count == 0
 
+    @property
+    def images_ok(self) -> bool:
+        """10e（决策 33）：没有 ``pending`` 的待绑定图片。"""
+        return not self.pending_images
+
 
 def build_integrity(
     *,
@@ -210,6 +228,7 @@ def build_integrity(
     sections: Sequence[SectionIntegrity] = (),
     stored_page_numbers: Sequence[int] = (),
     complete_page_numbers: Sequence[int] = (),
+    pending_images: Sequence[PendingImage] = (),
 ) -> DocumentIntegrity:
     """从上游取好的**纯值**组装 ``DocumentIntegrity``——``GET /documents/{id}/sections``
 
@@ -224,7 +243,9 @@ def build_integrity(
     参数故意全是普通值（UUID / int / 已经切好的 ``SectionIntegrity`` 序列），不碰 ORM，
     因此 ``tests/unit/`` 能直接构造调用它。``stored_page_numbers``/``complete_page_numbers``
     的语义与 ``load_integrity()``（adapters 走视图的那条路）完全一致：前者是 ``pages`` 行里
-    的页码，后者是 ``extraction_runs`` 中 ``status='complete'`` 的页码集合。
+    的页码，后者是 ``extraction_runs`` 中 ``status='complete'`` 的页码集合。``pending_images``
+    （10e）是 ``document_images`` 里 ``status='pending'`` 的行，这里按 (页码, id) 排一次序，调用方
+    不用管顺序。
     """
     return DocumentIntegrity(
         document_id=document_id,
@@ -233,6 +254,7 @@ def build_integrity(
         stored_page_numbers=tuple(stored_page_numbers),
         complete_page_numbers=tuple(complete_page_numbers),
         sections=tuple(sections),
+        pending_images=tuple(sorted(pending_images, key=lambda image: (image.page_number, str(image.id)))),
     )
 
 
@@ -240,9 +262,10 @@ def review_ready(integrity: DocumentIntegrity) -> bool:
     """docs/rebuild/04 §4.3：页码连续、每节题号合法、至少一题，即可离开审核状态。
 
     节内缺号只是警告（见 ``section_gaps``），不参与这里的判定——这正是决策 18
-    相对旧系统 lib/document-integrity.ts 的 reviewReady 放宽的地方。
+    相对旧系统 lib/document-integrity.ts 的 reviewReady 放宽的地方。10e（决策 33）再加一条：
+    没有 ``pending`` 的待绑定图片。
     """
-    return integrity.pages_ok and integrity.questions_ok
+    return integrity.pages_ok and integrity.questions_ok and integrity.images_ok
 
 
 def section_gaps(integrity: DocumentIntegrity) -> dict[UUID | None, list[int]]:
@@ -271,6 +294,11 @@ def integrity_failure(integrity: DocumentIntegrity) -> IntegrityFailure | None:
         return IntegrityFailure(IntegrityCode.INVALID_QUESTION_NUMBERS, invalid)
     if integrity.question_count == 0:
         return IntegrityFailure(IntegrityCode.NO_QUESTIONS)
+    if integrity.pending_images:
+        # 编号是每张图所在的页码（一张一个，可重复）——张数与页码都从这一份里读。
+        return IntegrityFailure(
+            IntegrityCode.PENDING_IMAGES, tuple(image.page_number for image in integrity.pending_images)
+        )
     return None
 
 

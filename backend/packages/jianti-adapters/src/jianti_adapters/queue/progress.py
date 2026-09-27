@@ -124,10 +124,11 @@ def _infer_kind(phase: str | None, extra: Mapping[str, Any]) -> ProgressEventKin
     改变，这段 docstring 曾经写的是修复之前的旧状态，终审复核 new minor B 纠正）：
 
     - ``write_progress(phase=..., message=...)`` → ``"phase"``（纯文案阶段提示）。
-    - ``persist_question(phase="receiving", message="已识别 N 题")`` → 同样是
-      ``"phase"``。它**不**走 ``"question"`` 分支：那个分支要的是
-      ``number``/``total``/``completed_count`` 这几个结构化字段，而这里只发了一句
-      人话文案,题号明细由 SSE 客户端从下一次快照里读。
+    - ``persist_question(phase="receiving", message="已识别 N 题", number=…,
+      completed_count=…, total=…, percent=…)`` → ``"question"``。10 阶段验收前这里只发一句
+      文案、判成 ``"phase"``，指望客户端"从下一次快照里读"题号——但 SSE 只在建连时发一次
+      快照，流里根本拿不到逐题题号与百分比。``total``/``percent`` 只在 ``question_total``
+      已知时出现（与 ``progress_percent`` 同一公式）。
     - ``write_stream_meta(phase="receiving", message=..., question_total=N)`` →
       也是 ``"phase"``。``question_total`` 刻意不在 ``_QUESTION_KWARGS`` 里——它是
       "这份文档总共几题"这个一次性元信息，不是"当前完成到第几题"的增量。
@@ -277,6 +278,18 @@ class ProgressBus:
         await self._client.aclose()
 
 
+def progress_percent(completed_count: int, question_total: int | None) -> int:
+    """识题进度百分比——快照（``load_snapshot``）与逐题事件（``persist_question`` 发的
+    ``question`` 事件）共用这一个公式，两条路径给前端的数字才不会各算各的。
+
+    ``question_total`` 为空（还不知道总题数）时是 0 而不是除零；``min(100, …)`` 兜底重跑/
+    去重导致完成数超过总数的边缘情况，展示层不该出现 120%。
+    """
+    if not question_total:
+        return 0
+    return min(100, round(completed_count / question_total * 100))
+
+
 async def load_snapshot(
     session: AsyncSession, tenant_id: UUID, document_id: UUID, *, seq: int = 0
 ) -> ProgressSnapshot:
@@ -330,7 +343,7 @@ async def load_snapshot(
     ]
     completed_count = len(completed_numbers)
     question_total = row["question_total"]
-    percent = 0 if not question_total else min(100, round(completed_count / question_total * 100))
+    percent = progress_percent(completed_count, question_total)
 
     lease_expires_at = row["lease_expires_at"]
     worker_alive = lease_expires_at is not None and lease_expires_at > now()
@@ -359,4 +372,4 @@ async def load_snapshot(
     )
 
 
-__all__ = ["ProgressBus", "load_snapshot"]
+__all__ = ["ProgressBus", "load_snapshot", "progress_percent"]

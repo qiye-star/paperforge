@@ -27,9 +27,15 @@ from jianti_domains.enums import DocumentStatus as DocumentStatus
 from jianti_domains.enums import ExtractionAgreement as ExtractionAgreement
 from jianti_domains.enums import ExtractionRunStatus as ExtractionRunStatus
 from jianti_domains.enums import ExtractionVariantSource as ExtractionVariantSource
+from jianti_domains.enums import LooseImageReason as LooseImageReason
+from jianti_domains.enums import LooseImageStatus as LooseImageStatus
+from jianti_domains.enums import MaterialOrigin as MaterialOrigin
 from jianti_domains.enums import QuestionStatus as QuestionStatus
 from jianti_domains.enums import QuestionType as QuestionType
 from jianti_domains.enums import QuestionVisibility as QuestionVisibility
+from jianti_domains.enums import RegionPart as RegionPart
+from jianti_domains.enums import RegionSource as RegionSource
+from jianti_domains.enums import TagSource as TagSource
 from jianti_domains.model_calls import ModelProfileScope as ModelProfileScope
 from jianti_domains.model_calls import ModelProtocol as ModelProtocol
 from jianti_domains.model_calls import UsagePurpose as UsagePurpose

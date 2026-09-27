@@ -44,8 +44,8 @@ def test_every_key_suffixed_column_is_classified_exactly_once() -> None:
     assert stale == set(), f"分类列表里引用了已经不存在的列（模型改名/删除后没同步清单）: {stale}"
 
 
-def test_referenced_key_sources_cover_the_five_known_storage_columns() -> None:
-    """这不是重复造轮子——这条测试钉住"确实是这 5 张表 5 个列"这个具体断言，
+def test_referenced_key_sources_cover_the_six_known_storage_columns() -> None:
+    """这不是重复造轮子——这条测试钉住"确实是这 6 个列"这个具体断言（10e 加了 ``material_assets``），
 
     上一条测试只保证"分类完整"，不保证分类分对了地方；把已知的存储 key 硬编码在这里，
     任何一个被错误移进诱饵集都会在这里先被抓到。
@@ -55,6 +55,7 @@ def test_referenced_key_sources_cover_the_five_known_storage_columns() -> None:
         "pages.storage_key",
         "question_assets.source_key",
         "question_assets.crop_key",
+        "material_assets.storage_key",
         "submission_answers.image_keys",
     }
     actual = {f"{source.table_name}.{source.column_name}" for source in REFERENCED_KEY_SOURCES}
@@ -69,5 +70,6 @@ def test_non_storage_key_columns_are_the_known_decoys() -> None:
         "grading_runs.idempotency_key",
         "submission_answers.choice_keys",
         "paper_templates.preset_key",
+        "document_images.image_key",
     }
     assert NON_STORAGE_KEY_COLUMNS == expected

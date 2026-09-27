@@ -15,6 +15,17 @@
 > [`docs/rebuild/07`](../../../docs/rebuild/07-模型网关与计量计费.md)、
 > [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)、
 > [`docs/rebuild/08b`](../../../docs/rebuild/08b-双路解析与交叉校验.md)文末执行记录。
+>
+> 10d（`docs/rebuild/10d`）：`ingestion/repository.py` 的 `persist_question` 写 `auto_*` region（有 `manual` 就不动、
+> 不再用空主框覆盖教师的主框）、逐题 `question` 事件带题号/完成数/总数/百分比（`queue/progress.py::progress_percent`
+> 与快照共用）、`replace_materials`；新 `ingestion/classification_repository.py`（落库时再核一次锁）；
+> `admin/seed_tag_catalog.py`；模型 `QuestionMaterial`/`QuestionTagSuggestion`、`QuestionRegion.source`、`QuestionTag.source`。
+>
+> 10e（`docs/rebuild/10e`）：模型 `DocumentImage`（ingestion）/`MaterialAsset`（bank）、`QuestionRegion.part`（迁移 `0011`）；
+> `repository.py` 的 `replace_loose_images`（按计划写、更新 / 删除再带 `status = pending` 谓词防并发）、`_replace_auto_regions`
+> 按 part、`persist_question` 不删教师绑上去的题图、`finish_run`/`replace_materials` 把绑在被删对象上的图退回 `pending`
+> （`UNDECIDED_LOOSE_IMAGE`）、`load_integrity` 带待绑定图片；`admin/gc_objects.py` 引用集加 `material_assets.storage_key`、
+> 诱饵集加 `document_images.image_key`。
 
 ## 结构
 

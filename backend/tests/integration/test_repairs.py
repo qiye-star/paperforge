@@ -8,6 +8,8 @@ R6（docs/rebuild/04 §4.6）：「不要把 bootstrap 修复语句当历史垃�
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from jianti_adapters.admin.repairs import OBSOLETE, PREVENTED_BY_CONSTRAINT, REGISTRY
@@ -169,8 +171,10 @@ async def test_question_assets_duplicate_uncropped_find_and_apply(seed) -> None:
     bundle = await seed.bundle()
     question = await seed.question(bundle.document, bundle.section, "1")
     same_bbox = {"x": 1, "y": 2, "width": 3, "height": 4}
-    await seed.question_asset(question, page_id=bundle.page.id, bbox=same_bbox, crop_key=None)
+    first = await seed.question_asset(question, page_id=bundle.page.id, bbox=same_bbox, crop_key=None)
     dup = await seed.question_asset(question, page_id=bundle.page.id, bbox=same_bbox, crop_key=None)
+    # 两行紧挨着建，Windows 的时钟分辨率下 created_at 可能相同，排序就落到随机 uuid 上——显式拉开一秒。
+    dup.created_at = first.created_at + timedelta(seconds=1)
     await seed.session.flush()
 
     repair = _repair("question_assets_duplicate_uncropped")

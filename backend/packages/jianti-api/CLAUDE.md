@@ -11,6 +11,23 @@
 > 可选 `textParseResult`（直接赋值给已经 attach 在当前事务 session 上的 `Document`
 > ORM 对象，不需要单独一条 UPDATE）——三者都省略时是路径 A 不可用的默认状态，管道
 > 行为与 08 现状完全一致。改动后跑过 `make contract`，前端类型已重新生成。
+>
+> 10d（`docs/rebuild/10d`）：审核组合新增 `diagnostics`、逐题 `answerRegions`/`tagSuggestions`/`materialId`/
+> `materialOrder`、逐节 `materials`/`subjectNeedsReview`，`QuestionRegionOut.source`、`TagOut.source`、差异条目 `suspicious`；
+> 新端点 `acceptQuestionTagSuggestion`/`dismissQuestionTagSuggestion`（`routers/tags.py`）与
+> `createDocumentMaterial`/`patchDocumentMaterial`/`deleteDocumentMaterial`（`routers/documents.py`）；
+> 改节学科即清掉「学科待确认」。
+>
+> 10e（`docs/rebuild/10e` §三）：审核组合新增 `looseImages`、`materials[*].assets`、诊断 `pending_image`（`looseImageId`），
+> `answerRegions` 改读 `part = answer`（文档还没有管道写的答案区时回退变体载荷）、`regions` 只含题面框，`QuestionRegionOut.part`；
+> 新端点 `bindLooseImage`/`ignoreLooseImage`/`unbindLooseImage`（`routers/documents.py`，裁剪复用 `questions.py` 的
+> `crop_page_image`/`build_cropped_question_asset`，非 `pending` 等状态冲突 409 `loose_image_status_conflict`）；
+> `PUT /questions/{id}/regions` 可选 `part`；`approveDocument` 的 `review_not_ready` 多一个恒在的 `pendingImageIds`。
+>
+> 10e §8.1（决策 37）：`LooseImageBindRequest` 为 `questionId`/`materialId`/`questionIds` 三选一（`questionIds` 1~50、不重复、
+> 同一文档同一节，否则 422）；新端点 `rebindLooseImage`（须 `bound`，否则 409；同一事务里删原图 → 清理变空的材料 →
+> 按新落点绑定，落点不变原样返回）。`_plan_bind`/`_bind_to`/`_release_loose_image` 由 bind/rebind/unbind 共用，
+> `_create_manual_material`/`_dissolve_material` 与 `createDocumentMaterial`/`deleteDocumentMaterial` 共用。
 
 ## 结构
 

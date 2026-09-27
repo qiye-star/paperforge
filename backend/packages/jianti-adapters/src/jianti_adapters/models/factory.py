@@ -11,7 +11,9 @@ from __future__ import annotations
 from functools import lru_cache
 
 from jianti_adapters.models.config import load_model_gateway_config
+from jianti_adapters.models.discovery import HttpModelDiscovery
 from jianti_adapters.models.gateway import HttpModelGateway
+from jianti_domains.billing.ports import ModelListingPort
 from jianti_domains.ports import ModelPort
 
 
@@ -23,3 +25,9 @@ def get_model_gateway() -> ModelPort:
     # 某个教师保存 API Key 时才第一次触发。
     load_model_gateway_config()
     return HttpModelGateway()
+
+
+@lru_cache(maxsize=1)
+def get_model_discovery() -> ModelListingPort:
+    """拉取服务商模型列表（docs/rebuild/10c）。测试用 ``app.dependency_overrides[model_discovery]`` 覆盖。"""
+    return HttpModelDiscovery()

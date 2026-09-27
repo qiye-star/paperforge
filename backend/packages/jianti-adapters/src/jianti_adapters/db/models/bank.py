@@ -24,9 +24,13 @@ from jianti_adapters.db.enums import (
     AssetSource,
     ExtractionAgreement,
     ExtractionVariantSource,
+    MaterialOrigin,
     QuestionStatus,
     QuestionType,
     QuestionVisibility,
+    RegionPart,
+    RegionSource,
+    TagSource,
     VariationCandidateStatus,
     VariationQualityMode,
     VariationRunStatus,
@@ -86,6 +90,11 @@ class Question(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
     variation_kind: Mapped[str | None]
     variation_review_status: Mapped[str | None]
     variation_review: Mapped[dict[str, Any] | None]
+    #: docs/rebuild/10d §三（决策 26）：共用的阅读材料。小题仍是普通题目，这里只挂一个指针；
+    #: 材料被删（教师「拆开」）时回到 NULL，小题本身不受影响。
+    material_id: Mapped[UUID | None] = mapped_column(ForeignKey("question_materials.id", ondelete="SET NULL"))
+    #: 在材料内的顺序（0 起），``material_id`` 为空时也为空。
+    material_order: Mapped[int | None]
 
     __table_args__ = (
         UniqueConstraint("document_id", "section_id", "number"),
@@ -94,7 +103,55 @@ class Question(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
         Index("ix_questions_folder_id_updated_at", "folder_id", "updated_at"),
         Index("ix_questions_parent_question_id", "parent_question_id"),
         Index("ix_questions_tenant_id_visibility", "tenant_id", "visibility"),
+        Index("ix_questions_material_id", "material_id"),
     )
+
+
+class QuestionMaterial(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """共用材料（阅读材料 + 多个小题，docs/rebuild/10d §三，决策 26）。
+
+    不做父子题：``questions.parent_question_id`` 已经是变式的语义（「变式不能套娃」），小题的题号
+    完整性、逐题给分与批改都按「一题一行」设计，所以材料是一张独立的表，小题用 ``material_id``
+    指过来。``regions`` 是材料在原卷上的框（与 ``question_regions`` 同一坐标系），直接存 JSON——
+    材料不参与裁剪题图，不需要一张独立的分段表。
+    """
+
+    __tablename__ = "question_materials"
+
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    section_id: Mapped[UUID] = mapped_column(ForeignKey("document_sections.id", ondelete="CASCADE"))
+    ordinal: Mapped[int] = mapped_column(default=0)
+    content: Mapped[str] = mapped_column(default="")
+    page_number: Mapped[int]
+    regions: Mapped[list[Any]]
+    origin: Mapped[MaterialOrigin] = mapped_column(
+        enum_col(MaterialOrigin, "question_materials_origin", length=16), default=MaterialOrigin.MANUAL
+    )
+
+    __table_args__ = (Index("ix_question_materials_document_id", "document_id"),)
+
+
+class MaterialAsset(UUIDPrimaryKey, TenantScoped, Base):
+    """共用材料的图（docs/rebuild/10e §2.1，决策 34）：图片挂在材料上，组卷时随材料组印一次，
+    **不复制到每道小题**。目前只由「待绑定图片 → 绑成材料的图」产生（从页图按 ``bbox`` 裁剪），
+    ``storage_key`` 进对象回收的引用集（``admin/gc_objects.py``）。"""
+
+    __tablename__ = "material_assets"
+
+    material_id: Mapped[UUID] = mapped_column(ForeignKey("question_materials.id", ondelete="CASCADE"))
+    page_id: Mapped[UUID | None] = mapped_column(ForeignKey("pages.id", ondelete="SET NULL"))
+    page_number: Mapped[int]
+    bbox: Mapped[dict[str, Any]]
+    storage_key: Mapped[str]
+    source: Mapped[AssetSource] = mapped_column(
+        enum_col(AssetSource, "material_assets_source"), default=AssetSource.RENDERED_CROP
+    )
+    native_width: Mapped[int | None]
+    native_height: Mapped[int | None]
+    position: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (Index("ix_material_assets_material_id", "material_id"),)
 
 
 class QuestionExtractionVariant(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
@@ -134,10 +191,21 @@ class QuestionRegion(UUIDPrimaryKey, TenantScoped, Base):
     page_number: Mapped[int]
     bbox: Mapped[dict[str, Any]]
     position: Mapped[int] = mapped_column(default=0)
+    #: docs/rebuild/10d §1.2（决策 29）：``auto_*`` 由识题管道生成，重新识别时可被替换；
+    #: ``manual`` 由教师画或拖过，永不被覆盖。
+    source: Mapped[RegionSource] = mapped_column(
+        enum_col(RegionSource, "question_regions_source", length=16),
+        default=RegionSource.MANUAL,
+    )
+    #: docs/rebuild/10e §2.1（决策 35）：题面框还是答案区。同一页上一题可以各有一段，唯一约束因此带上它。
+    part: Mapped[RegionPart] = mapped_column(
+        enum_col(RegionPart, "question_regions_part", length=16),
+        default=RegionPart.QUESTION,
+    )
     created_at: Mapped[datetime] = mapped_column(default=now)
 
     __table_args__ = (
-        UniqueConstraint("question_id", "page_number"),
+        UniqueConstraint("question_id", "page_number", "part"),
         Index("ix_question_regions_page_id", "page_id"),
     )
 
@@ -219,8 +287,30 @@ class QuestionTag(TenantScoped, Base):
         ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True
     )
     tag_id: Mapped[UUID] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+    #: docs/rebuild/10d §四：``ai`` = 标签分类调用直接挂上的，``manual`` = 教师挂的。
+    source: Mapped[TagSource] = mapped_column(
+        enum_col(TagSource, "question_tags_source", length=16), default=TagSource.MANUAL
+    )
 
     __table_args__ = (Index("ix_question_tags_tag_id", "tag_id"),)
+
+
+class QuestionTagSuggestion(UUIDPrimaryKey, TenantScoped, Base):
+    """「AI 建议」标签（docs/rebuild/10d §四，决策 28）：标签分类调用给出、但置信度 < 0.7 的候选。
+
+    不挂到题上——教师在审核台一键采纳（转成 ``manual`` 的 ``question_tags``）或忽略（删行）。
+    存名字而不是 ``tags.id``：建议的名字这个租户可能还没用过，采纳时才 get-or-create。
+    """
+
+    __tablename__ = "question_tag_suggestions"
+
+    question_id: Mapped[UUID] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
+    name: Mapped[str]
+    confidence: Mapped[float]
+    reason: Mapped[str] = mapped_column(default="")
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (UniqueConstraint("question_id", "name"),)
 
 
 class VariationRun(UUIDPrimaryKey, TenantScoped, Base):

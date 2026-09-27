@@ -393,6 +393,14 @@ class PageContentLockedError(ConflictError):
     default_message = "该页已有识别结果，不能用不同图片覆盖"
 
 
+class LooseImageStatusConflictError(ConflictError):
+    """docs/rebuild/10e §三：待绑定图片当前的状态不允许这个操作——绑定 / 忽略要求它还是 ``pending``，
+    解除要求它已经 ``bound`` 或 ``ignored``。多半是另一个标签页刚处理过它；``extra.status`` 带当前状态。"""
+
+    code = "loose_image_status_conflict"
+    default_message = "这张图片的处理状态已经变了，请刷新后重试"
+
+
 class AssignmentClosedError(ConflictError):
     """作业已结束，需要先重新开放才能修改成绩（旧系统 ``AssignmentClosedError``）。"""
 

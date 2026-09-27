@@ -57,8 +57,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.engine import get_engine
+from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, UsageRecord
-from jianti_adapters.db.models.ingestion import Document, DocumentJob, ExtractionRun
+from jianti_adapters.db.models.ingestion import Document, DocumentJob, DocumentSection, ExtractionRun
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.models.fake import ScriptedModel
@@ -69,10 +70,11 @@ from jianti_core.config import settings as app_settings
 from jianti_core.time import now
 from jianti_core.types import PLATFORM_TENANT_ID
 from jianti_domains.billing.quota import QuotaOnExceed, QuotaPeriod
-from jianti_domains.enums import DocumentJobStatus, DocumentStatus
-from jianti_domains.model_calls import ModelProfileScope, ModelProtocol, TokenUsage
-from jianti_domains.ports import ModelDelta
+from jianti_domains.enums import DocumentJobStatus, DocumentStatus, TagSource
+from jianti_domains.model_calls import ModelProfileScope, ModelProtocol, TokenUsage, UsagePurpose
+from jianti_domains.ports import ModelCallResult, ModelDelta
 from jianti_domains.storage_keys import Bucket, bucket_for, page_key, parse_key
+from jianti_domains.taxonomy import preset_tags
 from jianti_worker.tasks import extraction as extraction_module
 from tests.integration._seed import SeedFactory
 
@@ -98,6 +100,9 @@ async def committed_seed(
 ) -> AsyncIterator[_TrackingSeedFactory]:
     monkeypatch.setattr(app_settings, "database_url", pg_dsn)
     monkeypatch.setattr(app_settings, "model_key_encryption_secret", SecretStr(_ENCRYPTION_SECRET))
+    # 10d：识题之后的学科/标签分类会多一次（或几次）``model.complete()``。本模块其余测试都在断言
+    # 识题主调用本身（"整卷只调一次模型"），默认关掉；分类的两条路径由文末两个测试单独打开覆盖。
+    monkeypatch.setattr(app_settings, "extraction_classification_enabled", False)
     get_engine.cache_clear()
     load_model_gateway_config.cache_clear()
 
@@ -129,6 +134,8 @@ async def committed_seed(
                 await cleanup.execute(
                     text("DELETE FROM tenant_settings WHERE tenant_id = ANY(:ids)"), {"ids": ids}
                 )
+                # 10d：分类调用挂的标签是租户级行（tags.tenant_id 对 tenants 是 RESTRICT）。
+                await cleanup.execute(text("DELETE FROM tags WHERE tenant_id = ANY(:ids)"), {"ids": ids})
                 await cleanup.execute(text("DELETE FROM tenants WHERE id = ANY(:ids)"), {"ids": ids})
         get_engine.cache_clear()
         load_model_gateway_config.cache_clear()
@@ -627,3 +634,81 @@ async def test_active_lease_entry_is_released_even_if_the_failure_path_itself_ex
     assert ctx["active"] == {}
     # 进程内并发计数器同样必须归零（它本来就有 finally，这里顺手钉住）。
     assert ctx["running"] == 0
+
+
+# ── 10d：识题之后的学科判定 + 标签分类（决策 27）───────────────────────
+
+
+def _json_result(payload: object) -> ModelCallResult:
+    return ModelCallResult(
+        text=json.dumps(payload, ensure_ascii=False), usage=TokenUsage(), profile_id=uuid4(), model="m"
+    )
+
+
+async def test_classification_runs_after_the_stream_and_its_results_are_visible_at_done(
+    committed_seed: _TrackingSeedFactory, progress_bus: ProgressBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_settings, "extraction_classification_enabled", True)
+    tenant_id, document_id, _profile = await _ready_document(committed_seed)
+    storage = InMemoryStorage()
+    key = page_key(document_id, 1, "0" * 64, "jpg")
+    await _seed_page_bytes(storage, tenant_id=tenant_id, storage_key=key)
+    model = ScriptedModel(
+        deltas=_happy_path_deltas(),
+        results=[
+            _json_result({"sections": [{"ordinal": 1, "subject": "数学"}]}),
+            _json_result(
+                {"questions": [{"id": "q1", "tags": [{"tag": 1, "confidence": 0.9, "reason": "集合"}]}]}
+            ),
+        ],
+    )
+    _install_fakes(monkeypatch, model=model, storage=storage)
+
+    outcome = await extraction_module.extract_document(_ctx(progress_bus), str(document_id))
+
+    assert outcome == DocumentJobStatus.COMPLETE.value
+    assert [call.meter.purpose for call in model.calls] == [
+        UsagePurpose.PAGE_EXTRACTION,
+        UsagePurpose.TAGGING,
+        UsagePurpose.TAGGING,
+    ]
+    async with session_scope() as session:
+        subject = (
+            await session.execute(
+                select(DocumentSection.subject).where(DocumentSection.document_id == document_id)
+            )
+        ).scalar_one()
+        tags = (
+            await session.execute(
+                select(Tag.name, QuestionTag.source)
+                .join(QuestionTag, QuestionTag.tag_id == Tag.id)
+                .join(Question, Question.id == QuestionTag.question_id)
+                .where(Question.document_id == document_id)
+            )
+        ).all()
+    assert subject == "数学"
+    assert [(row.name, row.source) for row in tags] == [(preset_tags("数学", "middle")[0], TagSource.AI)]
+
+
+async def test_classification_failure_never_fails_the_extraction(
+    committed_seed: _TrackingSeedFactory, progress_bus: ProgressBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """分类调用抛错（这里：ScriptedModel 没配 complete 结果）只记日志，识题照样 complete。"""
+    monkeypatch.setattr(app_settings, "extraction_classification_enabled", True)
+    tenant_id, document_id, _profile = await _ready_document(committed_seed)
+    storage = InMemoryStorage()
+    key = page_key(document_id, 1, "0" * 64, "jpg")
+    await _seed_page_bytes(storage, tenant_id=tenant_id, storage_key=key)
+    model = ScriptedModel(deltas=_happy_path_deltas())
+    _install_fakes(monkeypatch, model=model, storage=storage)
+
+    outcome = await extraction_module.extract_document(_ctx(progress_bus), str(document_id))
+
+    assert outcome == DocumentJobStatus.COMPLETE.value
+    assert len(model.calls) == 2
+    async with session_scope() as session:
+        job_status = (
+            await session.execute(select(DocumentJob.status).where(DocumentJob.document_id == document_id))
+        ).scalar_one()
+    assert job_status == DocumentJobStatus.COMPLETE
+

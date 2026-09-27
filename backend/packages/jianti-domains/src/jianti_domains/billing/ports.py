@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from jianti_domains.billing.catalog import ListingOutcome, ListStrategy
 from jianti_domains.billing.quota import QuotaLimits, QuotaUsage
 from jianti_domains.model_calls import ModelPrices, ModelProfileScope, TokenUsage, UsagePurpose
 
@@ -64,5 +65,28 @@ class UsageSinkPort(Protocol):
 
         负责吞掉这里抛出的任何异常**——用量写入失败绝不能让一次已经成功、已经花掉钱的模型
         调用回滚成失败（07 §4.3）。这个接口本身不做静默：失败就如实抛，吞不吞是调用方的事。
+        """
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ListingTarget:
+    """一次"拉取服务商模型列表"的请求（docs/rebuild/10c §2.2）。``api_key`` 只在这一次请求里用，
+
+    实现方不得持久化或记日志。``base_url`` 已由调用方用 ``normalize_base_url`` 规整过。
+    """
+
+    base_url: str
+    strategy: ListStrategy
+    api_key: str | None
+    query: tuple[tuple[str, str], ...] = ()
+
+
+class ModelListingPort(Protocol):
+    async def list_models(self, target: ListingTarget) -> ListingOutcome:
+        """上游失败（401、超时、坏 JSON……）收敛成 ``ListingOutcome.failure``，不抛异常；
+
+        只有"这个地址根本不允许访问"（内网，``PrivateNetworkBaseUrlError``）这类输入问题才抛。
+        不计量——列模型不消耗 token。
         """
         ...

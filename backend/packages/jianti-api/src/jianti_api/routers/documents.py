@@ -8,11 +8,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal, NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import ConfigDict, Field, model_validator
-from sqlalchemy import func, select, tuple_
+from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import InstrumentedAttribute
@@ -21,23 +22,34 @@ from sse_starlette import EventSourceResponse
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
+    AssetRole,
+    AssetSource,
     ContentKind,
     DocumentStatus,
     ExtractionAgreement,
     ExtractionRunStatus,
     ExtractionVariantSource,
+    LooseImageReason,
+    LooseImageStatus,
+    MaterialOrigin,
     QuestionStatus,
     QuestionType,
     QuestionVisibility,
+    RegionPart,
+    RegionSource,
 )
 from jianti_adapters.db.models.bank import (
+    MaterialAsset,
     Question,
     QuestionAsset,
     QuestionExtractionVariant,
+    QuestionMaterial,
     QuestionRegion,
+    QuestionTagSuggestion,
 )
 from jianti_adapters.db.models.ingestion import (
     Document,
+    DocumentImage,
     DocumentJob,
     DocumentSection,
     ExtractionRun,
@@ -45,7 +57,7 @@ from jianti_adapters.db.models.ingestion import (
 )
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.db.session import session_scope
-from jianti_adapters.ingestion.repository import enqueue_document_extraction
+from jianti_adapters.ingestion.repository import UNDECIDED_LOOSE_IMAGE, enqueue_document_extraction
 from jianti_adapters.queue.events import ProgressSnapshot
 from jianti_adapters.queue.progress import ProgressBus, load_snapshot
 from jianti_adapters.storage.validation import confirm_uploaded_image, confirm_uploaded_pdf
@@ -67,6 +79,9 @@ from jianti_api.routers.questions import (
     # 会被 FastAPI 一起改写成长名。方向不变——documents 本来就 import questions 的模型。
     QuestionRegionOut,
     TagOut,
+    build_cropped_question_asset,
+    crop_page_image,
+    cropper,
     load_document_section,
     load_question_tags,
     question_number_taken,
@@ -77,9 +92,11 @@ from jianti_core.errors import (
     DocumentHasReferencedQuestionsError,
     DuplicateQuestionNumberError,
     InvalidStorageKeyError,
+    LooseImageStatusConflictError,
     NotFoundError,
     PageContentLockedError,
     ReviewNotReadyError,
+    ValidationError,
 )
 from jianti_core.time import now
 from jianti_core.types import TenantContext
@@ -88,6 +105,7 @@ from jianti_domains.ingestion.document_dedup import DocumentDedupDecision, decid
 from jianti_domains.ingestion.integrity import (
     DocumentIntegrity,
     IntegrityCode,
+    PendingImage,
     SectionIntegrity,
     build_integrity,
     integrity_failure,
@@ -95,13 +113,29 @@ from jianti_domains.ingestion.integrity import (
     section_gaps,
     split_question_numbers,
 )
+from jianti_domains.ingestion.loose_images import (
+    BindTarget,
+    ReleasedMaterial,
+    SelectedQuestion,
+    is_bare_material,
+    plan_bind_target,
+)
 from jianti_domains.ingestion.page_overwrite import (
     PageOverwriteDecision,
     decide_page_overwrite,
 )
-from jianti_domains.ingestion.review_view import review_sort_key, review_stats
+from jianti_domains.ingestion.parse_result_json import deserialize_parse_result, deserialize_parsed_span
+from jianti_domains.ingestion.ports import ImageCropPort
+from jianti_domains.ingestion.review_view import (
+    DiagnosticLooseImage,
+    DiagnosticQuestion,
+    review_diagnostics,
+    review_sort_key,
+    review_stats,
+)
+from jianti_domains.ingestion.schema import SpanPart
 from jianti_domains.ports import StoragePort, TaskQueuePort
-from jianti_domains.storage_keys import Bucket, DocumentKey, Purpose, parse_key
+from jianti_domains.storage_keys import Bucket, DocumentKey, Purpose, bucket_for, crop_key, parse_key
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -199,6 +233,9 @@ async def create_document(
 
     document = Document(
         tenant_id=ctx.tenant_id,
+        # 识题 / 分类用量按上传者计（worker 的 TenantContext.user_id 取这一列），教师「模型用量」只看自己的——
+        # 这里不填，识题产生的用量就没有归属，教师页上永远不涨。
+        created_by=ctx.user_id,
         name=payload.name,
         mime_type="application/pdf",
         page_count=payload.page_count,
@@ -369,6 +406,8 @@ class DocumentSectionOut(CamelModel):
     ordinal: int
     label: str
     subject: str | None
+    #: 10d §四（决策 30）：模型判出的学科与路径 A 候选不一致，节标题上提示「学科待确认」。
+    subject_needs_review: bool = False
     is_question_section: bool
     page_from: int | None
     page_to: int | None
@@ -451,6 +490,7 @@ async def _build_section_outputs(
             ordinal=section.ordinal,
             label=section.label,
             subject=section.subject,
+            subject_needs_review=section.subject_needs_review,
             is_question_section=section.is_question_section,
             page_from=section.page_from,
             page_to=section.page_to,
@@ -552,12 +592,898 @@ async def patch_document_section(
     if section is None:
         raise NotFoundError()
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    for field, value in changes.items():
         setattr(section, field, value)
+    if "subject" in changes:
+        # 10d：教师改过学科就是教师的决定，「学科待确认」随之清掉。
+        section.subject_needs_review = False
     await session.flush()
 
     outputs = await _build_section_outputs(session, ctx, document, [section])
     return outputs[0]
+
+
+# ── 共用材料（docs/rebuild/10d §三，决策 26）──────────────────────────────
+
+
+class MaterialRegionOut(CamelModel):
+    """共用材料在原卷上的一段框（与 ``question_regions.bbox`` 同一坐标系）。"""
+
+    page_number: int
+    bbox: BBox
+
+
+class MaterialAssetOut(CamelModel):
+    """共用材料的一张图（docs/rebuild/10e §三，决策 34）——目前只由「待绑定图片 → 绑成材料的图」产生。
+
+    ``imageUrl`` 现场签发、不落库（预签名 URL 会过期），与题图的 ``imageUrl`` 同一口径。
+    """
+
+    id: UUID
+    page_number: int
+    bbox: BBox
+    image_url: str | None = None
+
+
+class MaterialOut(CamelModel):
+    """一则共用材料（docs/rebuild/10d §三，决策 26）：正文 + 原卷框 + 按顺序的成员题 id。
+
+    10e：``assets`` 是材料的图（组卷时随材料组印一次，不复制到每道小题）。
+    """
+
+    id: UUID
+    section_id: UUID
+    ordinal: int
+    content: str
+    page_number: int
+    regions: list[MaterialRegionOut]
+    origin: MaterialOrigin
+    question_ids: list[UUID]
+    assets: list[MaterialAssetOut] = Field(default_factory=list)
+
+
+class MaterialCreateRequest(CamelModel):
+    """「设为共用材料」：选中同一节里的几道题，给它们一则共用材料。"""
+
+    model_config = ConfigDict(extra="forbid")
+    section_id: UUID
+    content: str = Field(default="", max_length=20000)
+    question_ids: list[UUID] = Field(min_length=1, max_length=50)
+
+
+class MaterialPatchRequest(CamelModel):
+    """改材料正文 / 成员（整体替换，数组顺序即 ``material_order``）。成员不能改成空——要解散用 DELETE。"""
+
+    model_config = ConfigDict(extra="forbid")
+    content: str | None = Field(default=None, max_length=20000)
+    question_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=50)
+
+
+async def _get_material_or_404(
+    session: AsyncSession, ctx: TenantContext, *, document_id: UUID, material_id: UUID
+) -> QuestionMaterial:
+    material = (
+        await session.execute(
+            select(QuestionMaterial).where(
+                QuestionMaterial.id == material_id,
+                QuestionMaterial.document_id == document_id,
+                QuestionMaterial.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if material is None:
+        raise NotFoundError()
+    return material
+
+
+async def _assign_members(
+    session: AsyncSession,
+    ctx: TenantContext,
+    *,
+    document_id: UUID,
+    section_id: UUID,
+    material_id: UUID,
+    question_ids: Sequence[UUID],
+) -> None:
+    """把 ``question_ids``（按顺序）挂到这则材料上：先摘掉它原来的全部成员，再挂新的。
+
+    成员必须都是本文档、本节的题——跨节的「共用材料」没有意义（节是学科边界），给错了 422，
+    一行都不写。一道题原本挂在别的材料上时直接改挂（一道题只能属于一则材料）。
+    """
+    if len(set(question_ids)) != len(question_ids):
+        raise ValidationError("同一道题不能在一则材料里出现两次")
+    found = set(
+        (
+            await session.execute(
+                select(Question.id).where(
+                    Question.tenant_id == ctx.tenant_id,
+                    Question.document_id == document_id,
+                    Question.section_id == section_id,
+                    Question.id.in_(list(question_ids)),
+                )
+            )
+        ).scalars()
+    )
+    missing = [str(question_id) for question_id in question_ids if question_id not in found]
+    if missing:
+        raise ValidationError("材料的成员必须是本文档同一节里的题", question_ids=missing)
+    await session.execute(
+        update(Question)
+        .where(Question.tenant_id == ctx.tenant_id, Question.material_id == material_id)
+        .values(material_id=None, material_order=None)
+    )
+    for order, question_id in enumerate(question_ids):
+        await session.execute(
+            update(Question)
+            .where(Question.id == question_id, Question.tenant_id == ctx.tenant_id)
+            .values(material_id=material_id, material_order=order)
+        )
+
+
+async def _create_manual_material(
+    session: AsyncSession,
+    ctx: TenantContext,
+    *,
+    document_id: UUID,
+    section_id: UUID,
+    content: str,
+    question_ids: Sequence[UUID],
+) -> QuestionMaterial:
+    """建一则人工材料（``origin = manual``、没有框）并按 ``question_ids`` 的顺序挂上成员——
+    ``createDocumentMaterial`` 与「≥ 2 题绑图」（决策 37）共用。页码取成员里最小的页，序号接在本节末尾；
+    成员原本在别的材料里时改挂过来（``_assign_members``）。"""
+    page_numbers = list(
+        (
+            await session.execute(
+                select(Question.page_number).where(
+                    Question.tenant_id == ctx.tenant_id, Question.id.in_(list(question_ids))
+                )
+            )
+        ).scalars()
+    )
+    next_ordinal = (
+        await session.execute(
+            select(func.coalesce(func.max(QuestionMaterial.ordinal), 0)).where(
+                QuestionMaterial.document_id == document_id, QuestionMaterial.section_id == section_id
+            )
+        )
+    ).scalar_one()
+    material = QuestionMaterial(
+        tenant_id=ctx.tenant_id,
+        document_id=document_id,
+        section_id=section_id,
+        ordinal=int(next_ordinal) + 1,
+        content=content,
+        page_number=min(page_numbers) if page_numbers else 1,
+        regions=[],
+        origin=MaterialOrigin.MANUAL,
+    )
+    session.add(material)
+    await session.flush()
+    await _assign_members(
+        session,
+        ctx,
+        document_id=document_id,
+        section_id=section_id,
+        material_id=material.id,
+        question_ids=question_ids,
+    )
+    await session.flush()
+    return material
+
+
+async def _dissolve_material(session: AsyncSession, ctx: TenantContext, material: QuestionMaterial) -> None:
+    """拆开一则材料：成员题回到普通题，绑成它的图的待绑定图片退回 ``pending``（不留一个绑在虚空上的
+    ``bound``），再删掉材料本身——材料的图随之级联删掉，图片对象交给 GC（与删题图同一口径）。
+    ``deleteDocumentMaterial`` 与决策 37 的空材料清理共用。"""
+    await session.execute(
+        update(Question)
+        .where(Question.tenant_id == ctx.tenant_id, Question.material_id == material.id)
+        .values(material_id=None, material_order=None)
+    )
+    await session.execute(
+        update(DocumentImage)
+        .where(DocumentImage.tenant_id == ctx.tenant_id, DocumentImage.bound_material_id == material.id)
+        .values(**UNDECIDED_LOOSE_IMAGE, updated_at=now())
+    )
+    await session.delete(material)
+    await session.flush()
+
+
+async def _material_asset_count(
+    session: AsyncSession, ctx: TenantContext, material_id: UUID, *, excluding: UUID | None = None
+) -> int:
+    stmt = (
+        select(func.count())
+        .select_from(MaterialAsset)
+        .where(MaterialAsset.tenant_id == ctx.tenant_id, MaterialAsset.material_id == material_id)
+    )
+    if excluding is not None:
+        stmt = stmt.where(MaterialAsset.id != excluding)
+    return int((await session.execute(stmt)).scalar_one())
+
+
+async def _prune_bare_material(
+    session: AsyncSession, ctx: TenantContext, material_id: UUID, *, only_if_memberless: bool
+) -> None:
+    """决策 37 的空材料清理：正文空、没有框、没有图（``is_bare_material``）的材料拆掉。
+
+    ``only_if_memberless``：「≥ 2 题绑图」把成员移走之后，只删**没有成员了**的空壳（还剩成员的材料仍是那几道
+    题的材料）；改绑 / 解除绑定拿掉它的图之后不看成员——那则材料只为这张图存在，成员随之回到普通题。
+    """
+    material = (
+        await session.execute(
+            select(QuestionMaterial).where(
+                QuestionMaterial.id == material_id, QuestionMaterial.tenant_id == ctx.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if material is None:
+        return
+    has_assets = await _material_asset_count(session, ctx, material_id) > 0
+    if not is_bare_material(
+        content=material.content, has_regions=bool(material.regions), has_assets=has_assets
+    ):
+        return
+    if only_if_memberless:
+        members = (
+            await session.execute(
+                select(func.count())
+                .select_from(Question)
+                .where(Question.tenant_id == ctx.tenant_id, Question.material_id == material_id)
+            )
+        ).scalar_one()
+        if members:
+            return
+    await _dissolve_material(session, ctx, material)
+
+
+@router.post(
+    "/{document_id}/materials",
+    response_model=MaterialOut,
+    status_code=201,
+    operation_id="createDocumentMaterial",
+    summary="设为共用材料：给同一节里选中的几道题建一则共用材料（来源 manual）",
+)
+async def create_document_material(
+    document_id: UUID,
+    payload: MaterialCreateRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> MaterialOut:
+    await _get_document_or_404(session, ctx, document_id)
+    section = (
+        await session.execute(
+            select(DocumentSection).where(
+                DocumentSection.id == payload.section_id,
+                DocumentSection.document_id == document_id,
+                DocumentSection.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if section is None:
+        raise NotFoundError()
+    material = await _create_manual_material(
+        session,
+        ctx,
+        document_id=document_id,
+        section_id=section.id,
+        content=payload.content,
+        question_ids=payload.question_ids,
+    )
+    (out,) = await _material_outputs(session, ctx, document_id=document_id, material_ids=[material.id])
+    return out
+
+
+@router.patch(
+    "/{document_id}/materials/{material_id}",
+    response_model=MaterialOut,
+    operation_id="patchDocumentMaterial",
+    summary="改共用材料的正文或成员（教师改过的材料来源记为 manual，重新识别不再覆盖）",
+)
+async def patch_document_material(
+    document_id: UUID,
+    material_id: UUID,
+    payload: MaterialPatchRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> MaterialOut:
+    await _get_document_or_404(session, ctx, document_id)
+    material = await _get_material_or_404(session, ctx, document_id=document_id, material_id=material_id)
+    section_id = material.section_id
+    if payload.content is not None:
+        material.content = payload.content
+    # 教师动过的材料就是教师的决定——与 manual region 同一条保护：重新识别不覆盖。
+    material.origin = MaterialOrigin.MANUAL
+    await session.flush()
+    if payload.question_ids is not None:
+        await _assign_members(
+            session,
+            ctx,
+            document_id=document_id,
+            section_id=section_id,
+            material_id=material_id,
+            question_ids=payload.question_ids,
+        )
+        await session.flush()
+    assets = await _signed_material_assets(
+        session, ctx, store, document_id=document_id, material_ids=[material_id]
+    )
+    (out,) = await _material_outputs(
+        session, ctx, document_id=document_id, material_ids=[material_id], assets_by_material=assets
+    )
+    return out
+
+
+@router.delete(
+    "/{document_id}/materials/{material_id}",
+    status_code=204,
+    operation_id="deleteDocumentMaterial",
+    summary="拆开共用材料：删掉材料本身，成员题回到普通题（题目不受影响）",
+)
+async def delete_document_material(
+    document_id: UUID,
+    material_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    await _get_document_or_404(session, ctx, document_id)
+    material = await _get_material_or_404(session, ctx, document_id=document_id, material_id=material_id)
+    # 10e：材料的图随材料级联删掉；绑成这则材料的图的待绑定图片退回 pending（见 ``_dissolve_material``）。
+    await _dissolve_material(session, ctx, material)
+
+
+# ── 待绑定图片（docs/rebuild/10e §三 / §8.1，决策 31~34、37）──────────────────
+#
+# 路径 A 判成「空档」的图不自动归属任何一题，落成 ``document_images``（``pending``），入库门槛挡着它
+# （``IntegrityCode.PENDING_IMAGES``）。教师三选一：绑到一道题（从页图裁剪、建 ``question_assets``，
+# ``role = question``）、绑成一则共用材料的图（建 ``material_assets``），或忽略。三个决定都可撤销
+# （``unbind`` → 回到 ``pending``），已绑定的可以原子地改绑（``rebind``）。§8.1 起 ``bind`` 也收
+# ``questionIds``：勾 ≥ 2 题时由后端决定挂到已有材料还是新建人工材料（决策 37），前端不必再先调
+# ``createDocumentMaterial``（仍可以：先建材料、再以 ``materialId`` 绑）。
+
+
+class LooseImageCandidateOut(CamelModel):
+    """绑定面板的一个候选题：空档上方（``before``）或下方（``after``）那道题。``suggested`` 只是建议
+    （下一题题干带引用提示词，决策 32），面板上标「推荐」但不预选。"""
+
+    question_id: UUID
+    section_id: UUID
+    number: str
+    relation: Literal["before", "after"]
+    suggested: bool
+
+
+class LooseImageOut(CamelModel):
+    """一张待绑定图片。三种状态都返回：``pending`` 要处理，``bound``/``ignored`` 可撤销。
+
+    ``bbox`` 是它在原卷页上的位置（0-100 百分比、原点左上，与题框同一坐标系），审核台据此在页上画框。
+    ``boundAssetId`` 是绑定时建出的那张图——``boundQuestionId`` 非空时是该题的题图，``boundMaterialId``
+    非空时是该材料的图。
+    """
+
+    id: UUID
+    page_number: int
+    bbox: BBox
+    status: LooseImageStatus
+    reason: LooseImageReason
+    candidates: list[LooseImageCandidateOut] = Field(default_factory=list)
+    bound_question_id: UUID | None
+    bound_material_id: UUID | None
+    bound_asset_id: UUID | None
+
+
+class LooseImageBindRequest(CamelModel):
+    """``bind`` 与 ``rebind`` 的请求体：``questionId`` / ``materialId`` / ``questionIds`` 三选一——一个都不给、
+    给了两个以上 422（docs/rebuild/10e §8.1，决策 37）。
+
+    ``questionIds``（1~50，不重复；必须都是本文档同一节的题，否则 422，与 ``createDocumentMaterial``
+    同一口径）：1 个等价 ``questionId``；≥ 2 个落成共用材料的图——所选题都在同一则材料里就挂到那则材料，
+    否则新建人工材料（成员＝所选题，按题号顺序），规则见
+    ``jianti_domains.ingestion.loose_images.plan_bind_target``。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    question_id: UUID | None = None
+    material_id: UUID | None = None
+    question_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def _exactly_one_target(self) -> LooseImageBindRequest:
+        targets = (self.question_id, self.material_id, self.question_ids)
+        if sum(target is not None for target in targets) != 1:
+            raise ValueError("questionId、materialId 与 questionIds 必须三选一")
+        if self.question_ids is not None and len(set(self.question_ids)) != len(self.question_ids):
+            raise ValueError("questionIds 里同一道题出现了两次")
+        return self
+
+
+def _loose_image_candidates(
+    raw: object, questions_by_id: Mapping[UUID, tuple[UUID, str]]
+) -> list[LooseImageCandidateOut]:
+    """``document_images.candidates``（``[{questionId, relation, suggested}]``）→ 输出模型，补上节与题号。
+
+    候选题已经不在本文档（识别后被删掉 / 重新识别换了题）或条目形状不对的，读的时候丢掉——
+    与 span 的容错口径一致，一条坏数据不拖垮审核台。
+    """
+    result: list[LooseImageCandidateOut] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        relation = item.get("relation")
+        if relation != "before" and relation != "after":
+            continue
+        try:
+            question_id = UUID(str(item.get("questionId")))
+        except ValueError:
+            continue
+        found = questions_by_id.get(question_id)
+        if found is None:
+            continue
+        section_id, number = found
+        result.append(
+            LooseImageCandidateOut(
+                question_id=question_id,
+                section_id=section_id,
+                number=number,
+                relation=relation,
+                suggested=item.get("suggested") is True,
+            )
+        )
+    return result
+
+
+def _loose_image_out(
+    image: DocumentImage, questions_by_id: Mapping[UUID, tuple[UUID, str]]
+) -> LooseImageOut:
+    return LooseImageOut(
+        id=image.id,
+        page_number=image.page_number,
+        bbox=BBox.model_validate(image.bbox),
+        status=image.status,
+        reason=image.reason,
+        candidates=_loose_image_candidates(image.candidates, questions_by_id),
+        bound_question_id=image.bound_question_id,
+        bound_material_id=image.bound_material_id,
+        bound_asset_id=image.bound_asset_id,
+    )
+
+
+async def _question_keys_by_id(
+    session: AsyncSession, ctx: TenantContext, document_id: UUID
+) -> dict[UUID, tuple[UUID, str]]:
+    """本文档每道题的 ``id -> (section_id, number)``——给候选题补节与题号，也顺带挡掉别的文档的题。"""
+    rows = (
+        await session.execute(
+            select(Question.id, Question.section_id, Question.number).where(
+                Question.tenant_id == ctx.tenant_id, Question.document_id == document_id
+            )
+        )
+    ).all()
+    return {row.id: (row.section_id, row.number) for row in rows}
+
+
+async def _get_loose_image_or_404(
+    session: AsyncSession, ctx: TenantContext, *, document_id: UUID, loose_image_id: UUID
+) -> DocumentImage:
+    """取一张既属于这份文档、又属于当前租户的待绑定图片，**行锁住**直到本请求的事务结束——两个标签页
+    同时点「绑定」时，后到的那个等前一个提交，再看到 ``bound`` 得 409，而不是各建一张图。"""
+    image = (
+        await session.execute(
+            select(DocumentImage)
+            .where(
+                DocumentImage.id == loose_image_id,
+                DocumentImage.document_id == document_id,
+                DocumentImage.tenant_id == ctx.tenant_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if image is None:
+        raise NotFoundError()
+    return image
+
+
+async def _loose_image_page_or_404(
+    session: AsyncSession, ctx: TenantContext, *, document_id: UUID, page_number: int
+) -> Page:
+    page = (
+        await session.execute(
+            select(Page).where(
+                Page.tenant_id == ctx.tenant_id,
+                Page.document_id == document_id,
+                Page.page_number == page_number,
+            )
+        )
+    ).scalar_one_or_none()
+    if page is None:
+        raise NotFoundError(f"第 {page_number} 页不存在，无法裁剪这张图片")
+    return page
+
+
+def _require_status(image: DocumentImage, allowed: set[LooseImageStatus], message: str) -> None:
+    if image.status not in allowed:
+        raise LooseImageStatusConflictError(message, status=image.status.value)
+
+
+async def _next_material_asset_position(session: AsyncSession, ctx: TenantContext, material_id: UUID) -> int:
+    """追加到末尾（``max(position) + 1``，没有图时为 0）——与题图的 ``_next_asset_position`` 同一口径。"""
+    highest = (
+        await session.execute(
+            select(func.coalesce(func.max(MaterialAsset.position), -1)).where(
+                MaterialAsset.tenant_id == ctx.tenant_id, MaterialAsset.material_id == material_id
+            )
+        )
+    ).scalar_one()
+    return int(highest) + 1
+
+
+async def _selected_questions(
+    session: AsyncSession, ctx: TenantContext, *, document_id: UUID, question_ids: Sequence[UUID]
+) -> tuple[UUID, list[SelectedQuestion]]:
+    """``questionIds`` → 勾选的题（保持请求顺序）与它们共同的节。与 ``_assign_members`` 同一口径：不是本文档的
+    题、或跨了节（节是学科边界，跨节的共用材料没有意义），422，一行不写。"""
+    rows = {
+        row.id: row
+        for row in (
+            await session.execute(
+                select(Question.id, Question.section_id, Question.number, Question.material_id).where(
+                    Question.tenant_id == ctx.tenant_id,
+                    Question.document_id == document_id,
+                    Question.id.in_(list(question_ids)),
+                )
+            )
+        ).all()
+    }
+    missing = [str(question_id) for question_id in question_ids if question_id not in rows]
+    if missing:
+        raise ValidationError("所选的题必须是本文档里的题", question_ids=missing)
+    section_ids = {row.section_id for row in rows.values()}
+    if len(section_ids) != 1:
+        raise ValidationError(
+            "所选的题必须在同一节里", section_ids=sorted(str(section_id) for section_id in section_ids)
+        )
+    (section_id,) = section_ids
+    return section_id, [
+        SelectedQuestion(
+            id=question_id, number=rows[question_id].number, material_id=rows[question_id].material_id
+        )
+        for question_id in question_ids
+    ]
+
+
+class _PlannedBind(NamedTuple):
+    """请求体解析出的落点；``section_id`` 只有新建材料时用得上（新材料建在所选题的那一节）。"""
+
+    target: BindTarget
+    section_id: UUID | None
+
+
+async def _plan_bind(
+    session: AsyncSession,
+    ctx: TenantContext,
+    *,
+    document_id: UUID,
+    payload: LooseImageBindRequest,
+    released: ReleasedMaterial | None = None,
+) -> _PlannedBind:
+    """请求体 → 落点（决策 37，``plan_bind_target``）。全部校验都在任何写之前：``questionId`` / ``materialId``
+    不在本文档 404，``questionIds`` 不合规 422（``_selected_questions``）。"""
+    if payload.question_id is not None:
+        question_id = (
+            await session.execute(
+                select(Question.id).where(
+                    Question.id == payload.question_id,
+                    Question.document_id == document_id,
+                    Question.tenant_id == ctx.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if question_id is None:
+            raise NotFoundError()
+        return _PlannedBind(BindTarget(question_id=question_id), None)
+    if payload.material_id is not None:
+        material = await _get_material_or_404(
+            session, ctx, document_id=document_id, material_id=payload.material_id
+        )
+        return _PlannedBind(BindTarget(material_id=material.id), material.section_id)
+    assert payload.question_ids is not None  # noqa: S101 —— 请求模型已保证三选一，这里只是收窄类型
+    section_id, selected = await _selected_questions(
+        session, ctx, document_id=document_id, question_ids=payload.question_ids
+    )
+    return _PlannedBind(plan_bind_target(selected, released=released), section_id)
+
+
+async def _released_material(
+    session: AsyncSession, ctx: TenantContext, image: DocumentImage
+) -> ReleasedMaterial | None:
+    """改绑前，图片当前所属材料的快照（``plan_bind_target`` 的 ``released``）：成员，以及拿掉这张图之后它是否
+    只剩空壳（``is_bare_material`` 按「除这张图以外」求值）。图绑的是题时为 ``None``。"""
+    if image.bound_material_id is None:
+        return None
+    material = (
+        await session.execute(
+            select(QuestionMaterial).where(
+                QuestionMaterial.id == image.bound_material_id, QuestionMaterial.tenant_id == ctx.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if material is None:
+        return None
+    members = frozenset(
+        (
+            await session.execute(
+                select(Question.id).where(
+                    Question.tenant_id == ctx.tenant_id, Question.material_id == material.id
+                )
+            )
+        ).scalars()
+    )
+    other_assets = await _material_asset_count(session, ctx, material.id, excluding=image.bound_asset_id)
+    return ReleasedMaterial(
+        id=material.id,
+        member_ids=members,
+        dissolves=is_bare_material(
+            content=material.content, has_regions=bool(material.regions), has_assets=other_assets > 0
+        ),
+    )
+
+
+async def _release_loose_image(session: AsyncSession, ctx: TenantContext, image: DocumentImage) -> None:
+    """撤销一张图的决定（``unbind`` 与 ``rebind`` 共用）：删掉绑定建出的那一行图（题图或材料的图）、图片退回
+    ``pending``，再清理因此只剩空壳的材料（决策 37：正文空、没有框、没有别的图 → 拆开，小题回到普通题）。
+    存储对象交给 GC，与 ``deleteQuestionAsset`` 同一口径（行一删，对象就不在引用集里了）。
+
+    图片先在 ORM 上退回并 flush、再拆材料——``_dissolve_material`` 按 ``bound_material_id`` 批量重置待绑定
+    图片，这张图那时已经不指着那则材料，不会被那条 UPDATE 绕开 ORM 改一遍。
+    """
+    material_id = image.bound_material_id
+    if image.bound_asset_id is not None:
+        if image.bound_question_id is not None:
+            await session.execute(
+                delete(QuestionAsset).where(
+                    QuestionAsset.tenant_id == ctx.tenant_id,
+                    QuestionAsset.id == image.bound_asset_id,
+                    QuestionAsset.question_id == image.bound_question_id,
+                )
+            )
+        if image.bound_material_id is not None:
+            await session.execute(
+                delete(MaterialAsset).where(
+                    MaterialAsset.tenant_id == ctx.tenant_id,
+                    MaterialAsset.id == image.bound_asset_id,
+                    MaterialAsset.material_id == image.bound_material_id,
+                )
+            )
+    for column, value in UNDECIDED_LOOSE_IMAGE.items():
+        setattr(image, column, value)
+    await session.flush()
+    if material_id is not None:
+        await _prune_bare_material(session, ctx, material_id, only_if_memberless=False)
+
+
+async def _bind_to(
+    session: AsyncSession,
+    ctx: TenantContext,
+    store: StoragePort,
+    crop_tool: ImageCropPort,
+    *,
+    document_id: UUID,
+    image: DocumentImage,
+    plan: _PlannedBind,
+) -> None:
+    """按落点从页图裁剪、建图、记绑定（``bind`` 与 ``rebind`` 共用）：页图 404 → 裁剪（``ImageCropPort``）→
+    落存储 → 建图 + 记绑定。
+
+    - 题：``question_assets``，``role = question``（空档里的图是题面内容：短文、漫画、题图），裁剪与落库逻辑与
+      ``createQuestionAsset`` 是同一份（``build_cropped_question_asset``）。
+    - 已有材料：``material_assets``；材料来源随之记为 ``manual``——与 ``patchDocumentMaterial`` 同一条规则：
+      教师动过的材料是教师的决定，重新识别不再整体替换它（否则绑上去的图会随自动材料一起被删）。
+    - 新材料（决策 37）：先建人工材料、按题号顺序把所选题改挂过来（``_create_manual_material``），它们原来
+      所在的材料因此没有成员、又只剩空壳的删掉（``_prune_bare_material``），再同上挂图。
+
+    存储对象先写、数据库行后写；行写失败留下的孤儿对象交给 GC（与 ``createQuestionAsset`` 一致）。
+    """
+    bbox = BBox.model_validate(image.bbox)
+    page = await _loose_image_page_or_404(
+        session, ctx, document_id=document_id, page_number=image.page_number
+    )
+    target = plan.target
+    if target.question_id is not None:
+        asset = await build_cropped_question_asset(
+            session,
+            ctx,
+            store,
+            crop_tool,
+            question_id=target.question_id,
+            document_id=document_id,
+            page=page,
+            bbox=bbox,
+            role=AssetRole.QUESTION,
+        )
+        session.add(asset)
+        image.bound_question_id = target.question_id
+        image.bound_asset_id = asset.id
+    else:
+        if target.material_id is not None:
+            material = await _get_material_or_404(
+                session, ctx, document_id=document_id, material_id=target.material_id
+            )
+        else:
+            assert plan.section_id is not None  # noqa: S101 —— questionIds 的落点总带着节
+            previous = {
+                material_id
+                for material_id in (
+                    await session.execute(
+                        select(Question.material_id).where(
+                            Question.tenant_id == ctx.tenant_id,
+                            Question.id.in_(list(target.new_material_members)),
+                        )
+                    )
+                ).scalars()
+                if material_id is not None
+            }
+            material = await _create_manual_material(
+                session,
+                ctx,
+                document_id=document_id,
+                section_id=plan.section_id,
+                content="",
+                question_ids=target.new_material_members,
+            )
+            for material_id in previous:
+                await _prune_bare_material(session, ctx, material_id, only_if_memberless=True)
+        crop_result = await crop_page_image(store, crop_tool, page=page, tenant_id=ctx.tenant_id, bbox=bbox)
+        asset_id = uuid4()
+        # 材料的图沿用 crops/ 模板：中间一段是「裁剪作用域 id」（这里是材料 id），与识题管道给题图用的
+        # 作用域 id 一样是不透明的——存储 key 语法、ACL（按 document_id 放行）与 GC 引用集都不需要新模板。
+        key = crop_key(document_id, material.id, asset_id)
+        await store.put_bytes(
+            key,
+            crop_result.data,
+            bucket=bucket_for(parse_key(key), tenant_id=ctx.tenant_id),
+            content_type=crop_result.content_type,
+        )
+        session.add(
+            MaterialAsset(
+                id=asset_id,
+                tenant_id=ctx.tenant_id,
+                material_id=material.id,
+                page_id=page.id,
+                page_number=page.page_number,
+                bbox=bbox.model_dump(by_alias=True),
+                storage_key=key,
+                source=AssetSource.RENDERED_CROP,
+                native_width=crop_result.width,
+                native_height=crop_result.height,
+                position=await _next_material_asset_position(session, ctx, material.id),
+            )
+        )
+        material.origin = MaterialOrigin.MANUAL
+        image.bound_material_id = material.id
+        image.bound_asset_id = asset_id
+
+    image.status = LooseImageStatus.BOUND
+    image.decided_by = ctx.user_id
+    image.decided_at = now()
+    await session.flush()
+
+
+@router.post(
+    "/{document_id}/loose-images/{loose_image_id}/bind",
+    response_model=LooseImageOut,
+    operation_id="bindLooseImage",
+    summary="绑定待绑定图片：勾 1 题建题图；勾多题或选一则材料，绑成共用材料的图（从页图按框裁剪）",
+)
+async def bind_loose_image(
+    document_id: UUID,
+    loose_image_id: UUID,
+    payload: LooseImageBindRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+    crop_tool: Annotated[ImageCropPort, Depends(cropper)],
+) -> LooseImageOut:
+    """顺序：文档 404 → 图片 404（行锁）→ 非 ``pending`` 409 → 落点校验（``_plan_bind``：题 / 材料不在本文档
+    404，``questionIds`` 不合规 422）→ 页图 → 裁剪 → 落存储 → 建图 + 记绑定（``_bind_to``）。"""
+    await _get_document_or_404(session, ctx, document_id)
+    image = await _get_loose_image_or_404(
+        session, ctx, document_id=document_id, loose_image_id=loose_image_id
+    )
+    _require_status(image, {LooseImageStatus.PENDING}, "只有待绑定的图片可以绑定")
+    plan = await _plan_bind(session, ctx, document_id=document_id, payload=payload)
+    await _bind_to(session, ctx, store, crop_tool, document_id=document_id, image=image, plan=plan)
+    return _loose_image_out(image, await _question_keys_by_id(session, ctx, document_id))
+
+
+@router.post(
+    "/{document_id}/loose-images/{loose_image_id}/rebind",
+    response_model=LooseImageOut,
+    operation_id="rebindLooseImage",
+    summary="改绑已绑定的图片：同一事务里删掉原来建出的图、清理变空的材料，再按新目标绑定（目标不变则原样返回）",
+)
+async def rebind_loose_image(
+    document_id: UUID,
+    loose_image_id: UUID,
+    payload: LooseImageBindRequest,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+    crop_tool: Annotated[ImageCropPort, Depends(cropper)],
+) -> LooseImageOut:
+    """docs/rebuild/10e §8.1（决策 37）。顺序：文档 404 → 图片 404（行锁）→ 非 ``bound`` 409 → 新落点校验
+    （``_plan_bind``，任何写之前）→ 与原落点相同（``BindTarget.matches``）则原样返回，不裁剪、不动任何行 →
+    否则同一事务里释放原绑定（``_release_loose_image``：删原图、清理变空的材料）再按新落点绑定（``_bind_to``）。
+
+    「相同」按解析后的落点比：同一道题；同一则材料——``materialId`` 相同，或 ``questionIds`` 按决策 37 仍落到
+    原来那则材料（所选题都是它的成员；它拿掉这张图就只剩空壳时，还要正好是它的全部成员——见
+    ``plan_bind_target``）。
+    """
+    await _get_document_or_404(session, ctx, document_id)
+    image = await _get_loose_image_or_404(
+        session, ctx, document_id=document_id, loose_image_id=loose_image_id
+    )
+    _require_status(image, {LooseImageStatus.BOUND}, "只有已绑定的图片可以改绑")
+    released = await _released_material(session, ctx, image) if payload.question_ids is not None else None
+    plan = await _plan_bind(session, ctx, document_id=document_id, payload=payload, released=released)
+    if not plan.target.matches(
+        bound_question_id=image.bound_question_id, bound_material_id=image.bound_material_id
+    ):
+        await _release_loose_image(session, ctx, image)
+        await _bind_to(session, ctx, store, crop_tool, document_id=document_id, image=image, plan=plan)
+    return _loose_image_out(image, await _question_keys_by_id(session, ctx, document_id))
+
+
+@router.post(
+    "/{document_id}/loose-images/{loose_image_id}/ignore",
+    response_model=LooseImageOut,
+    operation_id="ignoreLooseImage",
+    summary="忽略待绑定图片（不是题目内容：广告、装饰图）——不再阻断入库，可撤销",
+)
+async def ignore_loose_image(
+    document_id: UUID,
+    loose_image_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> LooseImageOut:
+    await _get_document_or_404(session, ctx, document_id)
+    image = await _get_loose_image_or_404(
+        session, ctx, document_id=document_id, loose_image_id=loose_image_id
+    )
+    _require_status(image, {LooseImageStatus.PENDING}, "只有待绑定的图片可以忽略")
+    image.status = LooseImageStatus.IGNORED
+    image.decided_by = ctx.user_id
+    image.decided_at = now()
+    await session.flush()
+    return _loose_image_out(image, await _question_keys_by_id(session, ctx, document_id))
+
+
+@router.post(
+    "/{document_id}/loose-images/{loose_image_id}/unbind",
+    response_model=LooseImageOut,
+    operation_id="unbindLooseImage",
+    summary="撤销：已绑定 / 已忽略的图片回到待绑定（已绑定时删掉绑定建出的那张图，材料因此变空时拆开）",
+)
+async def unbind_loose_image(
+    document_id: UUID,
+    loose_image_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> LooseImageOut:
+    """``bound`` / ``ignored`` → ``pending``（``_release_loose_image``）。``bound`` 时删掉绑定建出的那一行图
+    （题图或材料的图）；绑的是材料、材料因此只剩空壳（正文空、没有框、没有别的图）时拆开它，小题回到普通题
+    （决策 37）。"""
+    await _get_document_or_404(session, ctx, document_id)
+    image = await _get_loose_image_or_404(
+        session, ctx, document_id=document_id, loose_image_id=loose_image_id
+    )
+    _require_status(
+        image, {LooseImageStatus.BOUND, LooseImageStatus.IGNORED}, "这张图片还没有绑定或忽略，无需撤销"
+    )
+    await _release_loose_image(session, ctx, image)
+    return _loose_image_out(image, await _question_keys_by_id(session, ctx, document_id))
 
 
 # ── 手动补题：在题号空缺处插入一道题（docs/rebuild/10 §1.2，验收清单「可手动补题」） ──
@@ -632,6 +1558,7 @@ async def create_document_question(
         tenant_id=ctx.tenant_id,
         document_id=document_id,
         section_id=payload.section_id,
+        created_by=ctx.user_id,
         number=payload.number,
         type=payload.type,
         stem=payload.stem,
@@ -986,7 +1913,15 @@ async def _page_has_downstream_data(
     asset_exists = (
         await session.execute(select(QuestionAsset.id).where(QuestionAsset.page_id == page.id).limit(1))
     ).first()
-    return asset_exists is not None
+    if asset_exists is not None:
+        return True
+
+    # 10e：待绑定图片与材料的图同样按这一页的 bbox 从页图裁剪——换了页图，它们的框就全错位了。
+    for model in (DocumentImage, MaterialAsset):
+        exists = (await session.execute(select(model.id).where(model.page_id == page.id).limit(1))).first()
+        if exists is not None:
+            return True
+    return False
 
 
 @router.post(
@@ -1143,6 +2078,48 @@ class QuestionDiffField(CamelModel):
     text_value: Any | None = None
     vision_value: Any | None = None
     similarity: float | None = None
+    #: 10d §五「可疑纠正」：视觉一侧的值像是凭空出来的（题干大改 / 多出文字层没有的数字或选项字母）。
+    #: 10d 之前落库的差异没有这个键，读出来是 ``false``。
+    suspicious: bool = False
+
+
+class AnswerRegionOut(CamelModel):
+    """一道题的答案区（正确答案 + 答案解析）。10e（决策 35）起读 ``question_regions`` 的 ``part = answer``
+    （可拖动、``manual`` 永不被重新识别覆盖）；还没有这种行的旧文档回退到 10d 的变体载荷 ``spans``
+    （``source = auto_text``），见 ``_answer_regions_by_question``。"""
+
+    page_number: int
+    bbox: BBox
+    source: RegionSource = RegionSource.AUTO_TEXT
+
+
+ReviewDiagnosticKind = Literal[
+    "swallowed_question", "unrecognized_anchor", "vision_extra", "page_without_boxes", "pending_image"
+]
+
+
+class ReviewDiagnosticOut(CamelModel):
+    """审核台「漏题检查」的一条（docs/rebuild/10d §1.3）。前端按 ``kind`` 组织文案，``text`` 是证据原文。"""
+
+    kind: ReviewDiagnosticKind
+    section_id: UUID | None
+    section_label: str | None
+    number: str | None
+    page_number: int
+    y: float | None
+    text: str
+    question_id: UUID | None
+    #: 10e：``pending_image`` 那一条指向的待绑定图片（``looseImages[*].id``）；其余种类为 null。
+    loose_image_id: UUID | None = None
+
+
+class TagSuggestionOut(CamelModel):
+    """「AI 建议」标签（10d §四）：置信度不够、没有直接挂上，由教师采纳或忽略。"""
+
+    id: UUID
+    name: str
+    confidence: float
+    reason: str
 
 
 class QuestionReviewOut(QuestionOut):
@@ -1158,6 +2135,11 @@ class QuestionReviewOut(QuestionOut):
     answer_source: AnswerSource | None = None
     assets: list[QuestionAssetOut] = Field(default_factory=list)
     regions: list[QuestionRegionOut] = Field(default_factory=list)
+    answer_regions: list[AnswerRegionOut] = Field(default_factory=list)
+    tag_suggestions: list[TagSuggestionOut] = Field(default_factory=list)
+    #: 10d §三：共用材料的 id 与在材料内的顺序；不属于任何材料时为 null。
+    material_id: UUID | None = None
+    material_order: int | None = None
 
 
 class DocumentSectionReviewOut(CamelModel):
@@ -1167,11 +2149,13 @@ class DocumentSectionReviewOut(CamelModel):
     ordinal: int
     label: str
     subject: str | None
+    subject_needs_review: bool = False
     is_question_section: bool
     page_from: int | None
     page_to: int | None
     missing_numbers: list[int]
     questions: list[QuestionReviewOut]
+    materials: list[MaterialOut] = Field(default_factory=list)
 
 
 class IntegrityFailureOut(CamelModel):
@@ -1211,6 +2195,9 @@ class DocumentReviewOut(CamelModel):
     integrity_failure: IntegrityFailureOut | None
     section_warnings: list[SectionGapOut]
     stats: DocumentReviewStats
+    diagnostics: list[ReviewDiagnosticOut] = Field(default_factory=list)
+    #: 10e §三：待绑定图片，三种状态都在（``pending`` 要处理，``bound``/``ignored`` 可撤销），按页码、上沿排。
+    loose_images: list[LooseImageOut] = Field(default_factory=list)
 
 
 class _VariantFacts(NamedTuple):
@@ -1271,6 +2258,205 @@ def _agreement_of(
     """该题的一致性等级；没有 variant 行 → ``None``（排在降级之后、自动入库之前）。"""
     facts = facts_by_question.get(question_id)
     return None if facts is None else facts.agreement
+
+
+async def _load_answer_regions(
+    session: AsyncSession, ctx: TenantContext, question_ids: Sequence[UUID]
+) -> dict[UUID, list[AnswerRegionOut]]:
+    """10d §1.3：从 ``source=text`` 变体载荷的 ``spans`` 里读出答案区（``part=answer``）。
+
+    坏数据（形状不对的 span）由 ``deserialize_parsed_span`` 丢弃，不让一条坏位置拖垮整个审核台。
+    10e 起只是回退来源（见 ``_answer_regions_by_question``）。
+    """
+    if not question_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(QuestionExtractionVariant.question_id, QuestionExtractionVariant.payload).where(
+                QuestionExtractionVariant.tenant_id == ctx.tenant_id,
+                QuestionExtractionVariant.question_id.in_(list(question_ids)),
+                QuestionExtractionVariant.source == ExtractionVariantSource.TEXT,
+            )
+        )
+    ).all()
+    result: dict[UUID, list[AnswerRegionOut]] = {}
+    for question_id, payload in rows:
+        raw_spans = payload.get("spans") if isinstance(payload, Mapping) else None
+        for raw in raw_spans if isinstance(raw_spans, list) else []:
+            span = deserialize_parsed_span(raw)
+            if span is not None and span.part is SpanPart.ANSWER:
+                result.setdefault(question_id, []).append(
+                    AnswerRegionOut(page_number=span.page_number, bbox=BBox.model_validate(dict(span.bbox)))
+                )
+    return result
+
+
+async def _answer_regions_by_question(
+    session: AsyncSession,
+    ctx: TenantContext,
+    question_ids: Sequence[UUID],
+    answer_rows: Sequence[QuestionRegion],
+) -> dict[UUID, list[AnswerRegionOut]]:
+    """10e §三：答案区读 ``question_regions`` 的 ``part = answer``；该题没有这种行时回退到 10d 的
+    变体载荷 spans。
+
+    **回退只对还没被 10e 管道识别过的文档生效**——判据是「本文档一行管道写的（``auto_*``）答案区都没有」。
+    被 10e 识别过的文档里，某题没有答案区行只可能是教师删掉了它（``PUT /regions`` 的 ``part = answer`` 空
+    列表），这时再回退就等于把教师删掉的答案区又变回来。反过来，10d 之前识别的文档里教师拖过某一题的答案区
+    （``manual``）不关掉其余题的回退——它不是管道写的。
+    """
+    rows_by_question: dict[UUID, list[AnswerRegionOut]] = {}
+    for row in answer_rows:
+        rows_by_question.setdefault(row.question_id, []).append(
+            AnswerRegionOut(
+                page_number=row.page_number, bbox=BBox.model_validate(row.bbox), source=row.source
+            )
+        )
+    if any(row.source is not RegionSource.MANUAL for row in answer_rows):
+        return rows_by_question
+    missing = [question_id for question_id in question_ids if question_id not in rows_by_question]
+    fallback = await _load_answer_regions(session, ctx, missing)
+    return {**fallback, **rows_by_question}
+
+
+def _material_regions(raw: object) -> list[MaterialRegionOut]:
+    """``question_materials.regions`` → 输出模型；形状不对的条目丢弃（与 span 的容错口径一致）。"""
+    result: list[MaterialRegionOut] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        try:
+            result.append(MaterialRegionOut.model_validate(item))
+        except PydanticValidationError:
+            continue
+    return result
+
+
+async def _load_material_assets(
+    session: AsyncSession,
+    ctx: TenantContext,
+    *,
+    document_id: UUID,
+    material_ids: Sequence[UUID] | None = None,
+) -> list[MaterialAsset]:
+    """本文档（或其中指定的几则）材料的图，按 ``position, created_at, id`` 稳定序（与题图同一口径）。"""
+    stmt = (
+        select(MaterialAsset)
+        .join(QuestionMaterial, QuestionMaterial.id == MaterialAsset.material_id)
+        .where(MaterialAsset.tenant_id == ctx.tenant_id, QuestionMaterial.document_id == document_id)
+    )
+    if material_ids is not None:
+        stmt = stmt.where(MaterialAsset.material_id.in_(list(material_ids)))
+    order = (MaterialAsset.position, MaterialAsset.created_at, MaterialAsset.id)
+    return list((await session.execute(stmt.order_by(*order))).scalars().all())
+
+
+def _material_assets_by_material(
+    assets: Sequence[MaterialAsset], urls: Sequence[str | None]
+) -> dict[UUID, list[MaterialAssetOut]]:
+    """材料的图 + 一一对应的已签发 URL → 按材料分组的输出模型。"""
+    result: dict[UUID, list[MaterialAssetOut]] = {}
+    for asset, url in zip(assets, urls, strict=True):
+        result.setdefault(asset.material_id, []).append(
+            MaterialAssetOut(
+                id=asset.id,
+                page_number=asset.page_number,
+                bbox=BBox.model_validate(asset.bbox),
+                image_url=url,
+            )
+        )
+    return result
+
+
+async def _signed_material_assets(
+    session: AsyncSession,
+    ctx: TenantContext,
+    store: StoragePort,
+    *,
+    document_id: UUID,
+    material_ids: Sequence[UUID],
+) -> dict[UUID, list[MaterialAssetOut]]:
+    """材料编辑端点用：取这几则材料的图，并一次签发它们的 URL（审核组合把它并进页面图那一批里签）。"""
+    assets = await _load_material_assets(session, ctx, document_id=document_id, material_ids=material_ids)
+    urls = await sign_download_urls(session, ctx, store, [asset.storage_key for asset in assets])
+    return _material_assets_by_material(assets, urls)
+
+
+async def _material_outputs(
+    session: AsyncSession,
+    ctx: TenantContext,
+    *,
+    document_id: UUID,
+    material_ids: Sequence[UUID] | None = None,
+    assets_by_material: Mapping[UUID, list[MaterialAssetOut]] | None = None,
+) -> list[MaterialOut]:
+    """本文档（或其中指定的几则）材料 + 各自按 ``material_order`` 排好的成员题 id。
+
+    ``assets_by_material``（10e）：调用方已经取好并签过 URL 的材料图——这里不碰存储，签名的批次由调用方决定。
+    """
+    stmt = select(QuestionMaterial).where(
+        QuestionMaterial.tenant_id == ctx.tenant_id, QuestionMaterial.document_id == document_id
+    )
+    if material_ids is not None:
+        stmt = stmt.where(QuestionMaterial.id.in_(list(material_ids)))
+    materials = (
+        (await session.execute(stmt.order_by(QuestionMaterial.ordinal, QuestionMaterial.id))).scalars().all()
+    )
+    if not materials:
+        return []
+    members = (
+        await session.execute(
+            select(Question.material_id, Question.id)
+            .where(
+                Question.tenant_id == ctx.tenant_id,
+                Question.material_id.in_([material.id for material in materials]),
+            )
+            .order_by(Question.material_order, Question.id)
+        )
+    ).all()
+    by_material: dict[UUID, list[UUID]] = {}
+    for material_id, question_id in members:
+        by_material.setdefault(material_id, []).append(question_id)
+    return [
+        MaterialOut(
+            id=material.id,
+            section_id=material.section_id,
+            ordinal=material.ordinal,
+            content=material.content,
+            page_number=material.page_number,
+            regions=_material_regions(material.regions),
+            origin=material.origin,
+            question_ids=by_material.get(material.id, []),
+            assets=list((assets_by_material or {}).get(material.id, [])),
+        )
+        for material in materials
+    ]
+
+
+async def _load_tag_suggestions(
+    session: AsyncSession, ctx: TenantContext, question_ids: Sequence[UUID]
+) -> dict[UUID, list[TagSuggestionOut]]:
+    """这批题的「AI 建议」，每题按置信度从高到低。"""
+    if not question_ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                select(QuestionTagSuggestion)
+                .where(
+                    QuestionTagSuggestion.tenant_id == ctx.tenant_id,
+                    QuestionTagSuggestion.question_id.in_(list(question_ids)),
+                )
+                .order_by(QuestionTagSuggestion.confidence.desc(), QuestionTagSuggestion.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    result: dict[UUID, list[TagSuggestionOut]] = {}
+    for row in rows:
+        result.setdefault(row.question_id, []).append(TagSuggestionOut.model_validate(row))
+    return result
 
 
 async def _load_questions_assets(
@@ -1350,6 +2536,14 @@ def _require_signed(urls: Sequence[str | None]) -> list[str]:
     return [url for url in urls if url is not None]
 
 
+def _finite_y(bbox: object) -> float | None:
+    """待绑定图片框的上沿（定位用）；形状不对给 ``None``。"""
+    value = bbox.get("y") if isinstance(bbox, Mapping) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
 def _question_review_out(
     question: Question,
     *,
@@ -1357,6 +2551,8 @@ def _question_review_out(
     facts: _VariantFacts | None,
     assets: list[QuestionAssetOut],
     regions: list[QuestionRegionOut],
+    answer_regions: list[AnswerRegionOut],
+    tag_suggestions: list[TagSuggestionOut],
 ) -> QuestionReviewOut:
     """``QuestionReviewOut.model_validate`` + 注入标签/双路事实/资产/框选。
 
@@ -1373,6 +2569,10 @@ def _question_review_out(
             "answer_source": None if facts is None else facts.answer_source,
             "assets": assets,
             "regions": regions,
+            "answer_regions": answer_regions,
+            "tag_suggestions": tag_suggestions,
+            "material_id": question.material_id,
+            "material_order": question.material_order,
         }
     )
 
@@ -1447,7 +2647,28 @@ async def get_document_review(
     facts_by_question = await _load_agreement_facts(session, ctx, question_ids)
     tags_by_question = await load_question_tags(session, question_ids, tenant_id=ctx.tenant_id)
     assets = await _load_questions_assets(session, ctx, question_ids)
-    regions = await _load_questions_regions(session, ctx, question_ids)
+    all_regions = await _load_questions_regions(session, ctx, question_ids)
+    # 10e：``regions`` 只有题面框；答案区另走 ``answerRegions``（读库，旧文档回退变体载荷）。
+    regions = [region for region in all_regions if region.part is RegionPart.QUESTION]
+    answer_regions_by_question = await _answer_regions_by_question(
+        session, ctx, question_ids, [region for region in all_regions if region.part is RegionPart.ANSWER]
+    )
+    suggestions_by_question = await _load_tag_suggestions(session, ctx, question_ids)
+    material_assets = await _load_material_assets(session, ctx, document_id=document_id)
+    loose_images = list(
+        (
+            await session.execute(
+                select(DocumentImage)
+                .where(DocumentImage.tenant_id == ctx.tenant_id, DocumentImage.document_id == document_id)
+                .order_by(DocumentImage.page_number, DocumentImage.created_at, DocumentImage.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # 页内按图片上沿排（与漏题检查条的 (页码, y) 同一顺序）；sort 稳定，同一高度保持上面的 id 序。
+    loose_images.sort(key=lambda image: (image.page_number, _finite_y(image.bbox) or 0.0))
+    pending_images = [image for image in loose_images if image.status is LooseImageStatus.PENDING]
 
     # 就绪判定：与 /sections 端点共用 _load_section_integrities + build_integrity，这里补上
     # 页码事实（页面行 vs. 跑完的识别 run）。reviewReady / integrityFailure / 缺号全部由
@@ -1460,18 +2681,30 @@ async def get_document_review(
         sections=section_integrities,
         stored_page_numbers=[page.page_number for page in pages],
         complete_page_numbers=await _load_complete_page_numbers(session, ctx, document_id),
+        pending_images=[PendingImage(id=image.id, page_number=image.page_number) for image in pending_images],
     )
     failure = integrity_failure(integrity)
     gap_numbers = section_gaps(integrity)
 
-    # 一次签发页面图 + 资产图两批（顺序：页面在前），再按位置切回两批。
+    # 一次签发页面图 + 题图 + 材料的图三批（顺序：页面、题图、材料图），再按位置切回三批。
     asset_keys = [asset.crop_key or asset.source_key for asset in assets]
+    material_asset_keys = [asset.storage_key for asset in material_assets]
     signed = await sign_download_urls(
-        session, ctx, store, [*[page.storage_key for page in pages], *asset_keys]
+        session, ctx, store, [*[page.storage_key for page in pages], *asset_keys, *material_asset_keys]
     )
     page_urls = _require_signed(signed[: len(pages)])
-    asset_urls = signed[len(pages) :]
+    asset_urls = signed[len(pages) : len(pages) + len(assets)]
     asset_url_by_id = {asset.id: url for asset, url in zip(assets, asset_urls, strict=True)}
+    materials_by_section: dict[UUID, list[MaterialOut]] = {}
+    for material_out in await _material_outputs(
+        session,
+        ctx,
+        document_id=document_id,
+        assets_by_material=_material_assets_by_material(
+            material_assets, signed[len(pages) + len(assets) :]
+        ),
+    ):
+        materials_by_section.setdefault(material_out.section_id, []).append(material_out)
 
     assets_by_question: dict[UUID, list[QuestionAssetOut]] = {}
     for asset in assets:
@@ -1505,6 +2738,7 @@ async def get_document_review(
                 ordinal=section.ordinal,
                 label=section.label,
                 subject=section.subject,
+                subject_needs_review=section.subject_needs_review,
                 is_question_section=section.is_question_section,
                 page_from=section.page_from,
                 page_to=section.page_to,
@@ -1516,11 +2750,39 @@ async def get_document_review(
                         facts=facts_by_question.get(question.id),
                         assets=assets_by_question.get(question.id, []),
                         regions=regions_by_question.get(question.id, []),
+                        answer_regions=answer_regions_by_question.get(question.id, []),
+                        tag_suggestions=suggestions_by_question.get(question.id, []),
                     )
                     for question in rows
                 ],
+                materials=materials_by_section.get(section.id, []),
             )
         )
+
+    # 漏题检查（10d §1.3）：规则在 review_view.review_diagnostics，这里只翻译 ORM 行。
+    text_result = deserialize_parse_result(document.text_parse_result)
+    diagnostics = review_diagnostics(
+        parse_diagnostics=text_result.diagnostics if text_result is not None else (),
+        sections=[(section.id, section.label) for section in sections],
+        questions=[
+            DiagnosticQuestion(
+                id=question.id,
+                section_id=question.section_id,
+                number=question.number,
+                page_number=question.page_number,
+                agreement=_agreement_of(facts_by_question, question.id),
+            )
+            for question in questions
+        ],
+        page_numbers=[page.page_number for page in pages],
+        region_page_numbers={region.page_number for region in regions},
+        has_text_result=text_result is not None,
+        pending_images=[
+            DiagnosticLooseImage(id=image.id, page_number=image.page_number, y=_finite_y(image.bbox))
+            for image in pending_images
+        ],
+    )
+    questions_by_id = {question.id: (question.section_id, question.number) for question in questions}
 
     return DocumentReviewOut(
         document=DocumentOut.model_validate(document),
@@ -1551,6 +2813,8 @@ async def get_document_review(
                 )
             )
         ),
+        diagnostics=[ReviewDiagnosticOut.model_validate(asdict(item)) for item in diagnostics],
+        loose_images=[_loose_image_out(image, questions_by_id) for image in loose_images],
     )
 
 
@@ -1640,7 +2904,27 @@ def _not_ready_detail(code: IntegrityCode, numbers: Sequence[int | str]) -> str 
         return f"第 {joined} 页尚未完成识别，请等识别完成后重试"
     if code is IntegrityCode.INVALID_QUESTION_NUMBERS:
         return f"题号非法（{joined}），请修正后重试"
+    if code is IntegrityCode.PENDING_IMAGES:
+        # 10e §2.3：编号是每张图所在的页码（一张一个）——张数数全部，页码去重。
+        pages = "、".join(str(page) for page in sorted({int(number) for number in numbers}))
+        return f"还有 {len(numbers)} 张图片没有绑定（第 {pages} 页），请绑定或忽略后重试"
     return "原卷没有可入库的题目，请先完成识别"
+
+
+async def _load_pending_images(
+    session: AsyncSession, ctx: TenantContext, document_id: UUID
+) -> list[PendingImage]:
+    """10e（决策 33）：本文档还是 ``pending`` 的待绑定图片——``build_integrity`` 的第六档输入。"""
+    rows = (
+        await session.execute(
+            select(DocumentImage.id, DocumentImage.page_number).where(
+                DocumentImage.tenant_id == ctx.tenant_id,
+                DocumentImage.document_id == document_id,
+                DocumentImage.status == LooseImageStatus.PENDING,
+            )
+        )
+    ).all()
+    return [PendingImage(id=row.id, page_number=row.page_number) for row in rows]
 
 
 async def _review_not_ready_error(
@@ -1651,7 +2935,8 @@ async def _review_not_ready_error(
 ) -> ReviewNotReadyError:
     """把"未就绪"事实翻译成 ``review_not_ready``（409）的 ``extra`` 载荷。
 
-    **三个键恒在**（``failureCode`` / ``missingPageNumbers`` / ``invalidNumbers``）：前端
+    **四个键恒在**（``failureCode`` / ``missingPageNumbers`` / ``invalidNumbers`` /
+    ``pendingImageIds``）：前端
     渲染横幅时不需要为"这个键这次有没有"写分支，不适用的一档给空数组。``integrity_failure()``
     是**排第一位**的阻断原因（五档优先级链），所以 ``missingPageNumbers`` 只在缺页就是那个
     首要原因时才非空——一档一档地报，修完第一档才看得见第二档，与旧实现的 if/else 链一致。
@@ -1671,6 +2956,8 @@ async def _review_not_ready_error(
         invalid_numbers=await _resolve_invalid_question_numbers(
             session, ctx, document_id, integrity.sections
         ),
+        # 10e §2.3：还没处理的待绑定图片——横幅列出它们、逐条跳转；没有时是空数组。
+        pending_image_ids=[str(image.id) for image in integrity.pending_images],
     )
 
 
@@ -1734,6 +3021,7 @@ async def approve_document(
         sections=section_integrities,
         stored_page_numbers=stored_page_numbers,
         complete_page_numbers=await _load_complete_page_numbers(session, ctx, document_id),
+        pending_images=await _load_pending_images(session, ctx, document_id),
     )
 
     if not review_ready(integrity):
@@ -1795,6 +3083,16 @@ async def _collect_document_object_keys(
             )
         ).scalars()
         if crop_key is not None
+    )
+    # 10e：材料的图（绑定待绑定图片时裁出来的）随材料、随文档一起消失。
+    keys.extend(
+        (
+            await session.execute(
+                select(MaterialAsset.storage_key)
+                .join(QuestionMaterial, QuestionMaterial.id == MaterialAsset.material_id)
+                .where(MaterialAsset.tenant_id == ctx.tenant_id, QuestionMaterial.document_id == document.id)
+            )
+        ).scalars()
     )
     return keys
 

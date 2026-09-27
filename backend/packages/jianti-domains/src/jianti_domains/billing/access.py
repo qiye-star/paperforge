@@ -70,6 +70,21 @@ def can_manage_profile(ctx: TenantContext, profile: ProfileOwnership) -> bool:
     return False
 
 
+#: 全校默认只能落在这两种 scope 上——个人配置装的是某位教师自己的 Key，不能被全校共用。
+TENANT_DEFAULT_SCOPES: frozenset[ModelProfileScope] = frozenset(
+    {ModelProfileScope.TENANT, ModelProfileScope.PLATFORM}
+)
+
+
+def can_set_tenant_default(ctx: TenantContext) -> bool:
+    """``PUT /models/default`` 改的是全校生效的设置，只有学校管理员能改（docs/rebuild/10c §2.4）。"""
+    return ctx.role is Role.SCHOOL_ADMIN
+
+
+def can_be_tenant_default(profile: ProfileOwnership) -> bool:
+    return profile.scope in TENANT_DEFAULT_SCOPES
+
+
 def allowed_scopes_for_create(role: Role) -> frozenset[ModelProfileScope]:
     """创建 profile 时，这个角色能选哪些 scope。platform scope 不在此列——那是
 

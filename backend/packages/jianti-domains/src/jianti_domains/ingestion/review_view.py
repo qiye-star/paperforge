@@ -18,6 +18,7 @@ from uuid import UUID
 
 from jianti_domains.enums import ExtractionAgreement
 from jianti_domains.ingestion.integrity import is_valid_question_number
+from jianti_domains.ingestion.schema import ParseDiagnostic
 
 #: 审核列表的排序权重——**数字越小越靠前**，``both_agree`` 恒为最后一名。
 #:
@@ -111,3 +112,152 @@ def review_stats(agreements: Sequence[ExtractionAgreement | None]) -> ReviewStat
         text_only_count=counts[ExtractionAgreement.TEXT_ONLY],
         vision_single_count=counts[ExtractionAgreement.VISION_SINGLE],
     )
+
+
+# ── 10d：漏题检查（docs/rebuild/10d §1.3）────────────────────────────────
+
+
+#: 审核台「漏题检查」的诊断种类。前两种来自路径 A（``ParseDiagnostic``），后三种由审核组合
+#: 在读的时候算出来——都不落表，每次打开审核台按当前数据重算。``pending_image``（10e §三）是
+#: 每张还没处理的待绑定图片一条。
+REVIEW_DIAGNOSTIC_KINDS: Final = (
+    "swallowed_question",
+    "unrecognized_anchor",
+    "vision_extra",
+    "page_without_boxes",
+    "pending_image",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticQuestion:
+    """算诊断需要的一道题的事实（路由从 ORM 行翻译过来，不在这里碰 ORM）。"""
+
+    id: UUID
+    section_id: UUID
+    number: str
+    page_number: int
+    agreement: ExtractionAgreement | None
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticLooseImage:
+    """一张 ``pending`` 的待绑定图片（10e）：``y`` 是图片框的上沿（0-100），定位用。"""
+
+    id: UUID
+    page_number: int
+    y: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewDiagnostic:
+    kind: str
+    section_id: UUID | None
+    section_label: str | None
+    number: str | None
+    page_number: int
+    y: float | None
+    #: 触发诊断的证据原文（路径 A 的那一行）；计算出来的几种为空串——文案由前端按 ``kind`` 组织。
+    text: str
+    question_id: UUID | None
+    #: 10e：``pending_image`` 那一条指向的待绑定图片；其余种类恒为 ``None``。
+    loose_image_id: UUID | None = None
+
+
+def review_diagnostics(
+    *,
+    parse_diagnostics: Sequence[ParseDiagnostic],
+    sections: Sequence[tuple[UUID, str]],
+    questions: Sequence[DiagnosticQuestion],
+    page_numbers: Sequence[int],
+    region_page_numbers: set[int],
+    has_text_result: bool,
+    pending_images: Sequence[DiagnosticLooseImage] = (),
+) -> list[ReviewDiagnostic]:
+    """漏题检查的全部条目，按 (页码, y) 排序。
+
+    - ``swallowed_question`` / ``unrecognized_anchor``：路径 A 的诊断原样带出，节按**节名**解析
+      （路径 A 的节名在核实协议下就是入库的节名）；能按（节, 题号）定位到题时给 ``question_id``。
+    - ``vision_extra``：有文字层结果时 ``agreement = vision_only`` 的题——文字层漏掉、视觉补报。
+      没有文字层结果（扫描件）时整卷都是视觉单路，逐题报没有意义，不报。
+    - ``page_without_boxes``：全卷至少有一题有框时，一个框都没有的页。封面、说明页也会出现在这里，
+      只作提示；全卷都没有框（10d 之前上传的文档）时不报，否则每一页都是一条噪音。
+    - ``pending_image``（10e）：每张 ``pending`` 的待绑定图片一条，带 ``loose_image_id``——点一条定位到图、
+      打开绑定面板。已绑定 / 已忽略的不报。
+
+    节内缺号不在这里：它已经在 ``sectionWarnings`` 里，审核台把两者合在一条检查条上展示。
+    """
+    section_by_label = {label: section_id for section_id, label in sections}
+    label_by_section = {section_id: label for section_id, label in sections}
+    question_by_key = {(q.section_id, q.number): q.id for q in questions}
+    result: list[ReviewDiagnostic] = []
+
+    for diagnostic in parse_diagnostics:
+        section_id = section_by_label.get(diagnostic.section_label)
+        question_id = (
+            question_by_key.get((section_id, diagnostic.number))
+            if section_id is not None and diagnostic.number is not None
+            else None
+        )
+        result.append(
+            ReviewDiagnostic(
+                kind=diagnostic.kind.value,
+                section_id=section_id,
+                section_label=diagnostic.section_label or None,
+                number=diagnostic.number,
+                page_number=diagnostic.page_number,
+                y=diagnostic.y,
+                text=diagnostic.text,
+                question_id=question_id,
+            )
+        )
+
+    if has_text_result:
+        for question in questions:
+            if question.agreement is ExtractionAgreement.VISION_ONLY:
+                result.append(
+                    ReviewDiagnostic(
+                        kind="vision_extra",
+                        section_id=question.section_id,
+                        section_label=label_by_section.get(question.section_id),
+                        number=question.number,
+                        page_number=question.page_number,
+                        y=None,
+                        text="",
+                        question_id=question.id,
+                    )
+                )
+
+    if region_page_numbers:
+        for page_number in page_numbers:
+            if page_number not in region_page_numbers:
+                result.append(
+                    ReviewDiagnostic(
+                        kind="page_without_boxes",
+                        section_id=None,
+                        section_label=None,
+                        number=None,
+                        page_number=page_number,
+                        y=None,
+                        text="",
+                        question_id=None,
+                    )
+                )
+
+    for image in pending_images:
+        result.append(
+            ReviewDiagnostic(
+                kind="pending_image",
+                section_id=None,
+                section_label=None,
+                number=None,
+                page_number=image.page_number,
+                y=image.y,
+                text="",
+                question_id=None,
+                loose_image_id=image.id,
+            )
+        )
+
+    result.sort(key=lambda item: (item.page_number, item.y if item.y is not None else -1.0))
+    return result

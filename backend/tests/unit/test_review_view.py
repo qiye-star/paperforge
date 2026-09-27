@@ -20,11 +20,14 @@ import pytest
 from jianti_domains.enums import ExtractionAgreement
 from jianti_domains.ingestion.review_view import (
     REVIEW_AGREEMENT_RANK,
+    DiagnosticQuestion,
     ReviewStats,
+    review_diagnostics,
     review_rank,
     review_sort_key,
     review_stats,
 )
+from jianti_domains.ingestion.schema import DiagnosticKind, ParseDiagnostic
 
 # ── review_rank / REVIEW_AGREEMENT_RANK ───────────────────────────────────
 
@@ -205,3 +208,72 @@ def test_stats_is_keyword_constructible_for_the_camel_projection() -> None:
         "text_only_count",
         "vision_single_count",
     }
+
+
+# ── 10d：漏题检查 ─────────────────────────────────────────────────────
+
+
+def _diag_question(
+    section_id: UUID, number: str, *, page: int = 1, agreement: ExtractionAgreement | None = None
+) -> DiagnosticQuestion:
+    return DiagnosticQuestion(
+        id=uuid4(), section_id=section_id, number=number, page_number=page, agreement=agreement
+    )
+
+
+def test_parse_diagnostics_resolve_section_and_question_by_label_and_number() -> None:
+    english, math = uuid4(), uuid4()
+    q3 = _diag_question(english, "3")
+    swallowed = ParseDiagnostic(DiagnosticKind.SWALLOWED_QUESTION, "英语部分", "3", 2, 40.0, "正确答案:")
+    unknown_section = ParseDiagnostic(
+        DiagnosticKind.UNRECOGNIZED_ANCHOR, "不存在的节", "1", 1, 10.0, "1.1.下列"
+    )
+    result = review_diagnostics(
+        parse_diagnostics=[swallowed, unknown_section],
+        sections=[(english, "英语部分"), (math, "数学部分")],
+        questions=[q3],
+        page_numbers=[1, 2],
+        region_page_numbers=set(),
+        has_text_result=True,
+    )
+    assert [(d.kind, d.section_id, d.question_id, d.page_number) for d in result] == [
+        ("unrecognized_anchor", None, None, 1),
+        ("swallowed_question", english, q3.id, 2),
+    ]
+
+
+def test_vision_extra_only_when_a_text_layer_result_exists() -> None:
+    section = uuid4()
+    extra = _diag_question(section, "9", page=3, agreement=ExtractionAgreement.VISION_ONLY)
+    agreed = _diag_question(section, "1", agreement=ExtractionAgreement.BOTH_AGREE)
+
+    def run(*, has_text_result: bool) -> list[tuple[str, UUID | None, str | None]]:
+        result = review_diagnostics(
+            parse_diagnostics=[],
+            sections=[(section, "第一部分")],
+            questions=[extra, agreed],
+            page_numbers=[1, 2, 3],
+            region_page_numbers=set(),
+            has_text_result=has_text_result,
+        )
+        return [(d.kind, d.question_id, d.section_label) for d in result]
+
+    assert run(has_text_result=True) == [("vision_extra", extra.id, "第一部分")]
+    assert run(has_text_result=False) == []
+
+
+def test_pages_without_boxes_are_reported_only_once_any_question_has_a_box() -> None:
+    def run(region_page_numbers: set[int]) -> list[tuple[str, int]]:
+        result = review_diagnostics(
+            parse_diagnostics=[],
+            sections=[],
+            questions=[],
+            page_numbers=[1, 2, 3],
+            region_page_numbers=region_page_numbers,
+            has_text_result=True,
+        )
+        return [(d.kind, d.page_number) for d in result]
+
+    assert run({2}) == [("page_without_boxes", 1), ("page_without_boxes", 3)]
+    # 全卷一个框都没有（10d 之前上传的文档）：不报，否则每一页都是噪音。
+    assert run(set()) == []
