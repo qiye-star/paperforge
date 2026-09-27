@@ -959,6 +959,7 @@ async def test_review_below_threshold_fails_the_run(
     assert run["errorCode"] == "variation_rejected"
     assert run["error"] == problem["detail"]
     assert run["completedAt"] is not None
+    assert run["candidates"] == []
 
 
 async def test_failed_run_persists_the_rule_layer_rejection_count(
@@ -1001,7 +1002,6 @@ async def test_failed_run_persists_the_rule_layer_rejection_count(
     assert workflow["rejectedCandidateCount"] == 3
     assert len(workflow["rejectedReasons"]) == 3
     assert all(reason for reason in workflow["rejectedReasons"])
-    assert run["candidates"] == []
 
 
 async def test_model_error_fails_the_run_with_its_code(

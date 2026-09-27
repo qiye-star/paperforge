@@ -485,6 +485,12 @@ async def batch_delete_questions(
             )
         )
     ).all()
+    # 内连接可能悄悄丢掉一个展开出来的成员（比如它的文档跨了租户——今天走不到，因为
+    # expand_to_groups/展开前的存在性检查都已经按本租户过滤过，但这里不能假设上游
+    # 永远保证得住）：这种情况不能像别处那样默默把它排除在批量删除之外（R8），必须
+    # 同「部分题目不存在」一样整批 404，而不是悄悄少删一道就当成功。
+    if len(rows) != len(expanded.question_ids):
+        raise NotFoundError("部分题目不存在或不属于当前教师")
     questions = [question for question, _document_created_by in rows]
     for question, document_created_by in rows:
         # 有效创建者：题目自己的 created_by 优先，为空（识题管道从不写这一列）就落到

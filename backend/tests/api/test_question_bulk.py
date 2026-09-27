@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from jianti_adapters.bank.question_groups import enter_bank_for_document
@@ -469,6 +469,49 @@ async def test_delete_when_question_and_document_creator_are_both_missing_is_404
     _, question_id = await _seed_question(
         session_factory, tenant_id=tenant_id, created_by=None, document_created_by=None
     )
+
+    response = await client.post(
+        "/questions/batch-delete", headers=_auth(mint_token()), json={"ids": [str(question_id)]}
+    )
+
+    assert response.status_code == 404, response.text
+    assert await _question_row(session_factory, question_id) is not None
+
+
+async def test_delete_question_whose_document_is_in_another_tenant_is_404(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+) -> None:
+    """final-fix 残留 2：题目自己的 ``tenant_id`` 是本租户（过第一道存在性检查），但它的
+
+    ``document_id`` 被摆成指向另一个租户的文档——今天的写路径走不到这个形状（上游各处的
+    过滤本该保证不了），但 ``Question`` 与 ``Document`` 的内连接不能因此悄悄把它排除在批量
+    删除之外（R8：不静默把题从批量操作里摘掉），必须整批 404。内存 SQLite 不开外键
+    （``tests/api/conftest.py`` 模块 docstring），允许直接摆出这个不一致的形状来测。
+    """
+    tenant_id = seeded_teacher.home_tenant.id
+    other_tenant_id = seeded_teacher.other_tenant.id
+    owner_id = seeded_teacher.user.id
+    async with session_factory() as session:
+        foreign_document = Document(
+            tenant_id=other_tenant_id,
+            name="别的租户的文档",
+            mime_type="application/pdf",
+            page_count=1,
+            status=DocumentStatus.COMPLETE,
+        )
+        session.add(foreign_document)
+        await session.commit()
+        foreign_document_id = foreign_document.id
+
+    _, question_id = await _seed_question(session_factory, tenant_id=tenant_id, created_by=owner_id)
+    async with session_factory() as session:
+        await session.execute(
+            update(Question).where(Question.id == question_id).values(document_id=foreign_document_id)
+        )
+        await session.commit()
 
     response = await client.post(
         "/questions/batch-delete", headers=_auth(mint_token()), json={"ids": [str(question_id)]}
