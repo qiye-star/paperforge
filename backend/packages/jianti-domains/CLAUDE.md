@@ -37,7 +37,8 @@
 > 10f（`docs/rebuild/10f`）：顶层 `text_compare.py`（`normalize_text` 从 `crossvalidate` 移来，`bank` 与 `ingestion` 共用，
 > `crossvalidate` 重新导出）；`ingestion/document_dedup.py` 加 `document_name_key`（同名）、`page_fingerprint`/`match_document_content`
 > （整卷内容，≥ 3 页可比、≥ 90% 一致）；`bank/question_groups.py`（题目指纹、同文档撞指纹、主版本排序、加入换主版本、离组计划、
-> 答案不一致判定——与 `bank/dedupe.py` 的崩溃修复无关）。
+> 答案不一致判定——与 `bank/dedupe.py` 的崩溃修复无关）。指纹 v2：单选 / 多选记为同一类、去掉 `$`；改指纹组成要升
+> `FINGERPRINT_VERSION` 并跑 `jianti-admin backfill-merge --rebuild`。
 
 ## 结构
 

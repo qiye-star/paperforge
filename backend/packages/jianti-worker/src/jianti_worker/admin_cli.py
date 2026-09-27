@@ -71,6 +71,7 @@
 
     uv run jianti-admin backfill-merge --tenant-id <id>
     uv run jianti-admin backfill-merge --tenant-id <id> --apply --yes
+    uv run jianti-admin backfill-merge --tenant-id <id> --rebuild --apply --yes   # 题目指纹版本升级后
 """
 
 from __future__ import annotations
@@ -89,7 +90,7 @@ from jianti_adapters.admin.backfill_creator import (
     build_backfill_plan,
 )
 from jianti_adapters.admin.backfill_fingerprints import apply_fingerprint_plan, build_fingerprint_plan
-from jianti_adapters.admin.backfill_merge import run_merge_backfill
+from jianti_adapters.admin.backfill_merge import MergeBackfillResult, rebuild_merge_groups, run_merge_backfill
 from jianti_adapters.admin.gc_objects import apply_gc_plan, build_gc_plan
 from jianti_adapters.admin.repairs import REGISTRY, Repair
 from jianti_adapters.admin.reprice import apply_reprice_plan, build_reprice_plan
@@ -378,17 +379,29 @@ async def _run_backfill_fingerprints(tenant_id: UUID, *, apply_changes: bool) ->
     return 0
 
 
-async def _run_backfill_merge(tenant_id: UUID, *, apply_changes: bool) -> int:
+def _print_merge_outcomes(mode: str, result: MergeBackfillResult, tenant_id: UUID) -> None:
+    outcomes = result.outcomes
+    print(
+        f"{mode}：已入库文档 {result.documents} 份；新建组 {outcomes['created']}、"
+        f"加入已有组 {outcomes['joined']}、加入并改为显示新的一份 {outcomes['switched']}、"
+        f"不合并 {outcomes['single']}、"
+        f"原本就在组里 {outcomes['already']}（租户 {tenant_id}）"
+    )
+
+
+async def _run_backfill_merge(tenant_id: UUID, *, rebuild: bool, apply_changes: bool) -> int:
+    mode = "已执行" if apply_changes else "[dry-run] 将会"
     async with session_scope() as session:
-        result = await run_merge_backfill(session, tenant_id=tenant_id)
-        outcomes = result.outcomes
-        mode = "已执行" if apply_changes else "[dry-run] 将会"
-        print(
-            f"{mode}：已入库文档 {result.documents} 份；新建组 {outcomes['created']}、"
-            f"加入已有组 {outcomes['joined']}、加入并改为显示新的一份 {outcomes['switched']}、"
-            f"不合并 {outcomes['single']}、"
-            f"原本就在组里 {outcomes['already']}（租户 {tenant_id}）"
-        )
+        if rebuild:
+            rebuilt = await rebuild_merge_groups(session, tenant_id=tenant_id)
+            print(
+                f"{mode}：解散合并组 {rebuilt.dissolved_groups} 个、"
+                f"清空指纹 {rebuilt.cleared_fingerprints} 道；"
+                f"教师指定的主版本 {rebuilt.pinned_before} 组，重建后恢复 {rebuilt.pinned_restored} 组"
+            )
+            _print_merge_outcomes(f"{mode}（重建）", rebuilt.backfill, tenant_id)
+        else:
+            _print_merge_outcomes(mode, await run_merge_backfill(session, tenant_id=tenant_id), tenant_id)
         if not apply_changes:
             await session.rollback()
     return 0
@@ -479,6 +492,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="给 10f 之前入库的题补指纹、建合并组（同一道题只显示一张卡，docs/rebuild/10f §四）",
     )
     merge.add_argument("--tenant-id", type=UUID, required=True, help="租户 id")
+    merge.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="先解散全部合并组、清空已存指纹再重建（题目指纹版本升级后用；保留拆开标记与教师指定的主版本）",
+    )
     merge.add_argument("--apply", action="store_true", help="实际写库，默认只演练（跑完即回滚）")
     merge.add_argument("--yes", action="store_true", help="配合 --apply，确认真的要写库")
     return parser
@@ -552,7 +570,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply and not args.yes:
             print("--apply 必须配合 --yes 一起传，防止手滑。", file=sys.stderr)
             return 2
-        return asyncio.run(_run_backfill_merge(args.tenant_id, apply_changes=args.apply))
+        return asyncio.run(
+            _run_backfill_merge(args.tenant_id, rebuild=args.rebuild, apply_changes=args.apply)
+        )
 
     if args.command != "repair":
         parser.print_help()

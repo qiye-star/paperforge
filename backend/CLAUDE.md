@@ -134,6 +134,7 @@ uv run jianti-admin reprice --profile-id <id> --dry-run   # 历史用量重算�
 uv run jianti-admin backfill-creator --tenant-id <id> --user-id <id>   # 补记漏掉的上传者（docs/rebuild/10c 执行后修复）
 uv run jianti-admin backfill-fingerprints --tenant-id <id>             # 补逐页文字指纹（docs/rebuild/10f §三，默认 dry-run）
 uv run jianti-admin backfill-merge --tenant-id <id>                    # 补题目指纹、建合并组（docs/rebuild/10f §四，默认演练）
+uv run jianti-admin backfill-merge --tenant-id <id> --rebuild          # 题目指纹版本升级后重建合并组（保留拆开标记与指定的主版本）
 uv run uvicorn jianti_api.main:app --reload --port 8000
 uv run arq jianti_worker.settings.WorkerSettings
 ```
