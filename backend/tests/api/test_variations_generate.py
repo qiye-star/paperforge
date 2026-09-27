@@ -5,7 +5,7 @@
 R20（非主版本换成主版本、生成期间主版本被自动换掉不算原题变更）、R25（文档不是 ``complete`` 即
 ``not_approved``）。
 
-模型用 ``ScriptedModel`` 覆盖 ``model`` 依赖（写法照 ``test_question_reextract.py``）；「生成期间原题
+模型用 ``ScriptedModel`` 覆盖 ``scoped_model`` 依赖（写法照 ``test_question_reextract.py``）；「生成期间原题
 被改」用一个包装 ``ModelPort``：第一次 ``complete()`` 时先用**独立 session** 改库并提交，再把调用交给
 里面的 ``ScriptedModel``。真正的多连接并发（同键双发）在
 ``tests/integration/test_variation_idempotency.py``。
@@ -21,12 +21,21 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi.routing import APIRoute
 from httpx import AsyncClient, Response
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from jianti_adapters.bank import variation_service
 from jianti_adapters.bank.question_groups import enter_bank_for_document
 from jianti_adapters.bank.snapshots import load_variation_source
+from jianti_adapters.bank.variation_service import (
+    STALE_RUN_ERROR_CODE,
+    StartVariationRequest,
+    start_variation_run,
+    sweep_stale_runs,
+)
 from jianti_adapters.db.enums import (
     AnswerStatus,
     AssetKind,
@@ -35,6 +44,8 @@ from jianti_adapters.db.enums import (
     QuestionStatus,
     QuestionType,
     VariationCandidateStatus,
+    VariationDiagramMode,
+    VariationQualityMode,
     VariationRunStatus,
 )
 from jianti_adapters.db.models.bank import (
@@ -51,13 +62,17 @@ from jianti_adapters.db.models.billing import ModelProfile
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.models.fake import ScriptedModel
+from jianti_adapters.models.metered import MeteredModel
+from jianti_adapters.models.repository import ScopedQuotaRepository, ScopedUsageRepository
 from jianti_adapters.models.secret_box import encrypt_secret
 from jianti_adapters.storage.memory import InMemoryStorage
-from jianti_api.deps import model
+from jianti_api.deps import model, scoped_model
 from jianti_api.main import app
+from jianti_api.routers import variations as variations_router
 from jianti_core.time import now
-from jianti_core.types import PLATFORM_TENANT_ID
+from jianti_core.types import PLATFORM_TENANT_ID, Role, TenantContext
 from jianti_domains.bank.variation_hash import variation_source_hash
+from jianti_domains.bank.variations import VariationParams
 from jianti_domains.model_calls import ModelCallRequest, ModelProfileScope, ModelProtocol, TokenUsage
 from jianti_domains.ports import ModelCallResult, ModelDelta
 from jianti_domains.storage_keys import Bucket, crop_key, original_key
@@ -153,15 +168,18 @@ def _quick_script() -> list[ModelCallResult]:
 
 
 class _HookedModel:
-    """第一次 ``complete()`` 之前先跑 ``hook``（用独立 session 改库并提交），再交给里面的
+    """第 ``on_call`` 次（默认第一次）``complete()`` 之前先跑 ``hook``（用独立 session 改库并提交），
 
-    ``ScriptedModel``。
+    再交给里面的 ``ScriptedModel``。
     """
 
-    def __init__(self, inner: ScriptedModel, hook: Callable[[], Awaitable[None]]) -> None:
+    def __init__(
+        self, inner: ScriptedModel, hook: Callable[[], Awaitable[None]], *, on_call: int = 1
+    ) -> None:
         self._inner = inner
         self._hook = hook
-        self._fired = False
+        self._on_call = on_call
+        self._seen = 0
 
     @property
     def calls(self) -> Sequence[ModelCallRequest]:
@@ -171,19 +189,22 @@ class _HookedModel:
         return self._inner.stream(request)
 
     async def complete(self, request: ModelCallRequest) -> ModelCallResult:
-        if not self._fired:
-            self._fired = True
+        self._seen += 1
+        if self._seen == self._on_call:
             await self._hook()
         return await self._inner.complete(request)
 
 
 @pytest.fixture
 def scripted() -> Iterator[dict[str, Any]]:
-    """``model`` 依赖换成 ``holder["current"]``（测试里随时换牌）。默认是一份 reviewed 脚本。"""
+    """``scoped_model`` 依赖（变式端点用它，不用 ``model``）换成 ``holder["current"]``（测试里随时换牌）。
+
+    默认是一份 reviewed 脚本。
+    """
     holder: dict[str, Any] = {"current": ScriptedModel(results=_reviewed_script())}
-    app.dependency_overrides[model] = lambda: holder["current"]
+    app.dependency_overrides[scoped_model] = lambda: holder["current"]
     yield holder
-    app.dependency_overrides.pop(model, None)
+    app.dependency_overrides.pop(scoped_model, None)
 
 
 # ── 种子数据 ──────────────────────────────────────────────────────────────
@@ -1233,6 +1254,9 @@ async def test_zombie_run_is_swept_to_failed_and_a_new_key_can_start_again(
     assert swept.status is VariationRunStatus.FAILED
     assert swept.error == _STALE_ERROR
     assert swept.completed_at is not None
+    # 裁定 (c)：稳定的 error_code 合并进原有 result_json（阶段记录不丢）。
+    assert (swept.result_json or {})["error_code"] == STALE_RUN_ERROR_CODE == "variation_run_interrupted"
+    assert [entry["stage"] for entry in (swept.result_json or {})["stage_history"]] == ["generating"]
     assert scripted["current"].calls == ()
 
     fresh = await _generate(client, mint_token(), source.question.id)
@@ -1296,6 +1320,8 @@ async def test_get_sweeps_its_own_zombie_run(
     assert body["runId"] == str(zombie.id)
     assert body["status"] == "failed"
     assert body["error"] == _STALE_ERROR
+    assert body["errorCode"] == "variation_run_interrupted"
+    assert [entry["stage"] for entry in body["workflow"]["stageHistory"]] == ["generating"]
     assert body["cached"] is False
     assert body["candidates"] == []
     # 只扫这一条：同租户另一条僵尸留给它自己的 GET / 同键 POST。
@@ -1381,3 +1407,197 @@ async def test_candidates_do_not_appear_in_the_bank_or_the_approved_list(
     stems = {item["stem"] for item in overview.json()["items"]} | {item["stem"] for item in approved.json()}
     assert not stems & candidate_stems
     assert await _count(session_factory, Question) == 1
+
+
+# ── 计量用独立短会话、并发与僵尸状态收口（Task 9 fix round 1）──────────────────
+
+
+async def test_generation_endpoint_meters_through_scoped_short_sessions() -> None:
+    """变式端点的模型依赖是 ``scoped_model``：配额 / 用量每次各开一个短会话，不借请求会话——几分钟的模型
+    调用期间请求会话不占连接、不停在事务里。本文件其余测试都只覆盖 ``scoped_model``：端点若还用
+    ``model``，它们会打到真实网关。
+    """
+    route = next(
+        candidate
+        for candidate in variations_router.router.routes
+        if isinstance(candidate, APIRoute) and candidate.path == "/questions/{question_id}/variations"
+    )
+    assert isinstance(route, APIRoute)
+    dependencies = {dependency.call for dependency in route.dependant.dependencies}
+    assert scoped_model in dependencies
+    assert model not in dependencies
+
+    ctx = TenantContext(tenant_id=uuid4(), role=Role.TEACHER, user_id=uuid4())
+    metered = await scoped_model(ctx)
+    assert isinstance(metered, MeteredModel)
+    assert isinstance(metered._quota, ScopedQuotaRepository)
+    assert isinstance(metered._sink, ScopedUsageRepository)
+
+
+def _ctx(teacher: SeededTeacher) -> TenantContext:
+    return TenantContext(tenant_id=teacher.home_tenant.id, role=Role.TEACHER, user_id=teacher.user.id)
+
+
+def _quick_request(question_id: UUID, key: str) -> StartVariationRequest:
+    return StartVariationRequest(
+        question_id=question_id,
+        params=VariationParams(
+            count=2,
+            difficulty="similar",
+            focus="",
+            instructions="",
+            quality_mode=VariationQualityMode.QUICK,
+            diagram_mode=VariationDiagramMode.AUTO,
+        ),
+        idempotency_key=key,
+        generator_profile_id=None,
+        reviewer_profile_id=None,
+    )
+
+
+async def test_insert_conflict_without_a_visible_run_reraises_the_integrity_error(
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """裁定 (a)：插入撞了唯一约束、回查却找不到那一行 → 原样抛出 ``IntegrityError``，不冒认成「正在生成」。
+
+    按键查询整个换成「永远没有」，库里其实已有同键的运行——插入真的撞上 ``(tenant_id, idempotency_key)``。
+    """
+    await _seed_profile(session_factory)
+    source = await _seed_source(session_factory, seeded_teacher)
+    key = _key()
+    await _seed_run(
+        session_factory,
+        tenant_id=seeded_teacher.home_tenant.id,
+        key=key,
+        status=VariationRunStatus.GENERATING,
+    )
+
+    async def _never(session: AsyncSession, tenant_id: UUID, idempotency_key: str) -> VariationRun | None:
+        return None
+
+    monkeypatch.setattr(variation_service, "_run_by_key", _never)
+    scripted_model = ScriptedModel(results=_quick_script())
+
+    async with session_factory() as session:
+        with pytest.raises(IntegrityError):
+            await start_variation_run(
+                session,
+                ctx=_ctx(seeded_teacher),
+                model=scripted_model,
+                storage=InMemoryStorage(),
+                request=_quick_request(source.question.id, key),
+            )
+
+    assert scripted_model.calls == ()
+    assert await _count(session_factory, VariationRun) == 1
+
+
+async def test_insert_conflict_falls_back_to_the_replay_rules(
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """并发同键那一支：预检没看见、插入撞上、回查看见对方 → 照重放规则（对方已在等教师 → 缓存）。
+
+    真正的多连接并发在 integration；这里让第一次按键查询「撒谎」，在 SQLite 上走到同一支。
+    """
+    await _seed_profile(session_factory)
+    source = await _seed_source(session_factory, seeded_teacher)
+    key = _key()
+    existing = await _seed_run(
+        session_factory,
+        tenant_id=seeded_teacher.home_tenant.id,
+        key=key,
+        status=VariationRunStatus.AWAITING_TEACHER,
+    )
+    real_run_by_key = variation_service._run_by_key
+    lookups = {"count": 0}
+
+    async def _flaky(session: AsyncSession, tenant_id: UUID, idempotency_key: str) -> VariationRun | None:
+        lookups["count"] += 1
+        if lookups["count"] == 1:
+            return None
+        return await real_run_by_key(session, tenant_id, idempotency_key)
+
+    monkeypatch.setattr(variation_service, "_run_by_key", _flaky)
+    scripted_model = ScriptedModel(results=_quick_script())
+
+    async with session_factory() as session:
+        run, cached = await start_variation_run(
+            session,
+            ctx=_ctx(seeded_teacher),
+            model=scripted_model,
+            storage=InMemoryStorage(),
+            request=_quick_request(source.question.id, key),
+        )
+
+    assert cached is True
+    assert run.id == existing.id
+    assert lookups["count"] == 2
+    assert scripted_model.calls == ()
+    assert await _count(session_factory, VariationRun) == 1
+
+
+@pytest.mark.parametrize(
+    ("quality_mode", "on_call", "stages"),
+    [
+        # quick：命题调用期间被扫 → 之后的 validating 阶段写不进去。
+        ("quick", 1, ["generating"]),
+        # reviewed：审校调用期间被扫 → 最后那次 awaiting_teacher 写不进去。
+        ("reviewed", 2, ["generating", "validating", "reviewing"]),
+    ],
+)
+async def test_run_swept_during_generation_is_not_resurrected(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    scripted: dict[str, Any],
+    quality_mode: str,
+    on_call: int,
+    stages: list[str],
+) -> None:
+    """裁定 (b)：生成期间，另一个请求（轮询的 GET）把这条运行判成僵尸、扫成 ``failed``——本请求之后的
+
+    写入都带「还在跑」的条件，不再生效：409 ``variation_run_state_conflict``（``status: failed``），运行保留
+    扫描写下的原因与 ``error_code``，一道候选都不落。
+    """
+    await _seed_profile(session_factory)
+    source = await _seed_source(session_factory, seeded_teacher)
+    key = _key()
+    tenant_id = seeded_teacher.home_tenant.id
+
+    async def sweep_it() -> None:
+        async with session_factory() as other:
+            await other.execute(
+                update(VariationRun)
+                .where(VariationRun.idempotency_key == key)
+                .values(updated_at=now() - timedelta(minutes=16))
+            )
+            assert await sweep_stale_runs(other, tenant_id=tenant_id, idempotency_key=key) == 1
+            await other.commit()
+
+    script = _quick_script() if quality_mode == "quick" else _reviewed_script()
+    scripted["current"] = _HookedModel(ScriptedModel(results=script), sweep_it, on_call=on_call)
+
+    response = await _generate(
+        client, mint_token(), source.question.id, idempotencyKey=key, qualityMode=quality_mode
+    )
+
+    assert response.status_code == 409, response.text
+    problem = response.json()
+    assert problem["code"] == "variation_run_state_conflict"
+    assert problem["extra"] == {"status": "failed"}
+    assert len(scripted["current"].calls) == on_call
+    assert await _count(session_factory, VariationCandidate) == 0
+    async with session_factory() as session:
+        run = (
+            await session.execute(select(VariationRun).where(VariationRun.idempotency_key == key))
+        ).scalar_one()
+    assert run.status is VariationRunStatus.FAILED
+    assert run.error == _STALE_ERROR
+    assert (run.result_json or {})["error_code"] == "variation_run_interrupted"
+    assert [entry["stage"] for entry in (run.result_json or {})["stage_history"]] == stages
+

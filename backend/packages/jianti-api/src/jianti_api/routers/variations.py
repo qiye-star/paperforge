@@ -6,7 +6,9 @@ R1：生成是**同步请求**——请求一直挂到工作流跑完（nginx ``
 ``GET /variation-runs/by-key/{key}`` 拿真实阶段（R17：GET 顺带把这一条僵尸运行扫成 ``failed``）。
 
 业务流程全在 ``jianti_adapters.bank.variation_service``，响应组装在 ``jianti_api.variation_schemas``；这里只有
-请求模型、鉴权（全部 ``VARIATION_GENERATE``，R6）与状态码（新建 201、缓存重放 200）。
+请求模型、鉴权（全部 ``VARIATION_GENERATE``，R6）与状态码（新建 201、缓存重放 200）。模型依赖是
+``deps.scoped_model``（配额 / 用量各开短会话）而不是 ``deps.model``：一次生成要挂好几分钟，不能让请求会话
+在模型调用期间一直占着连接、停在事务里。
 
 **字面量路径声明在参数路径之前**：``/variation-runs/by-key/{key}`` 早于 ``/variation-runs/{run_id}``。
 """
@@ -27,7 +29,7 @@ from jianti_adapters.bank.variation_service import (
     start_variation_run,
 )
 from jianti_adapters.db.enums import VariationDiagramMode, VariationQualityMode
-from jianti_api.deps import get_session, model, require, storage
+from jianti_api.deps import get_session, require, scoped_model, storage
 from jianti_api.schemas import CamelModel
 from jianti_api.variation_schemas import VariationRunOut, build_run_out
 from jianti_core.errors import NotFoundError
@@ -79,7 +81,7 @@ async def generate_question_variations(
     response: Response,
     ctx: Annotated[TenantContext, Depends(require(Action.VARIATION_GENERATE))],
     session: Annotated[AsyncSession, Depends(get_session)],
-    model_port: Annotated[ModelPort, Depends(model)],
+    model_port: Annotated[ModelPort, Depends(scoped_model)],
     store: Annotated[StoragePort, Depends(storage)],
 ) -> VariationRunOut:
     """新建 201；同键且那批还在等教师处理 → 200 ``cached: true``（不再调用模型、不重复计费）。

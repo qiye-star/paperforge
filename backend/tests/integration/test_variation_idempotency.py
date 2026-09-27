@@ -9,7 +9,10 @@
    缓存，模型调用次数不变。
 2. **僵尸扫描的时间比较在 ``timestamptz`` 上正确**（R4）：把会话时区设成 ``Asia/Shanghai``，16 分钟前的
    运行被扫、14 分钟前的不扫——绑定参数若是个不带时区的时间，会被按会话时区解释、差出 8 小时，两条断言
-   必有一条失败。
+   必有一条失败。扫描同时把 ``error_code = variation_run_interrupted`` 合并进原有 ``result_json``。
+3. **生成期间被轮询扫成 ``failed`` 的运行不会被复活**：赢家停在模型调用里时，另一条连接把它判成
+   僵尸；放行后它的下一次写入带「还在跑」的条件、写不进去 → ``VariationRunStateConflictError``，运行
+   保持 ``failed``。
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from jianti_adapters.bank import variation_service
 from jianti_adapters.bank.question_groups import main_question_id_for
 from jianti_adapters.bank.variation_service import (
     STALE_RUN_ERROR,
+    STALE_RUN_ERROR_CODE,
     StartVariationRequest,
     start_variation_run,
     sweep_stale_runs,
@@ -49,7 +53,7 @@ from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.models.secret_box import encrypt_secret
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_core.config import settings
-from jianti_core.errors import IdempotencyConflictError
+from jianti_core.errors import IdempotencyConflictError, VariationRunStateConflictError
 from jianti_core.time import now
 from jianti_core.types import Role, TenantContext
 from jianti_domains.bank.variations import VariationParams
@@ -161,17 +165,8 @@ async def _seed_source(engine: AsyncEngine, tenant_id: UUID) -> tuple[UUID, UUID
     return question.id, profile.id
 
 
-async def test_concurrent_requests_with_the_same_key_run_the_workflow_exactly_once(
-    committed_engine: AsyncEngine,
-    committed_tenant: CommittedTenantFactory,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    tenant = await committed_tenant.tenant()
-    question_id, profile_id = await _seed_source(committed_engine, tenant.id)
-    model = _GatedModel()
-    storage = InMemoryStorage()
-    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=None)
-    request = StartVariationRequest(
+def _quick_request(question_id: UUID, profile_id: UUID) -> StartVariationRequest:
+    return StartVariationRequest(
         question_id=question_id,
         params=VariationParams(
             count=2,
@@ -185,6 +180,19 @@ async def test_concurrent_requests_with_the_same_key_run_the_workflow_exactly_on
         generator_profile_id=profile_id,
         reviewer_profile_id=None,
     )
+
+
+async def test_concurrent_requests_with_the_same_key_run_the_workflow_exactly_once(
+    committed_engine: AsyncEngine,
+    committed_tenant: CommittedTenantFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = await committed_tenant.tenant()
+    question_id, profile_id = await _seed_source(committed_engine, tenant.id)
+    model = _GatedModel()
+    storage = InMemoryStorage()
+    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=None)
+    request = _quick_request(question_id, profile_id)
 
     barrier = asyncio.Barrier(2)
     # 服务模块按名调用它（``from ... import``），打桩打在服务模块的这个名字上；真实现从来源模块取。
@@ -274,6 +282,7 @@ async def test_zombie_sweep_compares_timestamptz_correctly(
             requested_count=1,
             difficulty="similar",
             status=status,
+            result_json={"stage_history": [{"stage": "generating", "at": stamp.isoformat()}]},
             created_at=stamp,
             updated_at=stamp,
         )
@@ -300,5 +309,62 @@ async def test_zombie_sweep_compares_timestamptz_correctly(
     assert swept.status is VariationRunStatus.FAILED
     assert swept.error == STALE_RUN_ERROR
     assert swept.completed_at is not None
+    assert (swept.result_json or {})["error_code"] == STALE_RUN_ERROR_CODE
+    assert [entry["stage"] for entry in (swept.result_json or {})["stage_history"]] == ["generating"]
     assert rows[fresh.idempotency_key].status is VariationRunStatus.REVIEWING
+    assert "error_code" not in (rows[fresh.idempotency_key].result_json or {})
     assert rows[parked.idempotency_key].status is VariationRunStatus.AWAITING_TEACHER
+
+
+async def test_run_swept_by_a_poll_while_generating_is_not_resurrected(
+    committed_engine: AsyncEngine, committed_tenant: CommittedTenantFactory
+) -> None:
+    tenant = await committed_tenant.tenant()
+    question_id, profile_id = await _seed_source(committed_engine, tenant.id)
+    model = _GatedModel()
+    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=None)
+    request = _quick_request(question_id, profile_id)
+
+    async def _start() -> Any:
+        async with AsyncSession(committed_engine, expire_on_commit=False) as session:
+            try:
+                return await start_variation_run(
+                    session, ctx=ctx, model=model, storage=InMemoryStorage(), request=request
+                )
+            except Exception as exc:
+                return exc
+
+    task = asyncio.create_task(_start())
+    await asyncio.wait_for(model.started.wait(), _TIMEOUT_SECONDS)
+
+    # 另一条连接（轮询的 GET）：这条运行已经 16 分钟没动静 → 扫成 failed 并提交。
+    async with AsyncSession(committed_engine) as poller:
+        await poller.execute(
+            text("UPDATE variation_runs SET updated_at = :stamp WHERE idempotency_key = :key"),
+            {"stamp": now() - timedelta(minutes=16), "key": request.idempotency_key},
+        )
+        swept = await sweep_stale_runs(poller, tenant_id=tenant.id, idempotency_key=request.idempotency_key)
+        assert swept == 1
+        await poller.commit()
+
+    model.release.set()
+    outcome = await asyncio.wait_for(task, _TIMEOUT_SECONDS)
+    assert isinstance(outcome, VariationRunStateConflictError), f"应当拒绝复活，实际：{outcome!r}"
+    assert outcome.extra["status"] == VariationRunStatus.FAILED.value
+
+    async with AsyncSession(committed_engine) as session:
+        run = (
+            await session.execute(select(VariationRun).where(VariationRun.tenant_id == tenant.id))
+        ).scalar_one()
+        candidates = (
+            await session.execute(
+                select(func.count())
+                .select_from(VariationCandidate)
+                .where(VariationCandidate.run_id == run.id)
+            )
+        ).scalar_one()
+    assert run.status is VariationRunStatus.FAILED
+    assert run.error == STALE_RUN_ERROR
+    assert (run.result_json or {})["error_code"] == STALE_RUN_ERROR_CODE
+    assert candidates == 0
+

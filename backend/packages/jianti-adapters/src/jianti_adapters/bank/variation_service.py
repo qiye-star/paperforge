@@ -5,32 +5,36 @@
 ``jianti_domains.bank.variations.run_variation_workflow``；这里只做它前后的 IO：
 
 1. **先扫僵尸**（同键、``generating``/``validating``/``reviewing`` 且 ``updated_at`` 早于 15 分钟前
-   → ``failed``），再查该键：``awaiting_teacher`` → 原样返回缓存（``cached``，不重复计费）；其余状态
-   → 409 ``idempotency_conflict``（文案照旧四句）；
+   → ``failed``，``error_code = variation_run_interrupted``），再查该键：``awaiting_teacher`` → 原样返回
+   缓存（``cached``，不重复计费）；其余状态 → 409 ``idempotency_conflict``（文案照旧四句）；
 2. **R20**：组内非主版本换成主版本，运行的 ``source_question_id`` 与哈希都记主版本那一行；
 3. **前置校验**（R25：在题库里 = ``approved`` 且文档 ``complete``）→ 读题图（R9：题面图 + 选项图 +
    材料图，合计 ≤ 4、单张 ≤ 8 MB、jpeg/png/webp）→ 选模型（R15）→ 允许标签；
 4. **检查点 ①**：插入运行行并提交（记 ``source_snapshot_hash``）；并发同键由唯一约束
-   ``(tenant_id, idempotency_key)`` 兜住，抢输的一方回退到第 1 步的重放判定；
+   ``(tenant_id, idempotency_key)`` 兜住，抢输的一方回退到第 1 步的重放判定（回查不到对方那一行 →
+   原样抛出 ``IntegrityError``，不冒认）；
 5. 工作流每进入一个阶段就把 ``status`` 与 ``result_json.stage_history`` 写库并提交（前端轮询按键
-   读它，§4.2）；
+   读它，§4.2）——**只写还在跑的运行**（``_RunWriter``）：轮询的 GET 可能已经把它扫成 ``failed``，
+   这时停下、抛 409 ``variation_run_state_conflict``，不把它复活；
 6. **检查点 ②**：模型调用全部结束后按 ``run.source_question_id`` 重读原题、重算哈希；原题变了或离开
    题库 → 409 ``source_changed``，一道候选都不落（生成期间主版本被自动换掉不算变更，R20）；
 7. 候选落 ``variation_candidates``（``awaiting_teacher``），运行 → ``awaiting_teacher``。
 
 创建运行之后的任何失败都先把运行写成 ``failed``（``error`` 截 1000 字，``result_json.error_code``
-记 code）再抛出（§4.3）。
+记 code）再抛出（§4.3）；已经不在跑的运行（被扫成 ``failed``）保留扫描写下的原因。
+
+模型调用可能持续几分钟：调用方传进来的 ``model`` 应当是 ``jianti_api.deps.scoped_model``（配额 / 用量
+各开短会话），本服务自己在每次模型调用之前都已提交、不留未结束的事务。
 """
 
 from __future__ import annotations
 
 import base64
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final, cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import ColumnElement, CursorResult, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +55,7 @@ from jianti_core.errors import (
     JiantiError,
     NotFoundError,
     SourceChangedError,
+    VariationRunStateConflictError,
     VariationSourceIneligibleError,
 )
 from jianti_core.time import now
@@ -77,6 +82,9 @@ from jianti_domains.taxonomy import stage_from_grade
 
 #: 僵尸运行被扫成 ``failed`` 时写进 ``error`` 的文案（全局约束，照旧）。
 STALE_RUN_ERROR: Final[str] = "生成进程意外中断，请重新发起"
+#: 同时写进 ``result_json.error_code``（``VariationRunOut.errorCode``）的稳定码——扫描不是一次抛出的
+#: ``JiantiError``，没有异常类可取 ``code``；前端据它区分「中断」与模型 / 规则层的失败。
+STALE_RUN_ERROR_CODE: Final[str] = "variation_run_interrupted"
 
 #: 还在跑的三个阶段——只有它们会变成僵尸。
 _ACTIVE_STATUSES: Final = (
@@ -119,6 +127,8 @@ _INELIGIBLE_MESSAGES: Final[dict[str, str]] = {
 #: 失败运行的 ``error`` 截断长度（§4.3）；非 ``JiantiError``（程序缺陷）不把内部异常文本暴露给教师。
 _MAX_ERROR_LENGTH: Final[int] = 1000
 _UNEXPECTED_ERROR: Final[str] = "变式题工作流失败"
+#: 本请求要写阶段 / 结果时，运行已经不在跑（多半是轮询的 GET 把它判成了僵尸）。
+_RUN_NOT_ACTIVE: Final[str] = "这批变式题已被判定为生成中断，本批候选题未保存，请重新发起"
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,34 +143,51 @@ class StartVariationRequest:
 # ── 僵尸扫描与按键 / 按 id 读取 ─────────────────────────────────────────────
 
 
+def _rowcount(result: object) -> int:
+    return cast("CursorResult[Any]", result).rowcount or 0
+
+
 async def sweep_stale_runs(
     session: AsyncSession, *, tenant_id: UUID, idempotency_key: str | None = None, run_id: UUID | None = None
 ) -> int:
-    """一条 ``UPDATE``：本租户（可再按键 / 按 id 收窄）还在跑、但 ``updated_at`` 早于 15 分钟前的
-    运行 → ``failed``。
+    """本租户（可再按键 / 按 id 收窄）还在跑、但 ``updated_at`` 早于 15 分钟前的运行 → ``failed``
 
-    时间在应用侧算好（``jianti_core.time.now()``，带时区）作为参数绑定，与 ``timestamptz`` 列比较
-    ——不混用数据库时钟（R4）。返回被扫掉的行数；调用方负责提交。
+    （``error = STALE_RUN_ERROR``，``result_json.error_code = STALE_RUN_ERROR_CODE``）。
+
+    先按条件取出候选行（id + 当时的 ``result_json``），再逐行做一条**带同样条件**的 ``UPDATE``——
+    ``error_code`` 要合并进原有的 ``result_json``（阶段记录不能丢），PostgreSQL 与测试用的 SQLite 的 JSON
+    合并写法不同，放在应用侧合并；两步之间运行若刚写过阶段（``updated_at`` 变新）或已经结束，第二步的
+    条件不再成立、这一行不动。时间在应用侧算好（``jianti_core.time.now()``，带时区）作为参数绑定，与
+    ``timestamptz`` 列比较——不混用数据库时钟（R4）。返回被扫掉的行数；调用方负责提交。
     """
     moment = now()
-    stmt = (
-        update(VariationRun)
-        .where(
-            VariationRun.tenant_id == tenant_id,
-            VariationRun.status.in_(_ACTIVE_STATUSES),
-            VariationRun.updated_at < moment - STALE_RUN_AFTER,
-        )
-        .values(
-            status=VariationRunStatus.FAILED, error=STALE_RUN_ERROR, completed_at=moment, updated_at=moment
-        )
-        .execution_options(synchronize_session=False)
-    )
+    conditions: list[ColumnElement[bool]] = [
+        VariationRun.tenant_id == tenant_id,
+        VariationRun.status.in_(_ACTIVE_STATUSES),
+        VariationRun.updated_at < moment - STALE_RUN_AFTER,
+    ]
     if idempotency_key is not None:
-        stmt = stmt.where(VariationRun.idempotency_key == idempotency_key)
+        conditions.append(VariationRun.idempotency_key == idempotency_key)
     if run_id is not None:
-        stmt = stmt.where(VariationRun.id == run_id)
-    result = await session.execute(stmt)
-    return cast("CursorResult[Any]", result).rowcount or 0
+        conditions.append(VariationRun.id == run_id)
+    candidates = select(VariationRun.id, VariationRun.result_json).where(*conditions)
+    stale = (await session.execute(candidates)).all()
+    swept = 0
+    for stale_id, data in stale:
+        result = await session.execute(
+            update(VariationRun)
+            .where(VariationRun.id == stale_id, *conditions)
+            .values(
+                status=VariationRunStatus.FAILED,
+                error=STALE_RUN_ERROR,
+                completed_at=moment,
+                updated_at=moment,
+                result_json={**(data or {}), "error_code": STALE_RUN_ERROR_CODE},
+            )
+            .execution_options(synchronize_session=False)
+        )
+        swept += _rowcount(result)
+    return swept
 
 
 async def _run_by_key(session: AsyncSession, tenant_id: UUID, idempotency_key: str) -> VariationRun | None:
@@ -175,10 +202,7 @@ async def _run_by_key(session: AsyncSession, tenant_id: UUID, idempotency_key: s
     ).scalar_one_or_none()
 
 
-async def get_variation_run(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> VariationRun | None:
-    """``getVariationRun``：先对这一条运行做僵尸判定并提交（R17），再读；不存在或不属于本租户 → ``None``。"""
-    await sweep_stale_runs(session, tenant_id=tenant_id, run_id=run_id)
-    await session.commit()
+async def _run_by_id(session: AsyncSession, tenant_id: UUID, run_id: UUID) -> VariationRun | None:
     return (
         await session.execute(
             select(VariationRun)
@@ -186,6 +210,13 @@ async def get_variation_run(session: AsyncSession, *, tenant_id: UUID, run_id: U
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
+
+
+async def get_variation_run(session: AsyncSession, *, tenant_id: UUID, run_id: UUID) -> VariationRun | None:
+    """``getVariationRun``：先对这一条运行做僵尸判定并提交（R17），再读；不存在或不属于本租户 → ``None``。"""
+    await sweep_stale_runs(session, tenant_id=tenant_id, run_id=run_id)
+    await session.commit()
+    return await _run_by_id(session, tenant_id, run_id)
 
 
 async def get_variation_run_by_key(
@@ -197,11 +228,8 @@ async def get_variation_run_by_key(
     return await _run_by_key(session, tenant_id, idempotency_key)
 
 
-def _replay(existing: VariationRun | None) -> tuple[VariationRun, bool]:
+def _replay(existing: VariationRun) -> tuple[VariationRun, bool]:
     """同键已有运行：``awaiting_teacher`` → 缓存返回；其余状态 → 409，文案照旧四句。"""
-    if existing is None:
-        # 只在「插入撞了唯一约束、回查却没有」这种极端并发下出现（对方刚被删）——当作仍在处理中。
-        raise IdempotencyConflictError("同一批变式题正在生成，请稍候")
     if existing.status is VariationRunStatus.AWAITING_TEACHER:
         return existing, True
     if existing.status is VariationRunStatus.FAILED:
@@ -337,63 +365,95 @@ def _stage_entry(stage: VariationRunStatus) -> dict[str, str]:
     return {"stage": stage.value, "at": now().isoformat()}
 
 
-def _stage_writer(
-    session: AsyncSession, run: VariationRun
-) -> Callable[[VariationRunStatus], Awaitable[None]]:
-    """工作流的 ``on_stage``：每进入一个新阶段写 ``status`` + 追加 ``stage_history`` 并提交（前端
-    轮询读得到）。
+class _RunWriter:
+    """本请求对自己这条运行的全部写入——**只在它还在跑时才写**（``status IN (generating, validating,
 
-    运行插入时已经记了 ``generating``，工作流开头那次 ``on_stage(GENERATING)`` 因此不重复记。
-    ``result_json`` 每次换一个新字典赋值——JSON 列没有可变追踪，原地改字典不会被 flush。
+    reviewing)``）。生成是同步长请求，期间轮询的 GET 可能已经把超过 15 分钟没更新的它扫成 ``failed``（R17）；
+    这时本请求不能再把它写成下一个阶段或 ``awaiting_teacher``（复活一条已经对教师显示为失败的运行）。每次写
+    都是一条带状态条件的 ``UPDATE``（PostgreSQL 上它还锁住这一行直到提交，与扫僵尸的 ``UPDATE`` 互斥），
+    没写中 → ``VariationRunStateConflictError``（``status`` = 当前状态）。
+
+    运行在跑期间本请求是它唯一的写入方，``result_json`` 的最新内容就记在这里，每次整份写回（JSON 列没有可变
+    追踪，也不必先读）。运行插入时已经记了 ``generating``，工作流开头那次 ``on_stage(GENERATING)`` 不重复记。
     """
 
-    async def write(stage: VariationRunStatus) -> None:
-        data = dict(run.result_json or {})
-        history = list(data.get("stage_history") or [])
-        if run.status is stage and history and history[-1].get("stage") == stage.value:
+    def __init__(self, session: AsyncSession, run: VariationRun) -> None:
+        self._session = session
+        self._tenant_id = run.tenant_id
+        self._run_id = run.id
+        self._status = run.status
+        self._data: dict[str, Any] = dict(run.result_json or {})
+
+    def _update_active(self, **values: Any) -> Any:
+        return (
+            update(VariationRun)
+            .where(
+                VariationRun.tenant_id == self._tenant_id,
+                VariationRun.id == self._run_id,
+                VariationRun.status.in_(_ACTIVE_STATUSES),
+            )
+            .values(**values, updated_at=now())
+            .execution_options(synchronize_session=False)
+        )
+
+    async def _write_if_active(self, **values: Any) -> None:
+        if _rowcount(await self._session.execute(self._update_active(**values))) == 1:
             return
-        history.append(_stage_entry(stage))
-        run.status = stage
-        run.result_json = {**data, "stage_history": history}
-        await session.commit()
+        current = (
+            await self._session.execute(select(VariationRun.status).where(VariationRun.id == self._run_id))
+        ).scalar_one_or_none()
+        raise VariationRunStateConflictError(
+            _RUN_NOT_ACTIVE, status=current.value if current is not None else None
+        )
 
-    return write
+    async def stage(self, stage: VariationRunStatus) -> None:
+        """工作流的 ``on_stage``：写 ``status`` + 追加 ``stage_history`` 并提交（前端轮询读得到）。"""
+        history = list(self._data.get("stage_history") or [])
+        if self._status is stage and history and history[-1].get("stage") == stage.value:
+            return
+        data = {**self._data, "stage_history": [*history, _stage_entry(stage)]}
+        await self._write_if_active(status=stage, result_json=data)
+        await self._session.commit()
+        self._status, self._data = stage, data
 
+    async def finish(self, outcome: VariationOutcome) -> None:
+        """运行 → ``awaiting_teacher`` + 候选落库，同一个事务（先写运行：没写中就一道候选都不插）。
 
-def _save_candidates(session: AsyncSession, run: VariationRun, outcome: VariationOutcome) -> None:
-    moment = now()
-    pairs = zip(outcome.variations, outcome.reviews, strict=True)
-    for ordinal, (variation, review) in enumerate(pairs, start=1):
-        session.add(
-            VariationCandidate(
-                tenant_id=run.tenant_id,
-                run_id=run.id,
-                ordinal=ordinal,
-                content_json=variation.to_content_json(),
-                review_json=review.to_json(),
-                status=VariationCandidateStatus.AWAITING_TEACHER,
+        两个模型 id 用工作流实际用到的配置回写（旧实现如此；没指定审校模型时审校走命题同一配置，R15）。
+        """
+        data = {**self._data, **summarize_outcome(outcome)}
+        await self._write_if_active(
+            status=VariationRunStatus.AWAITING_TEACHER,
+            generator_profile_id=outcome.generator_profile_id,
+            reviewer_profile_id=outcome.reviewer_profile_id,
+            result_json=data,
+            completed_at=now(),
+        )
+        pairs = zip(outcome.variations, outcome.reviews, strict=True)
+        for ordinal, (variation, review) in enumerate(pairs, start=1):
+            self._session.add(
+                VariationCandidate(
+                    tenant_id=self._tenant_id,
+                    run_id=self._run_id,
+                    ordinal=ordinal,
+                    content_json=variation.to_content_json(),
+                    review_json=review.to_json(),
+                    status=VariationCandidateStatus.AWAITING_TEACHER,
+                )
+            )
+        await self._session.commit()
+        self._status, self._data = VariationRunStatus.AWAITING_TEACHER, data
+
+    async def fail(self, *, message: str, code: str) -> None:
+        """失败收尾（调用方已回滚）：同样只写还在跑的运行——已被扫成 ``failed`` 的，保留扫描写下的原因。"""
+        await self._session.execute(
+            self._update_active(
+                status=VariationRunStatus.FAILED,
+                error=message[:_MAX_ERROR_LENGTH],
+                completed_at=now(),
+                result_json={**self._data, "error_code": code},
             )
         )
-    run.status = VariationRunStatus.AWAITING_TEACHER
-    # 旧实现完成时用工作流实际用到的配置回写两列（没指定审校模型时审校走命题同一配置，R15）。
-    run.generator_profile_id = outcome.generator_profile_id
-    run.reviewer_profile_id = outcome.reviewer_profile_id
-    run.result_json = {**(run.result_json or {}), **summarize_outcome(outcome)}
-    run.completed_at = moment
-
-
-async def _mark_failed(session: AsyncSession, run_id: UUID, *, message: str, code: str) -> None:
-    run = (
-        await session.execute(
-            select(VariationRun).where(VariationRun.id == run_id).execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if run is None:
-        return
-    run.status = VariationRunStatus.FAILED
-    run.error = message[:_MAX_ERROR_LENGTH]
-    run.completed_at = now()
-    run.result_json = {**(run.result_json or {}), "error_code": code}
 
 
 # ── 生成 ─────────────────────────────────────────────────────────────────
@@ -477,14 +537,19 @@ async def start_variation_run(
         status=VariationRunStatus.GENERATING,
         result_json={"stage_history": [_stage_entry(VariationRunStatus.GENERATING)]},
     )
+    source_hash = run.source_snapshot_hash
     session.add(run)
     try:
         await session.commit()
     except IntegrityError:
-        # 并发同键：对方先插入了——回到重放判定（对方多半还在跑 → 409 进行中）。
+        # 并发同键：对方先插入了——回到重放判定（对方多半还在跑 → 409 进行中）。回查不到说明撞的不是这条
+        # 唯一约束（或对方已被删）——原样抛出，不冒认（同 ``jianti_adapters.bank.tags.insert_tag``）。
         await session.rollback()
-        return _replay(await _run_by_key(session, ctx.tenant_id, request.idempotency_key))
-    run_id = run.id
+        existing = await _run_by_key(session, ctx.tenant_id, request.idempotency_key)
+        if existing is None:
+            raise
+        return _replay(existing)
+    writer = _RunWriter(session, run)
 
     try:
         outcome = await run_variation_workflow(
@@ -496,28 +561,29 @@ async def start_variation_run(
             generator=generator,
             reviewer=reviewer,
             document_id=document_id,
-            on_stage=_stage_writer(session, run),
+            on_stage=writer.stage,
         )
         # 检查点 ②：按创建时记下的原题重读（生成期间换了主版本不算变更，R20）。
         current = await load_variation_source(session, tenant_id=ctx.tenant_id, question_id=source_id)
         if (
             current is None
             or source_ineligibility(current) is not None
-            or variation_source_hash(current.snapshot) != run.source_snapshot_hash
+            or variation_source_hash(current.snapshot) != source_hash
         ):
             raise SourceChangedError("生成期间原题发生变化，本批候选题未保存，请重新生成")
-        _save_candidates(session, run, outcome)
-        await session.commit()
+        await writer.finish(outcome)
     except Exception as exc:
-        # 回滚会让 ``run`` 过期（再读属性就是一次隐式 IO），所以用事先取出的 ``run_id`` 重新取一次再写失败。
+        # 回滚会让 ``run`` 过期（再读属性就是一次隐式 IO）——失败收尾只用 ``writer`` 里记下的 id 与状态。
         await session.rollback()
         if isinstance(exc, JiantiError):
             message, code = str(exc), exc.code
         else:
             message, code = _UNEXPECTED_ERROR, JiantiError.code
-        await _mark_failed(session, run_id, message=message, code=code)
+        await writer.fail(message=message, code=code)
         await session.commit()
         raise
+    # 全部写入都是不同步 identity map 的 ``UPDATE``——重读一次，回执与库里一致。
+    await session.refresh(run)
     return run, False
 
 
@@ -526,6 +592,7 @@ __all__ = [
     "MAX_SOURCE_IMAGES",
     "MAX_SOURCE_IMAGE_BYTES",
     "STALE_RUN_ERROR",
+    "STALE_RUN_ERROR_CODE",
     "StartVariationRequest",
     "allowed_tags_for",
     "get_variation_run",
