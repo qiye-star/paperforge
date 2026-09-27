@@ -35,7 +35,13 @@ export async function batchDeleteQuestions(body: BatchDeleteQuestionsRequest): P
   return apiFetchJson<BatchDeleteResult>("/questions/batch-delete", jsonRequest(body, "POST"));
 }
 
-function invalidateBankAndQuestions(queryClient: QueryClient): void {
+/**
+ * 两个 mutation 共用的失效目标：`["bank"]`（题库卡片/计数）+ `qk.questions()`（各题详情前缀）。
+ * 导出成纯函数（不是局部 hook）是为了能用真 `QueryClient` + `vi.spyOn` 直接单测——`useMutation`/
+ * `useQueryClient` 本身是 React hook，脱离渲染调不动，若只内联在 hook 里就测不到失效调用本身
+ * （照 `bank.ts` 的 `invalidateBank` 同一取舍）。
+ */
+export function invalidateBankAndQuestions(queryClient: QueryClient): void {
   invalidateBank(queryClient);
   void queryClient.invalidateQueries({ queryKey: qk.questions() });
 }

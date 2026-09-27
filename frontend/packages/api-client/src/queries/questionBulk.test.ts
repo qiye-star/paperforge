@@ -1,15 +1,16 @@
 /**
- * 题库批量移动 / 删除的请求形状（docs/rebuild/11 §4.1，R19）。只测纯异步函数，不引入 React/DOM；
- * `fetch` 用 stub（照 `materials.test.ts` 的约定）。
+ * 题库批量移动 / 删除的请求形状 + 失效行为（docs/rebuild/11 §4.1，R19）。只测纯异步函数 +
+ * 独立的 `invalidateBankAndQuestions`，不引入 React/DOM；`fetch` 用 stub（照 `materials.test.ts`
+ * 的约定），失效调用用真 `QueryClient` + `vi.spyOn`（照 `bank.test.ts` 的 `invalidateBank`）。
  *
  * `useMoveQuestions`/`useDeleteQuestions` 都只是 `useMutation({ ..., onSuccess: () =>
- * invalidateBankAndQuestions(queryClient) })`；`invalidateBank` 本身已在 `bank.test.ts` 钉住，
- * 这里只需确认组合失效同时覆盖 `["bank"]` 与 `qk.questions()`——用真 `QueryClient` +
- * `vi.spyOn(client, "invalidateQueries")` 直接调用两个 mutationFn 之外的失效逻辑不需要渲染 hook：
- * 两个失效目标都是字面量/`qk` 前缀，行为已经由 `invalidateBank`（单测）与 `qk.questions()`
- * 的既有测试（`questionMerge.test.ts`）覆盖，故此处按 `materials.ts` 先例只测请求形状。
+ * invalidateBankAndQuestions(queryClient) })`——这层 `useQueryClient()` 转发本身不再单独渲染
+ * hook 去测（与 `materials.ts`/`looseImages.ts` 的既有覆盖水平一致），但组合失效函数本身导出、
+ * 独立单测，钉死它确实同时失效了 `["bank"]` 与 `qk.questions()`（删掉其中任一行都应该让这里
+ * 的用例变红——已用故障注入验证过，见任务报告）。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 
 vi.mock("../auth/session", () => ({
   getAccessToken: vi.fn(() => null),
@@ -19,10 +20,12 @@ vi.mock("../auth/session", () => ({
 
 import {
   batchDeleteQuestions,
+  invalidateBankAndQuestions,
   moveQuestionsToFolder,
   type BatchDeleteResult,
   type MoveQuestionsResult,
 } from "./questionBulk";
+import { qk } from "./keys";
 
 interface FetchCall {
   url: string;
@@ -79,5 +82,16 @@ describe("batchDeleteQuestions", () => {
     expect(calls[0]!.url).toBe("/api/questions/batch-delete");
     expect(calls[0]!.init.method).toBe("POST");
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ ids: ["q-1", "q-2", "q-3"] });
+  });
+});
+
+describe("invalidateBankAndQuestions", () => {
+  it("同时失效 [\"bank\"] 与 qk.questions()（useMoveQuestions/useDeleteQuestions 共用的失效目标）", () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    invalidateBankAndQuestions(client);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenNthCalledWith(1, { queryKey: ["bank"] });
+    expect(spy).toHaveBeenNthCalledWith(2, { queryKey: qk.questions() });
   });
 });

@@ -24,7 +24,7 @@
  *
  * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
  */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import type { components } from "../generated/schema";
 import { apiFetchJson } from "../http";
@@ -54,13 +54,21 @@ export async function setQuestionMergeMain(questionId: string): Promise<Question
   return apiFetchJson<QuestionOut>(questionMergePath(questionId, "main"), { method: "POST" });
 }
 
+/**
+ * 两个 mutation 共用的失效目标：`qk.documents()` + `qk.questions()`（10f 就定下的）+ `["bank"]`
+ * （11 阶段追加）。导出成纯函数（不是局部 hook）是为了能用真 `QueryClient` + `vi.spyOn` 直接单测——
+ * `useMutation`/`useQueryClient` 本身是 React hook，脱离渲染调不动，若只内联在 hook 里就测不到
+ * 失效调用本身（照 `bank.ts` 的 `invalidateBank` 同一取舍）。
+ */
+export function invalidateQuestionMergeCaches(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: qk.documents() });
+  void queryClient.invalidateQueries({ queryKey: qk.questions() });
+  invalidateBank(queryClient);
+}
+
 function useInvalidateQuestionMerge() {
   const queryClient = useQueryClient();
-  return () => {
-    void queryClient.invalidateQueries({ queryKey: qk.documents() });
-    void queryClient.invalidateQueries({ queryKey: qk.questions() });
-    invalidateBank(queryClient);
-  };
+  return () => invalidateQuestionMergeCaches(queryClient);
 }
 
 /** `mutate(questionId)`。 */

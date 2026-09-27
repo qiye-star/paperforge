@@ -1,7 +1,10 @@
 /**
- * 同一道题合并显示写路径的请求形状（docs/rebuild/10f §4.5）。只测纯异步函数，不引入 React/DOM；`fetch` 用 stub。
+ * 同一道题合并显示写路径的请求形状（docs/rebuild/10f §4.5）+ 失效行为（docs/rebuild/11 追加
+ * `["bank"]`）。只测纯异步函数 + 独立的 `invalidateQuestionMergeCaches`，不引入 React/DOM；
+ * `fetch` 用 stub，失效调用用真 `QueryClient` + `vi.spyOn`（照 `bank.test.ts` 的 `invalidateBank`）。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 
 vi.mock("../auth/session", () => ({
   getAccessToken: vi.fn(() => null),
@@ -11,7 +14,12 @@ vi.mock("../auth/session", () => ({
 
 import { ApiError } from "../errors";
 import { qk } from "./keys";
-import { optOutQuestionMerge, setQuestionMergeMain, type QuestionOut } from "./questionMerge";
+import {
+  invalidateQuestionMergeCaches,
+  optOutQuestionMerge,
+  setQuestionMergeMain,
+  type QuestionOut,
+} from "./questionMerge";
 
 interface FetchCall {
   url: string;
@@ -143,5 +151,17 @@ describe("同一道题合并显示", () => {
 
   it("qk.questions() 是 qk.question(id) 的前缀（失效它就连同各题详情一起失效）", () => {
     expect(qk.question("q-11").slice(0, qk.questions().length)).toEqual([...qk.questions()]);
+  });
+});
+
+describe("invalidateQuestionMergeCaches", () => {
+  it("同时失效 qk.documents()、qk.questions() 与 [\"bank\"]（useOptOutQuestionMerge/useSetQuestionMergeMain 共用）", () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    invalidateQuestionMergeCaches(client);
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenNthCalledWith(1, { queryKey: qk.documents() });
+    expect(spy).toHaveBeenNthCalledWith(2, { queryKey: qk.questions() });
+    expect(spy).toHaveBeenNthCalledWith(3, { queryKey: ["bank"] });
   });
 });
