@@ -97,7 +97,11 @@ const router = createBrowserRouter([
         path: "papers",
         lazy: async () => ({ Component: (await import("./features/papers/PaperLibraryPage")).PaperLibraryPage }),
       },
-      { path: "classes", element: <PlaceholderPage title="班级学生" /> },
+      // docs/rebuild/13 Task 13：班级学生（视图 / 选中的班在 URL 里：`/classes?view=archived&class=…`）。按路由懒加载。
+      {
+        path: "classes",
+        lazy: async () => ({ Component: (await import("./features/classes/ClassesPage")).ClassesPage }),
+      },
       { path: "assignments", element: <PlaceholderPage title="作业批改" /> },
       // docs/rebuild/10c。用量页懒加载：Recharts 只在这一页用，不进上传工作台的首屏包。
       {
