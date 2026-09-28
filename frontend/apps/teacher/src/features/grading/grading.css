@@ -1,0 +1,164 @@
+/*
+ * 批改台与班级报表（docs/plan/13 Task 15/16，画板 J-Grading）。09b / 09c 规则：只引用 tokens.css 变量、
+ * 字号 ≥ 12px、字重 ≤ 600、无渐变 / 磨砂；朱红（--attention）只给待复核的作答、置信度低的给分、
+ * 得分率低于 70% 的学生与题、错误提示；系统提示用琥珀（--notice）。
+ */
+
+.grading-page { max-width: 1440px; }
+.grading-header { margin: 4px 0 12px; }
+.grading-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--text-3); font-size: 13px; }
+.grading-publish-plan { color: var(--text-3); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---- 顶部提示 ---- */
+.grading-notices { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.grading-notices:empty { display: none; }
+.grading-notice {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--notice-line); border-radius: var(--radius);
+  background: var(--notice-soft); color: var(--notice);
+  font-size: 13px;
+}
+.grading-notice > span { flex: 1; min-width: 0; }
+.grading-notice.is-neutral { border-color: var(--line); background: var(--surface-2); color: var(--text-2); }
+.grading-inline-error { margin: 0; padding: 8px 16px; color: var(--attention-text); font-size: 13px; }
+
+.grading-tabs { margin-bottom: 12px; }
+
+/* ---- 三栏 ---- */
+.grading-columns { display: grid; gap: 12px; align-items: start; }
+.grading-question-view { grid-template-columns: 236px minmax(0, 1fr) 280px; }
+.grading-student-view { grid-template-columns: 260px minmax(0, 1fr); }
+.grading-columns > .card { min-width: 0; overflow: hidden; }
+
+/* ---- 左栏：题目 / 学生列表 ---- */
+.grading-rail-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+.grading-rail-head .muted { font-size: 12px; }
+.grading-rail-list { display: flex; flex-direction: column; max-height: calc(100vh - 280px); overflow-y: auto; }
+.grading-rail-item {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; column-gap: 10px;
+  width: 100%; min-height: 48px; padding: 6px 14px;
+  border: 0; border-bottom: 1px solid var(--line-2);
+  background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.grading-rail-item:hover { background: var(--row-hover); }
+.grading-rail-item.is-selected { background: var(--row-selected); }
+.grading-rail-text { min-width: 0; }
+.grading-rail-type { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grading-rail-text small { display: block; color: var(--text-3); font-size: 12px; }
+.grading-rail-rate { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.grading-rail-rate.is-weak { color: var(--attention-text); }
+.grading-pending-count {
+  width: 26px; height: 26px; display: inline-grid; place-items: center; box-sizing: border-box;
+  border: 1.5px solid transparent; border-radius: 50%;
+  background: var(--surface-3); color: var(--text-2);
+  font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.grading-pending-count.is-attention { border-color: var(--attention); background: var(--surface); color: var(--attention); }
+
+/* ---- 中栏 ---- */
+.grading-main-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line-2); }
+.grading-main-title { font-size: 15px; font-weight: 600; }
+.grading-main-head .muted { font-size: 13px; }
+.grading-spacer { margin-left: auto; }
+.grading-stem { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line-2); background: var(--surface-2); font-size: 13px; line-height: 1.7; }
+.grading-stem-options { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; }
+.grading-reference { margin: 0; }
+.grading-answer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; padding: 14px 16px; align-content: start; }
+.grading-answer-list { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+
+.grading-answer-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line); border-radius: var(--radius-card);
+  background: var(--surface);
+  outline: none;
+}
+.grading-answer-card.is-attention { border-color: var(--attention-line); }
+.grading-answer-card.is-active { box-shadow: 0 0 0 2px var(--primary-ring); border-color: var(--primary-line); }
+.grading-answer-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.grading-answer-head .muted { font-size: 12px; }
+
+.grading-answer-content { display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.7; }
+.grading-answer-content p { margin: 0; }
+.grading-answer-empty { color: var(--text-3); }
+.grading-answer-images { display: flex; flex-wrap: wrap; gap: 8px; }
+.grading-answer-thumb { width: 96px; height: 96px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); cursor: zoom-in; }
+.grading-answer-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.grading-zoom-image { display: block; max-width: 100%; max-height: 72vh; margin: 0 auto; object-fit: contain; }
+
+/* ---- 给分栏 ---- */
+.grading-score { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 13px; }
+.grading-score-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.grading-score-value {
+  min-width: 40px; height: 40px; display: inline-grid; place-items: center; box-sizing: border-box; padding: 0 6px;
+  border: 1.5px solid var(--line-strong); border-radius: 999px;
+  color: var(--text); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.grading-score-value.is-attention { border-color: var(--attention); color: var(--attention); }
+.grading-score-max { font-size: 12px; }
+.grading-ai-line, .grading-ai-comment { margin: 0; line-height: 1.6; }
+.grading-key-points { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.grading-key-points li { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.grading-key-points li[data-earned="true"] svg { color: var(--success); }
+.grading-key-points li[data-earned="false"] svg { color: var(--text-3); }
+.grading-score-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.grading-score-input, .grading-comment-input {
+  height: 28px; box-sizing: border-box; padding: 0 8px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 13px;
+}
+.grading-score-input { width: 72px; }
+.grading-comment-input { flex: 1; min-width: 120px; }
+.grading-score-input:focus, .grading-comment-input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px var(--primary-ring); }
+.grading-score-error { margin: 0; color: var(--attention-text); font-size: 12px; }
+
+/* ---- 右栏：本题统计 ---- */
+.grading-aside-head { padding: 12px 16px; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+.grading-aside-body { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+.grading-stat-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grading-stat-pair > div, .grading-report-summary > div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.grading-stat-number { font-size: 22px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.grading-stat-number.is-weak { color: var(--attention-text); }
+.grading-aside-note { margin: 0; font-size: 13px; line-height: 1.6; }
+
+/* ---- 整卷评语 ---- */
+.grading-paper-comment { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 16px; }
+.grading-paper-comment-label { font-size: 13px; font-weight: 600; }
+.grading-paper-comment textarea {
+  box-sizing: border-box; width: 100%; padding: 8px 10px; resize: vertical;
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 14px; line-height: 1.6;
+}
+.grading-paper-comment textarea:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px var(--primary-ring); }
+.grading-paper-comment-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.grading-saved { color: var(--success); font-size: 13px; }
+
+/* ---- 报表 ---- */
+.grading-report { display: flex; flex-direction: column; gap: 12px; }
+.grading-report-summary { display: grid; grid-template-columns: 180px 180px minmax(0, 1fr); gap: 16px; padding: 16px; }
+.grading-report-weak ul { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 4px 0 0; padding: 0; list-style: none; }
+.grading-report-weak li { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.grading-report-weak > span:not(.muted) { font-size: 13px; color: var(--text-2); }
+.grading-report-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.grading-report-columns > .card { min-width: 0; overflow: hidden; }
+.grading-report-title { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line-2); font-size: 14px; font-weight: 600; }
+.grading-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.grading-table th { padding: 8px 12px; color: var(--text-3); font-size: 12px; font-weight: 500; text-align: left; border-bottom: 1px solid var(--line-2); }
+.grading-table td { padding: 8px 12px; border-bottom: 1px solid var(--line-2); }
+.grading-table tr:last-child td { border-bottom: 0; }
+.grading-rate { font-variant-numeric: tabular-nums; }
+.grading-rate.is-weak { color: var(--attention-text); font-weight: 600; }
+.grading-rate.is-empty { color: var(--text-3); }
+.grading-bar-cell { width: 35%; }
+.grading-bar { display: block; height: 8px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.grading-bar i { display: block; height: 100%; background: var(--primary); }
+.grading-bar i.is-weak { background: var(--attention); }
+.grading-bank-link { color: var(--primary); font-size: 13px; white-space: nowrap; }
+.grading-bank-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 1280px) {
+  .grading-question-view { grid-template-columns: 220px minmax(0, 1fr); }
+  .grading-question-view .grading-aside { grid-column: 1 / -1; }
+  .grading-report-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

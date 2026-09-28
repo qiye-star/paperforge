@@ -184,10 +184,13 @@ describe("invalidateGradingAction", () => {
     const client = new QueryClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     invalidateGradingAction(client, { assignmentId: "a-1", submissionId: "sub-1", questionId: "q-1" });
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenCalledTimes(5);
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: qk.submissionReview("sub-1") });
     expect(spy).toHaveBeenNthCalledWith(2, { queryKey: ["assignments", "a-1", "submissions"] });
     expect(spy).toHaveBeenNthCalledWith(3, { queryKey: ["assignments", "a-1", "questions", "q-1", "answers"] });
+    // M2：动了分数 → 作业详情（exact）与报表（前缀）也失效。
+    expect(spy).toHaveBeenNthCalledWith(4, { queryKey: qk.assignment("a-1"), exact: true });
+    expect(spy).toHaveBeenNthCalledWith(5, { queryKey: ["assignments", "a-1", "report"] });
   });
 
   it("既不带 questionId 也不带 allQuestions（评语、重试）：只失效前两项，不动 questionAnswers", () => {
@@ -204,7 +207,7 @@ describe("invalidateGradingAction", () => {
     const client = new QueryClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     invalidateGradingAction(client, { assignmentId: "a-1", submissionId: "sub-1", allQuestions: true });
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenCalledTimes(5);
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: qk.submissionReview("sub-1") });
     expect(spy).toHaveBeenNthCalledWith(2, { queryKey: ["assignments", "a-1", "submissions"] });
     expect(spy).toHaveBeenNthCalledWith(3, { queryKey: ["assignments", "a-1", "questions"] });
@@ -219,7 +222,7 @@ describe("invalidateGradingAction", () => {
       questionId: "q-1",
       allQuestions: true,
     });
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenCalledTimes(5);
     expect(spy).toHaveBeenNthCalledWith(3, { queryKey: ["assignments", "a-1", "questions"] });
   });
 });

@@ -137,6 +137,12 @@ export function invalidateGradingAction(
       queryKey: ["assignments", target.assignmentId, "questions", target.questionId, "answers"],
     });
   }
+  // 13 Phase B（M2）：动了分数的动作还会改变作业详情里的计数（`counts.toReview`/`reviewed`）与班级报表——
+  // 详情只失效它自己那一条（`exact`，不连带上面已经处理过的子键），报表按前缀覆盖任意 `classId`。
+  if (target.allQuestions || target.questionId) {
+    void queryClient.invalidateQueries({ queryKey: qk.assignment(target.assignmentId), exact: true });
+    void queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "report"] });
+  }
 }
 
 export function useSetSubmissionScore() {
@@ -211,11 +217,14 @@ export function useRetrySubmissionGrading() {
   return useMutation({
     mutationFn: (input: { submissionId: string; assignmentId: string }) =>
       retrySubmissionGrading(input.submissionId),
-    onSuccess: (_result, variables) =>
+    onSuccess: (_result, variables) => {
       invalidateGradingAction(queryClient, {
         assignmentId: variables.assignmentId,
         submissionId: variables.submissionId,
-      }),
+      });
+      // 13 Phase B（M2）：重新入队会改变批改队列的排队 / 失败计数。
+      invalidateGradingQueue(queryClient);
+    },
   });
 }
 
