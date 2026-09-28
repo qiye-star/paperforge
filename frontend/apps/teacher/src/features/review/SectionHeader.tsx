@@ -24,6 +24,7 @@
 
 import { AlertTriangle, HelpCircle } from "lucide-react";
 import { subjects } from "@jianti/domain";
+import { Select } from "@jianti/ui";
 
 import type { ReviewSection } from "./reviewMachine";
 
@@ -67,20 +68,16 @@ export function SectionHeader({
       <div className="section-header-meta">
         <label className="section-subject-field">
           <span>学科</span>
-          <select
-            aria-label="分节学科"
+          <Select
+            variant="sm"
+            ariaLabel="分节学科"
             value={section.subject ?? ""}
-            onChange={(event) =>
-              onChangeSubject(event.target.value === "" ? null : event.target.value)
-            }
-          >
-            <option value="">未指定学科</option>
-            {subjects.map((subject) => (
-              <option key={subject} value={subject}>
-                {subject}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => onChangeSubject(value === "" ? null : value)}
+            options={[
+              { value: "", label: "未指定学科" },
+              ...subjects.map((subject) => ({ value: subject, label: subject })),
+            ]}
+          />
         </label>
 
         {section.subjectNeedsReview ? (

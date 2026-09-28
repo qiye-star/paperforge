@@ -61,7 +61,7 @@ import {
   typeLabels,
   type Box,
 } from "@jianti/domain";
-import { MathText } from "@jianti/ui";
+import { MathText, Select } from "@jianti/ui";
 import {
   useAcceptTagSuggestion,
   useDismissTagSuggestion,
@@ -391,37 +391,27 @@ export function QuestionEditor({
       <div className="two-fields">
         <label className="edit-field">
           <span>题型</span>
-          <select
-            aria-label="题型"
+          <Select
+            ariaLabel="题型"
             value={question.type}
-            onChange={(event) => patch("type", event.target.value)}
-          >
-            {Object.entries(typeLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => patch("type", value)}
+            options={Object.entries(typeLabels).map(([value, label]) => ({ value, label }))}
+          />
         </label>
         <label className="edit-field">
           <span>所属分节</span>
-          <select
-            aria-label="所属分节"
+          <Select
+            ariaLabel="所属分节"
             value={question.sectionId}
-            onChange={(event) =>
+            onChange={(sectionId) =>
               dispatch({
                 type: "MOVE_QUESTION_TO_SECTION",
                 questionId: question.id,
-                sectionId: event.target.value,
+                sectionId,
               })
             }
-          >
-            {sections.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+            options={sections.map((item) => ({ value: item.id, label: item.label }))}
+          />
         </label>
       </div>
 

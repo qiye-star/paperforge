@@ -11,8 +11,10 @@
  * 列表 read-only + 派发：`dispatch` 用 `vi.fn()` 观测，`state` 用 T14 的 `initReviewState` 注水。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { domMax } from "motion/react";
+import { UiProviders } from "@jianti/ui";
 
 import type { components } from "@jianti/api-client";
 
@@ -147,10 +149,15 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+/** 09c：筛选（SegmentedControl）与选中指示块用 motion，挂载处包 `UiProviders`。 */
+function withUi(node: ReactNode) {
+  return createElement(UiProviders, { motionFeatures: domMax, children: node });
+}
+
 async function render(dispatch: (action: ReviewAction) => void) {
   const state = initReviewState(payload());
   await act(async () => {
-    root.render(createElement(QuestionList, { state, dispatch }));
+    root.render(withUi(createElement(QuestionList, { state, dispatch })));
   });
   return state;
 }
@@ -205,7 +212,11 @@ describe("QuestionList", () => {
     expect(items.filter((item) => item.closest("details")).map(number)).toEqual(["1"]);
 
     // 展开后 agree 组里的题目可以正常选中。
-    details.open = true;
+    // 改 DOM 的开合会异步派发 toggle（Disclosure 据此同步 state），放进 act 里等它落定。
+    await act(async () => {
+      details.open = true;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(details.open).toBe(true);
     await act(async () => {
       details.querySelector<HTMLButtonElement>(".question-list-item")!.click();
@@ -258,7 +269,7 @@ async function renderState(
   extra: Partial<QuestionListProps> = {},
 ) {
   await act(async () => {
-    root.render(createElement(QuestionList, { state, dispatch, ...extra }));
+    root.render(withUi(createElement(QuestionList, { state, dispatch, ...extra })));
   });
 }
 
@@ -303,8 +314,9 @@ describe("QuestionList · 10d 筛选", () => {
 
     const chips = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-list-filter]"));
     expect(chips.map((chip) => chip.textContent)).toEqual(["全部4", "待审4", "冲突1", "有诊断1"]);
-    expect(chips[0]!.getAttribute("aria-pressed")).toBe("true");
-    expect(chips[2]!.getAttribute("aria-pressed")).toBe("false");
+    // 09c：SegmentedControl（role=tablist）——选中态从 aria-pressed 改为 aria-selected。
+    expect(chips[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(chips[2]!.getAttribute("aria-selected")).toBe("false");
 
     await act(async () => {
       chips[2]!.click();

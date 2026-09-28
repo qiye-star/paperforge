@@ -32,12 +32,18 @@
  * 回调挂点。**「导入答案」不再以"已入库题目数 > 0"为前提**：那是旧实现的客户端门槛，规格没有
  * 这条要求，而答案导入的候选题本来就由服务端按节给出（没有入库题时对话框自己会呈现空态）。
  *
+ * **09c §9.1（顶部并成一行）**：拆成两个导出，由 `ReviewPage` 放进 `review-topbar`——
+ * `ReviewStatusMeta`（文档类型 / 解析模式 / 统计 / 追加说明，挂在标题下面那行小字里）与
+ * `ReviewStatusActions`（「采纳全部…」菜单、缩放组、视图菜单、更多菜单）。两路批量采纳从并排两个按钮
+ * 收进「采纳全部…」按钮打开的小菜单（`div.ui-pop[role=menu]`），`data-batch-adopt` 挂在菜单项上。
+ *
  * **「视图」菜单**（10e §四.3，决策 36）：「显示连线」开关（题框与答案区之间的细线）。只是本机偏好——值与读写
  * `localStorage` 都在容器里（`reviewViewPrefs.ts`），本组件只画勾选框、回调新值；不传回调就不渲染这个菜单。
  */
 
-import type { Dispatch } from "react";
-import { CheckCheck, Eye, FileUp, Info, MoreHorizontal, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useRef, useState, type Dispatch } from "react";
+import { CheckCheck, ChevronDown, Eye, FileUp, Info, MoreHorizontal, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { useConfirm } from "@jianti/ui";
 
 import {
   ZOOM_MAX,
@@ -49,9 +55,12 @@ import {
 } from "./reviewMachine";
 import { confirmAdoptAll } from "./adoptAll";
 
-export interface ReviewStatusBarProps {
+export interface ReviewStatusMetaProps {
   document: ReviewDocument;
   stats: ReviewStats;
+}
+
+export interface ReviewStatusActionsProps {
   /** 当前缩放（55~120）——缩放归 view state。 */
   zoom: number;
   dispatch: Dispatch<ReviewAction>;
@@ -97,9 +106,94 @@ function parseMode(stats: ReviewStats): "dual" | "vision_single" {
     : "dual";
 }
 
-export function ReviewStatusBar({
-  document,
-  stats,
+export function ReviewStatusMeta({ document, stats }: ReviewStatusMetaProps) {
+  const mode = parseMode(stats);
+  const kindLabel = document.contentKind ? (KIND_LABELS[document.contentKind] ?? document.contentKind) : "未知";
+  const isQuestionsOnly = document.contentKind === "questions_only";
+  return (
+    <span className="review-status-meta">
+      <span className="status-doc-kind">文档类型：{kindLabel}</span>
+      <span className="status-parse-mode">
+        解析模式：{mode === "dual" ? "双路（文字层 + 视觉）" : "纯视觉"}
+      </span>
+      <span className="review-status-stats">
+        {stats.questionCount} 题 · 自动入库 {stats.autoIngestCount} · 待审 {stats.pendingCount}
+        （冲突 {stats.conflictCount} · 仅视觉 {stats.visionOnlyCount} · 仅文字 {stats.textOnlyCount}）
+      </span>
+      {isQuestionsOnly ? (
+        <span className="status-note status-answer-exempt">
+          本文档无答案，答案与解析字段已豁免校验
+        </span>
+      ) : null}
+      {mode === "vision_single" ? (
+        <span className="status-note status-vision-degraded">
+          未检测到可用文字层，已降级为纯视觉识别，全部题目需人工确认
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** 「采纳全部…」：一个按钮开小菜单，两项各走共享的 `confirmAdoptAll`。点外面或按 Esc 收起。 */
+function BatchAdoptMenu({ dispatch, busy }: { dispatch: Dispatch<ReviewAction>; busy: boolean }) {
+  const confirm = useConfirm();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const pick = (source: "text" | "vision") => {
+    setOpen(false);
+    void confirmAdoptAll(dispatch, source, confirm);
+  };
+
+  return (
+    <div className="review-batch-actions" ref={wrapRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="btn btn-small"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-batch-adopt-menu
+        disabled={busy}
+        onClick={() => setOpen((value) => !value)}
+      >
+        采纳全部… <ChevronDown size={13} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div className="ui-pop review-batch-menu" role="menu" aria-label="采纳全部">
+          <button type="button" role="menuitem" className="ui-menu-item" data-batch-adopt="text" onClick={() => pick("text")}>
+            采纳全部文字层
+          </button>
+          <button type="button" role="menuitem" className="ui-menu-item" data-batch-adopt="vision" onClick={() => pick("vision")}>
+            采纳全部视觉
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ReviewStatusActions({
   zoom,
   dispatch,
   onImportAnswers,
@@ -111,212 +205,167 @@ export function ReviewStatusBar({
   unapprovedCount = 0,
   showConnectors = true,
   onToggleConnectors,
-}: ReviewStatusBarProps) {
-  const mode = parseMode(stats);
-  const kindLabel = document.contentKind ? (KIND_LABELS[document.contentKind] ?? document.contentKind) : "未知";
-  const isQuestionsOnly = document.contentKind === "questions_only";
-
+}: ReviewStatusActionsProps) {
   const zoomBy = (delta: number) => dispatch({ type: "SET_ZOOM", zoom: zoom + delta });
 
   return (
-    <div className="review-status-bar">
-      <div className="review-status-meta">
-        <span className="status-doc-kind">文档类型：{kindLabel}</span>
-        <span className="status-parse-mode">
-          解析模式：{mode === "dual" ? "双路（文字层 + 视觉）" : "纯视觉"}
-        </span>
-        <span className="review-status-stats">
-          {stats.questionCount} 题 · 自动入库 {stats.autoIngestCount} · 待审 {stats.pendingCount}
-          （冲突 {stats.conflictCount} · 仅视觉 {stats.visionOnlyCount} · 仅文字 {stats.textOnlyCount}）
-        </span>
-        {isQuestionsOnly ? (
-          <span className="status-note status-answer-exempt">
-            本文档无答案，答案与解析字段已豁免校验
-          </span>
-        ) : null}
-        {mode === "vision_single" ? (
-          <span className="status-note status-vision-degraded">
-            未检测到可用文字层，已降级为纯视觉识别，全部题目需人工确认
-          </span>
-        ) : null}
+    <div className="review-status-actions header-actions">
+      <BatchAdoptMenu dispatch={dispatch} busy={busy} />
+      <div className="zoom-control" aria-label="原卷缩放">
+        <button
+          type="button"
+          aria-label="缩小原卷"
+          title="缩小原卷"
+          disabled={zoom <= ZOOM_MIN}
+          onClick={() => zoomBy(-ZOOM_STEP)}
+        >
+          <ZoomOut size={15} />
+        </button>
+        <span aria-live="polite">{zoom}%</span>
+        <button
+          type="button"
+          aria-label="放大原卷"
+          title="放大原卷"
+          disabled={zoom >= ZOOM_MAX}
+          onClick={() => zoomBy(ZOOM_STEP)}
+        >
+          <ZoomIn size={15} />
+        </button>
       </div>
 
-      <div className="review-status-actions header-actions">
-        <div className="review-batch-actions">
-          <button
-            type="button"
-            data-batch-adopt="text"
-            disabled={busy}
-            onClick={() => confirmAdoptAll(dispatch, "text")}
-          >
-            采纳全部文字层
-          </button>
-          <button
-            type="button"
-            data-batch-adopt="vision"
-            disabled={busy}
-            onClick={() => confirmAdoptAll(dispatch, "vision")}
-          >
-            采纳全部视觉
-          </button>
-        </div>
-
-        <div className="zoom-control" aria-label="原卷缩放">
-          <button
-            type="button"
-            aria-label="缩小原卷"
-            title="缩小原卷"
-            disabled={zoom <= ZOOM_MIN}
-            onClick={() => zoomBy(-ZOOM_STEP)}
-          >
-            <ZoomOut size={15} />
-          </button>
-          <span aria-live="polite">{zoom}%</span>
-          <button
-            type="button"
-            aria-label="放大原卷"
-            title="放大原卷"
-            disabled={zoom >= ZOOM_MAX}
-            onClick={() => zoomBy(ZOOM_STEP)}
-          >
-            <ZoomIn size={15} />
-          </button>
-        </div>
-
-        {onToggleConnectors ? (
-          <details className="review-more-menu review-view-menu" data-view-menu>
-            <summary className="btn btn-small">
-              <Eye size={15} /> 视图
-            </summary>
-            <div>
-              <label className="review-view-option">
-                <input
-                  type="checkbox"
-                  data-view-connectors
-                  checked={showConnectors}
-                  onChange={(event) => onToggleConnectors(event.target.checked)}
-                />
-                <span>
-                  <strong>显示连线</strong>
-                  <small>题框与答案区之间的细线（只记在本机）</small>
-                </span>
-              </label>
-            </div>
-          </details>
-        ) : null}
-
-        <details className="review-more-menu">
+      {onToggleConnectors ? (
+        <details className="review-more-menu review-view-menu" data-view-menu>
           <summary className="btn btn-small">
-            <MoreHorizontal size={15} /> 更多
+            <Eye size={15} /> 视图
           </summary>
           <div>
-            <button
-              type="button"
-              data-more-approve-all
-              disabled={busy || unapprovedCount === 0}
-              title={unapprovedCount === 0 ? "全部题目都已在题库中" : "把当前尚未入库的题目一次入库"}
-              onClick={(event) => {
-                event.currentTarget.closest("details")?.removeAttribute("open");
-                onApproveAll();
-              }}
-            >
-              <CheckCheck size={14} />
+            <label className="review-view-option">
+              <input
+                type="checkbox"
+                data-view-connectors
+                checked={showConnectors}
+                onChange={(event) => onToggleConnectors(event.target.checked)}
+              />
               <span>
-                <strong>全部标记为已入库</strong>
-                <small>
-                  {unapprovedCount === 0
-                    ? "没有待入库的题目"
-                    : `把当前 ${unapprovedCount} 道尚未入库的题一次入库`}
-                </small>
+                <strong>显示连线</strong>
+                <small>题框与答案区之间的细线（只记在本机）</small>
               </span>
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={(event) => {
-                event.currentTarget.closest("details")?.removeAttribute("open");
-                onImportAnswers();
-              }}
-            >
-              <FileUp size={14} />
-              <span>
-                <strong>导入答案</strong>
-                <small>从答案 PDF 或图片匹配已入库题目</small>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.currentTarget.closest("details")?.removeAttribute("open");
-                onOpenDocumentDetails();
-              }}
-            >
-              <Info size={14} />
-              <span>
-                <strong>试卷详情</strong>
-                <small>修改学科、年级、年份和来源信息</small>
-              </span>
-            </button>
-            <button
-              className="danger"
-              type="button"
-              data-more-remove-all
-              disabled={busy}
-              onClick={(event) => {
-                event.currentTarget.closest("details")?.removeAttribute("open");
-                onRemoveAllFromBank();
-              }}
-            >
-              <Trash2 size={14} />
-              <span>
-                <strong>全部移出题库</strong>
-                <small>保留识别内容，可稍后重新入库</small>
-              </span>
-            </button>
-            {/*
-              删除文档的两个模式（旧实现「更多」菜单里的最后两项）。不传回调就整块不渲染——
-              这是只加不改的扩展，旧调用点与单测不受影响。省略号用两段文案区分后果，因为
-              `with_questions` 会连题库里的题一起删，认错一次就找不回来了。
-            */}
-            {onDeleteDocument ? (
-              <>
-                <button
-                  className="danger"
-                  type="button"
-                  data-more-delete-source
-                  disabled={busy}
-                  onClick={(event) => {
-                    event.currentTarget.closest("details")?.removeAttribute("open");
-                    onDeleteDocument("source_only");
-                  }}
-                >
-                  <Trash2 size={14} />
-                  <span>
-                    <strong>删除原卷，保留题目</strong>
-                    <small>只删原始文件与页面图</small>
-                  </span>
-                </button>
-                <button
-                  className="danger"
-                  type="button"
-                  data-more-delete-all
-                  disabled={busy}
-                  onClick={(event) => {
-                    event.currentTarget.closest("details")?.removeAttribute("open");
-                    onDeleteDocument("with_questions");
-                  }}
-                >
-                  <Trash2 size={14} />
-                  <span>
-                    <strong>连题目一起删除</strong>
-                    <small>不可恢复</small>
-                  </span>
-                </button>
-              </>
-            ) : null}
+            </label>
           </div>
         </details>
-      </div>
+      ) : null}
+
+      <details className="review-more-menu">
+        <summary className="btn btn-small">
+          <MoreHorizontal size={15} /> 更多
+        </summary>
+        <div>
+          <button
+            type="button"
+            data-more-approve-all
+            disabled={busy || unapprovedCount === 0}
+            title={unapprovedCount === 0 ? "全部题目都已在题库中" : "把当前尚未入库的题目一次入库"}
+            onClick={(event) => {
+              event.currentTarget.closest("details")?.removeAttribute("open");
+              onApproveAll();
+            }}
+          >
+            <CheckCheck size={14} />
+            <span>
+              <strong>全部标记为已入库</strong>
+              <small>
+                {unapprovedCount === 0
+                  ? "没有待入库的题目"
+                  : `把当前 ${unapprovedCount} 道尚未入库的题一次入库`}
+              </small>
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(event) => {
+              event.currentTarget.closest("details")?.removeAttribute("open");
+              onImportAnswers();
+            }}
+          >
+            <FileUp size={14} />
+            <span>
+              <strong>导入答案</strong>
+              <small>从答案 PDF 或图片匹配已入库题目</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.closest("details")?.removeAttribute("open");
+              onOpenDocumentDetails();
+            }}
+          >
+            <Info size={14} />
+            <span>
+              <strong>试卷详情</strong>
+              <small>修改学科、年级、年份和来源信息</small>
+            </span>
+          </button>
+          <button
+            className="danger"
+            type="button"
+            data-more-remove-all
+            disabled={busy}
+            onClick={(event) => {
+              event.currentTarget.closest("details")?.removeAttribute("open");
+              onRemoveAllFromBank();
+            }}
+          >
+            <Trash2 size={14} />
+            <span>
+              <strong>全部移出题库</strong>
+              <small>保留识别内容，可稍后重新入库</small>
+            </span>
+          </button>
+          {/*
+            删除文档的两个模式（旧实现「更多」菜单里的最后两项）。不传回调就整块不渲染——
+            这是只加不改的扩展，旧调用点与单测不受影响。省略号用两段文案区分后果，因为
+            `with_questions` 会连题库里的题一起删，认错一次就找不回来了。
+          */}
+          {onDeleteDocument ? (
+            <>
+              <button
+                className="danger"
+                type="button"
+                data-more-delete-source
+                disabled={busy}
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  onDeleteDocument("source_only");
+                }}
+              >
+                <Trash2 size={14} />
+                <span>
+                  <strong>删除原卷，保留题目</strong>
+                  <small>只删原始文件与页面图</small>
+                </span>
+              </button>
+              <button
+                className="danger"
+                type="button"
+                data-more-delete-all
+                disabled={busy}
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  onDeleteDocument("with_questions");
+                }}
+              >
+                <Trash2 size={14} />
+                <span>
+                  <strong>连题目一起删除</strong>
+                  <small>不可恢复</small>
+                </span>
+              </button>
+            </>
+          ) : null}
+        </div>
+      </details>
     </div>
   );
 }

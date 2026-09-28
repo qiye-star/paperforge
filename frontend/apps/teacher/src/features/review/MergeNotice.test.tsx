@@ -4,7 +4,7 @@
  *
  * 1. 三种状态的文案与 §六 逐字一致（`mergeTarget` / `merge` / `mergeOptOut`），都不是时不渲染；
  * 2. 按钮：`mergeTarget` 只有「不是同一道题」；`merge` 非主版本有「设为主版本」、都有「拆开」——各自回调对得上，忙碌时禁用；
- * 3. 来源是站内链接（`/documents/{id}/review?question={qid}`），`confirmLeave` 返回 false 时不跳。
+ * 3. 来源是站内链接（`/documents/{id}/review?question={qid}`），`confirmLeave`（09c 起异步）解析为 false 时不跳。
  *
  * 时间断言与运行机器的时区无关：上传时间由本地时间反推 UTC 串（同 `@jianti/domain` 的测试）。
  */
@@ -206,7 +206,7 @@ describe("MergeNotice", () => {
   });
 
   it("点来源：站内跳到那份原卷的这道题；confirmLeave 返回 false 时留在原地", async () => {
-    const confirmLeave = vi.fn(() => false);
+    const confirmLeave = vi.fn(async () => false);
     const question = plain({
       mergeTarget: { questionId: "q-old", source: MAIN, hasAnswer: true, displayAfterMerge: "existing" },
     });
@@ -215,7 +215,7 @@ describe("MergeNotice", () => {
     expect(confirmLeave).toHaveBeenCalledTimes(1);
     expect(location()).toBe("/documents/doc-1/review");
 
-    confirmLeave.mockReturnValue(true);
+    confirmLeave.mockResolvedValue(true);
     await click(container.querySelector('a[data-merge-source="q-old"]')!);
     expect(location()).toBe("/documents/doc-old/review?question=q-old");
   });

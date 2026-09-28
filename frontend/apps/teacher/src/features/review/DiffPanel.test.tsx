@@ -7,17 +7,20 @@
  * 1. 未处理的差异一行一个，**两路的值都在**、相似度按 `toFixed(2)` 显示。
  * 2. 已处理的差异**折叠进 `已判定` 的 `<details>`**（默认收起），不再出现在 `.diff-rows`。
  * 3. `用文字层`/`用视觉` 各派发一条 `RESOLVE_CONFLICT_FIELD`，`field` 就是那一行的字段。
- * 4. 批量采纳**先 `confirm`**，确认后才派发 `ADOPT_ALL`，且**全程零网络请求**
+ * 4. 批量采纳**先确认**（09c：`useConfirm` 的「采纳全部」对话框），确认后才派发 `ADOPT_ALL`，且**全程零网络请求**
  *    （逐题 PATCH 会打爆请求数，落库是 Task 18 的批量保存）。
  *
  * 题目 fixture 走 `initReviewState` 注水（连 hydrate 的 `fieldDiff` 映射一并覆盖），
  * 只有「已处理」的那条在被测组件外手工加上 `resolution`——服务端从不返回 resolution。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { domMax } from "motion/react";
 
 import type { components } from "@jianti/api-client";
+import { UiProviders } from "@jianti/ui";
+import { cancelIn, confirmIn, dialogByTitle } from "@jianti/ui/test-utils";
 
 import { DiffPanel } from "./DiffPanel";
 import {
@@ -174,9 +177,14 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+/** 09c：确认框走 `useConfirm`，挂载处包 `UiProviders`。 */
+function withUi(node: ReactNode) {
+  return createElement(UiProviders, { motionFeatures: domMax, children: node });
+}
+
 async function render(question: ReviewQuestion, dispatch: (action: unknown) => void) {
   await act(async () => {
-    root.render(createElement(DiffPanel, { question, dispatch: dispatch as never }));
+    root.render(withUi(createElement(DiffPanel, { question, dispatch: dispatch as never })));
   });
 }
 
@@ -306,24 +314,22 @@ describe("DiffPanel", () => {
     const question = hydrated([STEM_DIFF, ANSWER_DIFF]);
     const dispatch = vi.fn();
 
-    const confirmMock = vi.fn((_message?: string) => false);
-    vi.stubGlobal("confirm", confirmMock);
     await render(question, dispatch);
 
     // 取消 → 什么都不做。
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-diff-batch="text"]')!.click();
     });
-    expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(String(confirmMock.mock.calls[0]![0])).toContain("文字层");
+    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异字段统一采纳「文字层」的取值？");
+    await cancelIn("采纳全部");
     expect(dispatch).not.toHaveBeenCalled();
 
     // 确认 → 只派发一条 ADOPT_ALL。
-    confirmMock.mockReturnValue(true);
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-diff-batch="vision"]')!.click();
     });
-    expect(String(confirmMock.mock.calls[1]![0])).toContain("视觉");
+    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异字段统一采纳「视觉」的取值？");
+    await confirmIn("采纳全部");
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledWith({ type: "ADOPT_ALL", source: "vision" });
 
@@ -337,11 +343,13 @@ describe("DiffPanel · 10d 收起态（差异面板只在冲突题上默认展�
     const dispatch = vi.fn();
     await act(async () => {
       root.render(
-        createElement(DiffPanel, {
-          question: hydrated([STEM_DIFF, ANSWER_DIFF]),
-          dispatch: dispatch as never,
-          defaultExpanded: false,
-        }),
+        withUi(
+          createElement(DiffPanel, {
+            question: hydrated([STEM_DIFF, ANSWER_DIFF]),
+            dispatch: dispatch as never,
+            defaultExpanded: false,
+          }),
+        ),
       );
     });
     const toggle = container.querySelector<HTMLButtonElement>("[data-diff-toggle]")!;

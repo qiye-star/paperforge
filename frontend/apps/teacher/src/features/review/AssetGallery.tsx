@@ -15,9 +15,9 @@
  *    组件**绝不重算**——`ASSIGN_OPTION_LETTERS` 已按 `bbox.y` 升序（视觉自上而下）实现，
  *    重算一份几何排序正是 Task 14 注释里警告的漂移源。
  * 3. **`answer` 角色的资产绝不作为任何成组操作的副作用被重分类。** 角色变更只可能是教师
- *    显式点某个资产 `<select>` 的直接结果。见下方 `REBUILD` 一段的注释。真正「答案图绝不出现在
+ *    显式点某个资产「用途」下拉的直接结果。见下方 `REBUILD` 一段的注释。真正「答案图绝不出现在
  *    学生卷」的强制执行是 12 阶段排版器的职责，不在本阶段；但本组件不得破坏这个不变量。
- * 4. **同一个字母不能绑两张选项图**（验收 31）——绑字母的 `<select>` 把**别的**选项图已占用的
+ * 4. **同一个字母不能绑两张选项图**（验收 31）——绑字母的下拉把**别的**选项图已占用的
  *    字母禁用掉，只保留当前值可选（服务端数据若已冲突，不动它，由教师显式改）。
  *
  * props-in / callbacks-out：吃一个 `question`、当前选中的 `selectedAssetId`（view state）与
@@ -33,6 +33,7 @@
 
 import { useState, type Dispatch } from "react";
 import { Image as ImageIcon, Layers, RefreshCw, Trash2, Undo2, Unlink } from "lucide-react";
+import { Select } from "@jianti/ui";
 
 import {
   OPTION_LETTERS,
@@ -236,40 +237,35 @@ export function AssetGallery({
                   <div className="asset-card-controls">
                     <label className="asset-role-field">
                       <span>用途</span>
-                      <select
-                        data-asset-role-select
-                        aria-label={`图片用途 第 ${asset.page ?? "?"} 页`}
+                      <Select<ReviewAssetRole>
+                        variant="sm"
+                        className="asset-role-select"
+                        ariaLabel={`图片用途 第 ${asset.page ?? "?"} 页`}
                         value={asset.role}
-                        onChange={(event) => changeRole(asset, event.target.value as ReviewAssetRole)}
-                      >
-                        {(Object.keys(ROLE_LABELS) as ReviewAssetRole[]).map((role) => (
-                          <option key={role} value={role}>
-                            {ROLE_LABELS[role]}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(role) => changeRole(asset, role)}
+                        options={(Object.keys(ROLE_LABELS) as ReviewAssetRole[]).map((role) => ({
+                          value: role,
+                          label: ROLE_LABELS[role],
+                        }))}
+                      />
                     </label>
 
                     {isOption ? (
                       <label className="asset-option-field">
                         <span>字母</span>
-                        <select
-                          data-asset-option-select
-                          aria-label={`绑定选项字母 第 ${asset.page ?? "?"} 页`}
-                          value={asset.optionKey ?? ""}
-                          onChange={(event) => bindOptionKey(asset, event.target.value)}
-                        >
-                          {letterChoices.map((letter) => (
-                            <option
-                              key={letter}
-                              value={letter}
-                              disabled={letter !== asset.optionKey && usedByOthers.has(letter)}
-                            >
-                              {letter}
-                              {usedByOthers.has(letter) ? "（已占用）" : ""}
-                            </option>
-                          ))}
-                        </select>
+                        <Select
+                          variant="sm"
+                          className="asset-option-select"
+                          ariaLabel={`绑定选项字母 第 ${asset.page ?? "?"} 页`}
+                          value={asset.optionKey ?? null}
+                          placeholder="—"
+                          onChange={(letter) => bindOptionKey(asset, letter)}
+                          options={letterChoices.map((letter) => ({
+                            value: letter,
+                            label: `${letter}${usedByOthers.has(letter) ? "（已占用）" : ""}`,
+                            disabled: letter !== asset.optionKey && usedByOthers.has(letter),
+                          }))}
+                        />
                       </label>
                     ) : null}
 

@@ -37,6 +37,9 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { domMax } from "motion/react";
+import { UiProviders } from "@jianti/ui";
+import { cancelIn, confirmIn, dialogByTitle, pickOption, queryDialog } from "@jianti/ui/test-utils";
 
 import {
   createQueryClient,
@@ -390,15 +393,18 @@ let frameCallbacks: Array<() => void>;
 
 /** `entry`：起始地址（10f 的深链用例要带 `?question=`）；默认就是本卷的审核台。 */
 function Harness({ props, entry }: { props?: ReviewPageProps; entry?: string }): ReactElement {
+  // 09c：审核台在壳外，但 main.tsx 的 UiProviders 包着整个路由树（确认框 / 输入框 / Toast）——这里照样包一层。
   return (
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[entry ?? `/documents/${DOC_ID}/review`]}>
-        <Routes>
-          <Route path="/documents/:documentId/review" element={<ReviewPage {...props} />} />
-          <Route path="/" element={createElement("div", { "data-home": true })} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
+    <UiProviders motionFeatures={domMax}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[entry ?? `/documents/${DOC_ID}/review`]}>
+          <Routes>
+            <Route path="/documents/:documentId/review" element={<ReviewPage {...props} />} />
+            <Route path="/" element={createElement("div", { "data-home": true })} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </UiProviders>
   );
 }
 
@@ -497,6 +503,14 @@ async function pressKey(
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
     );
   });
+}
+
+/** 等 portal 出去的对话框退场卸载（rAF 被桩住了，每轮手动冲一次帧）。 */
+async function waitForDialogGone(title: string): Promise<void> {
+  await waitFor(() => {
+    flushFrames();
+    return queryDialog(title) === null;
+  }, `「${title}」对话框关闭`);
 }
 
 /** 按可见文字找一个按钮（「更多」菜单里的入口没有 data 属性可挂）。 */
@@ -666,13 +680,17 @@ describe("ReviewPage（T18 容器）", () => {
     addTagsRoute();
     addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
     addRoute("POST", "/questions/batch-update", { body: { updated: 2 } });
-    vi.stubGlobal("confirm", () => true);
 
     await renderPage({ createEventSource: fakeFactory });
 
+    // 09c：两路批量采纳收进顶栏「采纳全部…」的小菜单，先点开菜单；确认框是「采纳全部」对话框。
+    await act(async () => {
+      requireElement("[data-batch-adopt-menu]").click();
+    });
     await act(async () => {
       requireElement('[data-batch-adopt="text"]').click();
     });
+    await confirmIn("采纳全部");
     await waitFor(() => callsOf("POST", "/questions/batch-update").length === 1, "批量落库");
     await flush();
 
@@ -757,7 +775,7 @@ describe("ReviewPage（T18 容器）", () => {
       "一、单选题",
     );
     // 换节：reducer 只改 sectionId、**不标脏**，T18 在 `wrappedDispatch` 里补 `MARK_QUESTION_DIRTY`。
-    await setControlValue(requireElement<HTMLSelectElement>('select[aria-label="所属分节"]'), "s-2");
+    await pickOption("所属分节", "二、填空题");
 
     await act(async () => {
       requireElement("[data-review-save]").click();
@@ -912,16 +930,17 @@ describe("ReviewPage（T18 容器）", () => {
     await act(async () => {
       buttonByText(requireElement(".review-more-menu:not([data-view-menu])"), "试卷详情").click();
     });
-    await waitFor(() => queryElement('.delete-dialog[aria-label="试卷详情"]') !== null, "详情对话框");
+    // 09c：共用 Dialog（portal 到 body），原类名 `delete-dialog` 挂在对话框上。
+    await waitFor(() => document.querySelector(".delete-dialog") === dialogByTitle("试卷详情"), "详情对话框");
     await pressKey(document.body, "Delete");
     await flush();
     expect(callsOf("PUT", "/questions/q-1/regions")).toHaveLength(0);
 
     // 关掉对话框之后，裸 Delete 照常生效（规格要求的删除还在）。
     await act(async () => {
-      requireElement<HTMLButtonElement>(".delete-dialog .dialog-close").click();
+      dialogByTitle("试卷详情").querySelector<HTMLButtonElement>('.ui-dialog-head [aria-label="关闭"]')!.click();
     });
-    await waitFor(() => queryElement(".delete-dialog") === null, "详情对话框关闭");
+    await waitForDialogGone("试卷详情");
     await pressKey(document.body, "Delete");
     await waitFor(() => callsOf("PUT", "/questions/q-1/regions").length === 1, "裸 Delete 删除框选");
   });
@@ -964,13 +983,14 @@ describe("ReviewPage（T18 容器）", () => {
     addTagsRoute();
     addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
     addRoute("POST", "/questions/batch-update", { body: { updatedCount: 2 } });
-    vi.stubGlobal("confirm", () => true);
 
     await renderPage({ createEventSource: fakeFactory });
 
     await act(async () => {
       requireElement("[data-more-approve-all]").click();
     });
+    expect(dialogByTitle("全部标记为已入库").textContent).toContain("把当前 2 道尚未入库的题目全部标记为已入库？");
+    await confirmIn("全部标记为已入库");
     await waitFor(() => callsOf("POST", "/questions/batch-update").length === 1, "批量入库");
     await flush();
 
@@ -994,13 +1014,14 @@ describe("ReviewPage（T18 容器）", () => {
     firstQuestionOf(withApproved).status = "approved";
     addRoute("GET", `/documents/${DOC_ID}/review`, { body: withApproved });
     addRoute("POST", "/questions/batch-update", { body: { updatedCount: 1 } });
-    vi.stubGlobal("confirm", () => true);
 
     await renderPage({ createEventSource: fakeFactory });
 
     await act(async () => {
       requireElement("[data-more-remove-all]").click();
     });
+    expect(dialogByTitle("全部移出题库").textContent).toContain("把 1 道已入库题目全部移出题库？识别内容会保留。");
+    await confirmIn("全部移出题库");
     await waitFor(() => queryElement("[data-bulk-notice]") !== null, "批量回执渲染");
     expect(requireElement("[data-bulk-notice]").textContent).toContain("已将 1 道题移出题库");
     // 走的是批量端点（R22），不是逐题 PATCH。
@@ -1012,16 +1033,18 @@ describe("ReviewPage（T18 容器）", () => {
     const withGap = payload();
     firstSectionOf(withGap).missingNumbers = [3, 4];
     addRoute("GET", `/documents/${DOC_ID}/review`, { body: withGap });
-    const promptSpy = vi.fn((_message?: string, _defaultValue?: string) => null as string | null);
-    vi.stubGlobal("prompt", promptSpy);
 
     await renderPage({ createEventSource: fakeFactory });
     await act(async () => {
       requireElement("[data-review-manual-insert]").click();
     });
 
-    expect(promptSpy).toHaveBeenCalledTimes(1);
-    expect(promptSpy.mock.calls[0]?.[1]).toBe("3");
+    // 09c：「手动补题」输入框（usePrompt），缺号预填为默认值；取消就不补。
+    const dialog = dialogByTitle("手动补题");
+    expect(dialog.textContent).toContain("新题的题号（与该节已有题号冲突会被服务端拒绝）");
+    expect(dialog.querySelector<HTMLInputElement>("[data-dialog-input]")!.value).toBe("3");
+    await cancelIn("手动补题");
+    expect(callsOf("POST", "/questions")).toHaveLength(0);
   });
 });
 
@@ -1156,7 +1179,11 @@ describe("ReviewPage · 10d 键盘（同一个 keydown 监听）", () => {
 
     await pressKey(requireElement('input[aria-label="题号"]'), "ArrowDown");
     await pressKey(requireElement('textarea[aria-label="题干"]'), "j");
-    await pressKey(requireElement('select[aria-label="题型"]'), "ArrowDown");
+    // 09c：题型是共用 Select——焦点在它的按钮上按 ↓ 是打开列表，不是切题；Esc 收起。
+    const typeSelect = container.querySelector<HTMLButtonElement>('button[aria-label="题型"]')!;
+    await pressKey(typeSelect, "ArrowDown");
+    await pressKey(document.activeElement ?? typeSelect, "Escape");
+    flushFrames();
     await pressKey(requireElement('textarea[aria-label="答案"]'), "Enter");
     await pressKey(document.body, "ArrowDown", { shiftKey: true });
     await pressKey(document.body, "Enter", { ctrlKey: true });
@@ -1167,7 +1194,7 @@ describe("ReviewPage · 10d 键盘（同一个 keydown 监听）", () => {
     await act(async () => {
       buttonByText(requireElement(".review-more-menu:not([data-view-menu])"), "试卷详情").click();
     });
-    await waitFor(() => queryElement('.delete-dialog[aria-label="试卷详情"]') !== null, "详情对话框");
+    await waitFor(() => queryDialog("试卷详情") !== null, "详情对话框");
     await pressKey(document.body, "ArrowDown");
     await pressKey(document.body, "Enter");
     await flush();
@@ -1260,8 +1287,9 @@ describe("ReviewPage · 10d 漏题检查条与编辑器简化", () => {
 
     const toggle = requireElement("[data-missing-check-toggle]");
     expect(toggle.textContent).toBe("漏题检查：缺号 1 · 疑似吞题 1");
-    // 紧跟在状态行后面。
-    expect(requireElement(".review-status-row").nextElementSibling).toBe(toggle.closest(".missing-check-bar"));
+    // 紧跟在顶栏后面（09c：两行并成一行，状态行只在有 SSE 提示 / 批量回执时出现）。
+    expect(queryElement(".review-status-row")).toBeNull();
+    expect(requireElement(".review-topbar").nextElementSibling).toBe(toggle.closest(".missing-check-bar"));
     await act(async () => {
       toggle.click();
     });
@@ -1349,10 +1377,7 @@ describe("ReviewPage · 10d §四 学科待确认", () => {
     addRoute("PATCH", `/documents/${DOC_ID}/sections/s-1`, { body: { ...SECTION_REPLY, subject: "物理" } });
     await renderPage({ createEventSource: fakeFactory });
 
-    await setControlValue(
-      requireElement<HTMLSelectElement>('[data-section-id="s-1"] select[aria-label="分节学科"]'),
-      "物理",
-    );
+    await pickOption("分节学科", "物理", requireElement('[data-section-id="s-1"]'));
     await waitFor(() => callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`).length === 1, "改学科即确认");
     expect(callsOf("PATCH", `/documents/${DOC_ID}/sections/s-1`)[0]?.body).toMatchObject({ subject: "物理" });
     await waitFor(() => queryElement("[data-subject-review]") === null, "徽标消失");
@@ -1482,8 +1507,6 @@ describe("ReviewPage · 10d §三 共用材料", () => {
     addTagsRoute();
     addRoute("GET", `/documents/${DOC_ID}/review`, { body: materialPayload() }, { body: materialPayload(null) });
     addRoute("DELETE", `/documents/${DOC_ID}/materials/m-1`, { status: 204 });
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     await renderPage({ createEventSource: fakeFactory });
     await act(async () => {
       requireElement('[data-material-head="m-1"]').click();
@@ -1492,14 +1515,15 @@ describe("ReviewPage · 10d §三 共用材料", () => {
     await act(async () => {
       requireElement("[data-material-split]").click();
     });
+    expect(dialogByTitle("拆开共用材料").textContent).toContain("材料正文会删除");
+    await cancelIn("拆开共用材料");
     await flush();
-    expect(confirm).toHaveBeenCalledTimes(1);
     expect(callsOf("DELETE", `/documents/${DOC_ID}/materials/m-1`)).toHaveLength(0);
 
-    confirm.mockReturnValue(true);
     await act(async () => {
       requireElement("[data-material-split]").click();
     });
+    await confirmIn("拆开共用材料");
     await waitFor(() => callsOf("DELETE", `/documents/${DOC_ID}/materials/m-1`).length === 1, "拆开");
     await waitFor(() => queryElement("[data-material-editor]") === null, "材料面板收起");
     expect(queryElement("[data-material-head]")).toBeNull();
@@ -2411,8 +2435,6 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
     firstQuestionOf(after).mergeOptOut = true;
     addRoute("GET", `/documents/${DOC_ID}/review`, { body: withTarget(payload(), 0) }, { body: after });
     addRoute("POST", "/questions/q-1/merge/opt-out", { body: receiptOf(after, 0) });
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     await renderPage({ createEventSource: fakeFactory });
 
     expect(mergeBadge("q-1")!.textContent).toBe("合并");
@@ -2430,15 +2452,18 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
     await act(async () => {
       requireElement("[data-merge-opt-out]").click();
     });
+    expect(dialogByTitle("不是同一道题").textContent).toContain(
+      "标为不是同一道题？入库后它单独成卡，以后也不再自动合并（不能撤销）。",
+    );
+    await cancelIn("不是同一道题");
     await flush();
-    expect(confirm).toHaveBeenCalledTimes(1);
     expect(callsOf("POST", "/questions/q-1/merge/opt-out")).toHaveLength(0);
 
-    confirm.mockReturnValue(true);
     const reviewGets = callsOf("GET", `/documents/${DOC_ID}/review`).length;
     await act(async () => {
       requireElement("[data-merge-opt-out]").click();
     });
+    await confirmIn("不是同一道题");
     await waitFor(() => queryElement('[data-merge-notice="opt-out"]') !== null, "提示换成「已标为不是同一道题」");
     expect(callsOf("POST", "/questions/q-1/merge/opt-out")).toHaveLength(1);
     expect(callsOf("POST", "/questions/q-1/merge/opt-out")[0]?.body).toBeUndefined();
@@ -2463,7 +2488,6 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
     );
     addRoute("POST", "/questions/q-2/merge/main", { body: receiptOf(mergedPayload(main), 1) });
     addRoute("POST", "/questions/q-2/merge/opt-out", { body: receiptOf(mergedPayload(null, true), 1) });
-    vi.stubGlobal("confirm", () => true);
     await renderPage({ createEventSource: fakeFactory });
     await act(async () => {
       requireElement('.question-list-item[data-question-id="q-2"]').click();
@@ -2487,6 +2511,8 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
     await act(async () => {
       requireElement("[data-merge-split]").click();
     });
+    expect(dialogByTitle("拆开合并卡片").textContent).toContain("把这道题从题库的合并卡片里拆出来？");
+    await confirmIn("拆开合并卡片");
     await waitFor(() => queryElement('[data-merge-notice="opt-out"]') !== null, "拆开之后");
     expect(callsOf("POST", "/questions/q-2/merge/opt-out")).toHaveLength(1);
     expect(mergeBadge("q-2")).toBeNull();
@@ -2558,23 +2584,24 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
     const other = payload();
     other.document = { ...other.document, id: "doc-2", name: "2021答案.pdf" };
     addRoute("GET", "/documents/doc-2/review", { body: other });
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     await renderPage({ createEventSource: fakeFactory });
 
     await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="答案"]'), "改了还没保存");
     await act(async () => {
       requireElement('a[data-merge-source="q-2"]').click();
     });
+    expect(dialogByTitle("打开另一份原卷").textContent).toContain(
+      "还有未保存的改动，打开另一份原卷会丢掉它们。仍然打开？",
+    );
+    await cancelIn("打开另一份原卷");
     await flush();
-    expect(confirm).toHaveBeenCalledTimes(1);
     expect(callsOf("GET", "/documents/doc-2/review")).toHaveLength(0);
     expect(requireElement(".review-title strong").textContent).toBe("2020年数学.pdf");
 
-    confirm.mockReturnValue(true);
     await act(async () => {
       requireElement('a[data-merge-source="q-2"]').click();
     });
+    await confirmIn("打开另一份原卷");
     await waitFor(() => callsOf("GET", "/documents/doc-2/review").length === 1, "打开另一份原卷");
     await waitFor(
       () => (queryElement(".editor-title h2")?.textContent ?? "").includes("第 2 题"),

@@ -113,7 +113,8 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } f
 import type { Dispatch, RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { ArrowLeft, Check, FilePlus2, Layers, RefreshCw, Save } from "lucide-react";
+import { ArrowLeft, Check, FilePlus2, Layers, MoreHorizontal, RefreshCw, Save } from "lucide-react";
+import { Dialog, StatusMark, useConfirm, usePrompt, useToast, type StatusKind } from "@jianti/ui";
 
 import {
   LOOSE_IMAGE_STATUS_CONFLICT,
@@ -152,7 +153,7 @@ import { PageStage, type PageStageHandle } from "./PageStage";
 import { QuestionEditor } from "./QuestionEditor";
 import { QuestionList } from "./QuestionList";
 import { ReviewReadinessBanner } from "./ReviewReadinessBanner";
-import { ReviewStatusBar } from "./ReviewStatusBar";
+import { ReviewStatusActions, ReviewStatusMeta } from "./ReviewStatusBar";
 import { ReviewStateProviders, useReviewData, useReviewView } from "./reviewContexts";
 import {
   adjacentQuestionId,
@@ -601,6 +602,10 @@ function ReviewSession({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const stageRef = useRef<PageStageHandle>(null);
+  // 09c §8.2 / §9.1：原生 confirm / prompt 换成共用对话框；保存 / 通过 / 入库的结果另弹 Toast。三个引用都恒稳定。
+  const confirm = useConfirm();
+  const prompt = usePrompt();
+  const toast = useToast();
 
   // 首次注入：`initReviewState(payload)` 只跑一次（`ReviewLoader` 的 key 保证换文档即重挂）。
   const [state, rawDispatch] = useReducer(reviewReducer, payload, initReviewState);
@@ -789,7 +794,14 @@ function ReviewSession({
   const persistQuestions = useCallback(
     async (
       questionIds: readonly string[],
-      options: { batch: boolean; emptyMessage?: string; failureSuffix?: string },
+      options: {
+        batch: boolean;
+        emptyMessage?: string;
+        failureSuffix?: string;
+        /** 09c §9.1：成功时另弹一条 Toast（原状态条文字照旧）。`toastEmpty`：没有题目差量时也弹（分节已保存 / 已通过）。 */
+        toast?: boolean;
+        toastEmpty?: boolean;
+      },
     ): Promise<boolean> => {
       const ops = opsRef.current;
       const current = stateRef.current;
@@ -830,11 +842,9 @@ function ReviewSession({
         // 传进来的题一题都没有可落库的改动 ⇒ 它们身上的脏标记已经是**陈旧的**（差异清单为空），
         // 一并收掉。否则「改了又改回去」这类回退会让「保存（1）」永远挂着，而保存又什么都不发。
         rawDispatch({ type: "CLEAR_DIRTY_FLAGS", questionIds: [...questionIds] });
-        rawDispatch({
-          type: "SET_SAVE_STATE",
-          status: "saved",
-          message: options.emptyMessage ?? "没有需要保存的改动",
-        });
+        const message = options.emptyMessage ?? "没有需要保存的改动";
+        rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message });
+        if (options.toast && options.toastEmpty) toast({ kind: "done", text: message });
         return true;
       }
 
@@ -890,11 +900,9 @@ function ReviewSession({
           type: "CLEAR_DIRTY_FLAGS",
           questionIds: pending.map((item) => item.questionId),
         });
-        rawDispatch({
-          type: "SET_SAVE_STATE",
-          status: "saved",
-          message: options.emptyMessage ?? `已保存 ${pending.length} 道题`,
-        });
+        const message = options.emptyMessage ?? `已保存 ${pending.length} 道题`;
+        rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message });
+        if (options.toast) toast({ kind: "done", text: message });
         setEditorError(null);
         return true;
       } catch (error) {
@@ -915,7 +923,7 @@ function ReviewSession({
         return false;
       }
     },
-    [rawDispatch],
+    [rawDispatch, toast],
   );
 
   /**
@@ -1149,17 +1157,24 @@ function ReviewSession({
   // ---- 顶层动作 ------------------------------------------------------------
 
   const saveNow = useCallback(
-    async (failureSuffix?: string): Promise<boolean> => {
+    async (failureSuffix?: string, withToast = false): Promise<boolean> => {
       const flushed = await flushSections();
       if (flushed === null) return false;
       return persistQuestions([...stateRef.current.dirtyQuestionIds], {
         batch: false,
         emptyMessage: flushed > 0 ? "分节与题目已保存" : "没有需要保存的改动",
         failureSuffix,
+        toast: withToast,
+        toastEmpty: withToast && flushed > 0,
       });
     },
     [flushSections, persistQuestions],
   );
+
+  /** 顶栏「保存」按钮：成功时另弹 Toast（入库前的那次自动保存不弹，免得和「已完成审核并入库」叠两条）。 */
+  const saveFromButton = useCallback(() => {
+    void saveNow(undefined, true);
+  }, [saveNow]);
 
   const approveNow = useCallback(async () => {
     const current = stateRef.current;
@@ -1180,6 +1195,7 @@ function ReviewSession({
         status: "saved",
         message: "已完成审核并入库",
       });
+      toast({ kind: "done", text: "已完成审核并入库" });
     } catch (error) {
       const apiError = toReviewApiError(error);
       // 409 `review_not_ready` / `page_content_locked` 不是"保存失败"，是**还不能入库**：
@@ -1198,7 +1214,7 @@ function ReviewSession({
         rawDispatch({ type: "SET_SAVE_STATE", status: "error", message: apiError.detail });
       }
     }
-  }, [rawDispatch, saveNow]);
+  }, [rawDispatch, saveNow, toast]);
 
   /**
    * 选中一道题并在舞台上定位到它（10d §二.2）：左侧列表点题、键盘切题、漏题检查条、就绪提示条的
@@ -1300,9 +1316,12 @@ function ReviewSession({
     async (materialId: string) => {
       const material = stateRef.current.materials[materialId];
       if (!material) return;
-      const confirmed = window.confirm(
-        `拆开这则共用材料？材料正文会删除，${material.questionIds.length} 道小题回到普通题（题目本身不受影响）。`,
-      );
+      const confirmed = await confirm({
+        title: "拆开共用材料",
+        message: `拆开这则共用材料？材料正文会删除，${material.questionIds.length} 道小题回到普通题（题目本身不受影响）。`,
+        confirmLabel: "拆开",
+        tone: "danger",
+      });
       if (!confirmed) return;
       const done = await runMaterialRequest("正在拆开…", "已拆开共用材料", async () => {
         await opsRef.current.deleteMaterialAsync(materialId);
@@ -1310,7 +1329,7 @@ function ReviewSession({
       });
       if (done) rawDispatch({ type: "REMOVE_MATERIAL", materialId });
     },
-    [rawDispatch, runMaterialRequest],
+    [confirm, rawDispatch, runMaterialRequest],
   );
 
   const openMaterialCreate = useCallback(() => setMaterialCreateOpen(true), []);
@@ -1530,10 +1549,20 @@ function ReviewSession({
       const question = stateRef.current.questions[questionId];
       if (!question) return;
       const merged = question.merge !== null;
-      const confirmed = window.confirm(
+      const confirmed = await confirm(
         merged
-          ? "把这道题从题库的合并卡片里拆出来？它会单独成卡，以后也不再自动合并（不能撤销）。"
-          : "标为不是同一道题？入库后它单独成卡，以后也不再自动合并（不能撤销）。",
+          ? {
+              title: "拆开合并卡片",
+              message: "把这道题从题库的合并卡片里拆出来？它会单独成卡，以后也不再自动合并（不能撤销）。",
+              confirmLabel: "拆开",
+              tone: "danger",
+            }
+          : {
+              title: "不是同一道题",
+              message: "标为不是同一道题？入库后它单独成卡，以后也不再自动合并（不能撤销）。",
+              confirmLabel: "标为不是同一道题",
+              tone: "danger",
+            },
       );
       if (!confirmed) return;
       const receipt = await runMergeRequest(
@@ -1543,7 +1572,7 @@ function ReviewSession({
       );
       if (receipt) rawDispatch({ type: "APPLY_SERVER_QUESTION_MERGE", question: receipt });
     },
-    [rawDispatch, runMergeRequest],
+    [confirm, rawDispatch, runMergeRequest],
   );
 
   /** 「设为主版本」：题库卡片、组卷、生成变式改用这一份，之后新来的一份不再自动换（可再换回，不必确认）。 */
@@ -1559,12 +1588,18 @@ function ReviewSession({
 
   /**
    * 点来源链接跳到另一份原卷之前：有未保存的改动（脏题 / 攒着的分节）就问一句——站内跳转会卸掉这一页，改动随之丢失。
-   * 读 ref，依赖为空，引用恒稳定。
+   * 读 ref；`confirm`（`useConfirm`）引用恒稳定，所以回调引用也恒稳定。09c 起异步。
    */
-  const confirmLeaveForSource = useCallback(() => {
+  const confirmLeaveForSource = useCallback(async () => {
     const unsaved = stateRef.current.dirtyQuestionIds.size > 0 || pendingSectionsRef.current.size > 0;
-    return !unsaved || window.confirm("还有未保存的改动，打开另一份原卷会丢掉它们。仍然打开？");
-  }, []);
+    if (!unsaved) return true;
+    return confirm({
+      title: "打开另一份原卷",
+      message: "还有未保存的改动，打开另一份原卷会丢掉它们。仍然打开？",
+      confirmLabel: "仍然打开",
+      tone: "danger",
+    });
+  }, [confirm]);
 
   const manualInsert = useCallback(async () => {
     const current = stateRef.current;
@@ -1577,13 +1612,15 @@ function ReviewSession({
       return;
     }
     // 在「题号空缺处插入」：把该节**第一个缺号**预填进 prompt（验收 27）。补题最常见的场景就是
-    // 识别漏了一题，让教师每次手敲缺号既慢又容易敲成下一个冲突号。仍用 `window.prompt`（本阶段
-    // 无自建输入弹窗的预算），但**带默认值**——空串时才需要教师自己填。
+    // 识别漏了一题，让教师每次手敲缺号既慢又容易敲成下一个冲突号。09c 起用 `usePrompt` 的「手动补题」
+    // 输入框（替掉原生 `window.prompt`），**带默认值**——空串时才需要教师自己填。
     const suggestedNumber = current.sections[sectionId]?.missingNumbers[0];
-    const typed = window.prompt(
-      "新题的题号（与该节已有题号冲突会被服务端拒绝）",
-      suggestedNumber === undefined ? "" : String(suggestedNumber),
-    );
+    const typed = await prompt({
+      title: "手动补题",
+      label: "新题的题号（与该节已有题号冲突会被服务端拒绝）",
+      defaultValue: suggestedNumber === undefined ? "" : String(suggestedNumber),
+      confirmLabel: "补题",
+    });
     if (typed === null) return;
     const number = typed.trim();
     if (!number) return;
@@ -1612,7 +1649,7 @@ function ReviewSession({
         setEditorError(apiError);
       }
     }
-  }, [documentId, queryClient, rawDispatch]);
+  }, [documentId, prompt, queryClient, rawDispatch]);
 
   const reExtractSelected = useCallback(async () => {
     const questionId = stateRef.current.selectedQuestionId;
@@ -1654,7 +1691,15 @@ function ReviewSession({
       rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "没有已入库的题目" });
       return;
     }
-    if (!window.confirm(`把 ${targets.length} 道已入库题目全部移出题库？识别内容会保留。`)) return;
+    if (
+      !(await confirm({
+        title: "全部移出题库",
+        message: `把 ${targets.length} 道已入库题目全部移出题库？识别内容会保留。`,
+        confirmLabel: "全部移出",
+        tone: "danger",
+      }))
+    )
+      return;
     rawDispatch({ type: "BULK_STARTED", action: "remove_all_from_bank" });
     try {
       const result = await opsRef.current.batchUpdateAsync({
@@ -1669,7 +1714,7 @@ function ReviewSession({
     } catch (error) {
       rawDispatch({ type: "BULK_FAILED", message: toReviewApiError(error).detail });
     }
-  }, [documentId, queryClient, rawDispatch]);
+  }, [confirm, documentId, queryClient, rawDispatch]);
 
   /**
    * 单题「保存并通过此题」：把这一题标为已入库并**立即落库**。
@@ -1702,7 +1747,12 @@ function ReviewSession({
         field: "status",
         value: "approved",
       });
-      return await persistQuestions([questionId], { batch: false, emptyMessage: "已通过此题" });
+      return await persistQuestions([questionId], {
+        batch: false,
+        emptyMessage: "已通过此题",
+        toast: true,
+        toastEmpty: true,
+      });
     } finally {
       setApprovingQuestion(false);
     }
@@ -1738,6 +1788,9 @@ function ReviewSession({
       // 会隔着模态把当前页的框选/资产删掉并落库、按回车会隔着模态通过一道题。容器自己知道开没开，
       // 不靠 DOM 嗅探（见上方 ref）。
       if (dialogOpenRef.current) return;
+      // 09c：确认 / 输入框（`useConfirm` / `usePrompt`）不归容器管，开没开容器不知道；它们锁焦点，按键的目标就在
+      // 框里——按目标所在的模态层放行（原生 confirm / prompt 时代浏览器替我们挡住了这些按键）。
+      if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
       // 带修饰键的按键是别的意图（Shift+Delete 是剪切、Ctrl/Alt/Meta+… 是平台/输入法手势、
       // Shift+↑/↓ 是选区），已被上游 `preventDefault` 的事件、IME 组字中的按键也不再处理。
       if (
@@ -1857,7 +1910,14 @@ function ReviewSession({
       rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "全部题目都已在题库中" });
       return;
     }
-    if (!window.confirm(`把当前 ${targets.length} 道尚未入库的题目全部标记为已入库？`)) return;
+    if (
+      !(await confirm({
+        title: "全部标记为已入库",
+        message: `把当前 ${targets.length} 道尚未入库的题目全部标记为已入库？`,
+        confirmLabel: "全部标记",
+      }))
+    )
+      return;
     rawDispatch({ type: "BULK_STARTED", action: "approve_all" });
     try {
       const result = await opsRef.current.batchUpdateAsync({
@@ -1872,14 +1932,14 @@ function ReviewSession({
     } catch (error) {
       rawDispatch({ type: "BULK_FAILED", message: toReviewApiError(error).detail });
     }
-  }, [documentId, queryClient, rawDispatch]);
+  }, [confirm, documentId, queryClient, rawDispatch]);
 
   const deleteDocumentNow = useCallback(    async (mode: DeleteDocumentMode) => {
       const message =
         mode === "with_questions"
           ? "删除这份试卷，并连同它识别出的题目一起删除？已入库的题目也会受影响，且不可恢复。"
           : "删除这份试卷的原始文件与页面图？题库里已入库的题目会保留。";
-      if (!window.confirm(message)) return;
+      if (!(await confirm({ title: "删除试卷", message, confirmLabel: "删除", tone: "danger" }))) return;
       rawDispatch({ type: "SET_SAVE_STATE", status: "saving", message: "正在删除…" });
       try {
         await opsRef.current.deleteDocumentAsync({ mode });
@@ -1892,7 +1952,7 @@ function ReviewSession({
         });
       }
     },
-    [navigate, rawDispatch],
+    [confirm, navigate, rawDispatch],
   );
 
   const submitAnswerImport = useCallback(
@@ -1973,42 +2033,48 @@ function ReviewSession({
             </Link>
             <div>
               <strong>{state.document.name}</strong>
-              <span>
-                审核工作台 · 第 {state.currentPage} 页 / 共 {state.pageOrder.length} 页 ·{" "}
-                {state.questionOrder.length} 题
+              {/* 09c §9.1：两行并成一行——文档类型 / 解析模式从原状态行挪到这行小字里。 */}
+              <span className="review-title-meta">
+                第 {state.currentPage} 页 / 共 {state.pageOrder.length} 页 · {state.questionOrder.length} 题
+                <DataStatusMeta />
               </span>
             </div>
           </div>
 
           <DataProgress approved={approvedCount} />
 
-          <DataSaveControls
-            pendingSectionCount={pendingSectionCount}
-            approving={approving}
-            onSave={saveNow}
-            onApprove={approveNow}
-          />
+          <div className="review-topbar-actions">
+            <DataStatusActions
+              busy={busy}
+              unapprovedCount={unapprovedCount}
+              onImportAnswers={openImport}
+              onOpenDocumentDetails={openDetails}
+              onRemoveAllFromBank={removeAllFromBank}
+              onApproveAll={approveAll}
+              onDeleteDocument={deleteDocumentNow}
+              showConnectors={showConnectors}
+              onToggleConnectors={toggleConnectors}
+            />
+            <DataSaveControls
+              pendingSectionCount={pendingSectionCount}
+              approving={approving}
+              onSave={saveFromButton}
+              onApprove={approveNow}
+            />
+          </div>
         </header>
 
-        <div className="review-status-row no-print">
-          <DataStatusBar
-            busy={busy}
-            unapprovedCount={unapprovedCount}
-            onImportAnswers={openImport}
-            onOpenDocumentDetails={openDetails}
-            onRemoveAllFromBank={removeAllFromBank}
-            onApproveAll={approveAll}
-            onDeleteDocument={deleteDocumentNow}
-            showConnectors={showConnectors}
-            onToggleConnectors={toggleConnectors}
-          />
-          {sseNotice ? (
-            <p className="review-sse-notice" data-sse-notice role="status">
-              {sseNotice}
-            </p>
-          ) : null}
-          <DataBulkNotice />
-        </div>
+        {/* 状态行只在有 SSE 提示或批量回执时出现（一条细行）。 */}
+        {sseNotice || state.bulk.notice ? (
+          <div className="review-status-row no-print">
+            {sseNotice ? (
+              <p className="review-sse-notice" data-sse-notice role="status">
+                {sseNotice}
+              </p>
+            ) : null}
+            <DataBulkNotice />
+          </div>
+        ) : null}
 
         <DataMissingCheckBar
           onRevealQuestion={revealQuestion}
@@ -2078,9 +2144,7 @@ function ReviewSession({
           </div>
         </div>
 
-        {detailsOpen ? (
-          <DocumentDetailsPanel document={state.document} onClose={closeDetails} />
-        ) : null}
+        <DocumentDetailsPanel open={detailsOpen} document={state.document} onClose={closeDetails} />
 
         <AnswerImportDialog
           open={answerOpen}
@@ -2137,6 +2201,13 @@ interface DataSaveControlsProps {
   onApprove: () => void;
 }
 
+/** 保存状态前的标记（09c §9.1）：保存中 → running、已保存 → done、失败 → notice；空闲不画。 */
+const SAVE_MARKS: Partial<Record<ReviewState["saveState"]["status"], StatusKind>> = {
+  saving: "running",
+  saved: "done",
+  error: "notice",
+};
+
 const DataSaveControls = memo(function DataSaveControls({
   pendingSectionCount,
   approving,
@@ -2147,8 +2218,10 @@ const DataSaveControls = memo(function DataSaveControls({
   const dirty = state.dirtyQuestionIds.size;
   const hasUnsaved = dirty > 0 || pendingSectionCount > 0;
   const hint = saveStateText(state, pendingSectionCount);
+  const mark = SAVE_MARKS[state.saveState.status];
   return (
     <div className="header-actions review-save-controls">
+      {mark ? <StatusMark kind={mark} label={hint} size={16} className="review-save-mark" /> : null}
       <span
         className={`review-save-state${state.saveState.status === "error" ? " danger" : ""}`}
         data-save-status={state.saveState.status}
@@ -2179,7 +2252,13 @@ const DataSaveControls = memo(function DataSaveControls({
   );
 });
 
-interface DataStatusBarProps {
+/** 标题下那行小字里的文档类型 / 解析模式 / 统计（09c §9.1，原状态行左半）。 */
+const DataStatusMeta = memo(function DataStatusMeta() {
+  const { state } = useReviewData();
+  return <ReviewStatusMeta document={state.document} stats={state.stats} />;
+});
+
+interface DataStatusActionsProps {
   busy: boolean;
   /** 还没入库的题数——批量「全部标记为已入库」的文案与禁用态。 */
   unapprovedCount: number;
@@ -2192,7 +2271,8 @@ interface DataStatusBarProps {
   onToggleConnectors: (next: boolean) => void;
 }
 
-const DataStatusBar = memo(function DataStatusBar({
+/** 顶栏右侧：「采纳全部…」、缩放、视图、更多（09c §9.1，原状态行右半）。 */
+const DataStatusActions = memo(function DataStatusActions({
   busy,
   unapprovedCount,
   onImportAnswers,
@@ -2202,12 +2282,10 @@ const DataStatusBar = memo(function DataStatusBar({
   onDeleteDocument,
   showConnectors,
   onToggleConnectors,
-}: DataStatusBarProps) {
+}: DataStatusActionsProps) {
   const { state, dispatch } = useReviewData();
   return (
-    <ReviewStatusBar
-      document={state.document}
-      stats={state.stats}
+    <ReviewStatusActions
       zoom={state.zoom}
       dispatch={dispatch}
       onImportAnswers={onImportAnswers}
@@ -2594,7 +2672,7 @@ const DataMergeNotice = memo(function DataMergeNotice({
   busy: boolean;
   onOptOut: (questionId: string) => Promise<void>;
   onSetMain: (questionId: string) => Promise<void>;
-  confirmLeave: () => boolean;
+  confirmLeave: () => Promise<boolean>;
 }) {
   const { state } = useReviewData();
   const question =
@@ -2648,10 +2726,8 @@ const DataEditorActions = memo(function DataEditorActions({
           {error.detail}
         </p>
       ) : null}
-      <div className="editor-action-buttons">
-        <button type="button" className="btn btn-small" data-review-manual-insert onClick={onManualInsert}>
-          <FilePlus2 size={13} /> 手动补题
-        </button>
+      {/* 09c §9.1：主按钮单独一行；次级按钮一行；放不下的收进「更多」（与顶栏更多菜单同款）。 */}
+      <div className="editor-action-buttons editor-action-primary">
         <button
           type="button"
           className="btn btn-small btn-primary"
@@ -2666,6 +2742,11 @@ const DataEditorActions = memo(function DataEditorActions({
         >
           <Check size={13} /> {approvingQuestion ? "保存中…" : "保存并通过此题"}
         </button>
+      </div>
+      <div className="editor-action-buttons editor-action-secondary">
+        <button type="button" className="btn btn-small" data-review-manual-insert onClick={onManualInsert}>
+          <FilePlus2 size={13} /> 手动补题
+        </button>
         <button
           type="button"
           className={`btn btn-small${adjusted ? " btn-primary" : ""}`}
@@ -2676,16 +2757,29 @@ const DataEditorActions = memo(function DataEditorActions({
         >
           <RefreshCw size={13} /> {reextracting ? "识别中…" : "按新题框重新识别"}
         </button>
-        <button
-          type="button"
-          className="btn btn-small"
-          data-review-create-material
-          disabled={!question}
-          title="把本节里共用同一段材料的几道小题设为一组（阅读材料、实验情境……）"
-          onClick={onCreateMaterial}
-        >
-          <Layers size={13} /> 设为共用材料
-        </button>
+        <details className="review-more-menu editor-action-more">
+          <summary className="btn btn-small">
+            <MoreHorizontal size={13} /> 更多
+          </summary>
+          <div>
+            <button
+              type="button"
+              data-review-create-material
+              disabled={!question}
+              title="把本节里共用同一段材料的几道小题设为一组（阅读材料、实验情境……）"
+              onClick={(event) => {
+                event.currentTarget.closest("details")?.removeAttribute("open");
+                onCreateMaterial();
+              }}
+            >
+              <Layers size={14} />
+              <span>
+                <strong>设为共用材料</strong>
+                <small>把共用同一段材料的几道小题设为一组</small>
+              </span>
+            </button>
+          </div>
+        </details>
       </div>
     </div>
   );
@@ -2744,6 +2838,7 @@ function ViewCropPreview() {
 // ---------------------------------------------------------------------------
 
 interface DocumentDetailsPanelProps {
+  open: boolean;
   document: ReviewDocument;
   onClose: () => void;
 }
@@ -2752,7 +2847,7 @@ function detailRow(label: string, value: string | number | null): { label: strin
   return { label, value: value === null || value === "" ? "—" : String(value) };
 }
 
-function DocumentDetailsPanel({ document, onClose }: DocumentDetailsPanelProps) {
+function DocumentDetailsPanel({ open, document, onClose }: DocumentDetailsPanelProps) {
   const rows = [
     detailRow("文档名称", document.name),
     detailRow("文档类型", document.contentKind ? (KIND_LABELS[document.contentKind] ?? document.contentKind) : null),
@@ -2766,35 +2861,36 @@ function DocumentDetailsPanel({ document, onClose }: DocumentDetailsPanelProps) 
     detailRow("教材", document.sourceTextbook),
     detailRow("学校", document.sourceSchool),
   ];
+  // 09c §8.3：手写弹窗换成共用 Dialog（portal 到 body、锁焦点、Esc 关）；原类名 `delete-dialog` 挂在 className 上。
   return (
-    <div className="delete-dialog-backdrop">
-      <div className="delete-dialog" role="dialog" aria-modal="true" aria-label="试卷详情">
-        <button type="button" className="dialog-close" onClick={onClose} aria-label="关闭">
-          ×
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="试卷详情"
+      size="md"
+      className="delete-dialog"
+      footer={
+        <button type="button" className="btn" onClick={onClose}>
+          关闭
         </button>
-        <h2>试卷详情</h2>
-        <dl className="review-doc-details">
-          {rows.map((row) => (
-            <div key={row.label}>
-              <dt>{row.label}</dt>
-              <dd>{row.value}</dd>
-            </div>
-          ))}
-        </dl>
-        {/*
-          契约事实：生成契约里没有 `PATCH /documents/{id}`（`patch?: never`），改文档元信息的写路径
-          本阶段不存在。这里如实说明，而不是摆一排输入框配一个不会生效的保存按钮。
-        */}
-        <p className="answer-import-warning">
-          本阶段暂不支持修改：后端契约里还没有改文档元信息的写端点（`PATCH /documents/…`
-          尚未合并）。上述信息请在导入时填写，修改能力随该端点一起落地。
-        </p>
-        <div className="answer-import-actions">
-          <button type="button" className="btn" onClick={onClose}>
-            关闭
-          </button>
-        </div>
-      </div>
-    </div>
+      }
+    >
+      <dl className="review-doc-details">
+        {rows.map((row) => (
+          <div key={row.label}>
+            <dt>{row.label}</dt>
+            <dd>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {/*
+        契约事实：生成契约里没有 `PATCH /documents/{id}`（`patch?: never`），改文档元信息的写路径
+        本阶段不存在。这里如实说明，而不是摆一排输入框配一个不会生效的保存按钮。
+      */}
+      <p className="answer-import-warning">
+        本阶段暂不支持修改：后端契约里还没有改文档元信息的写端点（`PATCH /documents/…`
+        尚未合并）。上述信息请在导入时填写，修改能力随该端点一起落地。
+      </p>
+    </Dialog>
   );
 }
