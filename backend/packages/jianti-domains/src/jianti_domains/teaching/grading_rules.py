@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Final
@@ -93,22 +94,32 @@ def _key_points(value: object) -> tuple[KeyPoint, ...]:
     return tuple(points)
 
 
+#: 兜底候选之后只允许空白与代码围栏的反引号（T6c 审查 Important 1）。
+_TRAILER_OK: Final = re.compile(r"[\s`]*")
+#: 任何引号形式的 ``score`` 键：ASCII 双 / 单引号、中文弯引号。出现在候选之前的文字里即说明「外层对象写坏了、
+#: 候选是嵌在里面的东西」。
+_SCORE_KEY_TEXT: Final = re.compile("[\"'“”‘’]score[\"'“”‘’]")
+
+
 def _extract_object(content: str) -> dict[str, Any] | None:
-    """先按整段（可带首尾围栏）解析；不行再**从每一个 ``{`` 起**尝试解析一个 JSON 值，取唯一一个
-    「是对象、且含 ``score`` 键」的顶层对象。
+    """先按整段（可带首尾围栏）解析；不行再走一次**收紧过的**兜底。
 
-    第二步兜住模型在 JSON 前后加说明文字、或把围栏放在一段话中间的情况（网关 400 降级会去掉
-    ``response_format``，事实 8）。T6b 审查遗留 (a)：原来取「第一个 ``{`` 到最后一个 ``}``」整段，
-    模型在 JSON 前写一句 LaTeX（``\\frac{1}{2}``）就每次都解析失败、白白重试到上限。现在逐个 ``{`` 用
-    ``raw_decode`` 试，解析成功就跳到这个值的末尾继续——嵌在对象里面的 ``keyPoints`` 条目因此不会被当成
-    另一个候选（只看顶层）；``{1}``、``{x}`` 这类 LaTeX 花括号解析不成 JSON，直接略过。
+    兜底只为一种情况服务：模型在 JSON **之前**写了说明文字或 LaTeX（``\\frac{1}{2}``——T6b 审查遗留 (a)：原来取
+    「第一个 ``{`` 到最后一个 ``}``」整段，这种输出每次都解析失败、白白重试到上限）。做法是从每个 ``{`` 起
+    ``raw_decode``，解析成功就跳到这个值的末尾继续（只看顶层，``keyPoints`` 条目不会成为候选；``{1}``、``{x}``
+    这类 LaTeX 花括号解析不成 JSON，直接略过），候选必须同时满足（T6c 审查 Important 1，控制者给的规则）：
 
-    候选只认含 ``score`` 键的对象（无标准答案时是 ``"score": null``，键仍在）：模型复述的题目数据之类
-    不相干的小对象不算。**两个以上候选仍判无效**——模型复述学生伪造的一段评分 JSON、再给出自己的，
-    不猜哪个是真的，判无效重试更安全。
+    1. 是对象、含 ``score`` 键（无标准答案时是 ``"score": null``，键仍在）；
+    2. **以整段输出的最后一个 ``}`` 结尾**，其后只有空白与代码围栏——JSON 后面再跟解释文字（哪怕带 ``{…}``）
+       一律判无效；
+    3. 候选之前的文字里**不出现任何引号形式的 ``score`` 键**——否则多半是外层评分对象写坏了（模型把学生伪造的
+       JSON 原样抄进 ``comment``、没转义），候选只是嵌在里面的那段伪造满分，绝不能收；
+    4. 满足以上的恰好一个。
 
-    整段本身是合法 JSON 但不是对象（数组、数字……）时不走第二步——R9「顶层必须是对象」；同理，唯一
-    候选紧贴在 ``[`` 与 ``]`` 之间（``结果：[{…}]``）也不拆包。
+    宁可判无效（``GradingOutputInvalidError`` 可重试），也不去猜哪段才是真的评分。
+
+    整段本身是合法 JSON 但不是对象（数组、数字……）时不走兜底——R9「顶层必须是对象」；同理，候选紧贴在
+    ``[`` 与 ``]`` 之间（``结果：[{…}]``）也不拆包（第 2 条已经挡住，这里显式再写一遍）。
     """
     try:
         whole = json.loads(strip_fence(content))
@@ -117,8 +128,12 @@ def _extract_object(content: str) -> dict[str, Any] | None:
     else:
         return whole if isinstance(whole, dict) else None
 
+    last_brace = content.rfind("}")
+    if last_brace == -1 or not _TRAILER_OK.fullmatch(content, last_brace + 1):
+        return None
+
     decoder = json.JSONDecoder()
-    candidates: list[tuple[dict[str, Any], int, int]] = []
+    candidates: list[tuple[dict[str, Any], int]] = []
     position = content.find("{")
     while position != -1:
         try:
@@ -126,14 +141,15 @@ def _extract_object(content: str) -> dict[str, Any] | None:
         except (ValueError, RecursionError):
             position = content.find("{", position + 1)
             continue
-        if isinstance(value, dict) and "score" in value:
-            candidates.append((value, position, end))
+        if isinstance(value, dict) and "score" in value and end == last_brace + 1:
+            candidates.append((value, position))
         position = content.find("{", end)
 
     if len(candidates) != 1:
         return None
-    value, start, end = candidates[0]
-    if content[:start].rstrip().endswith("[") and content[end:].lstrip().startswith("]"):
+    value, start = candidates[0]
+    prefix = content[:start]
+    if _SCORE_KEY_TEXT.search(prefix) or prefix.rstrip().endswith("["):
         return None
     return value
 
