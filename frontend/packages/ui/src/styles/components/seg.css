@@ -1,6 +1,6 @@
 /* 09c §4.1 SegmentedControl（样张「分段控件 / 页签」一节） */
 .ui-seg { position: relative; display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--surface-3); }
-.ui-seg > button { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500; cursor: pointer; transition: color var(--dur-1) var(--ease-out); }
+.ui-seg > button { position: relative; display: inline-flex; flex-shrink: 0; white-space: nowrap; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500; cursor: pointer; transition: color var(--dur-1) var(--ease-out); }
 .ui-seg > button:hover, .ui-seg > button.active { color: var(--text); }
 .ui-seg-ind { position: absolute; inset: 0; z-index: 0; border-radius: 6px; background: var(--surface); box-shadow: var(--shadow-1); }
 .ui-seg-label, .ui-seg-count { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; }

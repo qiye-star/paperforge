@@ -177,7 +177,7 @@
 .explorer-empty { padding: 48px 16px; }
 
 /* ---- 浮动操作条（样张 .floatbar 的题库内容） ---- */
-.bank-selection-bar .question-basket-trigger { display: inline-flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
+.bank-selection-bar .question-basket-trigger { display: inline-flex; flex-shrink: 0; white-space: nowrap; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
 .bank-selection-bar .question-basket-trigger:hover { background: var(--chrome-hover); }
 .bank-selection-bar .sel b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .bank-selection-bar .move-selected { display: inline-flex; }

@@ -1,3 +1,5 @@
 /* 09c §4.11 FloatingBar（样张「浮动操作条（磨砂）」一节） */
 .ui-floatbar { position: fixed; left: calc(var(--side-w, 0px) + (100vw - var(--side-w, 0px)) / 2); bottom: 24px; z-index: 30; display: flex; align-items: center; gap: 6px; max-width: calc(100vw - var(--side-w, 0px) - 48px); padding: 6px 6px 6px 16px; border: 1px solid var(--chrome-line); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
 .ui-floatbar .ui-floatbar-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--line); }
+/* 窄屏时条内文字不折行（「已选 N 道」「查看、排序」曾竖排）：子项不收缩，文字不换行 */
+.ui-floatbar > * { flex-shrink: 0; white-space: nowrap; }
