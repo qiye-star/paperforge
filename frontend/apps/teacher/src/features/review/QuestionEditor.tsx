@@ -107,7 +107,7 @@ export interface QuestionEditorProps {
    */
   onTagsSettled?: (questionId: string) => void;
   /**
-   * 所在文档——采纳/忽略「AI 建议」成功后失效 `qk.documentReview(documentId)`，让建议清单由服务端给
+   * 所在文档——采纳/忽略「自动建议」成功后失效 `qk.documentReview(documentId)`，让建议清单由服务端给
    * 权威状态（审核台 MERGE 合并）。不传时只做本地更新。
    */
   documentId?: string;
@@ -238,7 +238,7 @@ export function QuestionEditor({
   const acceptSuggestion = useAcceptTagSuggestion(question.id, documentId);
   const dismissSuggestion = useDismissTagSuggestion(question.id, documentId);
   /**
-   * 「AI 建议」操作失败的提示——记住是哪道题出的错：两个 mutation 实例在题与题之间复用，只看
+   * 「自动建议」操作失败的提示——记住是哪道题出的错：两个 mutation 实例在题与题之间复用，只看
    * `isError` 会把上一题的失败挂到下一题头上。
    */
   const [suggestionError, setSuggestionError] = useState<{ questionId: string; message: string } | null>(
@@ -304,7 +304,7 @@ export function QuestionEditor({
   };
 
   /**
-   * 采纳一条「AI 建议」（10d §四）：服务端挂上（来源记 manual）并删掉建议，回执是**整题**标签——
+   * 采纳一条「自动建议」（10d §四）：服务端挂上（来源记 manual）并删掉建议，回执是**整题**标签——
    * 直接用它替换本地标签（`APPLY_SERVER_TAGS`，不标脏：已经落库了），再把这条建议移掉。
    * 不做乐观更新：按钮在请求期间禁用，失败时建议原样留着，再点一次就是重试。
    */
@@ -319,7 +319,7 @@ export function QuestionEditor({
       onError: (error) => setSuggestionError({ questionId, message: tagErrorMessage(error) }),
     });
   };
-  /** 忽略一条「AI 建议」：服务端删掉建议（题上的标签不受影响），成功后本地移掉这枚 chip。 */
+  /** 忽略一条「自动建议」：服务端删掉建议（题上的标签不受影响），成功后本地移掉这枚 chip。 */
   const dismissTagSuggestion = (suggestionId: string) => {
     const questionId = question.id;
     setSuggestionError(null);
@@ -492,7 +492,7 @@ export function QuestionEditor({
           {question.tags.length === 0 ? <small className="hint">本题还没有标签</small> : null}
         </div>
         {/*
-          「AI 建议」（10d §四）：置信度不够、没有直接挂上的标签，教师逐个采纳或忽略。名字 + 置信度；
+          「自动建议」（10d §四）：置信度不够、没有直接挂上的标签，教师逐个采纳或忽略。名字 + 置信度；
           `reason` 放进 title（悬停可见），不占版面。与下面的目录候选（`.tag-suggestions`）是两回事。
         */}
         {question.tagSuggestions.length > 0 ? (
