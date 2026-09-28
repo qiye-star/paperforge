@@ -11,6 +11,8 @@ export default mergeConfig(
   defineConfig({
     test: {
       restoreMocks: true,
+      // 13 Phase B：DOM 测试挂真 @jianti/ui 组件（motion），照教师端关掉动画。
+      setupFiles: ["./src/test-setup.ts"],
     },
   }),
 );

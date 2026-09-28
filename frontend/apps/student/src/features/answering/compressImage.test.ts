@@ -13,7 +13,7 @@ describe("compressImage", () => {
     const drawImage = vi.fn();
     const resultBlob = new Blob(["jpeg-bytes"], { type: "image/jpeg" });
     const toBlob = vi.fn(async () => resultBlob);
-    const fakeCanvas = { getContext: vi.fn(() => ({ drawImage })), toBlob };
+    const fakeCanvas = { getContext: vi.fn(() => ({ fillStyle: "", fillRect: vi.fn(), drawImage })), toBlob };
     const createCanvas = vi.fn(() => fakeCanvas);
     const createBitmap = vi.fn(async () => fakeBitmap);
     const deps: CompressImageDeps = { createBitmap, createCanvas };
@@ -40,7 +40,7 @@ describe("compressImage", () => {
     const drawImage = vi.fn();
     const resultBlob = new Blob(["jpeg-bytes"], { type: "image/jpeg" });
     const toBlob = vi.fn(async () => resultBlob);
-    const createCanvas = vi.fn(() => ({ getContext: () => ({ drawImage }), toBlob }));
+    const createCanvas = vi.fn(() => ({ getContext: () => ({ fillStyle: "", fillRect: vi.fn(), drawImage }), toBlob }));
     const createBitmap = vi.fn(async () => fakeBitmap);
 
     const file = new Blob([new Uint8Array(11 * 1024 * 1024)], { type: "image/png" });
@@ -51,10 +51,27 @@ describe("compressImage", () => {
     expect(result.contentType).toBe("image/jpeg");
   });
 
-  it("拿不到 2D 上下文时抛错", async () => {
-    const createBitmap = vi.fn(async () => ({ width: 100, height: 100 }));
+  it("拿不到 2D 上下文时抛错，位图照样释放", async () => {
+    const close = vi.fn();
+    const createBitmap = vi.fn(async () => ({ width: 100, height: 100, close }));
     const createCanvas = vi.fn(() => ({ getContext: () => null, toBlob: vi.fn() }));
 
     await expect(compressImage(new Blob(["x"]), { createBitmap, createCanvas })).rejects.toThrow();
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("M5：转 JPEG 前先铺满白底，再画位图（透明 PNG 不会变黑底）", async () => {
+    const order: string[] = [];
+    const ctx = {
+      fillStyle: "" as unknown,
+      fillRect: vi.fn((x: number, y: number, w: number, h: number) => order.push(`fill:${String(ctx.fillStyle)}:${x},${y},${w},${h}`)),
+      drawImage: vi.fn(() => order.push("draw")),
+    };
+    const createBitmap = vi.fn(async () => ({ width: 800, height: 600 }));
+    const createCanvas = vi.fn(() => ({ getContext: () => ctx, toBlob: vi.fn(async () => new Blob(["j"])) }));
+
+    await compressImage(new Blob(["png"], { type: "image/png" }), { createBitmap, createCanvas });
+
+    expect(order).toEqual(["fill:#fff:0,0,800,600", "draw"]);
   });
 });

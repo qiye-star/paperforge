@@ -17,10 +17,18 @@ export interface CompressImageBitmapLike {
   close?: () => void;
 }
 
-/** 2D 绘图上下文的最小形状，够 `drawImage` 把位图画到目标尺寸即可。 */
+/** 2D 绘图上下文的最小形状：先铺白底（`fillStyle` + `fillRect`），再 `drawImage` 把位图画到目标尺寸。 */
 export interface CompressImageDrawContext {
+  fillStyle: unknown;
+  fillRect(x: number, y: number, width: number, height: number): void;
   drawImage(bitmap: CompressImageBitmapLike, dx: number, dy: number, dWidth: number, dHeight: number): void;
 }
+
+/**
+ * JPEG 没有透明通道：透明 PNG（截图、手写板导出）直接画到空画布再转 JPEG，透明处会变成黑底（M5）。
+ * 转码前先铺一层白底——这是「纸」的颜色，不是界面色，所以写死 `#fff` 而不是读令牌。
+ */
+const JPEG_BACKGROUND = "#fff";
 
 /** `createCanvas` 返回的最小形状：能拿 2D 上下文、能导出成 Blob。 */
 export interface CompressImageCanvasLike {
@@ -79,12 +87,18 @@ export async function compressImage(file: Blob, deps: CompressImageDeps = defaul
   const bitmap = await deps.createBitmap(file);
   const { width, height } = planResize(bitmap.width, bitmap.height, MAX_ANSWER_IMAGE_SIDE);
   const canvas = deps.createCanvas(width, height);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    throw new Error("无法获取画布的 2D 绘图上下文");
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("无法获取画布的 2D 绘图上下文");
+    }
+    ctx.fillStyle = JPEG_BACKGROUND;
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, width, height);
+  } finally {
+    // 拿不到上下文时也要释放位图（M6 的后半句）。
+    bitmap.close?.();
   }
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close?.();
   const blob = await canvas.toBlob("image/jpeg", ANSWER_IMAGE_QUALITY);
   return { blob, width, height, contentType: "image/jpeg" };
 }
