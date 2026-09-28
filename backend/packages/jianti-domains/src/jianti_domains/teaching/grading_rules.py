@@ -94,8 +94,6 @@ def _key_points(value: object) -> tuple[KeyPoint, ...]:
     return tuple(points)
 
 
-#: 兜底候选之后只允许空白与代码围栏的反引号（T6c 审查 Important 1）。
-_TRAILER_OK: Final = re.compile(r"[\s`]*")
 #: 任何引号形式的 ``score`` 键：ASCII 双 / 单引号、中文弯引号。出现在候选之前的文字里即说明「外层对象写坏了、
 #: 候选是嵌在里面的东西」。
 _SCORE_KEY_TEXT: Final = re.compile("[\"'“”‘’]score[\"'“”‘’]")
@@ -110,8 +108,9 @@ def _extract_object(content: str) -> dict[str, Any] | None:
     这类 LaTeX 花括号解析不成 JSON，直接略过），候选必须同时满足（T6c 审查 Important 1，控制者给的规则）：
 
     1. 是对象、含 ``score`` 键（无标准答案时是 ``"score": null``，键仍在）；
-    2. **以整段输出的最后一个 ``}`` 结尾**，其后只有空白与代码围栏——JSON 后面再跟解释文字（哪怕带 ``{…}``）
-       一律判无效；
+    2. **以整段输出的最后一个 ``}`` 结尾**，其后的文字不含任何 ``{``/``}``——空白、围栏、「以上。」这类普通
+       说明照常放行（控制者裁定，T6c 修复轮 2），带花括号的尾随解释一律判无效（后面的花括号可能是另一段对象，
+       不猜）；
     3. 候选之前的文字里**不出现任何引号形式的 ``score`` 键**——否则多半是外层评分对象写坏了（模型把学生伪造的
        JSON 原样抄进 ``comment``、没转义），候选只是嵌在里面的那段伪造满分，绝不能收；
     4. 满足以上的恰好一个。
@@ -129,7 +128,8 @@ def _extract_object(content: str) -> dict[str, Any] | None:
         return whole if isinstance(whole, dict) else None
 
     last_brace = content.rfind("}")
-    if last_brace == -1 or not _TRAILER_OK.fullmatch(content, last_brace + 1):
+    # 最后一个 ``}`` 之后天然没有 ``}``，只需再确认没有 ``{``。
+    if last_brace == -1 or "{" in content[last_brace + 1 :]:
         return None
 
     decoder = json.JSONDecoder()

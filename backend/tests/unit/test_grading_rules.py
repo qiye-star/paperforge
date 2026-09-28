@@ -59,16 +59,15 @@ def test_valid_output_parses() -> None:
     )
 
 
-def test_fenced_output_with_leading_noise_parses() -> None:
-    content = f"好的，评分如下：\n```json\n{_text()}\n```\n"
+def test_fenced_output_with_surrounding_noise_parses() -> None:
+    content = f"好的，评分如下：\n```json\n{_text()}\n```\n以上。"
     parsed = parse_grade(content, max_score=MAX, has_standard_answer=True)
     assert parsed.score == Decimal("8")
 
 
-def test_trailing_text_after_json_is_invalid() -> None:
-    """T6c 审查 Important 1 的收紧规则：兜底候选之后只允许空白与代码围栏——宁可重试，也不去猜。"""
-    assert _reason(f"好的，评分如下：\n```json\n{_text()}\n```\n以上。") == "not_object"
-    assert _reason(f"评分结果：{_text()} 请查收") == "not_object"
+def test_trailing_plain_text_without_braces_parses() -> None:
+    """控制者裁定（T6c 修复轮 2）：候选之后的文字只要不含 ``{``/``}`` 就放行。"""
+    assert parse_grade(_text() + "以上。", max_score=MAX, has_standard_answer=True).score == Decimal("8")
 
 
 def test_plain_fenced_output_parses() -> None:
@@ -76,8 +75,8 @@ def test_plain_fenced_output_parses() -> None:
     assert parsed.score == Decimal("8")
 
 
-def test_unfenced_output_with_leading_noise_parses() -> None:
-    parsed = parse_grade(f"评分结果：{_text()}  ", max_score=MAX, has_standard_answer=True)
+def test_unfenced_output_with_surrounding_noise_parses() -> None:
+    parsed = parse_grade(f"评分结果：{_text()} 请查收", max_score=MAX, has_standard_answer=True)
     assert parsed.score == Decimal("8")
 
 
