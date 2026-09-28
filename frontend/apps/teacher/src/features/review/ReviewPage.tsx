@@ -110,7 +110,7 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { Dispatch, RefObject } from "react";
+import type { Dispatch, ReactNode, RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ArrowLeft, Check, FilePlus2, Layers, MoreHorizontal, RefreshCw, Save } from "lucide-react";
@@ -2037,13 +2037,14 @@ function ReviewSession({
             <Link className="icon-btn" to="/" aria-label="返回上传工作台" title="返回上传工作台">
               <ArrowLeft size={16} />
             </Link>
-            <div>
-              <strong>{state.document.name}</strong>
+            {/* 窄于约 1100px 时标题块跟着收缩、两行各自省略号，不再压到右侧按钮下面；完整文字在 title 里。 */}
+            <div className="review-title-text">
+              <strong title={state.document.name}>{state.document.name}</strong>
               {/* 09c §9.1：两行并成一行——文档类型 / 解析模式从原状态行挪到这行小字里。 */}
-              <span className="review-title-meta">
+              <TitleMeta>
                 第 {state.currentPage} 页 / 共 {state.pageOrder.length} 页 · {state.questionOrder.length} 题
                 <DataStatusMeta />
-              </span>
+              </TitleMeta>
             </div>
           </div>
 
@@ -2259,6 +2260,22 @@ const DataSaveControls = memo(function DataSaveControls({
 });
 
 /** 标题下那行小字里的文档类型 / 解析模式 / 统计（09c §9.1，原状态行左半）。 */
+/** 标题下那行小字：会被省略号截断，`title` 同步成渲染出来的完整文字（里面有子组件拼的段落，只能读 DOM）。 */
+function TitleMeta({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const text = (element.textContent ?? "").trim();
+    if (element.title !== text) element.title = text;
+  });
+  return (
+    <span ref={ref} className="review-title-meta">
+      {children}
+    </span>
+  );
+}
+
 const DataStatusMeta = memo(function DataStatusMeta() {
   const { state } = useReviewData();
   return <ReviewStatusMeta document={state.document} stats={state.stats} />;

@@ -1095,6 +1095,20 @@ async function settleReveal(): Promise<void> {
   });
 }
 
+describe("ReviewPage · 顶栏标题块", () => {
+  it("文档名与小字行放在可收缩的标题块里，各自带完整文字的 title（窄屏被省略号截断时可看全）", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+    const block = requireElement(".review-title .review-title-text");
+    const name = block.querySelector("strong")!;
+    expect(name.title).toBe(name.textContent);
+    const meta = block.querySelector<HTMLElement>(".review-title-meta")!;
+    expect(meta.textContent).toMatch(/^第 1 页 \/ 共 \d+ 页/);
+    expect(meta.title).toBe((meta.textContent ?? "").trim());
+  });
+});
+
 describe("ReviewPage · 10d 定位与反向同步", () => {
   it("左侧点题：选中 + 首段框顶滚到舞台视口 20% 处，并在那个框上播高亮", async () => {
     addTagsRoute();
