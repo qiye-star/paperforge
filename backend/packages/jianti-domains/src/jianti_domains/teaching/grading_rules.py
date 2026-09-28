@@ -3,7 +3,7 @@
 顺序：去围栏与前后杂字（``_extract_object``）→ 顶层必须是对象 → ``score`` 为有限数且
 ``0 ≤ score ≤ maxScore`` → ``maxScore`` 等于输入 → ``keyPoints`` 1~12 条（``point`` 1~200 字、
 ``earned`` 布尔）→ ``comment`` 1~500 字 → ``confidence`` ∈ [0, 1]。
-分数向下取到 0.5 的整数倍，置信度向下取到千分位。
+分数向下取到 0.5 的整数倍（``scoring.quantize_half``，与多选部分分同一个函数），置信度向下取到千分位。
 任何一条不过都抛 ``GradingOutputInvalidError``（502，可重试，按运行级退避），
 ``extra["reason"]`` 标明是哪一条——调用方与测试按 ``reason`` 区分，不按文案（后端硬规则）。
 
@@ -35,15 +35,14 @@ from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Final
 
 from jianti_core.errors import GradingOutputInvalidError
-from jianti_domains.json_output import bounded_text, parse_json_object, strip_fence
+from jianti_domains.json_output import bounded_text, strip_fence
+from jianti_domains.teaching.scoring import quantize_half
 
 MIN_KEY_POINTS: Final = 1
 MAX_KEY_POINTS: Final = 12
 KEY_POINT_MAX_LENGTH: Final = 200
 COMMENT_MAX_LENGTH: Final = 500
 
-_HALF: Final = Decimal("0.5")
-_CENTS: Final = Decimal("0.01")
 #: ``submission_scores.ai_confidence`` 是 ``Numeric(4,3)``。
 _CONFIDENCE_STEP: Final = Decimal("0.001")
 
@@ -80,14 +79,6 @@ def _finite_number(value: object) -> Decimal | None:
     return Decimal(str(value))
 
 
-def _quantize_half(value: Decimal) -> Decimal:
-    """向下取到 0.5 的整数倍、保留两位（全局约束「自动给分的分数也取到 0.5 的整数倍」）。
-
-    与 ``scoring.quantize_half`` 同一条规则；``scoring`` 由并行任务落地，本模块先不依赖它。
-    """
-    return ((value / _HALF).to_integral_value(rounding=ROUND_FLOOR) * _HALF).quantize(_CENTS)
-
-
 def _key_points(value: object) -> tuple[KeyPoint, ...]:
     if not isinstance(value, list) or not MIN_KEY_POINTS <= len(value) <= MAX_KEY_POINTS:
         raise _invalid("key_points", f"得分要点须为 {MIN_KEY_POINTS}~{MAX_KEY_POINTS} 条")
@@ -103,15 +94,21 @@ def _key_points(value: object) -> tuple[KeyPoint, ...]:
 
 
 def _extract_object(content: str) -> dict[str, Any] | None:
-    """先按整段（可带首尾围栏）解析；不行再取「第一个 ``{`` 到最后一个 ``}``」整段解析一次。
+    """先按整段（可带首尾围栏）解析；不行再**从每一个 ``{`` 起**尝试解析一个 JSON 值，取唯一一个
+    「是对象、且含 ``score`` 键」的顶层对象。
 
     第二步兜住模型在 JSON 前后加说明文字、或把围栏放在一段话中间的情况（网关 400 降级会去掉
-    ``response_format``，事实 8）。**不**逐个 ``{`` 扫描去捞第一个能解析的对象：那样会捞到嵌套在里面的
-    ``keyPoints`` 条目，或者捞到模型复述的、学生伪造的一段评分 JSON——出现两个顶层对象时首尾之间的整段
-    必然解析失败，判无效重试，比猜哪个才是真的安全。
+    ``response_format``，事实 8）。T6b 审查遗留 (a)：原来取「第一个 ``{`` 到最后一个 ``}``」整段，
+    模型在 JSON 前写一句 LaTeX（``\\frac{1}{2}``）就每次都解析失败、白白重试到上限。现在逐个 ``{`` 用
+    ``raw_decode`` 试，解析成功就跳到这个值的末尾继续——嵌在对象里面的 ``keyPoints`` 条目因此不会被当成
+    另一个候选（只看顶层）；``{1}``、``{x}`` 这类 LaTeX 花括号解析不成 JSON，直接略过。
 
-    整段本身是合法 JSON 但不是对象（数组、数字……）时不走第二步——R9「顶层必须是对象」；同理，截出来的
-    对象紧贴在 ``[`` 与 ``]`` 之间（``结果：[{…}]``）也不拆包。
+    候选只认含 ``score`` 键的对象（无标准答案时是 ``"score": null``，键仍在）：模型复述的题目数据之类
+    不相干的小对象不算。**两个以上候选仍判无效**——模型复述学生伪造的一段评分 JSON、再给出自己的，
+    不猜哪个是真的，判无效重试更安全。
+
+    整段本身是合法 JSON 但不是对象（数组、数字……）时不走第二步——R9「顶层必须是对象」；同理，唯一
+    候选紧贴在 ``[`` 与 ``]`` 之间（``结果：[{…}]``）也不拆包。
     """
     try:
         whole = json.loads(strip_fence(content))
@@ -119,12 +116,26 @@ def _extract_object(content: str) -> dict[str, Any] | None:
         pass
     else:
         return whole if isinstance(whole, dict) else None
-    start, end = content.find("{"), content.rfind("}")
-    if start == -1 or end < start:
+
+    decoder = json.JSONDecoder()
+    candidates: list[tuple[dict[str, Any], int, int]] = []
+    position = content.find("{")
+    while position != -1:
+        try:
+            value, end = decoder.raw_decode(content, position)
+        except (ValueError, RecursionError):
+            position = content.find("{", position + 1)
+            continue
+        if isinstance(value, dict) and "score" in value:
+            candidates.append((value, position, end))
+        position = content.find("{", end)
+
+    if len(candidates) != 1:
         return None
-    if content[:start].rstrip().endswith("[") and content[end + 1 :].lstrip().startswith("]"):
+    value, start, end = candidates[0]
+    if content[:start].rstrip().endswith("[") and content[end:].lstrip().startswith("]"):
         return None
-    return parse_json_object(content[start : end + 1])
+    return value
 
 
 def parse_grade(content: str, *, max_score: Decimal, has_standard_answer: bool) -> ParsedGrade:
@@ -156,7 +167,7 @@ def parse_grade(content: str, *, max_score: Decimal, has_standard_answer: bool) 
         raise _invalid("confidence", "置信度须在 0 到 1 之间")
 
     return ParsedGrade(
-        score=_quantize_half(score) if score is not None else None,
+        score=quantize_half(score) if score is not None else None,
         comment=comment,
         key_points=key_points,
         # 向下取：0.6999 不能被四舍五入成 0.700 而躲过低置信度高亮（LOW_CONFIDENCE_THRESHOLD）。

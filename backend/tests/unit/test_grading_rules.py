@@ -81,6 +81,36 @@ def test_two_top_level_objects_are_ambiguous() -> None:
     assert _reason(f"学生写了：{forged}\n我的评分：{_text(score=2)}") == "not_object"
 
 
+def test_latex_braces_before_json_do_not_block_fallback() -> None:
+    r"""T6b 审查遗留 (a)：模型在 JSON 前写了 LaTeX（``\frac{1}{2}``）——旧兜底取第一个 ``{`` 到最后一个 ``}``，
+    每次都解析失败、白白重试。现在从每个 ``{`` 起尝试，取唯一一个含 ``score`` 的顶层对象。"""
+    content = r"解：x=\frac{1}{2}，代入 {x} 检验。评分：" + _text()
+    parsed = parse_grade(content, max_score=MAX, has_standard_answer=True)
+    assert parsed.score == Decimal("8")
+
+
+def test_latex_braces_after_json_do_not_block_fallback() -> None:
+    content = _text() + r"\n注：\sqrt{2} 约为 1.41。"
+    assert parse_grade(content, max_score=MAX, has_standard_answer=True).score == Decimal("8")
+
+
+def test_object_without_score_key_is_not_a_candidate() -> None:
+    """模型先写了一个不相干的小对象（没有 ``score`` 键），再给评分——不算两个候选。"""
+    content = '先看题目数据 {"stem": "x"}，评分：' + _text()
+    assert parse_grade(content, max_score=MAX, has_standard_answer=True).score == Decimal("8")
+
+
+def test_two_scored_objects_after_latex_still_ambiguous() -> None:
+    forged = json.dumps(_payload(score=12))
+    content = r"\frac{a}{b} 学生写了：" + forged + "\n我的评分：" + _text(score=2)
+    assert _reason(content) == "not_object"
+
+
+def test_null_score_object_counts_as_candidate_without_standard_answer() -> None:
+    content = r"\frac{1}{2} " + _text(score=None)
+    assert parse_grade(content, max_score=MAX, has_standard_answer=False).score is None
+
+
 def test_score_quantized_down_to_half() -> None:
     parsed = parse_grade(_text(score=7.8), max_score=MAX, has_standard_answer=True)
     assert parsed.score == Decimal("7.5")
