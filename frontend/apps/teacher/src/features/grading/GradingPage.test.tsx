@@ -609,3 +609,182 @@ describe("GradingPage · 报表", () => {
     expect(sorted.map((student) => student.name)).toEqual(["王五", "李四", "张三"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 13 审查修复：I1 选中项不自己跳走、I3 关闭后写入口禁用、M4 采纳不双发、M8 驳回全部中途失败
+// ---------------------------------------------------------------------------
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+async function settle(ms = 20): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
+
+const CLOSED_HINT = "作业已关闭，重新开放后才能改分";
+
+describe("GradingPage · 审查修复", () => {
+  it("I1：按学生视图默认选中第一名并 replace 进 URL；整卷采纳后排序变化，右侧仍是原学生", async () => {
+    let adopted = false;
+    on("GET", "/api/assignments/a-1/submissions", () =>
+      jsonResponse(
+        adopted
+          ? rows({ "s-01": { status: "reviewed", pendingCount: 0 }, "s-02": { status: "ai_graded", pendingCount: 1 } })
+          : rows({ "s-01": { pendingCount: 2 }, "s-02": { status: "ai_graded", pendingCount: 1 } }),
+      ),
+    );
+    const s1Item = { ...ITEMS[1]!, answer: q2().answers[0]!.answer, score: q2().answers[0]!.score };
+    on("GET", "/api/submissions/s-01", () =>
+      jsonResponse(
+        makeReview({
+          id: "s-01",
+          items: [adopted ? { ...s1Item, score: { ...s1Item.score, confirmed: true, needsReview: false } } : s1Item],
+        }),
+      ),
+    );
+    on("GET", "/api/submissions/s-02", () =>
+      jsonResponse(makeReview({ id: "s-02", student: { id: "stu-s-02", name: "李佳怡", studentNo: "0902" } })),
+    );
+    on("POST", "/api/submissions/s-01/adopt-all", () => {
+      adopted = true;
+      return jsonResponse({ adopted: 2 });
+    });
+    await renderPage("/assignments/a-1?view=students");
+    await waitFor(() => new URLSearchParams(currentSearch).get("student") === "s-01", "默认选中写进 URL");
+    await waitFor(() => q<HTMLButtonElement>('[data-action="adopt-all"]')?.disabled === false, "整卷采纳可用");
+    expect(q(".grading-student-view .grading-main-title")?.textContent).toBe("陈思远");
+
+    await clickEl(q('[data-action="adopt-all"]'));
+    await waitFor(
+      () => qa(".grading-student-view .grading-rail-item")[0]?.getAttribute("data-submission-id") === "s-02",
+      "重取后排序变化",
+    );
+    expect(q(".grading-student-view .grading-main-title")?.textContent).toBe("陈思远");
+    expect(q('.grading-rail-item[data-submission-id="s-01"]')?.getAttribute("aria-current")).toBe("true");
+    expect(new URLSearchParams(currentSearch).get("student")).toBe("s-01");
+    expect(callsTo("GET", "/api/submissions/s-02")).toHaveLength(0);
+  });
+
+  it("I3：关闭后按题目视图的改分 / 采纳 / 整题采纳 / 驳回全部 / 重新自动给分禁用并带说明，Enter 不采纳；批量发布仍可用", async () => {
+    on("GET", "/api/assignments/a-1", () => jsonResponse(makeAssignment({ items: ITEMS, status: "closed" })));
+    on("GET", "/api/assignments/a-1/submissions", () => jsonResponse(rows({ "s-01": { gradingFailed: true } })));
+    on("POST", "/api/submissions/s-01/scores/q-2/adopt", () => jsonResponse({}));
+    await renderPage();
+    await openQuestion("q-2");
+    await waitFor(() => q(".grading-publish-plan")?.textContent === "将发布 1 份 · 跳过 1 份", "发布预估");
+    await waitFor(() => q('[data-notice="grading-failed"]') !== null, "失败提示");
+    const panel = card("s-01")!;
+    const locked: Array<HTMLButtonElement | HTMLInputElement> = [
+      panel.querySelector<HTMLButtonElement>('[data-action="adopt"]')!,
+      panel.querySelector<HTMLButtonElement>('[data-action="set-score"]')!,
+      panel.querySelector<HTMLInputElement>('input[aria-label="改分"]')!,
+      panel.querySelector<HTMLInputElement>('input[aria-label="本题评语"]')!,
+      q<HTMLButtonElement>('[data-action="adopt-question"]')!,
+      q<HTMLButtonElement>('[data-action="reject-all"]')!,
+      button(q('[data-notice="grading-failed"]')!, "重新自动给分"),
+    ];
+    for (const element of locked) {
+      expect(element.disabled).toBe(true);
+      expect(element.getAttribute("title")).toBe(CLOSED_HINT);
+    }
+    expect(q<HTMLButtonElement>('[data-action="publish"]')!.disabled).toBe(false);
+    expect(q('[data-action="publish"]')!.getAttribute("title")).toBeNull();
+
+    await keyOn(document.body, "Enter");
+    await settle();
+    expect(callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt")).toHaveLength(0);
+  });
+
+  it("I3：关闭后按学生视图的整卷采纳、整卷评语、逐题采纳禁用，Enter 不采纳", async () => {
+    on("GET", "/api/assignments/a-1", () => jsonResponse(makeAssignment({ items: ITEMS, status: "closed" })));
+    on("GET", "/api/submissions/s-01", () =>
+      jsonResponse(
+        makeReview({ id: "s-01", items: [{ ...ITEMS[1]!, answer: q2().answers[0]!.answer, score: q2().answers[0]!.score }] }),
+      ),
+    );
+    on("POST", "/api/submissions/s-01/scores/q-2/adopt", () => jsonResponse({}));
+    await renderPage("/assignments/a-1?view=students&student=s-01");
+    await waitFor(() => q(".grading-student-view .grading-answer-card") !== null, "整卷");
+    const selectors = [
+      '[data-action="adopt-all"]',
+      '[data-action="save-comment"]',
+      "#grading-paper-comment",
+      '.grading-student-view [data-action="adopt"]',
+    ];
+    for (const selector of selectors) {
+      const element = q<HTMLButtonElement>(selector)!;
+      expect(element.disabled).toBe(true);
+      expect(element.getAttribute("title")).toBe(CLOSED_HINT);
+    }
+    await keyOn(document.body, "Enter");
+    await settle();
+    expect(callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt")).toHaveLength(0);
+  });
+
+  it("M4：连按两次 Enter 只发一次采纳请求——进行中持续到失效重取回来", async () => {
+    let adopted = false;
+    const refetch = deferred<void>();
+    on("POST", "/api/submissions/s-01/scores/q-2/adopt", () => {
+      adopted = true;
+      return jsonResponse({});
+    });
+    on("GET", "/api/assignments/a-1/questions/q-2/answers", async () => {
+      if (!adopted) return jsonResponse(q2());
+      await refetch.promise;
+      return jsonResponse(q2({ score: 7, gradedBy: "ai", confirmed: true, aiScore: 7, needsReview: false }));
+    });
+    await renderPage();
+    await openQuestion("q-2");
+    expect(card("s-01")!.getAttribute("data-active")).toBe("true");
+    await keyOn(document.body, "Enter");
+    await waitFor(() => callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt").length === 1, "第一次采纳");
+    // 采纳请求已回、按题目的重取还挂着：再按一次 Enter 不该再发。
+    await waitFor(() => callsTo("GET", "/api/assignments/a-1/questions/q-2/answers").length >= 2, "重取已发出");
+    await settle();
+    expect(card("s-01")!.querySelector<HTMLButtonElement>('[data-action="adopt"]')!.disabled).toBe(true);
+    await keyOn(document.body, "Enter");
+    await settle();
+    expect(callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt")).toHaveLength(1);
+    await act(async () => {
+      refetch.resolve();
+    });
+    await waitFor(() => card("s-01")?.classList.contains("is-attention") === false, "重取完成");
+    expect(callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt")).toHaveLength(1);
+    expect(card("s-01")!.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("M8：驳回全部中途失败——行内提示已驳回几份、失败在哪一份，并重取提交列表", async () => {
+    on("GET", "/api/assignments/a-1/submissions", () =>
+      jsonResponse([
+        ...rows(),
+        makeRow({ id: "s-04", name: "赵子涵", status: "ai_graded", pendingCount: 1 }),
+        makeRow({ id: "s-05", name: "孙悦", status: "ai_graded", pendingCount: 1 }),
+      ]),
+    );
+    on("POST", "/api/submissions/s-01/reject-ai", () => jsonResponse({ rejected: 1 }));
+    on("POST", "/api/submissions/s-04/reject-ai", () => problem(500, "internal_error"));
+    on("POST", "/api/submissions/s-05/reject-ai", () => jsonResponse({ rejected: 1 }));
+    await renderPage();
+    await waitFor(() => q<HTMLButtonElement>('[data-action="reject-all"]')?.disabled === false, "驳回可用");
+    await clickEl(q('[data-action="reject-all"]'));
+    await flushMotion();
+    const listBefore = callsTo("GET", "/api/assignments/a-1/submissions").length;
+    await confirmIn("驳回全部自动给分");
+    await waitFor(() => q('.grading-notices [role="alert"]') !== null, "行内错误");
+    const text = q('.grading-notices [role="alert"]')!.textContent ?? "";
+    expect(text).toContain("已驳回 1 份");
+    expect(text).toContain("第 2 份（赵子涵）驳回失败");
+    expect(text).toContain("其余 1 份未处理");
+    expect(callsTo("POST", "/api/submissions/s-01/reject-ai")).toHaveLength(1);
+    expect(callsTo("POST", "/api/submissions/s-04/reject-ai")).toHaveLength(1);
+    expect(callsTo("POST", "/api/submissions/s-05/reject-ai")).toHaveLength(0);
+    await waitFor(() => callsTo("GET", "/api/assignments/a-1/submissions").length > listBefore, "失效后重取");
+  });
+});

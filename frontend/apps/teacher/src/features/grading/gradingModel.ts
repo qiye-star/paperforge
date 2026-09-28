@@ -163,6 +163,9 @@ const FIXED_ERRORS: Readonly<Record<string, string>> = {
 };
 
 /** 只按 `error.code` 分支（frontend/CLAUDE.md 硬规则）。 */
+/** 13 审查 I3：作业关闭后被禁用的写操作控件的 `title`（批量发布除外，R13）。 */
+export const CLOSED_WRITE_HINT = "作业已关闭，重新开放后才能改分";
+
 export function describeGradingError(error: unknown): string {
   if (!(error instanceof ApiError)) return "网络异常，请稍后重试";
   const fixed = FIXED_ERRORS[error.code];

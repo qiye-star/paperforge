@@ -19,6 +19,8 @@ export interface AnswerCardProps {
   maxScore: number;
   active: boolean;
   busy: boolean;
+  /** 作业已关闭：给分栏的写操作全部禁用（13 审查 I3）。 */
+  locked?: boolean;
   error: string | null;
   onActivate: () => void;
   onAdopt: () => void;
@@ -27,7 +29,8 @@ export interface AnswerCardProps {
 }
 
 export function AnswerCard({
-  cardKey, heading, studentName, answer, score, maxScore, active, busy, error, onActivate, onAdopt, onSetScore, children,
+  cardKey, heading, studentName, answer, score, maxScore, active, busy, locked = false, error, onActivate, onAdopt, onSetScore,
+  children,
 }: AnswerCardProps) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -51,7 +54,15 @@ export function AnswerCard({
       <header className="grading-answer-head">{heading}</header>
       {children}
       <AnswerContent answer={answer} studentName={studentName} />
-      <ScorePanel score={score} maxScore={maxScore} busy={busy} error={error} onAdopt={onAdopt} onSetScore={onSetScore} />
+      <ScorePanel
+        score={score}
+        maxScore={maxScore}
+        busy={busy}
+        locked={locked}
+        error={error}
+        onAdopt={onAdopt}
+        onSetScore={onSetScore}
+      />
     </article>
   );
 }

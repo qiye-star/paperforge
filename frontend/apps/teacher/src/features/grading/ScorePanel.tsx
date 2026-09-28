@@ -5,23 +5,28 @@
  *   采纳 / 改分之后 `needsReview` 变假，红圈随之消失，「置信度低」退成中性标签（仍提示这条分是怎么来的）。
  * - 改分后 `gradedBy = teacher`，`aiScore` 保留（R2）——「自动给分 N 分」这一行照样显示原始分。
  * - 改分输入 0～满分、0.5 步长；校验在前端先做一遍（`validateScoreInput`），服务端 422 兜底。
+ * - `locked`（作业已关闭，13 审查 I3）：改分、评语、「采纳」全部禁用并带 `title` 说明，改分框里的 Enter 也不提交。
  */
 import type { ScoreResult } from "@jianti/api-client";
 import { Check, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
-import { formatScore, SCORE_STEP, scoreStateLabel, validateScoreInput } from "./gradingModel";
+import { CLOSED_WRITE_HINT, formatScore, SCORE_STEP, scoreStateLabel, validateScoreInput } from "./gradingModel";
 
 export interface ScorePanelProps {
   score: ScoreResult;
   maxScore: number;
   busy?: boolean;
+  /** 作业已关闭：所有写操作禁用。 */
+  locked?: boolean;
   error?: string | null;
   onAdopt: () => void;
   onSetScore: (score: number, comment: string | null) => void;
 }
 
-export function ScorePanel({ score, maxScore, busy = false, error = null, onAdopt, onSetScore }: ScorePanelProps) {
+export function ScorePanel({
+  score, maxScore, busy = false, locked = false, error = null, onAdopt, onSetScore,
+}: ScorePanelProps) {
   const inputId = useId();
   const [draft, setDraft] = useState(score.score === null ? "" : String(score.score));
   const [comment, setComment] = useState(score.comment ?? "");
@@ -38,8 +43,11 @@ export function ScorePanel({ score, maxScore, busy = false, error = null, onAdop
 
   const attention = score.needsReview;
   const canAdopt = score.aiScore !== null && !score.confirmed;
+  const disabled = busy || locked;
+  const lockTitle = locked ? CLOSED_WRITE_HINT : undefined;
 
   function submitScore() {
+    if (locked) return;
     const parsed = validateScoreInput(draft, maxScore);
     if ("error" in parsed) {
       setInputError(parsed.error);
@@ -104,7 +112,8 @@ export function ScorePanel({ score, maxScore, busy = false, error = null, onAdop
           value={draft}
           aria-label="改分"
           aria-invalid={inputError ? true : undefined}
-          disabled={busy}
+          disabled={disabled}
+          title={lockTitle}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -120,17 +129,19 @@ export function ScorePanel({ score, maxScore, busy = false, error = null, onAdop
           placeholder="本题评语（选填）"
           aria-label="本题评语"
           value={comment}
-          disabled={busy}
+          disabled={disabled}
+          title={lockTitle}
           onChange={(event) => setComment(event.target.value)}
         />
-        <button type="button" className="btn btn-sm" data-action="set-score" disabled={busy} onClick={submitScore}>
+        <button type="button" className="btn btn-sm" data-action="set-score" disabled={disabled} title={lockTitle} onClick={submitScore}>
           改分
         </button>
         <button
           type="button"
           className="btn btn-sm btn-primary"
           data-action="adopt"
-          disabled={busy || !canAdopt}
+          disabled={disabled || !canAdopt}
+          title={lockTitle}
           onClick={onAdopt}
         >
           采纳

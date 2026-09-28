@@ -127,22 +127,30 @@ export function useSubmissionForReview(submissionId: string | null) {
 export function invalidateGradingAction(
   queryClient: QueryClient,
   target: { assignmentId: string; submissionId: string; questionId?: string; allQuestions?: boolean },
-): void {
-  void queryClient.invalidateQueries({ queryKey: qk.submissionReview(target.submissionId) });
-  void queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "submissions"] });
+): Promise<void> {
+  const pending: Array<Promise<void>> = [
+    queryClient.invalidateQueries({ queryKey: qk.submissionReview(target.submissionId) }),
+    queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "submissions"] }),
+  ];
   if (target.allQuestions) {
-    void queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "questions"] });
+    pending.push(queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "questions"] }));
   } else if (target.questionId) {
-    void queryClient.invalidateQueries({
-      queryKey: ["assignments", target.assignmentId, "questions", target.questionId, "answers"],
-    });
+    pending.push(
+      queryClient.invalidateQueries({
+        queryKey: ["assignments", target.assignmentId, "questions", target.questionId, "answers"],
+      }),
+    );
   }
   // 13 Phase B（M2）：动了分数的动作还会改变作业详情里的计数（`counts.toReview`/`reviewed`）与班级报表——
   // 详情只失效它自己那一条（`exact`，不连带上面已经处理过的子键），报表按前缀覆盖任意 `classId`。
   if (target.allQuestions || target.questionId) {
-    void queryClient.invalidateQueries({ queryKey: qk.assignment(target.assignmentId), exact: true });
-    void queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "report"] });
+    pending.push(queryClient.invalidateQueries({ queryKey: qk.assignment(target.assignmentId), exact: true }));
+    pending.push(queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "report"] }));
   }
+  // 13 审查 M4：返回「失效 + 活跃查询重取」全部完成的 Promise；mutation 的 `onSuccess` 把它 return 出去，
+  // `mutateAsync` 就会等到重取回来才 resolve——调用方的进行中状态因此能一直持续到新数据到手，
+  // 不会出现「请求已回、界面还是旧值」的空窗让老师二次点击。`invalidateQueries` 默认不因重取失败而 reject。
+  return Promise.all(pending).then(() => undefined);
 }
 
 export function useSetSubmissionScore() {
@@ -217,14 +225,15 @@ export function useRetrySubmissionGrading() {
   return useMutation({
     mutationFn: (input: { submissionId: string; assignmentId: string }) =>
       retrySubmissionGrading(input.submissionId),
-    onSuccess: (_result, variables) => {
-      invalidateGradingAction(queryClient, {
-        assignmentId: variables.assignmentId,
-        submissionId: variables.submissionId,
-      });
-      // 13 Phase B（M2）：重新入队会改变批改队列的排队 / 失败计数。
-      invalidateGradingQueue(queryClient);
-    },
+    onSuccess: (_result, variables) =>
+      Promise.all([
+        invalidateGradingAction(queryClient, {
+          assignmentId: variables.assignmentId,
+          submissionId: variables.submissionId,
+        }),
+        // 13 Phase B（M2）：重新入队会改变批改队列的排队 / 失败计数。
+        invalidateGradingQueue(queryClient),
+      ]),
   });
 }
 
@@ -233,8 +242,8 @@ export function useGradingQueue() {
 }
 
 /** 导出成纯函数以便用真 `QueryClient` + `vi.spyOn` 独立单测（同 `invalidateGradingAction` 的取舍）。 */
-export function invalidateGradingQueue(queryClient: QueryClient): void {
-  void queryClient.invalidateQueries({ queryKey: qk.gradingQueue() });
+export function invalidateGradingQueue(queryClient: QueryClient): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: qk.gradingQueue() });
 }
 
 export function useResumeGradingQueue() {

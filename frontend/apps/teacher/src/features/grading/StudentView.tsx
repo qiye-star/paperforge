@@ -5,6 +5,9 @@
  *   待复核的学生前面是朱红圈计数。
  * - 右侧整卷来自 `useSubmissionForReview`；「整卷采纳」`adopt-all`、自动给分失败时「重新自动给分」、整卷评语 PATCH。
  * - 键盘 J/K/Enter 在这份整卷的题目之间移动 / 采纳。
+ * - 13 审查 I1：URL 没有 `?student=`（或指向已不存在的提交）时默认选排序第一名，并立刻用 `replace` 把这名学生写进
+ *   URL——列表按待复核数降序，整卷采纳后该生会排到后面，若只按排序回退，右侧整卷会自己换人。
+ * - 13 审查 I3：`closed`（作业已关闭）时整卷采纳、重新自动给分、整卷评语、逐题改分 / 采纳全部禁用，Enter 不采纳。
  */
 import {
   useAdoptAllAiScores,
@@ -18,6 +21,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { AnswerCard } from "./AnswerCard";
 import {
+  CLOSED_WRITE_HINT,
   describeGradingError,
   formatScore,
   QUESTION_TYPE_LABELS,
@@ -31,12 +35,23 @@ export interface StudentViewProps {
   assignmentId: string;
   rows: readonly SubmissionRow[];
   selectedSubmissionId: string | null;
-  onSelectSubmission: (submissionId: string) => void;
+  /** 作业已关闭：写操作全部禁用。 */
+  closed?: boolean;
+  /** `replace: true` 用于默认选中——不新增历史记录。 */
+  onSelectSubmission: (submissionId: string, options?: { replace?: boolean }) => void;
 }
 
-export function StudentView({ assignmentId, rows, selectedSubmissionId, onSelectSubmission }: StudentViewProps) {
+export function StudentView({
+  assignmentId, rows, selectedSubmissionId, closed = false, onSelectSubmission,
+}: StudentViewProps) {
   const sorted = useMemo(() => sortSubmissionRows(rows), [rows]);
   const selectedRow = sorted.find((row) => row.id === selectedSubmissionId) ?? sorted[0] ?? null;
+  const fallbackId = selectedRow && selectedRow.id !== selectedSubmissionId ? selectedRow.id : null;
+
+  // 默认选中的学生立刻固定进 URL；此后重取数据、排序变化都不会让右侧换人（审查 I1）。
+  useEffect(() => {
+    if (fallbackId) onSelectSubmission(fallbackId, { replace: true });
+  }, [fallbackId, onSelectSubmission]);
 
   return (
     <div className="grading-columns grading-student-view">
@@ -82,7 +97,7 @@ export function StudentView({ assignmentId, rows, selectedSubmissionId, onSelect
         </div>
       </nav>
       {selectedRow ? (
-        <SubmissionPanel key={selectedRow.id} assignmentId={assignmentId} row={selectedRow} />
+        <SubmissionPanel key={selectedRow.id} assignmentId={assignmentId} row={selectedRow} closed={closed} />
       ) : (
         <section className="card grading-main" aria-label="整卷">
           <EmptyState title="选择一名学生查看整卷" />
@@ -92,7 +107,8 @@ export function StudentView({ assignmentId, rows, selectedSubmissionId, onSelect
   );
 }
 
-function SubmissionPanel({ assignmentId, row }: { assignmentId: string; row: SubmissionRow }) {
+function SubmissionPanel({ assignmentId, row, closed }: { assignmentId: string; row: SubmissionRow; closed: boolean }) {
+  const lockTitle = closed ? CLOSED_WRITE_HINT : undefined;
   const query = useSubmissionForReview(row.id);
   const review = query.data;
   const actions = useScoreActions(assignmentId);
@@ -118,7 +134,7 @@ function SubmissionPanel({ assignmentId, row }: { assignmentId: string; row: Sub
     onMove: setActiveIndex,
     onAdopt: (index) => {
       const item = items[index];
-      if (!item || item.score.aiScore === null || item.score.confirmed) return;
+      if (closed || !item || item.score.aiScore === null || item.score.confirmed) return;
       void actions.adopt(row.id, item.questionId);
     },
   });
@@ -149,7 +165,8 @@ function SubmissionPanel({ assignmentId, row }: { assignmentId: string; row: Sub
             type="button"
             className="btn btn-sm"
             data-action="retry-grading"
-            disabled={retry.isPending}
+            disabled={closed || retry.isPending}
+            title={lockTitle}
             onClick={() => void run(() => retry.mutateAsync({ submissionId: row.id, assignmentId }))}
           >
             重新自动给分
@@ -159,7 +176,8 @@ function SubmissionPanel({ assignmentId, row }: { assignmentId: string; row: Sub
           type="button"
           className="btn btn-sm"
           data-action="adopt-all"
-          disabled={adoptable === 0 || adoptAll.isPending}
+          disabled={closed || adoptable === 0 || adoptAll.isPending}
+          title={lockTitle}
           onClick={() => void run(() => adoptAll.mutateAsync({ submissionId: row.id, assignmentId }))}
         >
           整卷采纳{adoptable > 0 ? `（${adoptable}）` : ""}
@@ -193,6 +211,7 @@ function SubmissionPanel({ assignmentId, row }: { assignmentId: string; row: Sub
                 maxScore={item.maxScore}
                 active={index === clampedIndex}
                 busy={actions.isBusy(row.id, item.questionId)}
+                locked={closed}
                 error={actions.errorOf(row.id, item.questionId)}
                 onActivate={() => setActiveIndex(index)}
                 onAdopt={() => void actions.adopt(row.id, item.questionId)}
@@ -207,6 +226,8 @@ function SubmissionPanel({ assignmentId, row }: { assignmentId: string; row: Sub
               maxLength={1000}
               rows={3}
               value={comment}
+              disabled={closed}
+              title={lockTitle}
               placeholder="写给这名学生的整卷评语，发布后学生可见"
               onChange={(event) => {
                 setComment(event.target.value);
@@ -219,7 +240,8 @@ function SubmissionPanel({ assignmentId, row }: { assignmentId: string; row: Sub
                 type="button"
                 className="btn btn-sm btn-primary"
                 data-action="save-comment"
-                disabled={updateComment.isPending || comment === (review.teacherComment ?? "")}
+                disabled={closed || updateComment.isPending || comment === (review.teacherComment ?? "")}
+                title={lockTitle}
                 onClick={() =>
                   void run(async () => {
                     await updateComment.mutateAsync({ submissionId: row.id, assignmentId, teacherComment: comment });

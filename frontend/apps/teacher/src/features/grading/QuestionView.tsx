@@ -5,6 +5,8 @@
  *   `AssignmentDetailOut` 没有逐题待复核计数（缺字段，见报告）；有待复核的题号用朱红红圈 `QuestionNumber`。
  * - 中栏筛选「全部 / 待复核 / 已确认」；「整题一键采纳」走 `POST /assignments/{id}/questions/{qid}/adopt`。
  * - 键盘 J/K/Enter 在当前筛选后的作答里移动 / 采纳（`useGradingKeys`）。
+ * - `closed`（作业已关闭，13 审查 I3）：改分 / 采纳 / 整题采纳全部禁用，Enter 不采纳；J/K 照常移动。
+ * - 默认选中第一题（URL 无 `?question=`）是安全的：题目按 `position` 固定排序，不随批改进度重排（审查 I1 已核对）。
  */
 import { useAdoptQuestionAiScores } from "@jianti/api-client";
 import type { AssignmentReport, QuestionAnswers } from "@jianti/api-client";
@@ -14,6 +16,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnswerCard } from "./AnswerCard";
 import {
   adoptableCount,
+  CLOSED_WRITE_HINT,
   describeGradingError,
   filterAnswers,
   formatRate,
@@ -33,11 +36,13 @@ export interface QuestionViewProps {
   answersByQuestion: ReadonlyMap<string, QuestionAnswers | undefined>;
   report: AssignmentReport | undefined;
   selectedQuestionId: string;
+  /** 作业已关闭：写操作全部禁用。 */
+  closed?: boolean;
   onSelectQuestion: (questionId: string) => void;
 }
 
 export function QuestionView({
-  assignmentId, items, answersByQuestion, report, selectedQuestionId, onSelectQuestion,
+  assignmentId, items, answersByQuestion, report, selectedQuestionId, closed = false, onSelectQuestion,
 }: QuestionViewProps) {
   const item = items.find((candidate) => candidate.questionId === selectedQuestionId) ?? items[0];
   const data = item ? answersByQuestion.get(item.questionId) : undefined;
@@ -68,7 +73,7 @@ export function QuestionView({
     onMove: setActiveIndex,
     onAdopt: (index) => {
       const row = visible[index];
-      if (!row || !item || row.score.aiScore === null || row.score.confirmed) return;
+      if (closed || !row || !item || row.score.aiScore === null || row.score.confirmed) return;
       void actions.adopt(row.submissionId, item.questionId);
     },
   });
@@ -80,7 +85,7 @@ export function QuestionView({
   const itemReport = reportByQuestion.get(item.questionId);
 
   async function adoptWholeQuestion() {
-    if (!item) return;
+    if (!item || closed) return;
     setAdoptError(null);
     try {
       await adoptQuestion.mutateAsync({ assignmentId, questionId: item.questionId });
@@ -160,7 +165,8 @@ export function QuestionView({
             type="button"
             className="btn btn-sm"
             data-action="adopt-question"
-            disabled={adoptable === 0 || adoptQuestion.isPending}
+            disabled={closed || adoptable === 0 || adoptQuestion.isPending}
+            title={closed ? CLOSED_WRITE_HINT : undefined}
             onClick={() => void adoptWholeQuestion()}
           >
             整题一键采纳{adoptable > 0 ? `（${adoptable}）` : ""}
@@ -205,6 +211,7 @@ export function QuestionView({
                 maxScore={item.maxScore}
                 active={index === clampedIndex}
                 busy={actions.isBusy(row.submissionId, item.questionId)}
+                locked={closed}
                 error={actions.errorOf(row.submissionId, item.questionId)}
                 onActivate={() => setActiveIndex(index)}
                 onAdopt={() => void actions.adopt(row.submissionId, item.questionId)}
