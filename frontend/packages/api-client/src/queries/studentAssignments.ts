@@ -21,10 +21,11 @@
  * blob)` 没有列全，这里按契约补上（`apps/student` 的 `compressImage()` 已经产出这三项，见
  * `features/answering/compressImage.ts`），签名从四个位置参数改成一个具名对象，其余组合逻辑
  * （票据 → 直传 → 确认）与任务说明一致。任何一步失败都抛 `ApiError`（终审 C-I2）：后端信封里的错误
- * （如票据 413 `payload_too_large`）原样上抛；断网（`fetch` reject 的 `TypeError`，票据与确认是 POST、
- * `apiFetch` 不重试、会原样漏出来）一律包成 `ApiError("upload_failed", 0, …, retryable = true)`。
+ * （如票据 413 `payload_too_large`、确认 422 `image_*`）的 `code`/`status` 原样保留；断网（`fetch` reject 的
+ * `TypeError`，票据与确认是 POST、`apiFetch` 不重试、会原样漏出来）一律包成
+ * `ApiError("upload_failed", 0, …, retryable = true)`。两种失败的 `extra` 都带步骤标注：
  * `extra.step` ∈ `ticket`/`upload`/`confirm` 指明断在哪一步；拿到票据之后的失败带 `extra.key`，
- * `extra.uploaded = true` 表示对象已经传上去、只差确认——调用方重试时可以只重做确认。
+ * `extra.uploaded = true`（确认步）表示对象已经传上去、只差确认——调用方对可重试的失败只重做确认。
  *
  * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
  */

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 /**
  * 作答页（Task 17 验收钩子）：选项切换与多选、自动保存 10 秒计时（假计时器）、刷新回填、第 4 张按钮禁用、
- * 超 10 MB 提示、上传失败「重试」且 uploaded 时只调确认、flush reject 时中止交卷、交卷对话框列未答题、只读态、
+ * 10 MB 只查压缩之后（压缩前只在解码失败时提示打不开）、上传失败「重试」且 uploaded 时只调确认、
+ * 确认步服务端校验失败不给重试、flush reject 时中止交卷、交卷对话框列未答题、只读态、
  * 文案无「AI」、DOM 无朱红令牌类。真 `createQueryClient()` + 全局打桩 `fetch`；`compressImage` 换成假实现。
  */
 import { typeValue } from "@jianti/ui/test-utils";
@@ -234,15 +235,109 @@ describe("作答页：拍照", () => {
     expect($$('[data-photo="done"]', visibleCard())).toHaveLength(3);
   });
 
-  it("超过 10 MB 的图：压缩前就拦下，提示清楚，不压缩也不上传", async () => {
+  function stubUploadOk(key = "submissions/s-1/q-answer/0.jpg") {
+    stub.on("POST", "/api/files/upload-url", () =>
+      jsonResponse({ url: "http://minio.test/submissions", method: "POST", fields: {}, key, maxBytes: 10485760 }));
+    stub.on("POST", "/submissions", () => jsonResponse({}, 204));
+  }
+
+  it("原图超过 10 MB 但压缩后够小：照常压缩并上传（10 MB 只查压缩之后）", async () => {
     page = await openPage(photoSubmission(0));
+    stubUploadOk();
+    stub.on("POST", `${SUB}/answers/q-answer/images`, () =>
+      jsonResponse({ answeredAt: null, choiceKeys: null, text: null, images: [{ key: "submissions/s-1/q-answer/0.jpg", url: "http://img.test/0.jpg" }] }));
     await settle();
 
     await chooseFile(visibleCard(), fakeFile("big.png", 11 * 1024 * 1024, "image/png"));
+    await settle(10);
+    expect(compressImage).toHaveBeenCalledTimes(1);
+    expect($("[data-photo-notice]")).toBeNull();
+    expect(stub.callsTo("POST", "/api/files/upload-url")[0]?.body).toMatchObject({ size: 600 * 1024 });
+    expect($$('[data-photo="done"]', visibleCard())).toHaveLength(1);
+  });
+
+  it("压缩后仍超过 10 MB：提示清楚，不上传", async () => {
+    vi.mocked(compressImage).mockResolvedValueOnce({
+      blob: new Blob([new Uint8Array(10 * 1024 * 1024 + 1)], { type: "image/jpeg" }),
+      width: 2000,
+      height: 1500,
+      contentType: "image/jpeg",
+    });
+    page = await openPage(photoSubmission(0));
     await settle();
-    expect($("[data-photo-notice]")?.textContent).toBe("这张图超过 10 MB，换一张或拍小一点");
-    expect(compressImage).not.toHaveBeenCalled();
+
+    await chooseFile(visibleCard(), fakeFile("huge.png", 30 * 1024 * 1024, "image/png"));
+    await settle();
+    expect($("[data-photo-notice]")?.textContent).toBe("这张图压缩后仍超过 10 MB，换一张或拍小一点");
     expect(stub.callsTo("POST", "/api/files/upload-url")).toHaveLength(0);
+    expect($$("[data-photo]", visibleCard())).toHaveLength(0);
+  });
+
+  it("解码失败（压缩抛错）：提示「这张图片打不开」，不上传", async () => {
+    vi.mocked(compressImage).mockRejectedValueOnce(new Error("decode failed"));
+    page = await openPage(photoSubmission(0));
+    await settle();
+
+    await chooseFile(visibleCard(), fakeFile("broken.jpg", 1024));
+    await settle();
+    expect($("[data-photo-notice]")?.textContent).toBe("这张图片打不开，换一张试试");
+    expect(stub.callsTo("POST", "/api/files/upload-url")).toHaveLength(0);
+  });
+
+  it("确认步服务端校验失败（image_dimension_mismatch）：按 code 提示，不给重试", async () => {
+    page = await openPage(photoSubmission(0));
+    stubUploadOk();
+    stub.on("POST", `${SUB}/answers/q-answer/images`, () => problem(422, "image_dimension_mismatch"));
+    await settle();
+
+    await chooseFile(visibleCard(), fakeFile("photo.jpg", 1024 * 1024));
+    await settle(10);
+    expect(visibleCard().querySelector('[data-photo="failed"]')?.textContent).toContain("这张图片没通过检查");
+    expect(visibleCard().querySelector("[data-photo-retry]")).toBeNull();
+    expect(document.body.textContent).not.toContain("服务端文案");
+  });
+
+  it("确认步服务端 5xx：给「重试」，重试只重做确认", async () => {
+    page = await openPage(photoSubmission(0));
+    stubUploadOk();
+    let confirmFails = true;
+    stub.on("POST", `${SUB}/answers/q-answer/images`, () =>
+      confirmFails
+        ? problem(503, "internal_error")
+        : jsonResponse({ answeredAt: null, choiceKeys: null, text: null, images: [{ key: "submissions/s-1/q-answer/0.jpg", url: "http://img.test/0.jpg" }] }));
+    await settle();
+
+    await chooseFile(visibleCard(), fakeFile("photo.jpg", 1024 * 1024));
+    await settle(10);
+    const retry = visibleCard().querySelector<HTMLButtonElement>("[data-photo-retry]");
+    expect(retry).not.toBeNull();
+    confirmFails = false;
+    await click(retry);
+    await settle(10);
+    expect(stub.callsTo("POST", "/api/files/upload-url")).toHaveLength(1);
+    expect(stub.callsTo("POST", "/submissions")).toHaveLength(1);
+    expect(stub.callsTo("POST", `${SUB}/answers/q-answer/images`)).toHaveLength(2);
+    expect($$('[data-photo="done"]', visibleCard())).toHaveLength(1);
+  });
+
+  it("确认时对象不在（upload_not_completed）：重试整张重传", async () => {
+    page = await openPage(photoSubmission(0));
+    stubUploadOk();
+    let confirmFails = true;
+    stub.on("POST", `${SUB}/answers/q-answer/images`, () =>
+      confirmFails
+        ? problem(409, "upload_not_completed")
+        : jsonResponse({ answeredAt: null, choiceKeys: null, text: null, images: [{ key: "submissions/s-1/q-answer/0.jpg", url: "http://img.test/0.jpg" }] }));
+    await settle();
+
+    await chooseFile(visibleCard(), fakeFile("photo.jpg", 1024 * 1024));
+    await settle(10);
+    confirmFails = false;
+    await click(visibleCard().querySelector("[data-photo-retry]"));
+    await settle(10);
+    expect(stub.callsTo("POST", "/api/files/upload-url")).toHaveLength(2);
+    expect(stub.callsTo("POST", "/submissions")).toHaveLength(2);
+    expect($$('[data-photo="done"]', visibleCard())).toHaveLength(1);
   });
 
   it("上传后第 3 张到位时按钮禁用；显示压缩前后体积", async () => {
