@@ -253,12 +253,19 @@ async def session_out(
         )
         for position, (question_id, snapshot) in enumerate(snapshots)
     ]
+    # 结果里存着标准答案与解析：只回显此刻仍可见的题（出题之后被改成私人题、或被布置进这名学生
+    # 未发布作业的题，回看练习时连同结果一起消失——终审 A-I1）。
+    visible = {str(question_id) for question_id, _ in snapshots}
     results = (
         None
         if row.results is None
         else PracticeResultOut(
             score=_score(row.score),
-            items=[PracticeResultItemOut.model_validate(item) for item in row.results],
+            items=[
+                PracticeResultItemOut.model_validate(item)
+                for item in row.results
+                if str(item.get("questionId")) in visible
+            ],
         )
     )
     return PracticeSessionOut(

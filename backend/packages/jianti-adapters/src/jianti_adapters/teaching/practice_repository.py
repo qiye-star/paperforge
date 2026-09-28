@@ -4,10 +4,14 @@
 
 1. 本租户（``questions.tenant_id``）且 ``visibility = school``（校本库；某位教师的私人题永远不进，规格 §7.2。
    14 加公共题库时把这一条改成 ``{school, public}`` 的跨租户查询）；
-2. 有标准答案：``answer_status = present`` 且答案非空串；
+2. 有标准答案：``answer_status = present`` 且答案去掉首尾空白后非空（只有空格的答案等于没有）；
 3. 题型 ∈ 单选 / 多选 / 填空（解答题没有自动给分就没有即时反馈）；
 4. 已入库：``in_bank_condition``（题 ``approved`` + 文档 ``complete``）且 ``card_condition``
-   （合并组只出主版本）——与 ``listApprovedQuestions`` / 题库检索同一份谓词。
+   （合并组只出主版本）——与 ``listApprovedQuestions`` / 题库检索同一份谓词；
+5. **不在这名学生任何一份未发布作业里**（终审 A-I1）：该学生的提交里只要有一份 ``status ≠ published``，
+   那份作业 ``assignment_items`` 里的题就不进练习。练习交卷会返回标准答案与解析——不排除的话，学生开一次
+   「按知识点」、交一份空白卷，就拿到了自己正在做（或已交、还没发布成绩）的作业的答案。成绩发布之后答案本来
+   就公开了，这道题随即回到练习里。所以练习可见集合是**按学生**的，不是按租户的。
 
 出题（三种模式）、``MistakeOut.practicable``、选项统计、以及出题之后的每一次读题 / 交卷都过这组条件：
 教师出题之后把题改回私人 / 待审核，已开的练习里这道题也随即消失（不显示、不判分）。
@@ -39,12 +43,19 @@ from jianti_adapters.bank.question_groups import card_condition, in_bank_conditi
 from jianti_adapters.bank.search_repository import question_subject, strict_scope_conditions
 from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
-from jianti_adapters.db.models.teaching import MistakeBook, PracticeSession
+from jianti_adapters.db.models.teaching import AssignmentItem, MistakeBook, PracticeSession, Submission
 from jianti_adapters.teaching.mistakes_repository import apply_mistake_outcomes
 from jianti_adapters.teaching.question_snapshots import load_question_snapshots
 from jianti_core.errors import NotFoundError, ResourceNotWritableError, ValidationError
 from jianti_domains.bank.search import GradePatterns, stage_grade_patterns
-from jianti_domains.enums import AnswerStatus, MistakeSource, PracticeMode, QuestionType, QuestionVisibility
+from jianti_domains.enums import (
+    AnswerStatus,
+    MistakeSource,
+    PracticeMode,
+    QuestionType,
+    QuestionVisibility,
+    SubmissionStatus,
+)
 from jianti_domains.taxonomy import EDUCATION_STAGES, EducationStage
 from jianti_domains.teaching.practice import PRACTICE_QUESTION_TYPES, judge_practice_answer, practice_score
 
@@ -58,16 +69,45 @@ _ZERO: Final = Decimal(0)
 # ── 练习可见集合 ──────────────────────────────────────────────────────────────
 
 
-def practice_pool_conditions(tenant_id: UUID) -> list[ColumnElement[bool]]:
-    """R14 的四个条件（见模块 docstring）。调用方负责 join ``documents``（``_pool_from``）。"""
+def _in_unpublished_assignment(tenant_id: UUID, student_id: UUID) -> ColumnElement[bool]:
+    """这道题出现在该学生某份未发布（``status ≠ published``）提交所属作业的 ``assignment_items`` 里。
+
+    按提交判而不是按作业判：同一份作业里别的学生已发布、我没发布，对我仍然要藏。
+    """
+    return exists(
+        select(AssignmentItem.question_id)
+        .join(
+            Submission,
+            and_(
+                Submission.assignment_id == AssignmentItem.assignment_id,
+                Submission.tenant_id == AssignmentItem.tenant_id,
+            ),
+        )
+        .where(
+            AssignmentItem.tenant_id == tenant_id,
+            AssignmentItem.question_id == Question.id,
+            Submission.student_id == student_id,
+            Submission.status != SubmissionStatus.PUBLISHED,
+        )
+    )
+
+
+def practice_pool_conditions(tenant_id: UUID, student_id: UUID) -> list[ColumnElement[bool]]:
+    """R14 的条件 + 终审 A-I1 的按学生排除（见模块 docstring）。
+
+    调用方负责 join ``documents``（``_pool_from``）。
+
+    ``student_id`` 是必填的：练习可见集合按学生算，没有「不带学生」的版本可用。
+    """
     return [
         Question.tenant_id == tenant_id,
         Question.visibility == QuestionVisibility.SCHOOL,
         Question.answer_status == AnswerStatus.PRESENT,
-        Question.answer != "",
+        func.trim(Question.answer) != "",
         Question.type.in_(sorted(PRACTICE_QUESTION_TYPES)),
         in_bank_condition(),
         card_condition(),
+        ~_in_unpublished_assignment(tenant_id, student_id),
     ]
 
 
@@ -113,12 +153,12 @@ def _filter_conditions(tenant_id: UUID, filters: PracticeFilters) -> list[Column
 
 
 async def draw_questions(
-    session: AsyncSession, *, tenant_id: UUID, filters: PracticeFilters, limit: int
+    session: AsyncSession, *, tenant_id: UUID, student_id: UUID, filters: PracticeFilters, limit: int
 ) -> list[UUID]:
-    """``by_tag`` / ``random``：从练习可见集合里按筛选随机取至多 ``limit`` 道。一条查询。"""
+    """``by_tag`` / ``random``：从该学生的练习可见集合里按筛选随机取至多 ``limit`` 道。一条查询。"""
     rows = await session.execute(
         _pool_from(select(Question.id))
-        .where(*practice_pool_conditions(tenant_id), *_filter_conditions(tenant_id, filters))
+        .where(*practice_pool_conditions(tenant_id, student_id), *_filter_conditions(tenant_id, filters))
         .order_by(func.random())
         .limit(limit)
     )
@@ -152,7 +192,7 @@ async def draw_mistake_questions(
     stmt = (
         _pool_from(select(Question.id))
         .join(MistakeBook, _open_mistake_join(tenant_id, student_id))
-        .where(*practice_pool_conditions(tenant_id), *_filter_conditions(tenant_id, filters))
+        .where(*practice_pool_conditions(tenant_id, student_id), *_filter_conditions(tenant_id, filters))
     )
     if question_ids is not None:
         requested = list(dict.fromkeys(question_ids))
@@ -163,14 +203,16 @@ async def draw_mistake_questions(
 
 
 async def practicable_question_ids(
-    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+    session: AsyncSession, *, tenant_id: UUID, student_id: UUID, question_ids: Sequence[UUID]
 ) -> frozenset[UUID]:
-    """这些题里哪些在练习可见集合里（``MistakeOut.practicable``、读题 / 交卷时的复核）。一条查询。"""
+    """这些题里哪些在该学生的练习可见集合里（``MistakeOut.practicable``、读题 / 交卷时的复核）。一条查询。"""
     ids = list(dict.fromkeys(question_ids))
     if not ids:
         return frozenset()
     rows = await session.execute(
-        _pool_from(select(Question.id)).where(*practice_pool_conditions(tenant_id), Question.id.in_(ids))
+        _pool_from(select(Question.id)).where(
+            *practice_pool_conditions(tenant_id, student_id), Question.id.in_(ids)
+        )
     )
     return frozenset(rows.scalars())
 
@@ -202,7 +244,7 @@ async def practice_options(session: AsyncSession, *, tenant_id: UUID, student_id
 
     排序在 Python 里做（码点序），不交给数据库排序规则（同 ``search_repository`` 的 R12 说明）。
     """
-    pool = practice_pool_conditions(tenant_id)
+    pool = practice_pool_conditions(tenant_id, student_id)
     tag_rows = await session.execute(
         _pool_from(select(Tag.name, func.count(distinct(Question.id))))
         .join(QuestionTag, and_(QuestionTag.question_id == Question.id, QuestionTag.tenant_id == tenant_id))
@@ -300,9 +342,14 @@ def session_question_ids(row: PracticeSession) -> list[UUID]:
 async def load_session_snapshots(
     session: AsyncSession, *, tenant_id: UUID, row: PracticeSession
 ) -> list[tuple[UUID, dict[str, Any]]]:
-    """会话里仍在练习可见集合里的题的完整快照，按出题顺序（题号按留下的题重排）。"""
+    """会话里仍在（会话主人的）练习可见集合里的题的完整快照，按出题顺序（题号按留下的题重排）。
+
+    出题之后才被布置进这名学生未发布作业的题也在这里消失（A-I1）：读题不显示、交卷不判、不返回答案。
+    """
     ids = session_question_ids(row)
-    visible = await practicable_question_ids(session, tenant_id=tenant_id, question_ids=ids)
+    visible = await practicable_question_ids(
+        session, tenant_id=tenant_id, student_id=row.student_id, question_ids=ids
+    )
     return await load_question_snapshots(
         session,
         tenant_id=tenant_id,

@@ -313,6 +313,61 @@ async def test_review_view_hidden_from_other_teacher_school_admin_and_student(
     assert row.confirmed_at is None and row.graded_by is GradedBy.AI
 
 
+async def test_every_grading_write_is_404_outside_taught_classes(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    seeded_second_teacher: User,
+    seeded_school_admin: User,
+    mint_token: MintTokenFn,
+    fake_queue: FakeTaskQueue,
+) -> None:
+    """八个批改写端点对非任教教师 / 学校管理员 / 学生一律 404，且库里什么都没变
+    （终审 A 建议，T7 的 404 矩阵）。
+    学校管理员对报表仍然 200（R21：本校统计 ◐）。
+    """
+    hw = await _homework(session_factory, seeded_teacher, seeded_student, seeded_class)
+    run_id = await put_grading_run(
+        session_factory,
+        tenant_id=seeded_teacher.home_tenant.id,
+        submission_id=hw.submission_id,
+        status=ExtractionRunStatus.FAILED,
+    )
+    sid, aid = hw.submission_id, hw.assignment_id
+    writes: tuple[tuple[str, str, dict[str, Any] | None], ...] = (
+        ("PUT", f"/submissions/{sid}/scores/{SOLVE.id}", {"score": 7}),
+        ("POST", f"/submissions/{sid}/scores/{SOLVE.id}/adopt", None),
+        ("POST", f"/submissions/{sid}/adopt-all", None),
+        ("POST", f"/submissions/{sid}/reject-ai", None),
+        ("PATCH", f"/submissions/{sid}", {"teacherComment": "越权评语"}),
+        ("POST", f"/submissions/{sid}/grading/retry", None),
+        ("POST", f"/assignments/{aid}/publish", {}),
+        ("POST", f"/assignments/{aid}/questions/{SOLVE.id}/adopt", None),
+    )
+    admin_token = mint_token(sub=SCHOOL_ADMIN_SUB)
+    for token in (mint_token(sub=SECOND_TEACHER_SUB), admin_token, seeded_student.token):
+        for method, path, payload in writes:
+            response = await client.request(method, path, json=payload, headers=auth(token))
+            assert response.status_code == 404, (method, path, response.text)
+
+    row = await _score_row(session_factory, sid, SOLVE.id)
+    assert (
+        row.confirmed_at is None and row.graded_by is GradedBy.AI and Decimal(str(row.score)) == Decimal("6")
+    )
+    submission = await _submission(session_factory, sid)
+    assert submission.status is SubmissionStatus.AI_GRADED
+    assert submission.teacher_comment == ""
+    async with session_factory() as session:
+        run = (await session.execute(select(GradingRun).where(GradingRun.id == run_id))).scalar_one()
+    assert run.status is ExtractionRunStatus.FAILED
+    assert fake_queue.grading_calls == []
+
+    report = await client.get(f"/assignments/{aid}/report", headers=auth(admin_token))
+    assert report.status_code == 200, report.text
+
+
 async def test_unknown_submission_404(
     client: AsyncClient, seeded_teacher: SeededTeacher, teacher_token: str
 ) -> None:

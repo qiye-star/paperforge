@@ -16,6 +16,7 @@ from jianti_domains.teaching.access import (
     can_assign_to,
     can_grade_submission,
     can_manage_class,
+    can_manage_student,
     can_view_report,
 )
 
@@ -100,6 +101,34 @@ def test_school_admin_manages_every_class() -> None:
     assert can_manage_class(ctx, taught_class_ids=frozenset(), class_id=CLASS_C) is True
 
 
+# ── 管一名学生的花名册行：要管得到它所在的每一个班（终审 A-I2）────────
+
+
+def test_teacher_manages_student_only_when_teaching_every_enrolled_class() -> None:
+    ctx = _ctx(Role.TEACHER)
+    assert can_manage_student(ctx, taught_class_ids=TAUGHT, student_class_ids=frozenset({CLASS_A})) is True
+    assert (
+        can_manage_student(ctx, taught_class_ids=TAUGHT, student_class_ids=frozenset({CLASS_A, CLASS_B}))
+        is True
+    )
+    assert (
+        can_manage_student(ctx, taught_class_ids=TAUGHT, student_class_ids=frozenset({CLASS_A, CLASS_C}))
+        is False
+    )
+
+
+def test_student_in_no_class_is_manageable_by_any_teacher() -> None:
+    """不在任何班里的花名册行没有「别人的班」可保护（与 ``all()`` 的空集语义一致）。"""
+    assert can_manage_student(_ctx(Role.TEACHER), taught_class_ids=frozenset(), student_class_ids=frozenset())
+
+
+def test_school_admin_manages_every_student() -> None:
+    ctx = _ctx(Role.SCHOOL_ADMIN)
+    assert (
+        can_manage_student(ctx, taught_class_ids=frozenset(), student_class_ids=frozenset({CLASS_C})) is True
+    )
+
+
 # ── 学生 / 平台运营：全 False ─────────────────────────────────────────
 
 
@@ -107,6 +136,7 @@ def test_school_admin_manages_every_class() -> None:
 def test_student_and_platform_admin_get_false_everywhere(role: Role) -> None:
     ctx = _ctx(role)
     assert can_manage_class(ctx, taught_class_ids=TAUGHT, class_id=CLASS_A) is False
+    assert can_manage_student(ctx, taught_class_ids=TAUGHT, student_class_ids=frozenset({CLASS_A})) is False
     assert can_assign_to(ctx, taught_class_ids=TAUGHT, class_ids=[CLASS_A]) is False
     assert can_grade_submission(ctx, taught_class_ids=TAUGHT, class_id=CLASS_A) is False
     assert can_view_report(ctx, taught_class_ids=TAUGHT, assignment_class_ids=frozenset({CLASS_A})) is False

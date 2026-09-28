@@ -5,6 +5,12 @@
 ``jianti_domains.teaching.access.can_manage_class``，需要的 ``taught_class_ids`` 由
 ``jianti_adapters.teaching.students.taught_class_ids`` 查 ``class_teachers`` 取得。
 
+学生行是全租户共用的（学号唯一），可能同时在几位老师的班里。动**行本身**——upsert 时改名、改掉 / 解除一个
+**已有的**账号关联——另要 ``can_manage_student``：任教这名学生所在的每一个班，或是学校管理员（终审 A-I2）。
+不然 B 老师把 A 班学生的学号加进自己班，就能改掉 A 班里的名字、把这名学生全部的作业历史转给另一个账号。
+改关联不够格时返回 404（与越权同一响应）；upsert 改名不够格时 409 ``duplicate_name``
+（学号已被占用、姓名不符）。
+
 ``GET /classes/student-accounts`` 是字面量路径，**必须**注册在 ``GET /classes/{class_id}`` 之前
 ——FastAPI 按注册顺序匹配，反过来的话 "student-accounts" 会先落进 ``{class_id}`` 段被当成
 非法 UUID 解析，永远走不到真正的处理函数。
@@ -37,7 +43,7 @@ from jianti_api.teaching_schemas import (
 from jianti_core.errors import NotFoundError, UnauthenticatedError
 from jianti_core.types import Role, TenantContext
 from jianti_domains.identity.policy import Action
-from jianti_domains.teaching.access import can_manage_class
+from jianti_domains.teaching.access import can_manage_class, can_manage_student
 
 router = APIRouter(prefix="/classes", tags=["classes"])
 
@@ -56,9 +62,7 @@ def _summary_out(row: ClassSummaryRow) -> ClassSummaryOut:
     )
 
 
-async def _student_out(
-    repo: ClassesRepository, student: Student, seat_number: str | None
-) -> ClassStudentOut:
+async def _student_out(repo: ClassesRepository, student: Student, seat_number: str | None) -> ClassStudentOut:
     account = None
     if student.user_id is not None:
         display_name = await repo.get_user_display_name(student.user_id)
@@ -73,9 +77,7 @@ async def _student_out(
     )
 
 
-async def _ensure_can_manage(
-    session: AsyncSession, ctx: TenantContext, *, class_id: UUID
-) -> frozenset[UUID]:
+async def _ensure_can_manage(session: AsyncSession, ctx: TenantContext, *, class_id: UUID) -> frozenset[UUID]:
     """粗粒度门已经在 ``require(Action.CLASS_MANAGE)`` 挡过；这里补资源级判断——
 
     教师只能碰自己任教的那个班，学校管理员放行全部（``can_manage_class``）。不通过一律 404
@@ -165,9 +167,7 @@ async def create_class(
         created_by=ctx.user_id,
     )
     # 建班的教师自动成为 lead（ClassesRepository.create 已落库），新班还没有学生。
-    return _summary_out(
-        ClassSummaryRow(teaching_class=klass, student_count=0, my_role=ClassTeacherRole.LEAD)
-    )
+    return _summary_out(ClassSummaryRow(teaching_class=klass, student_count=0, my_role=ClassTeacherRole.LEAD))
 
 
 @router.get(
@@ -224,9 +224,7 @@ async def update_class(
     )
     my_role = await repo.get_teacher_role(class_id=class_id, user_id=ctx.user_id)
     student_count = len(await repo.list_students(class_id))
-    return _summary_out(
-        ClassSummaryRow(teaching_class=klass, student_count=student_count, my_role=my_role)
-    )
+    return _summary_out(ClassSummaryRow(teaching_class=klass, student_count=student_count, my_role=my_role))
 
 
 @router.post(
@@ -242,11 +240,17 @@ async def add_class_student(
     ctx: Annotated[TenantContext, Depends(require(Action.CLASS_MANAGE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ClassStudentOut:
-    await _ensure_can_manage(session, ctx, class_id=class_id)
+    taught = await _ensure_can_manage(session, ctx, class_id=class_id)
     repo = ClassesRepository(session, ctx.tenant_id)
     await _get_class_or_404(repo, class_id)
     student = await repo.add_student(
-        class_id=class_id, student_no=payload.student_no, name=payload.name, seat_number=payload.seat_number
+        class_id=class_id,
+        student_no=payload.student_no,
+        name=payload.name,
+        seat_number=payload.seat_number,
+        may_rename=lambda student_class_ids: can_manage_student(
+            ctx, taught_class_ids=taught, student_class_ids=student_class_ids
+        ),
     )
     return await _student_out(repo, student, payload.seat_number)
 
@@ -282,12 +286,18 @@ async def link_student_account(
     ctx: Annotated[TenantContext, Depends(require(Action.CLASS_MANAGE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ClassStudentOut:
-    await _ensure_can_manage(session, ctx, class_id=class_id)
+    taught = await _ensure_can_manage(session, ctx, class_id=class_id)
     repo = ClassesRepository(session, ctx.tenant_id)
     await _get_class_or_404(repo, class_id)
     found = await repo.get_student_in_class(class_id=class_id, student_id=student_id)
     if found is None:
         raise NotFoundError()
     student, seat_number = found
+    if student.user_id is not None and payload.user_id != student.user_id:
+        # 改掉 / 解除一个已有的关联：要管得到这名学生所在的每一个班（从未关联 → 关联不受此限）。
+        if not can_manage_student(
+            ctx, taught_class_ids=taught, student_class_ids=await repo.student_class_ids(student.id)
+        ):
+            raise NotFoundError()
     student = await repo.link_account(student=student, user_id=payload.user_id)
     return await _student_out(repo, student, seat_number)

@@ -5,8 +5,9 @@
 
 - 可见（``valid``）：校本库、有标准答案、单选 / 多选 / 填空、已入库（题 ``approved`` + 文档 ``complete``）、
   不是合并组的非主版本。数学七年级文档 6 道（单选 2、多选 2、填空 2），物理高一文档 1 道单选。
-- 不可见（``invalid``）：校本库无答案的单选、校本库解答题、另一位教师的私人题、另一租户的校本题、
-  待审核（``pending``）的题、所在文档还没入库的题、合并组里的非主版本。
+- 不可见（``invalid``）：校本库无答案的单选、答案只有空白的单选（``answer_status = present`` 但答案 trim 后
+  为空）、校本库解答题、另一位教师的私人题、另一租户的校本题、待审核（``pending``）的题、所在文档还没入库的题、
+  合并组里的非主版本。
 
 所有题都打上「函数」标签（按知识点出题时不可见的题也会命中标签，只能靠 R14 的条件挡住），填空题另有「方程」。
 解析里的 ``ANALYSIS_MARKER`` 标记用来对整个响应体做字符串断言。
@@ -51,6 +52,7 @@ class PracticePool(NamedTuple):
     fill_b: Question
     physics: Question
     missing: Question
+    blank_answer: Question
     solve: Question
     private: Question
     other_tenant: Question
@@ -82,6 +84,7 @@ class PracticePool(NamedTuple):
             q.id
             for q in (
                 self.missing,
+                self.blank_answer,
                 self.solve,
                 self.private,
                 self.other_tenant,
@@ -200,6 +203,7 @@ async def seed_practice_pool(
             "fill_b": question(math, "6", QuestionType.FILL, "x=2"),
             "physics": question(physics, "1", QuestionType.SINGLE, "C"),
             "missing": question(math, "7", QuestionType.SINGLE, "", answer_status=AnswerStatus.MISSING),
+            "blank_answer": question(math, "11", QuestionType.SINGLE, "   "),
             "solve": question(math, "8", QuestionType.ANSWER, "略"),
             "private": question(
                 private, "1", QuestionType.SINGLE, "A", visibility=QuestionVisibility.PRIVATE

@@ -18,8 +18,9 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from jianti_adapters.db.enums import SubmissionStatus
 from jianti_adapters.db.models.identity import User
-from jianti_adapters.db.models.teaching import MistakeBook, PracticeSession, SubmissionScore
+from jianti_adapters.db.models.teaching import MistakeBook, PracticeSession, SubmissionScore, TeachingClass
 from jianti_adapters.teaching.mistakes_repository import apply_mistake_outcomes
 from jianti_core.time import now
 from jianti_domains.enums import MistakeSource
@@ -29,6 +30,8 @@ from tests.api._learning_seed import (
     seed_practice_pool,
     seed_unlinked_student_token,
 )
+from tests.api._review_seed import set_status
+from tests.api._student_env import Q, make_homework
 from tests.api.conftest import MintTokenFn, SeededStudent, SeededTeacher
 
 
@@ -271,6 +274,212 @@ async def test_invalid_requests_are_422(
     response = await client.post("/student/practice", json=payload, headers=_auth(seeded_student.token))
     assert response.status_code == 422, response.text
     assert response.json()["code"] == "validation_failed"
+
+
+# ── 未发布作业里的题（终审 A-I1）────────────────────────────────────────────
+
+
+def _homework_questions(*questions: Any) -> tuple[Q, ...]:
+    """把练习池里的题原样布置成作业（``assignment_items.question_id`` 指向同一道题）。"""
+    return tuple(Q(q.id, q.type.value, q.answer, q.analysis, Decimal("4")) for q in questions)
+
+
+def _assert_absent(text: str, question: Any) -> None:
+    assert str(question.id) not in text
+    assert question.analysis not in text
+
+
+async def test_questions_in_own_unpublished_assignment_never_drawn_until_published(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    pool: PracticePool,
+) -> None:
+    """学生自己未发布的作业里的题不进任何出题模式（否则交一份空白练习就能看到作业答案）；发布后恢复。"""
+    homework = await make_homework(
+        session_factory,
+        seeded_teacher,
+        seeded_student,
+        seeded_class,
+        questions=_homework_questions(pool.single, pool.fill),
+    )
+    hidden = {pool.single.id, pool.fill.id}
+    await _wrong(
+        session_factory, seeded_teacher, seeded_student, [pool.single.id, pool.fill.id, pool.multiple.id]
+    )
+    headers = _auth(seeded_student.token)
+
+    for status in (SubmissionStatus.ASSIGNED, SubmissionStatus.AI_GRADED, SubmissionStatus.REVIEWED):
+        await set_status(session_factory, homework.submission_id, status)
+        seen: set[UUID] = set()
+        for payload in (
+            {"mode": "random", "count": 5},
+            {"mode": "by_tag", "tags": ["函数"], "count": 5},
+            {"mode": "by_mistake"},
+        ):
+            for _ in range(30):
+                response = await client.post("/student/practice", json=payload, headers=headers)
+                assert response.status_code == 201, response.text
+                seen.update(_question_ids(response.json()))
+        assert not seen & hidden, status
+        assert seen == pool.valid - hidden
+
+        # 错题本「重做」点名要这两道也拿不到。
+        response = await client.post(
+            "/student/practice",
+            json={"mode": "by_mistake", "questionIds": [str(pool.single.id), str(pool.fill.id)]},
+            headers=headers,
+        )
+        assert response.status_code == 422, response.text
+        assert response.json()["code"] == "practice_no_questions"
+
+        options = (await client.get("/student/practice/options", headers=headers)).json()
+        assert {tag["name"]: tag["count"] for tag in options["tags"]} == {"函数": 5, "方程": 1}
+        assert options["mistakeCount"] == 1
+
+        # 错题本本身照常显示（它们是已经发布过的旧错题），只是不能拿去练。
+        mistakes = (await client.get("/student/mistakes", headers=headers)).json()
+        practicable = {item["questionId"]: item["practicable"] for item in mistakes}
+        assert practicable[str(pool.single.id)] is False
+        assert practicable[str(pool.multiple.id)] is True
+
+    await set_status(session_factory, homework.submission_id, SubmissionStatus.PUBLISHED)
+    response = await client.post(
+        "/student/practice",
+        json={"mode": "by_mistake", "questionIds": [str(pool.single.id), str(pool.fill.id)]},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    assert _question_ids(response.json()) == [pool.single.id, pool.fill.id]
+    seen = set()
+    for _ in range(30):
+        response = await client.post(
+            "/student/practice", json={"mode": "random", "count": 5}, headers=headers
+        )
+        seen.update(_question_ids(response.json()))
+    assert hidden <= seen
+
+
+async def test_other_students_unpublished_assignment_does_not_hide_questions(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_second_student: SeededStudent,
+    seeded_class: TeachingClass,
+    pool: PracticePool,
+) -> None:
+    """过滤按「本人」的提交：别的学生有一份含这道题的未发布作业，不影响我练它。"""
+    await make_homework(
+        session_factory,
+        seeded_teacher,
+        seeded_second_student,
+        seeded_class,
+        questions=_homework_questions(pool.fill),
+    )
+    response = await client.post(
+        "/student/practice", json={"mode": "by_tag", "tags": ["方程"]}, headers=_auth(seeded_student.token)
+    )
+    assert set(_question_ids(response.json())) == {pool.fill.id, pool.fill_b.id}
+    response = await client.post(
+        "/student/practice",
+        json={"mode": "by_tag", "tags": ["方程"]},
+        headers=_auth(seeded_second_student.token),
+    )
+    assert _question_ids(response.json()) == [pool.fill_b.id]
+
+
+async def test_session_opened_before_assignment_stops_revealing_its_questions(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    pool: PracticePool,
+) -> None:
+    """练习先开、作业后布置：读题与交空白卷都不再包含作业里的题（它的标准答案与解析一个字都不出现）。"""
+    headers = _auth(seeded_student.token)
+    session_id = await _mistake_session(
+        client, session_factory, seeded_teacher, seeded_student, [pool.single.id, pool.multiple.id]
+    )
+    await make_homework(
+        session_factory,
+        seeded_teacher,
+        seeded_student,
+        seeded_class,
+        questions=_homework_questions(pool.single),
+    )
+
+    response = await client.get(f"/student/practice/{session_id}", headers=headers)
+    assert response.status_code == 200, response.text
+    assert _question_ids(response.json()) == [pool.multiple.id]
+
+    response = await client.post(
+        f"/student/practice/{session_id}/submit", json={"answers": []}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert [item["questionId"] for item in response.json()["items"]] == [str(pool.multiple.id)]
+    _assert_absent(response.text, pool.single)
+
+    response = await client.get(f"/student/practice/{session_id}", headers=headers)
+    assert response.status_code == 200, response.text
+    _assert_absent(response.text, pool.single)
+    assert [item["questionId"] for item in response.json()["results"]["items"]] == [str(pool.multiple.id)]
+
+
+async def test_finished_session_results_hide_questions_later_assigned(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    pool: PracticePool,
+) -> None:
+    """交过卷的旧练习，结果里存着标准答案——那道题被布置进未发布作业后，回看练习也不再显示它。"""
+    headers = _auth(seeded_student.token)
+    session_id = await _mistake_session(
+        client, session_factory, seeded_teacher, seeded_student, [pool.single.id, pool.multiple.id]
+    )
+    response = await client.post(
+        f"/student/practice/{session_id}/submit", json={"answers": []}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    await make_homework(
+        session_factory,
+        seeded_teacher,
+        seeded_student,
+        seeded_class,
+        questions=_homework_questions(pool.single),
+    )
+    response = await client.get(f"/student/practice/{session_id}", headers=headers)
+    assert response.status_code == 200, response.text
+    _assert_absent(response.text, pool.single)
+    assert [item["questionId"] for item in response.json()["results"]["items"]] == [str(pool.multiple.id)]
+
+
+async def test_whitespace_only_answer_never_enters_practice(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    pool: PracticePool,
+) -> None:
+    """答案只有空白（``answer_status = present``）等于没有标准答案：不出题、错题不能重做（终审 A Minor）。"""
+    await _wrong(session_factory, seeded_teacher, seeded_student, [pool.blank_answer.id])
+    headers = _auth(seeded_student.token)
+    response = await client.post(
+        "/student/practice",
+        json={"mode": "by_mistake", "questionIds": [str(pool.blank_answer.id)]},
+        headers=headers,
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "practice_no_questions"
+    mistakes = (await client.get("/student/mistakes", headers=headers)).json()
+    assert [(item["questionId"], item["practicable"]) for item in mistakes] == [
+        (str(pool.blank_answer.id), False)
+    ]
 
 
 # ── 交卷 ─────────────────────────────────────────────────────────────────────

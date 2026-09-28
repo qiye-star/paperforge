@@ -204,9 +204,7 @@ async def test_archived_class_hidden_by_default_shown_with_include_archived(
     default_list = await client.get("/classes", headers=_auth(token))
     assert created["id"] not in {item["id"] for item in default_list.json()}
 
-    full_list = await client.get(
-        "/classes", headers=_auth(token), params={"includeArchived": "true"}
-    )
+    full_list = await client.get("/classes", headers=_auth(token), params={"includeArchived": "true"})
     assert created["id"] in {item["id"] for item in full_list.json()}
 
 
@@ -378,3 +376,205 @@ async def test_link_conflict_teacher_account_and_unlink_student_account(
         json={"userId": str(seeded_teacher.user.id)},
     )
     assert not_a_student.status_code == 404, not_a_student.text
+
+
+# ── 跨班接管（终审 A-I2）与越权矩阵（T3 遗留）────────────────────────────────────
+
+_SECOND_TEACHER = "u-teacher-second-demo"
+_SCHOOL_ADMIN = "u-school-admin-demo"
+
+
+async def _student_state(
+    session_factory: SessionFactory, student_id: UUID
+) -> tuple[str, UUID | None, set[UUID]]:
+    async with session_factory() as session:
+        row = await session.get(Student, student_id)
+        assert row is not None
+        class_ids = set(
+            (
+                await session.execute(
+                    select(ClassStudent.class_id).where(ClassStudent.student_id == student_id)
+                )
+            ).scalars()
+        )
+        return row.name, row.user_id, class_ids
+
+
+async def test_other_teacher_cannot_rename_a_student_enrolled_in_classes_they_do_not_teach(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_second_teacher: User,
+    seeded_class: TeachingClass,
+    seeded_student: SeededStudent,
+) -> None:
+    """教师 B 用 A 班学生的学号往自己班里加人：改名 → 409 ``duplicate_name``、姓名不变、也没加进 B 班；
+    同名 → 只是把这条花名册行加进 B 班（名字不动）。
+    """
+    b_token = mint_token(sub=_SECOND_TEACHER)
+    class_b = (await _create(client, b_token, name="乙班")).json()
+    url = f"/classes/{class_b['id']}/students"
+
+    renamed = await client.post(
+        url, headers=_auth(b_token), json={"studentNo": "S0001", "name": "被改的名字"}
+    )
+    assert renamed.status_code == 409, renamed.text
+    assert renamed.json()["code"] == "duplicate_name"
+    assert await _student_state(session_factory, seeded_student.student.id) == (
+        "演示学生",
+        seeded_student.user.id,
+        {seeded_class.id},
+    )
+
+    same = await client.post(url, headers=_auth(b_token), json={"studentNo": "S0001", "name": "演示学生"})
+    assert same.status_code == 201, same.text
+    assert same.json()["id"] == str(seeded_student.student.id)
+    assert await _student_state(session_factory, seeded_student.student.id) == (
+        "演示学生",
+        seeded_student.user.id,
+        {seeded_class.id, UUID(class_b["id"])},
+    )
+
+
+async def test_school_admin_may_rename_through_upsert(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_school_admin: User,
+    seeded_class: TeachingClass,
+    seeded_student: SeededStudent,
+) -> None:
+    admin_token = mint_token(sub=_SCHOOL_ADMIN)
+    klass = (await _create(client, admin_token, name="管理员建的班")).json()
+    response = await client.post(
+        f"/classes/{klass['id']}/students",
+        headers=_auth(admin_token),
+        json={"studentNo": "S0001", "name": "更正后的名字"},
+    )
+    assert response.status_code == 201, response.text
+    assert (await _student_state(session_factory, seeded_student.student.id))[0] == "更正后的名字"
+
+
+async def test_relinking_an_already_linked_student_needs_every_class_or_school_admin(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_second_teacher: User,
+    seeded_school_admin: User,
+    seeded_class: TeachingClass,
+    seeded_student: SeededStudent,
+    seeded_second_student: SeededStudent,
+) -> None:
+    """学生行已关联账号：改关联 / 解除要求任教该学生所在的**每一个**班（或是学校管理员），否则 404——
+    否则任何一个班的老师把学号加进自己班，就能把这名学生的全部作业历史转给另一个账号。
+    """
+    a_token = mint_token()
+    b_token = mint_token(sub=_SECOND_TEACHER)
+    admin_token = mint_token(sub=_SCHOOL_ADMIN)
+    student_id = seeded_student.student.id
+
+    # 先解开第二名学生的账号，让它成为一个「空闲」的学生账号，供改关联用。
+    async with session_factory() as session:
+        other = await session.get(Student, seeded_second_student.student.id)
+        assert other is not None
+        other.user_id = None
+        await session.commit()
+    spare = str(seeded_second_student.user.id)
+
+    class_b = (await _create(client, b_token, name="乙班")).json()
+    joined = await client.post(
+        f"/classes/{class_b['id']}/students",
+        headers=_auth(b_token),
+        json={"studentNo": "S0001", "name": "演示学生"},
+    )
+    assert joined.status_code == 201, joined.text
+
+    b_url = f"/classes/{class_b['id']}/students/{student_id}/account"
+    a_url = f"/classes/{seeded_class.id}/students/{student_id}/account"
+    # B 不任教 A 班；A 也不任教 B 班——两边都不能单方面改。
+    for token, url in ((b_token, b_url), (a_token, a_url)):
+        for body in ({"userId": None}, {"userId": spare}):
+            response = await client.put(url, headers=_auth(token), json=body)
+            assert response.status_code == 404, (url, body, response.text)
+    assert (await _student_state(session_factory, student_id))[1] == seeded_student.user.id
+
+    # 关联到它现在的账号是空操作，不算「改」。
+    same = await client.put(b_url, headers=_auth(b_token), json={"userId": str(seeded_student.user.id)})
+    assert same.status_code == 200, same.text
+
+    # 学校管理员可以。
+    moved = await client.put(a_url, headers=_auth(admin_token), json={"userId": spare})
+    assert moved.status_code == 200, moved.text
+    assert (await _student_state(session_factory, student_id))[1] == seeded_second_student.user.id
+
+    # B 把学生移出自己班之后，A 任教这名学生的全部班级，可以改回去 / 解除。
+    removed = await client.delete(f"/classes/{class_b['id']}/students/{student_id}", headers=_auth(b_token))
+    assert removed.status_code == 204, removed.text
+    back = await client.put(a_url, headers=_auth(a_token), json={"userId": str(seeded_student.user.id)})
+    assert back.status_code == 200, back.text
+    unlinked = await client.put(a_url, headers=_auth(a_token), json={"userId": None})
+    assert unlinked.status_code == 200, unlinked.text
+    assert unlinked.json()["account"] is None
+
+    # 从未关联 → 关联：沿用原规则（在本班即可）。
+    first_link = await client.put(a_url, headers=_auth(a_token), json={"userId": spare})
+    assert first_link.status_code == 200, first_link.text
+
+
+async def test_non_teaching_teacher_gets_404_on_every_class_write(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_second_teacher: User,
+    seeded_class: TeachingClass,
+    seeded_student: SeededStudent,
+) -> None:
+    headers = _auth(mint_token(sub=_SECOND_TEACHER))
+    base = f"/classes/{seeded_class.id}"
+    student_id = seeded_student.student.id
+    responses = [
+        await client.patch(base, headers=headers, json={"name": "被改的班名"}),
+        await client.post(f"{base}/students", headers=headers, json={"studentNo": "S7777", "name": "新人"}),
+        await client.delete(f"{base}/students/{student_id}", headers=headers),
+        await client.put(f"{base}/students/{student_id}/account", headers=headers, json={"userId": None}),
+    ]
+    assert [response.status_code for response in responses] == [404, 404, 404, 404]
+    async with session_factory() as session:
+        klass = await session.get(TeachingClass, seeded_class.id)
+        assert klass is not None
+        assert klass.name == "七年级一班"
+        created = await session.execute(select(Student).where(Student.student_no == "S7777"))
+        assert created.scalar_one_or_none() is None
+    assert await _student_state(session_factory, student_id) == (
+        "演示学生",
+        seeded_student.user.id,
+        {seeded_class.id},
+    )
+
+
+async def test_cross_class_student_id_is_404_on_remove_and_link(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_second_teacher: User,
+    seeded_class: TeachingClass,
+    seeded_student: SeededStudent,
+) -> None:
+    """路径里的班是我任教的、``studentId`` 却是别的班的学生 → 404（我自己的另一个班、别人的班各一次）。"""
+    student_id = seeded_student.student.id
+    for index, token in enumerate((mint_token(), mint_token(sub=_SECOND_TEACHER))):
+        mine = (await _create(client, token, name=f"空班{index}")).json()
+        base = f"/classes/{mine['id']}/students/{student_id}"
+        removed = await client.delete(base, headers=_auth(token))
+        linked = await client.put(f"{base}/account", headers=_auth(token), json={"userId": None})
+        assert (removed.status_code, linked.status_code) == (404, 404), (removed.text, linked.text)
+    assert await _student_state(session_factory, student_id) == (
+        "演示学生",
+        seeded_student.user.id,
+        {seeded_class.id},
+    )

@@ -15,7 +15,7 @@ PaperTemplateRepository``：一个只持有 ``session``/``tenant_id`` 的小类�
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -144,9 +144,7 @@ class ClassesRepository:
         user = await self._session.get(User, user_id)
         return user.display_name if user is not None else None
 
-    async def get_teacher_role(
-        self, *, class_id: UUID, user_id: UUID | None
-    ) -> ClassTeacherRole | None:
+    async def get_teacher_role(self, *, class_id: UUID, user_id: UUID | None) -> ClassTeacherRole | None:
         """当前账号在这一个班的任教角色；不是这个班的任课教师（含学校管理员旁观）→ ``None``。"""
         if user_id is None:
             return None
@@ -228,18 +226,35 @@ class ClassesRepository:
             raise DuplicateNameError() from exc
         return klass
 
+    async def student_class_ids(self, student_id: UUID) -> frozenset[UUID]:
+        """这名学生当前所在的全部班级（含已归档的班——归档班的作业历史同样挂在这条学生行上）。"""
+        rows = await self._session.execute(
+            select(ClassStudent.class_id).where(
+                ClassStudent.tenant_id == self._tenant_id, ClassStudent.student_id == student_id
+            )
+        )
+        return frozenset(rows.scalars())
+
     async def add_student(
-        self, *, class_id: UUID, student_no: str, name: str, seat_number: str | None
+        self,
+        *,
+        class_id: UUID,
+        student_no: str,
+        name: str,
+        seat_number: str | None,
+        may_rename: Callable[[frozenset[UUID]], bool],
     ) -> Student:
         """按 ``(tenant, studentNo)`` upsert 姓名（HTTP 契约 §4.1 原话）：同学号已在花名册里就
 
-        复用那一条、顺带把姓名改成这次传的值；没有就新建。已经在这个班了 → 409。
+        复用那一条；没有就新建。已经在这个班了 → 409。
+
+        复用时姓名不同：只有调用者管得到这名学生**现在所在的每一个班**（``may_rename`` 以那组班级 id 判定，
+        由路由按 ``can_manage_student`` 给出）才改名；否则 409 ``duplicate_name``、什么都不写（终审 A-I2：
+        不许一位老师借 upsert 改掉别的班花名册与报表里的名字）。姓名相同则只是加入本班。
         """
         student = (
             await self._session.execute(
-                select(Student).where(
-                    Student.tenant_id == self._tenant_id, Student.student_no == student_no
-                )
+                select(Student).where(Student.tenant_id == self._tenant_id, Student.student_no == student_no)
             )
         ).scalar_one_or_none()
         if student is None:
@@ -247,6 +262,8 @@ class ClassesRepository:
             self._session.add(student)
             await self._session.flush()
         elif student.name != name:
+            if not may_rename(await self.student_class_ids(student.id)):
+                raise DuplicateNameError("学号已被其他班级的学生使用，姓名不一致")
             student.name = name
 
         already_in_class = (

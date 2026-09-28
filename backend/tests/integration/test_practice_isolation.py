@@ -15,18 +15,30 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 
-from jianti_adapters.db.models import MistakeBook, PracticeSession, Question, Student, SubmissionScore, Tenant
+from jianti_adapters.db.models import (
+    Assignment,
+    AssignmentItem,
+    MistakeBook,
+    PracticeSession,
+    Question,
+    Student,
+    Submission,
+    SubmissionScore,
+    TeachingClass,
+    Tenant,
+)
 from jianti_adapters.db.models.bank import QuestionMergeGroup, QuestionTag, Tag
 from jianti_adapters.teaching import practice_repository as repo
 from jianti_adapters.teaching.mistakes_repository import apply_mistake_outcomes
 from jianti_core.time import now
-from jianti_domains.enums import MistakeSource, PracticeMode
+from jianti_domains.enums import MistakeSource, PracticeMode, SubmissionStatus
 from tests.integration._seed import SeedFactory
 
 
 class Pool(NamedTuple):
     tenant: Tenant
     student: Student
+    teacher_id: UUID
     valid: frozenset[UUID]
     invalid: frozenset[UUID]
     single: Question
@@ -63,6 +75,7 @@ async def _pool(seed: SeedFactory) -> Pool:
     member = await q(math.id, "5", type="single", answer="B")
     private = await q(math.id, "6", type="single", answer="A", visibility="private")
     missing = await q(math.id, "7", type="single", answer="", answer_status="missing")
+    blank = await q(math.id, "10", type="single", answer="   ")
     solve = await q(math.id, "8", type="answer", answer="略")
     pending = await q(math.id, "9", type="single", answer="A", status="pending")
     not_in_bank = await q(unfinished.id, "1", type="single", answer="A")
@@ -88,6 +101,7 @@ async def _pool(seed: SeedFactory) -> Pool:
         member,
         private,
         missing,
+        blank,
         solve,
         pending,
         not_in_bank,
@@ -105,8 +119,11 @@ async def _pool(seed: SeedFactory) -> Pool:
     return Pool(
         tenant=tenant,
         student=student,
+        teacher_id=teacher.id,
         valid=frozenset({single.id, multiple.id, fill.id, main.id}),
-        invalid=frozenset(x.id for x in (member, private, missing, solve, pending, not_in_bank, foreign_q)),
+        invalid=frozenset(
+            x.id for x in (member, private, missing, blank, solve, pending, not_in_bank, foreign_q)
+        ),
         single=single,
         fill=fill,
         private=private,
@@ -123,7 +140,7 @@ async def test_random_and_tag_draws_stay_inside_the_pool(seed: SeedFactory) -> N
     ):
         for _ in range(30):
             drawn = await repo.draw_questions(
-                seed.session, tenant_id=pool.tenant.id, filters=filters, limit=3
+                seed.session, tenant_id=pool.tenant.id, student_id=pool.student.id, filters=filters, limit=3
             )
             assert len(drawn) == 3
             seen.update(drawn)
@@ -131,7 +148,10 @@ async def test_random_and_tag_draws_stay_inside_the_pool(seed: SeedFactory) -> N
     assert not seen & pool.invalid
 
     practicable = await repo.practicable_question_ids(
-        seed.session, tenant_id=pool.tenant.id, question_ids=[*pool.valid, *pool.invalid]
+        seed.session,
+        tenant_id=pool.tenant.id,
+        student_id=pool.student.id,
+        question_ids=[*pool.valid, *pool.invalid],
     )
     assert practicable == pool.valid
 
@@ -229,3 +249,92 @@ async def test_submit_round_trip_on_postgres(seed: SeedFactory) -> None:
         select(func.count()).select_from(SubmissionScore).where(SubmissionScore.tenant_id == pool.tenant.id)
     )
     assert scores.scalar_one() == 0
+
+
+async def test_questions_in_the_students_unpublished_assignment_leave_the_pool(seed: SeedFactory) -> None:
+    """终审 A-I1 在真实 PostgreSQL 上：``NOT EXISTS (assignment_items ⋈ submissions)``
+    按「本人 + 未发布」排除，
+    出题、``practicable``、会话读题三处同一口径；发布之后回到练习里。
+    """
+    pool = await _pool(seed)
+    other_student = Student(tenant_id=pool.tenant.id, student_no="S2", name="同学")
+    klass = TeachingClass(tenant_id=pool.tenant.id, name="一班", grade="七年级", school_year="2026")
+    seed.session.add_all([other_student, klass])
+    paper = await seed.paper(pool.tenant)
+    assignment = Assignment(
+        tenant_id=pool.tenant.id,
+        paper_id=paper.id,
+        title="未发布的作业",
+        assignment_code=uuid4().hex[:8].upper(),
+        total_score=Decimal("4"),
+        created_by=pool.teacher_id,
+    )
+    seed.session.add(assignment)
+    await seed.session.flush()
+    seed.session.add(
+        AssignmentItem(
+            tenant_id=pool.tenant.id,
+            assignment_id=assignment.id,
+            question_id=pool.single.id,
+            position=0,
+            max_score=Decimal("4"),
+            snapshot={},
+        )
+    )
+    mine = Submission(
+        tenant_id=pool.tenant.id,
+        assignment_id=assignment.id,
+        class_id=klass.id,
+        student_id=pool.student.id,
+        status=SubmissionStatus.AI_GRADED,
+    )
+    # 同一份作业里别人的提交已经发布——对我不算数。
+    theirs = Submission(
+        tenant_id=pool.tenant.id,
+        assignment_id=assignment.id,
+        class_id=klass.id,
+        student_id=other_student.id,
+        status=SubmissionStatus.PUBLISHED,
+    )
+    seed.session.add_all([mine, theirs])
+    await seed.session.flush()
+    session_row = await repo.create_session(
+        seed.session,
+        tenant_id=pool.tenant.id,
+        student_id=pool.student.id,
+        mode=PracticeMode.RANDOM,
+        filters_json={},
+        question_ids=[pool.single.id, pool.fill.id],
+        now=now(),
+    )
+
+    async def drawn_union() -> set[UUID]:
+        seen: set[UUID] = set()
+        for _ in range(20):
+            seen.update(
+                await repo.draw_questions(
+                    seed.session,
+                    tenant_id=pool.tenant.id,
+                    student_id=pool.student.id,
+                    filters=repo.PracticeFilters(),
+                    limit=4,
+                )
+            )
+        return seen
+
+    assert await drawn_union() == pool.valid - {pool.single.id}
+    assert pool.single.id not in await repo.practicable_question_ids(
+        seed.session, tenant_id=pool.tenant.id, student_id=pool.student.id, question_ids=list(pool.valid)
+    )
+    # 别的学生不受我的作业影响。
+    assert pool.single.id in await repo.practicable_question_ids(
+        seed.session, tenant_id=pool.tenant.id, student_id=other_student.id, question_ids=[pool.single.id]
+    )
+    snapshots = await repo.load_session_snapshots(seed.session, tenant_id=pool.tenant.id, row=session_row)
+    assert [question_id for question_id, _ in snapshots] == [pool.fill.id]
+
+    mine.status = SubmissionStatus.PUBLISHED
+    await seed.session.flush()
+    assert await drawn_union() == pool.valid
+    snapshots = await repo.load_session_snapshots(seed.session, tenant_id=pool.tenant.id, row=session_row)
+    assert [question_id for question_id, _ in snapshots] == [pool.single.id, pool.fill.id]

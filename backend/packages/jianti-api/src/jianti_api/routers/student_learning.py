@@ -12,7 +12,7 @@
 
 隔离（R14）：出题、``practicable``、选项统计、以及出题之后的每一次读题 / 交卷，都过
 ``practice_repository.practice_pool_conditions`` 这一处定义——本租户校本库、有标准答案、单选 / 多选 /
-填空、已入库。
+填空、已入库，且不在这名学生任何一份未发布作业里（终审 A-I1，练习交卷会给标准答案）。
 """
 
 from __future__ import annotations
@@ -64,14 +64,14 @@ Store = Annotated[StoragePort, Depends(storage)]
 
 
 async def _mistake_out(
-    session: AsyncSession, store: StoragePort, ctx: TenantContext, rows: list[MistakeBook]
+    session: AsyncSession, store: StoragePort, ctx: TenantContext, student_id: UUID, rows: list[MistakeBook]
 ) -> list[MistakeOut]:
     question_ids = [row.question_id for row in rows]
     snapshots = dict(
         await load_question_snapshots(session, tenant_id=ctx.tenant_id, question_ids=question_ids)
     )
     practicable = await practice_repository.practicable_question_ids(
-        session, tenant_id=ctx.tenant_id, question_ids=question_ids
+        session, tenant_id=ctx.tenant_id, student_id=student_id, question_ids=question_ids
     )
     return [
         mistake_out(
@@ -105,7 +105,7 @@ async def list_my_mistakes(
     rows = await mistakes_repository.list_mistakes(
         session, tenant_id=ctx.tenant_id, student_id=student.id, include_mastered=params.include_mastered
     )
-    return await _mistake_out(session, store, ctx, rows)
+    return await _mistake_out(session, store, ctx, student.id, rows)
 
 
 @router.delete(
@@ -138,7 +138,7 @@ async def mark_mistake_mastered(
     row = await mistakes_repository.mark_mastered(
         session, tenant_id=ctx.tenant_id, student_id=student.id, question_id=question_id, now=now()
     )
-    items = await _mistake_out(session, store, ctx, [row])
+    items = await _mistake_out(session, store, ctx, student.id, [row])
     if not items:
         raise NotFoundError()
     return items[0]
@@ -205,7 +205,7 @@ async def create_practice_session(
         )
     else:
         question_ids = await practice_repository.draw_questions(
-            session, tenant_id=ctx.tenant_id, filters=filters, limit=payload.count
+            session, tenant_id=ctx.tenant_id, student_id=student.id, filters=filters, limit=payload.count
         )
     if not question_ids:
         raise PracticeNoQuestionsError()
