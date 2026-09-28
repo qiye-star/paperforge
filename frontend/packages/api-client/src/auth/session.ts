@@ -11,7 +11,7 @@
  *    通用客户端，只有主动刷新在生效；两者共用同一份状态，不冲突。
  */
 
-import { refreshAccessToken } from "./client";
+import { fetchMe, refreshAccessToken } from "./client";
 import type { AppKeyValue, ExchangeResponse, MembershipOut, UserOut } from "./types";
 
 export interface SessionState {
@@ -129,8 +129,39 @@ export async function silentRefresh(): Promise<boolean> {
   }
 }
 
+/** 本次页面加载里正在进行 / 已经结束的那一次恢复（按 app 记）。 */
+let restoreAttempt: { app: AppKeyValue; promise: Promise<boolean> } | null = null;
+
+/**
+ * 整页刷新之后用 httpOnly 刷新 cookie 静默恢复登录：`POST /auth/refresh` 换 access token →
+ * `GET /auth/me` 取用户与成员身份 → `setSession()`。成功返回 true；没有 cookie、cookie 过期、
+ * 断网都返回 false（不抛），调用方（`<RequireAuth>`）再去 Casdoor 走完整登录。
+ *
+ * 13 阶段真实栈验收发现的缺口：access token 只存内存，之前 `<RequireAuth>` 在内存里没有会话时
+ * 直接跳 Casdoor，刷新 cookie 从来没被用来恢复——三个端每按一次 F5 都要重新登录。
+ *
+ * 同一次页面加载、同一个 app 只试一次：并发调用共用一个 promise（StrictMode 双跑 effect），
+ * 失败过也不再重试（否则在跳 Casdoor 之前会反复打刷新端点）。
+ */
+export function restoreSession(app: AppKeyValue): Promise<boolean> {
+  if (restoreAttempt && restoreAttempt.app === app) return restoreAttempt.promise;
+  const promise = (async () => {
+    try {
+      const refreshed = await refreshAccessToken(app);
+      const me = await fetchMe(refreshed.accessToken);
+      setSession(app, { accessToken: refreshed.accessToken, expiresIn: refreshed.expiresIn, user: me.user, tenants: me.tenants });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  restoreAttempt = { app, promise };
+  return promise;
+}
+
 /** 仅供测试：把内部状态重置为初始值，避免测试之间互相污染。 */
 export function __resetSessionForTests(): void {
+  restoreAttempt = null;
   currentApp = null;
   clearRefreshTimer();
   state = null;

@@ -10,7 +10,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { startLogin } from "./login";
-import { getSession, subscribeSession, type SessionState } from "./session";
+import { getSession, restoreSession, subscribeSession, type SessionState } from "./session";
 import type { AppKeyValue } from "./types";
 
 export interface RequireAuthProps {
@@ -27,10 +27,19 @@ export function RequireAuth({ app, children, fallback = null }: RequireAuthProps
 
   useEffect(() => {
     if (session) return;
+    // 整页刷新后内存里没有 token：先用 httpOnly 刷新 cookie 静默恢复（`restoreSession`），
+    // 恢复不了（没有 cookie / 过期 / 断网）才跳 Casdoor。恢复成功时 setSession 会通知订阅者，
+    // 这里的 session 随之变成非空，不跳转。
     const returnTo = window.location.pathname + window.location.search + window.location.hash;
-    void startLogin(app, returnTo);
-    // startLogin 内部会整页跳转（window.location.assign），这个 effect 不需要清理逻辑——
-    // 组件即将随页面卸载一起消失。
+    let cancelled = false;
+    void restoreSession(app).then((restored) => {
+      if (restored || cancelled || getSession()) return;
+      void startLogin(app, returnTo);
+      // startLogin 内部会整页跳转（window.location.assign），组件即将随页面卸载一起消失。
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [session, app]);
 
   if (!session) return fallback;
