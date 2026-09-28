@@ -12,8 +12,10 @@ import { profileSummary, usageSummary } from "./testFixtures";
 import { UsageDailyChart, UsageTooltipContent } from "./UsageDailyChart";
 import { ALL_PROFILES, buildChart, colorMap, type UsageMetric } from "./usageSeries";
 
-// 测试专用调色板：真实颜色字符串，好让图例色块的唯一性断言有意义（生产代码走 useChartPalette()）。
-const TEST_COLORS = ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666"];
+// 测试专用调色板：占位字符串（不是真实颜色，生产代码走 useChartPalette()）；happy-dom 会拒绝把非法
+// CSS 颜色值写进 `style.background`，所以「每个系列一个颜色」的唯一性断言直接查 `chart.series`，
+// 不查 DOM 上的 `style.background`（与 usageSeries.test.ts 的取值方式一致）。
+const TEST_COLORS = ["p0c", "p1c", "p2c", "p3c", "p4c", "p5c"];
 
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof Recharts>();
@@ -76,12 +78,13 @@ describe("UsageDailyChart", () => {
   });
 
   it("有调用时不显示空状态，图例列出每个模型（已删除的带模型名）", async () => {
-    await render();
+    const chart = await render();
     expect(container.querySelector(".chart-empty")).toBeNull();
     const legend = [...container.querySelectorAll(".usage-legend > span")].map((node) => node.textContent);
     expect(legend).toEqual(["主力模型", "轻量模型", "已删除的配置 · gpt-4.1"]);
-    const swatches = [...container.querySelectorAll<HTMLElement>(".usage-legend i")].map((node) => node.style.background);
-    expect(new Set(swatches).size).toBe(3);
+    // 每个系列一个颜色：断言 chart.series 本身（不查 DOM 的 style.background，见上方注释）。
+    expect(new Set(chart.series.map((entry) => entry.color)).size).toBe(3);
+    expect(container.querySelectorAll(".usage-legend i")).toHaveLength(3);
   });
 
   it("筛选后图例只剩该模型", async () => {

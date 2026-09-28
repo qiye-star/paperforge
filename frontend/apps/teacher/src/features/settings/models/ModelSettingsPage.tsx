@@ -5,7 +5,7 @@
  * 角色（`useActiveTenantRole`）只决定**显示**：学校管理员多一个「全校默认模型」和「使用范围」；
  * 权限的权威判断在服务端，越权照样按错误码提示。
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, LoaderCircle, Plus } from "lucide-react";
 import { Link } from "react-router";
 
@@ -61,9 +61,6 @@ export function ModelSettingsPage() {
 
   const [panel, setPanel] = useState<Panel>({ kind: "idle" });
   const [dirty, setDirty] = useState(false);
-  // 保存过一次之后就不再自动展开向导：新配置还没被查询回来之前（`profiles.length` 暂时仍是 0）
-  // 不能又把 Sheet 弹回来。
-  const [everSaved, setEverSaved] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<{ id: string; action: CardAction } | null>(null);
   const [feedback, setFeedback] = useState<{ id: string; value: CardFeedback } | null>(null);
@@ -76,12 +73,18 @@ export function ModelSettingsPage() {
   const presetById = useMemo(() => new Map<string, ModelPreset>(presets.map((preset) => [preset.id, preset])), [presets]);
 
   const loaded = !profilesQuery.isLoading && !profilesQuery.isError;
-  // 一条配置都没有时直接展开新增向导，不让老师先找按钮。
-  const effectivePanel: Panel =
-    panel.kind === "idle" && loaded && profiles.length === 0 && !everSaved ? { kind: "create" } : panel;
-  const editorOpen = effectivePanel.kind !== "idle";
+  // 一条配置都没有时直接展开新增向导，不让老师先找按钮——但只在刚进页面这一次自动展开：老师主动
+  // 关掉（放弃）之后，或者保存成功后配置列表还没刷新回来之前，都不能又把 Sheet 弹回来。
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (!autoOpenedRef.current && loaded && profiles.length === 0) {
+      autoOpenedRef.current = true;
+      setPanel({ kind: "create" });
+    }
+  }, [loaded, profiles.length]);
+  const editorOpen = panel.kind !== "idle";
   const editingProfile =
-    effectivePanel.kind === "edit" ? (profiles.find((profile) => profile.id === effectivePanel.id) ?? null) : null;
+    panel.kind === "edit" ? (profiles.find((profile) => profile.id === panel.id) ?? null) : null;
 
   const logoFor = (profile: ModelProfile) =>
     (profile.presetId ? presetById.get(profile.presetId)?.logo : null) ?? null;
@@ -164,7 +167,6 @@ export function ModelSettingsPage() {
 
   function handleSaved() {
     setDirty(false);
-    setEverSaved(true);
     setPanel({ kind: "idle" });
     toast({ text: "已保存" });
   }
@@ -272,10 +274,10 @@ export function ModelSettingsPage() {
         width={560}
         minWidth={480}
         maxWidth={720}
-        title={effectivePanel.kind === "create" ? "添加模型" : "编辑模型"}
+        title={panel.kind === "create" ? "添加模型" : "编辑模型"}
         className="model-editor-sheet"
       >
-        {effectivePanel.kind === "create" && (
+        {panel.kind === "create" && (
           <ProfileEditor
             key="create"
             profile={null}

@@ -22,6 +22,7 @@ import { createElement } from "react";
 import { MemoryRouter } from "react-router";
 
 import {
+  cancelIn,
   clickEl,
   confirmIn,
   createUiMount,
@@ -297,6 +298,49 @@ describe("新增向导", () => {
     expect($('[name="outputPricePerMillion"]')?.closest(".price-field")?.querySelector(".field-error")?.textContent).toBe(
       "价格不能为负数",
     );
+  });
+});
+
+describe("关闭前的未保存确认", () => {
+  async function closeSheet() {
+    await clickEl($('button[aria-label="关闭"]'));
+    await flushMotion();
+  }
+
+  it("有未保存改动时关闭先问；取消确认框留在原地，改动还在", async () => {
+    await renderPage();
+    await pickPreset("openai");
+    await typeValue($('input[name="apiKey"]'), "sk-test");
+
+    await closeSheet();
+    expect(dialogByTitle("放弃未保存的修改？")).not.toBeNull();
+
+    await cancelIn("放弃未保存的修改？");
+    expect(queryDialog("放弃未保存的修改？")).toBeNull();
+    expect(queryDialog("添加模型")).not.toBeNull();
+    expect($<HTMLInputElement>('input[name="apiKey"]')?.value).toBe("sk-test");
+  });
+
+  it("确认放弃后关闭 Sheet", async () => {
+    await renderPage();
+    await pickPreset("openai");
+    await typeValue($('input[name="apiKey"]'), "sk-test");
+
+    await closeSheet();
+    await confirmIn("放弃未保存的修改？");
+    expect(queryDialog("放弃未保存的修改？")).toBeNull();
+    expect(queryDialog("添加模型")).toBeNull();
+  });
+
+  it("没有改动时关闭直接退出，不弹确认", async () => {
+    withProfiles([makeProfile({ id: "p-1", displayName: "我的 GPT" })]);
+    await renderPage();
+    await clickEl(buttonByText($('[data-profile-id="p-1"]')!, "编辑"));
+    expect(queryDialog("编辑模型")).not.toBeNull();
+
+    await closeSheet();
+    expect(queryDialog("放弃未保存的修改？")).toBeNull();
+    expect(queryDialog("编辑模型")).toBeNull();
   });
 });
 
