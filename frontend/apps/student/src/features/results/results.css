@@ -1,0 +1,64 @@
+/* 成绩列表与单份成绩（学生端设计稿「成绩与逐题回顾」）。只引用令牌；结果色见 learning.css 文件头。 */
+
+/* 列表 */
+.sr-list { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.sr-list li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line-2); }
+.sr-list li:last-child { border-bottom: 0; }
+.sr-mini-score { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sr-list-main { display: grid; gap: 2px; min-width: 0; }
+.sr-list-main b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-list-main small { color: var(--text-3); font-size: var(--st-fs-xs); }
+
+/* 批改中 */
+.sr-grading { display: grid; justify-items: center; gap: 12px; padding: 48px 24px; text-align: center; }
+.sr-grading h2 { margin: 6px 0 0; font-size: calc(var(--st-fs) + 4px); font-weight: 600; }
+.sr-grading p { margin: 0; color: var(--text-2); font-size: var(--st-fs-sm); line-height: 1.8; max-width: 420px; }
+
+/* 顶部：总分卡 + 老师的话 */
+.sr-top { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: var(--st-gap); align-items: stretch; }
+.sr-scorecard { padding: 26px; display: grid; justify-items: center; gap: 16px; text-align: center; }
+.sr-total { font-size: var(--st-hero); font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.sr-big-ring .in span { margin-top: 6px; color: var(--text-3); font-size: var(--st-fs-sm); }
+.sr-split { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; border-top: 1px solid var(--line-2); padding-top: 14px; }
+.sr-split span { display: grid; gap: 2px; justify-items: center; color: var(--text-3); font-size: var(--st-fs-xs); }
+.sr-split b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sr-split .right b { color: var(--success); }
+.sr-split .part b { color: var(--c-sky); }
+.sr-split .miss b { color: var(--notice); }
+.sr-remark { padding: 24px 26px; display: flex; flex-direction: column; gap: 14px; }
+.sr-remark h2 { margin: 0; font-size: var(--st-fs); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.sr-remark h2 svg { color: var(--c-sky); }
+.sr-quote { margin: 0; font-family: var(--font-paper); font-size: calc(var(--st-fs) + 2px); line-height: 1.9; color: var(--text); white-space: pre-wrap; }
+.sr-quote.empty { font-family: var(--font-ui); font-size: var(--st-fs-sm); color: var(--text-3); }
+.sr-next { display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto; }
+
+/* 逐题回顾 */
+.sr-qlist { overflow: hidden; }
+.sr-qrow { border-bottom: 1px solid var(--line-2); }
+.sr-qrow:last-child { border-bottom: 0; }
+.sr-qsum { display: grid; grid-template-columns: 34px 64px minmax(0, 1fr) 110px 24px; gap: 16px; align-items: center; width: 100%; padding: 14px 20px; border: 0; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-1) var(--ease-out); }
+.sr-qsum:hover { background: var(--row-hover); }
+.sr-qsum:focus-visible { outline: 2px solid var(--act-fill); outline-offset: -2px; }
+.sr-qstem { font-family: var(--font-paper); font-size: var(--st-fs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-pts { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.sr-pts small { color: var(--text-3); font-weight: 400; font-size: var(--st-fs-xs); }
+.sr-chev { color: var(--text-3); transition: transform var(--dur-2) var(--ease-out); }
+.sr-qrow.open .sr-chev { transform: rotate(180deg); }
+.sr-qdetail { padding: 4px 20px 22px 70px; display: grid; gap: 14px; }
+.sr-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sr-points li { display: flex; align-items: center; gap: 8px; font-size: var(--st-fs-sm); color: var(--text-2); }
+.sr-points li small { margin-left: auto; color: var(--text-3); font-size: 12px; }
+.sr-point-mark { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--notice); flex: 0 0 auto; }
+.sr-points li.ok .sr-point-mark { border-color: var(--success); background: var(--success); }
+.sr-comment { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-radius: var(--st-rc); background: var(--c-sky-soft); }
+.sr-comment svg { color: var(--c-sky); margin-top: 3px; }
+.sr-comment p { margin: 0; font-size: var(--st-fs-sm); line-height: 1.8; color: var(--text-2); white-space: pre-wrap; }
+.sr-comment b { color: var(--text); font-weight: 600; margin-right: 1em; }
+.sr-dfoot { display: flex; align-items: center; gap: 10px; }
+
+@media (max-width: 960px) {
+  .sr-top { grid-template-columns: 1fr; }
+  .sr-qsum { grid-template-columns: 34px minmax(0, 1fr) auto 20px; }
+  .sr-qsum .tag { display: none; }
+  .sr-qdetail { padding-left: 20px; }
+}
