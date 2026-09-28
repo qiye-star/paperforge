@@ -214,6 +214,44 @@ describe("ReviewStatusMeta / ReviewStatusActions", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("「采纳全部…」菜单：打开时焦点在第一项，↑↓ 在两项间走且不外漏，Esc 收起并还焦点；忙碌时两项禁用", async () => {
+    await render(doc("with_answers"), stats());
+    const trigger = container.querySelector<HTMLButtonElement>("[data-batch-adopt-menu]")!;
+    await act(async () => {
+      trigger.click();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const item = (source: string) => container.querySelector<HTMLButtonElement>(`[role="menu"] [data-batch-adopt="${source}"]`)!;
+    expect(document.activeElement).toBe(item("text"));
+
+    const press = async (key: string) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      await act(async () => {
+        document.activeElement!.dispatchEvent(event);
+      });
+      return event;
+    };
+    const down = await press("ArrowDown");
+    expect(down.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(item("vision"));
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(item("text"));
+    await press("ArrowUp");
+    expect(document.activeElement).toBe(item("vision"));
+
+    await press("Escape");
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // 菜单开着时进入忙碌态：两项都禁用。
+    await act(async () => {
+      trigger.click();
+    });
+    await render(doc("with_answers"), stats(), { busy: true });
+    expect(item("text").disabled).toBe(true);
+    expect(item("vision").disabled).toBe(true);
+  });
+
   it("「导入答案」不再以已入库题目数为门槛（0 道入库也能点）", async () => {
     await render(doc("with_answers"), stats({ autoIngestCount: 0 }), { unapprovedCount: 68 });
 

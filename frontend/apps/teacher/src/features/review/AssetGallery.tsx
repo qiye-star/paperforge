@@ -240,6 +240,7 @@ export function AssetGallery({
                       <Select<ReviewAssetRole>
                         variant="sm"
                         className="asset-role-select"
+                        data={{ "data-asset-role-select": "" }}
                         ariaLabel={`图片用途 第 ${asset.page ?? "?"} 页`}
                         value={asset.role}
                         onChange={(role) => changeRole(asset, role)}
@@ -256,6 +257,7 @@ export function AssetGallery({
                         <Select
                           variant="sm"
                           className="asset-option-select"
+                          data={{ "data-asset-option-select": "" }}
                           ariaLabel={`绑定选项字母 第 ${asset.page ?? "?"} 页`}
                           value={asset.optionKey ?? null}
                           placeholder="—"

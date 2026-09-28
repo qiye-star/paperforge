@@ -1805,8 +1805,14 @@ function ReviewSession({
       }
       const target = event.target;
       // 输入框/多行文本/下拉/可编辑区里的按键归浏览器——否则在题干里退格会删框选、在题号框里
-      // 按 ↓ 会切题、在解析里回车会通过这道题。
-      if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) {
+      // 按 ↓ 会切题、在解析里回车会通过这道题。09c：共用 Select 的按钮（aria-haspopup=listbox）与 portal 出去的列表
+      // （role=listbox），以及「采纳全部…」的小菜单（role=menu）同样归控件自己。
+      if (
+        target instanceof Element &&
+        target.closest(
+          "input, textarea, select, [contenteditable], [role='listbox'], [aria-haspopup='listbox'], [role='menu']",
+        )
+      ) {
         return;
       }
 

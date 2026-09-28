@@ -1202,6 +1202,28 @@ describe("ReviewPage · 10d 键盘（同一个 keydown 监听）", () => {
     expect(callsOf("PATCH", "/questions/q-1")).toHaveLength(0);
   });
 
+  it("焦点在共用 Select 的按钮上（如图片用途）按 Delete / j：不删选中的题图、不切题；离开下拉后 Delete 照常删", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("DELETE", "/questions/q-1/assets/a-1", { status: 204 });
+    await renderPage({ createEventSource: fakeFactory });
+    // 从画廊选中 a-1（进入图片框模式），此时裸 Delete＝删这张图。
+    await act(async () => {
+      requireElement('[data-asset-id="a-1"] .asset-card-hit').click();
+    });
+
+    const trigger = requireElement<HTMLButtonElement>('[data-asset-id="a-1"] [data-asset-role-select]');
+    await pressKey(trigger, "Delete");
+    await pressKey(trigger, "j");
+    await flush();
+    expect(callsOf("DELETE", "/questions/q-1/assets/a-1")).toHaveLength(0);
+    expect(editorTitle()).toContain("第 1 题");
+
+    // 对照：焦点不在下拉上时，Delete 删掉选中的题图。
+    await pressKey(document.body, "Delete");
+    await waitFor(() => callsOf("DELETE", "/questions/q-1/assets/a-1").length === 1, "裸 Delete 删除题图");
+  });
+
   it("Enter：走「保存并通过此题」同一条 PATCH，成功后选中下一道未通过的题并定位", async () => {
     addTagsRoute();
     const afterApprove = payload();

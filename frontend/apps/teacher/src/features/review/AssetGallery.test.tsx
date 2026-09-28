@@ -22,7 +22,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { domMax } from "motion/react";
 import { UiProviders } from "@jianti/ui";
-import { findSelect, flushMotion, keyOn, openSelect, pickOption } from "@jianti/ui/test-utils";
+import { flushMotion, keyOn, openSelect, pickOption } from "@jianti/ui/test-utils";
 
 import { AssetGallery } from "./AssetGallery";
 import {
@@ -176,9 +176,10 @@ async function pick(assetId: string) {
   });
 }
 
-/** 某张卡上的下拉（09c：共用 Select，按 aria-label 在卡片内找）。 */
+/** 某张卡上的下拉（09c：共用 Select；`data-asset-*-select` 钩子挂在它的按钮上）。 */
 function cardSelect(assetId: string, name: "图片用途" | "绑定选项字母"): HTMLButtonElement {
-  return findSelect(name, container.querySelector(`[data-asset-id="${assetId}"]`)!);
+  const hook = name === "图片用途" ? "data-asset-role-select" : "data-asset-option-select";
+  return container.querySelector<HTMLButtonElement>(`[data-asset-id="${assetId}"] [${hook}]`)!;
 }
 
 /** 用途的选项文字（原来按值 `role` 选，现在按选项文字选）。 */

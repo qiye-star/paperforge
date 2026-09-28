@@ -54,6 +54,8 @@ export function MergeNotice({ question, busy = false, onOptOut, onSetMain, confi
         title="打开这份原卷的审核台，定位到这道题"
         onClick={(event: MouseEvent<HTMLAnchorElement>) => {
           if (!confirmLeave) return;
+          // 带修饰键或中键 / 右键：浏览器自己开新标签页，不离开这一页，不必问。
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           // 确认是异步的：先拦下这次跳转，教师点了「仍然打开」再走路由内跳转。
           event.preventDefault();
           void (async () => {

@@ -215,6 +215,15 @@ describe("MergeNotice", () => {
     expect(confirmLeave).toHaveBeenCalledTimes(1);
     expect(location()).toBe("/documents/doc-1/review");
 
+    // 带修饰键（新标签页打开）不离开这一页：不问、也不在站内跳。
+    const link = container.querySelector<HTMLAnchorElement>('a[data-merge-source="q-old"]')!;
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await act(async () => {
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, button: 0 }));
+    });
+    expect(confirmLeave).toHaveBeenCalledTimes(1);
+    expect(location()).toBe("/documents/doc-1/review");
+
     confirmLeave.mockResolvedValue(true);
     await click(container.querySelector('a[data-merge-source="q-old"]')!);
     expect(location()).toBe("/documents/doc-old/review?question=q-old");

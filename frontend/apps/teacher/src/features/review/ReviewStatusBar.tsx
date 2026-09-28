@@ -134,12 +134,23 @@ export function ReviewStatusMeta({ document, stats }: ReviewStatusMetaProps) {
   );
 }
 
-/** 「采纳全部…」：一个按钮开小菜单，两项各走共享的 `confirmAdoptAll`。点外面或按 Esc 收起。 */
+/**
+ * 「采纳全部…」：一个按钮开小菜单，两项各走共享的 `confirmAdoptAll`。WAI-ARIA 菜单按钮：打开时焦点落到第一项，
+ * ↑↓ / Home / End 在两项之间走，Esc 收起并把焦点还给按钮；点外面也收起。方向键在菜单里被吃掉，
+ * 不会漏到审核台的切题快捷键（页面监听器另外按 role=menu 放行）。
+ */
 function BatchAdoptMenu({ dispatch, busy }: { dispatch: Dispatch<ReviewAction>; busy: boolean }) {
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+
+  useEffect(() => {
+    if (open) menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -166,7 +177,14 @@ function BatchAdoptMenu({ dispatch, busy }: { dispatch: Dispatch<ReviewAction>; 
   };
 
   return (
-    <div className="review-batch-actions" ref={wrapRef}>
+    <div
+      className="review-batch-actions"
+      ref={wrapRef}
+      onBlur={(event) => {
+        // Tab 走出菜单（焦点离开整个按钮 + 菜单）时收起。
+        if (open && !wrapRef.current?.contains(event.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
       <button
         ref={buttonRef}
         type="button"
@@ -180,11 +198,29 @@ function BatchAdoptMenu({ dispatch, busy }: { dispatch: Dispatch<ReviewAction>; 
         采纳全部… <ChevronDown size={13} aria-hidden="true" />
       </button>
       {open ? (
-        <div className="ui-pop review-batch-menu" role="menu" aria-label="采纳全部">
-          <button type="button" role="menuitem" className="ui-menu-item" data-batch-adopt="text" onClick={() => pick("text")}>
+        <div
+          ref={menuRef}
+          className="ui-pop review-batch-menu"
+          role="menu"
+          aria-label="采纳全部"
+          onKeyDown={(event) => {
+            const list = items();
+            const index = list.indexOf(document.activeElement as HTMLButtonElement);
+            let next: number | null = null;
+            if (event.key === "ArrowDown") next = (index + 1) % list.length;
+            else if (event.key === "ArrowUp") next = (index - 1 + list.length) % list.length;
+            else if (event.key === "Home") next = 0;
+            else if (event.key === "End") next = list.length - 1;
+            if (next === null) return;
+            event.preventDefault();
+            event.stopPropagation();
+            list[next]?.focus();
+          }}
+        >
+          <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-item" data-batch-adopt="text" disabled={busy} onClick={() => pick("text")}>
             采纳全部文字层
           </button>
-          <button type="button" role="menuitem" className="ui-menu-item" data-batch-adopt="vision" onClick={() => pick("vision")}>
+          <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-item" data-batch-adopt="vision" disabled={busy} onClick={() => pick("vision")}>
             采纳全部视觉
           </button>
         </div>
