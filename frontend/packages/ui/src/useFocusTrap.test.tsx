@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { useFocusTrap } from "./useFocusTrap";
 import { createUiMount, keyOn } from "./test-utils";
 
-function Trap({ open }: { open: boolean }) {
+function Trap({ open, companions }: { open: boolean; companions?: () => HTMLElement[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  useFocusTrap(ref, open, { isTop: () => true });
+  useFocusTrap(ref, open, { isTop: () => true, companions });
   return open ? (
     <div ref={ref} tabIndex={-1} id="trap">
       <button id="first">一</button>
@@ -33,5 +33,22 @@ describe("useFocusTrap", () => {
     expect(document.activeElement).toBe(outside);
     await view.unmount();
     outside.remove();
+  });
+
+  it("companions：Tab 按「容器 → 伙伴」循环，焦点在伙伴里不算跑出去", async () => {
+    const side = document.createElement("div");
+    side.innerHTML = '<button id="side">伙伴</button>';
+    document.body.appendChild(side);
+    const view = createUiMount();
+    await view.render(<Trap open companions={() => [side]} />);
+    (document.getElementById("last") as HTMLButtonElement).focus();
+    await keyOn(document.activeElement, "Tab");
+    expect(document.activeElement?.id).toBe("side");
+    await keyOn(document.activeElement, "Tab");
+    expect(document.activeElement?.id).toBe("first");
+    await keyOn(document.activeElement, "Tab", { shiftKey: true });
+    expect(document.activeElement?.id).toBe("side");
+    await view.unmount();
+    side.remove();
   });
 });

@@ -2,7 +2,9 @@
  * 09c §4.10：右侧侧拉面板。左边缘 8px 拖动把手（role=separator，←/→ 每次 40px），宽度夹在
  * [minWidth, min(maxWidth, 视口宽 − 200 − offsetRight)]，storageKey 存在本机。进 spring.gentle 从 x = 宽度 滑入，出 200ms。
  * modal（默认）：遮罩 --scrim-soft、焦点锁、滚动锁、Esc 与点遮罩都交给 onClose（调用方决定要不要先问）。
- * modal=false（原卷对照叠在编辑面板左边）：没有遮罩与焦点锁；Esc 只在焦点在面板里时关闭它。
+ * modal=false（原卷对照叠在编辑面板左边）：没有遮罩与焦点锁；Esc 只在焦点在面板里时关闭它。它是开着的模态面板的「伙伴」
+ * （`data-ui-sheet-companion`）：模态面板的 Tab 循环把它算进来，焦点在它里面时模态面板不响应 Esc。
+ * 层级：遮罩在 zIndex − 2，给伙伴留出 zIndex − 1 这一层（在遮罩之上、在模态面板之下）。
  */
 import { X } from "lucide-react";
 import { AnimatePresence, m, useIsPresent, useReducedMotion } from "motion/react";
@@ -36,6 +38,14 @@ export interface SheetProps {
   className?: string;
   initialFocus?: RefObject<HTMLElement | null>;
   onWidthChange?: (width: number) => void;
+  /** 模态面板旁边开着非模态伙伴时传 true：不再标 aria-modal（否则读屏软件读不到伙伴）。遮罩与焦点锁照旧。 */
+  hasCompanion?: boolean;
+}
+
+const COMPANION_SELECTOR = "[data-ui-sheet-companion]";
+
+function companionSheets(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(COMPANION_SELECTOR)];
 }
 
 interface Bounds {
@@ -62,14 +72,14 @@ export function Sheet(props: SheetProps) {
 
 function SheetPanel({
   onClose, width, minWidth = 360, maxWidth = 1200, storageKey, offsetRight = 0, resizable = true,
-  title, ariaLabel, header, children, footer, modal = true, zIndex = 48, className, initialFocus, onWidthChange,
+  title, ariaLabel, header, children, footer, modal = true, zIndex = 48, className, initialFocus, onWidthChange, hasCompanion = false,
 }: SheetProps) {
   const present = useIsPresent();
   const reduce = useReducedMotion();
   const panelRef = useRef<HTMLElement>(null);
   const isTop = useLayer(present && modal);
   useScrollLock(present && modal);
-  useFocusTrap(panelRef, present && modal, { initialFocus, isTop });
+  useFocusTrap(panelRef, present && modal, { initialFocus, isTop, companions: companionSheets });
 
   const bounds = (): Bounds => ({ minWidth, maxWidth, viewport: window.innerWidth, offsetRight });
   const [panelWidth, setPanelWidth] = useState(() => {
@@ -102,7 +112,8 @@ function SheetPanel({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const inside = panelRef.current?.contains(document.activeElement) ?? false;
-      if (modal ? isTop() : inside) {
+      const inCompanion = document.activeElement instanceof Element && document.activeElement.closest(COMPANION_SELECTOR) !== null;
+      if (modal ? isTop() && !inCompanion : inside) {
         event.preventDefault();
         closeRef.current();
       }
@@ -157,7 +168,7 @@ function SheetPanel({
         <m.div
           className="ui-sheet-scrim"
           aria-hidden="true"
-          style={{ zIndex: zIndex - 1, pointerEvents: present ? undefined : "none" }}
+          style={{ zIndex: zIndex - 2, pointerEvents: present ? undefined : "none" }}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: exitTransition.sheet }}
@@ -167,7 +178,8 @@ function SheetPanel({
       <m.aside
         ref={panelRef}
         role="dialog"
-        aria-modal={modal ? true : undefined}
+        aria-modal={modal && !hasCompanion ? true : undefined}
+        data-ui-sheet-companion={!modal && present ? "" : undefined}
         aria-label={ariaLabel ?? title}
         tabIndex={-1}
         className={["ui-sheet", className].filter(Boolean).join(" ")}

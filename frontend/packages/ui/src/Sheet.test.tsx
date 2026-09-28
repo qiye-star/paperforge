@@ -113,6 +113,45 @@ describe("Sheet", () => {
     expect(dialogByTitle("原卷对照").style.right).toBe("600px");
   });
 
+  it("模态面板 + 非模态伙伴：Tab 从模态面板最后一个可聚焦元素进到伙伴里、再绕回；伙伴里按 Esc 只关伙伴", async () => {
+    const closeMain = vi.fn();
+    const closeSide = vi.fn();
+    view = createUiMount();
+    await view.render(
+      <>
+        <Sheet open onClose={closeMain} ariaLabel="编辑" width={600} zIndex={51} hasCompanion footer={<button id="main-last">保存</button>}>
+          <button id="main-first">原卷对照</button>
+        </Sheet>
+        <Sheet open modal={false} onClose={closeSide} ariaLabel="原卷对照" width={560} offsetRight={600} zIndex={50} resizable={false}>
+          <button id="side-btn">下一页</button>
+        </Sheet>
+      </>,
+    );
+    const main = dialogByTitle("编辑");
+    const side = dialogByTitle("原卷对照");
+    expect(main.hasAttribute("aria-modal")).toBe(false); // 有伙伴时不标 aria-modal
+    expect(side.hasAttribute("data-ui-sheet-companion")).toBe(true);
+    expect($body<HTMLElement>(".ui-sheet-scrim")!.style.zIndex).toBe("49"); // 遮罩 < 伙伴 50 < 模态 51
+
+    $body<HTMLButtonElement>("#main-last")!.focus();
+    await keyOn(document.activeElement, "Tab");
+    expect(document.activeElement?.id).toBe("side-btn");
+    await keyOn(document.activeElement, "Tab");
+    expect(main.contains(document.activeElement)).toBe(true);
+    $body<HTMLButtonElement>("#side-btn")!.focus();
+    await keyOn(document.activeElement, "Tab", { shiftKey: true });
+    expect(document.activeElement?.id).toBe("main-last");
+
+    $body<HTMLButtonElement>("#side-btn")!.focus();
+    await keyOn(document.activeElement, "Escape");
+    expect(closeSide).toHaveBeenCalledTimes(1);
+    expect(closeMain).not.toHaveBeenCalled();
+    $body<HTMLButtonElement>("#main-first")!.focus();
+    await keyOn(document.activeElement, "Escape");
+    expect(closeMain).toHaveBeenCalledTimes(1);
+    expect(closeSide).toHaveBeenCalledTimes(1);
+  });
+
   it("关闭按钮", async () => {
     view = createUiMount();
     await view.render(<Harness />);
