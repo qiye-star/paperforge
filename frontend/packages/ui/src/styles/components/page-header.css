@@ -1,1 +1,14 @@
-/* 09c §4.x PageHeader（T6）：由对应 Task 填写 */
+/* 09c §4.15 PageHeader（样张 .page-head 一节） */
+.ui-page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.ui-page-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ui-page-tile { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; border-radius: 10px; background: var(--mod-soft, var(--primary-soft)); color: var(--mod, var(--primary)); transition: background-color .35s var(--ease-out), color .35s var(--ease-out); }
+.ui-page-tile svg { width: 20px; height: 20px; }
+.ui-page-header h1 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.35; letter-spacing: .01em; }
+.ui-page-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 2px; color: var(--text-3); font-size: 13px; }
+.ui-page-summary b { color: var(--text); font-weight: 600; }
+.ui-page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.pip { display: inline-flex; align-items: center; gap: 6px; }
+.pip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.pip.attention::before { background: var(--attention); }
+.pip.run::before { background: var(--primary); }
+.pip.done::before { background: var(--success); }
