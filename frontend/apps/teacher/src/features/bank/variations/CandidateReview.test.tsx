@@ -1,20 +1,28 @@
 // @vitest-environment happy-dom
 /**
- * `CandidateReview`（Task 16）——两层：
+ * `CandidateReview` / `CandidateReviewFooter`（Task 16；09c Task 10 拆成主体 + 底栏两个组件，配合
+ * `VariationDialog` 换成共用 `Dialog`——`Dialog` 的 `footer` 是单独一个 prop，渲染成面板的直接子元素，不
+ * 再是这个组件自己手写的 `<footer>`）——两层：
  * 1. 直接挂组件（props-in / callbacks-out）：摘要行（含「规则层淘汰 M 道」与可展开的淘汰原因）、候选卡的结论 / 分数 /
- *    题图 / 选项 / 答案解析 / 变化 / 审校问题、底栏计数与按钮的禁用；
+ *    题图 / 选项 / 答案解析 / 变化 / 审校问题（`CandidateReview`）；底栏计数与按钮的禁用（`CandidateReviewFooter`）；
  * 2. 经 `VariationDialog`（Approach A：api-client 的生成函数与两个 mutation hook 打桩）：候选全部预选、取消勾选、
- *    「采用已选」只带勾着的 id、成功后回调新入库的题数与质量模式。
+ *    「采用已选」只带勾着的 id、成功后回调新入库的题数与质量模式、采用失败时错误提示（`VariationDialog` 统一渲染的
+ *    `.form-error`）。
+ *
+ * 挂载改用 `@jianti/ui/test-utils` 的 `createUiMount`（自动包 `<UiProviders motionFeatures={domMax}>`）——
+ * `StatusMark`/`LoopMark`/`Dialog`/`Select` 都用 `m.*`，没有 `MotionProvider` 会拿不到动画特性。`Dialog`/`Select`
+ * 挂到 `document.body`（portal），查询一律走 `document`，不再用 `mounted.container`。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
+import { createUiMount, type UiMounted } from "@jianti/ui/test-utils";
 import { ApiError, createQueryClient, type VariationRunOut } from "@jianti/api-client";
 
-import { buttonByText, click, createMount, type Mounted } from "../../settings/shared/domTestUtils";
+import { buttonByText, click } from "../../settings/shared/domTestUtils";
 import { makeQuestion } from "../bankFixtures";
-import { CandidateReview, type CandidateReviewProps } from "./CandidateReview";
+import { CandidateReview, CandidateReviewFooter, type CandidateReviewFooterProps, type CandidateReviewProps } from "./CandidateReview";
 import { makeCandidate, makeRun } from "./variationFixtures";
 import { VariationDialog } from "./VariationDialog";
 
@@ -36,11 +44,11 @@ vi.mock("@jianti/api-client", async () => {
   };
 });
 
-let mounted: Mounted;
+let mounted: UiMounted;
 let client: QueryClient;
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount();
   client = createQueryClient();
   for (const fn of [h.generate, h.accept, h.discard]) fn.mockReset();
 });
@@ -50,8 +58,8 @@ afterEach(async () => {
   client.clear();
 });
 
-const $ = <T extends Element = HTMLElement>(selector: string) => mounted.container.querySelector<T>(selector);
-const $$ = (selector: string) => [...mounted.container.querySelectorAll<HTMLElement>(selector)];
+const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const $$ = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 
 async function settle(): Promise<void> {
   await act(async () => {
@@ -63,13 +71,21 @@ async function settle(): Promise<void> {
 // 1. 直接挂组件
 // ---------------------------------------------------------------------------
 
-function props(over: Partial<CandidateReviewProps> = {}): CandidateReviewProps {
+function bodyProps(over: Partial<CandidateReviewProps> = {}): CandidateReviewProps {
   return {
     run: makeRun(),
     selected: ["cand-1", "cand-2"],
     busy: null,
-    error: null,
     onToggle: vi.fn(),
+    ...over,
+  };
+}
+
+function footerProps(over: Partial<CandidateReviewFooterProps> = {}): CandidateReviewFooterProps {
+  return {
+    run: makeRun(),
+    selected: ["cand-1"],
+    busy: null,
     onAccept: vi.fn(),
     onDiscard: vi.fn(),
     ...over,
@@ -78,6 +94,10 @@ function props(over: Partial<CandidateReviewProps> = {}): CandidateReviewProps {
 
 async function renderReview(value: CandidateReviewProps) {
   await mounted.render(<CandidateReview {...value} />);
+}
+
+async function renderFooter(value: CandidateReviewFooterProps) {
+  await mounted.render(<CandidateReviewFooter {...value} />);
 }
 
 describe("CandidateReview 摘要行", () => {
@@ -91,7 +111,7 @@ describe("CandidateReview 摘要行", () => {
       rejectedCandidateCount: 2,
       rejectedReasons: ["候选 3：答案与选项不一致", "候选 4：与原题重复"],
     };
-    await renderReview(props({ run }));
+    await renderReview(bodyProps({ run }));
 
     expect($(".variation-workflow-summary > span")?.textContent).toContain("独立审校完成");
     expect($(".variation-workflow-summary small")?.textContent).toBe("命题：通义千问 · 审校：DeepSeek · 修订 1 道 · 规则层淘汰 2 道");
@@ -112,7 +132,7 @@ describe("CandidateReview 摘要行", () => {
   it("快速模式：规则校验完成；没有审校、没有修订时不写；淘汰 0 道照样显示但不是开关", async () => {
     const run = makeRun({ qualityMode: "quick" });
     run.workflow = { ...run.workflow, generator: "通义千问", reviewer: null, revised: 0, rejectedCandidateCount: 0, rejectedReasons: [] };
-    await renderReview(props({ run }));
+    await renderReview(bodyProps({ run }));
 
     expect($(".variation-workflow-summary > span")?.textContent).toContain("规则校验完成");
     expect($(".variation-workflow-summary small")?.textContent).toBe("命题：通义千问 · 规则层淘汰 0 道");
@@ -121,7 +141,7 @@ describe("CandidateReview 摘要行", () => {
 });
 
 describe("CandidateReview 候选卡", () => {
-  it("结论 + 分数、题干、选项、答案与解析、变化、审校发现的问题", async () => {
+  it("结论 + 分数（旁边带 StatusMark 状态图标）、题干、选项、答案与解析、变化、审校发现的问题", async () => {
     const run = makeRun({
       candidates: [
         makeCandidate(1, { review: { mode: "multi_agent", status: "revised", score: 82, issues: ["答案单位缺失", "解析跳步"], reviewer: "DeepSeek" } }),
@@ -129,7 +149,7 @@ describe("CandidateReview 候选卡", () => {
         makeCandidate(3, { review: { mode: "rules", status: "rules_passed", score: null, issues: [], reviewer: null } }),
       ],
     });
-    await renderReview(props({ run, selected: ["cand-1", "cand-2", "cand-3"] }));
+    await renderReview(bodyProps({ run, selected: ["cand-1", "cand-2", "cand-3"] }));
 
     const cards = $$(".variation-candidate");
     expect(cards).toHaveLength(3);
@@ -141,6 +161,10 @@ describe("CandidateReview 候选卡", () => {
     ]);
     expect(cards[0]!.querySelector(".review-verdict")?.className).toBe("review-verdict revised");
     expect(cards[2]!.querySelector(".review-verdict")?.className).toBe("review-verdict rules_passed");
+    // StatusMark：需要修订的用 notice、通过的用 done（旁边的图标不产生文字，不影响上面的 textContent 断言）。
+    expect(cards[0]!.querySelector(".review-verdict .sm-notice")).not.toBeNull();
+    expect(cards[1]!.querySelector(".review-verdict .sm-done")).not.toBeNull();
+    expect(cards[2]!.querySelector(".review-verdict .sm-done")).not.toBeNull();
     expect(cards[0]!.querySelector(".candidate-stem")?.textContent).toContain("候选题干 1");
     expect([...cards[0]!.querySelectorAll(".candidate-options > span")].map((option) => option.textContent)).toEqual(["A1", "B2"]);
     expect(cards[0]!.querySelector("details summary")?.textContent).toBe("查看答案与解析");
@@ -159,7 +183,7 @@ describe("CandidateReview 候选卡", () => {
         makeCandidate(3),
       ],
     });
-    await renderReview(props({ run }));
+    await renderReview(bodyProps({ run }));
 
     const [first, second, third] = $$(".variation-candidate");
     expect(first!.querySelector<HTMLImageElement>(".candidate-diagram img")?.getAttribute("src")).toBe("https://files.example/d1.png");
@@ -171,7 +195,7 @@ describe("CandidateReview 候选卡", () => {
   });
 
   it("勾选状态来自 selected；点勾选框回调 onToggle(候选 id)", async () => {
-    const value = props({ selected: ["cand-2"] });
+    const value = bodyProps({ selected: ["cand-2"] });
     await renderReview(value);
 
     const [first, second] = $$(".variation-candidate");
@@ -185,34 +209,35 @@ describe("CandidateReview 候选卡", () => {
   });
 });
 
-describe("CandidateReview 底栏", () => {
+describe("CandidateReviewFooter 底栏", () => {
   it("已选 x / n 道；采用已选 (x)；放弃本批", async () => {
-    const value = props({ selected: ["cand-1"] });
-    await renderReview(value);
+    const value = footerProps({ selected: ["cand-1"] });
+    await renderFooter(value);
 
-    expect($("footer p")?.textContent).toBe("已选 1 / 2 道；只有点击“采用已选”后才会进入正式题库。");
-    await click(buttonByText($("footer")!, "采用已选 (1)"));
-    await click(buttonByText($("footer")!, "放弃本批"));
+    expect($("p")?.textContent).toBe("已选 1 / 2 道；只有点击“采用已选”后才会进入正式题库。");
+    await click(buttonByText(document.body, "采用已选 (1)"));
+    await click(buttonByText(document.body, "放弃本批"));
     expect(value.onAccept).toHaveBeenCalledTimes(1);
     expect(value.onDiscard).toHaveBeenCalledTimes(1);
   });
 
   it("一个没选：采用已选 (0) 置灰", async () => {
-    await renderReview(props({ selected: [] }));
-    expect(buttonByText($("footer")!, "采用已选 (0)")?.disabled).toBe(true);
-    expect(buttonByText($("footer")!, "放弃本批")?.disabled).toBe(false);
+    await renderFooter(footerProps({ selected: [] }));
+    expect(buttonByText(document.body, "采用已选 (0)")?.disabled).toBe(true);
+    expect(buttonByText(document.body, "放弃本批")?.disabled).toBe(false);
   });
 
-  it("采用中 / 放弃中：两个按钮与勾选框全部锁住，文案换成进行时；错误显示在底栏上方", async () => {
-    await renderReview(props({ busy: "accepting", error: "原题在生成后发生了变化，请放弃本批并重新生成" }));
-    expect(buttonByText($("footer")!, "正在入库…")?.disabled).toBe(true);
-    expect(buttonByText($("footer")!, "放弃本批")?.disabled).toBe(true);
-    expect($$(".variation-candidate-check").every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
-    expect($(".form-error")?.textContent).toBe("原题在生成后发生了变化，请放弃本批并重新生成");
+  it("采用中 / 放弃中：两个按钮与勾选框全部锁住，文案换成进行时（错误提示已移到 VariationDialog 统一渲染，见「经对话框」一节）", async () => {
+    await renderFooter(footerProps({ busy: "accepting" }));
+    expect(buttonByText(document.body, "正在入库…")?.disabled).toBe(true);
+    expect(buttonByText(document.body, "放弃本批")?.disabled).toBe(true);
 
-    await renderReview(props({ busy: "discarding" }));
-    expect(buttonByText($("footer")!, "放弃中…")?.disabled).toBe(true);
-    expect(buttonByText($("footer")!, "采用已选 (2)")?.disabled).toBe(true);
+    await renderReview(bodyProps({ busy: "accepting" }));
+    expect($$(".variation-candidate-check").every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+
+    await renderFooter(footerProps({ busy: "discarding" }));
+    expect(buttonByText(document.body, "放弃中…")?.disabled).toBe(true);
+    expect(buttonByText(document.body, "采用已选 (1)")?.disabled).toBe(true);
   });
 });
 
@@ -278,7 +303,7 @@ describe("CandidateReview 经对话框", () => {
     await click(buttonByText($(".variation-dialog > footer")!, "采用已选 (2)"));
     await settle();
 
-    expect($(".variation-dialog > .form-error")?.textContent).toBe("原题在采用前发生了变化，请放弃本批并重新生成");
+    expect($(".variation-dialog .form-error")?.textContent).toBe("原题在采用前发生了变化，请放弃本批并重新生成");
     expect($$(".variation-candidate.selected")).toHaveLength(2);
     expect(onAccepted).not.toHaveBeenCalled();
 
