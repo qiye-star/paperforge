@@ -59,6 +59,20 @@
 > **09b（2026-09-27，`docs/rebuild/09b`）**：`Home.tsx` 与 `/dashboard` 已删除（示例数据页）；`ShellLayout` 的导航按
 > 工作台 / 备课 / 教学 / 设置 分组、只有文字（「模型用量」改名「用量与费用」）；审核台左栏题号用 `@jianti/ui` 的 `QuestionNumber`
 > （未通过红圈、选中实心），编辑器文案「识别结果」「建议标签」、自动标签角标「自动」；设置两页页眉改「设置 / …」、图表配色对齐令牌。
+>
+> **09c（2026-09-28，`docs/rebuild/09c`，`feature/09c-ui-motion` 未合入 main）**：组件、动效与深色模式，工作台与题库重排。
+> `features/upload/`：页头摘要 + 队列弹出层（`QueuePopover`）、可折叠导入面板（`ImportPanel`）、选中文件清单（`PickedFileList`，
+> 拖放点选改为「并入」而不是整批替换）、整页拖放遮罩、状态标记走 `taskMarks.ts`（朱红只给「待审核」）。`features/bank/`：
+> 平铺目录 + 吸顶筛选条（含年级筛选，可与文件夹/地区/教材组合）、题目卡、浮动操作条（`BulkActions.tsx` 已改名
+> `SelectionBar.tsx`）、选题篮面板；新增 `bank/edit/` 目录——就地编辑面板 `QuestionEditSheet`（服务端权威刷新后关闭）+ 原卷
+> 对照 `SourceCompareSheet`（`Sheet` 的非模态伙伴面板，Tab 循环含伙伴、Esc 只关伙伴、未保存先问，上一题/下一题两栏同步）；
+> `bank/variations/` 的 `VariationDialog` 换成共用 `Dialog`/`Select`。`features/review/` 顶部两行工具栏并成一行，左栏筛选换
+> `SegmentedControl`，差异面板收起展开用 `Collapse`，8 处原生弹窗与 7 处原生下拉换掉。`features/settings/`：模型编辑进侧拉
+> `Sheet`，`settings/shared/ConfirmDialog.tsx` 已删除（改用 `@jianti/ui` 的 `ConfirmDialog`），图表配色随主题走
+> `useThemeColors()`；`models`/`usage` 两页页头换成共用 `PageHeader`。全站原生 `<select>`（25 处）与 `window.prompt/confirm`
+> （16 处）、5 个手写弹窗全部替换为 `@jianti/ui` 组件，根 `eslint.config` 拦截生效。`bank`/`settings/models`/`review` 三个路由
+> 改按路由懒加载（体积预算需要）。深色模式与「减少动态效果/透明度」全站生效；三个应用共用的主内容滚动容器是 `.app-main`
+> （路由切换时归零，纯查询参数变化不动）。测试改用 `@jianti/ui/test-utils`。执行记录见 `docs/rebuild/09c` 文末。
 
 ## 登录壳
 

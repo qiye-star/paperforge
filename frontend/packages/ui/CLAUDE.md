@@ -13,17 +13,46 @@
 > `QuestionNumber`（红圈题号：朱红圈只表示「需要老师处理」）；`AppShell` 改为顶栏（标志、教学范围、教学模式、账号菜单）
 > + 白色分组侧栏（`NavItem.group`，纯文字，`icon` 可选），管理端 / 学生端传 `teacherContext={false}`。
 > ClickSpark / GlareHover / BentoCard / DotGridBackdrop 已删除。设计稿是设计画布「卷匠」页。
+>
+> **09c（2026-09-28，`docs/rebuild/09c`，`feature/09c-ui-motion` 未合入 main）**：组件、动效与深色模式。`tokens.css` 重写为浅色 /
+> 深色 / 打印三套同名变量，运行时由 `theme.ts`（偏好读写、`applyStoredTheme()`）+ `useTheme.ts`（外部 store，`useTheme`/
+> `useThemeColors`）驱动；本机偏好统一走 `storage.ts` 的 `readPref`/`writePref`（try/catch，失败只在本次会话生效）。新增 17 个
+> 共用组件（见下方结构树），全部用 `motion`（MIT，仅新依赖）：`MotionProvider` 包 `LazyMotion strict`，**组件与业务代码只能用
+> `m.*`**（`motion.*` 在 strict 模式下直接抛错），动画特性 `domMax` 只从 `motionFeatures.ts` 异步加载，不进入口 chunk。`Select`/
+> `Dialog`/`Sheet`/`Toast` 挂载在 `document.body`（`Portal.tsx` + `layerStack.ts` 管叠放层，`useFocusTrap`/`useScrollLock` 管
+> 焦点与滚动锁）；`FloatingBar`/`DropOverlay` 不走 portal，需要继承 `.app-frame` 上的 `--side-w`。`LoopMark`/`StatusMark` +
+> `categoryTones.ts` 是圈题笔画与状态标记的通用实现。测试基建：`vitest` + `happy-dom`（`vitest.config.ts`/`test-setup.ts`，
+> `MotionGlobalConfig.skipAnimations = true`），新增 `@jianti/ui/test-utils` 导出（`createUiMount`/`flushMotion`/`readOptions`/
+> `findSelect`/`dialogByTitle`/`queryDialog`/`submitPrompt`/`$body`/`clickEl`/`keyOn`/`typeValue`），portal 出去的组件测试查
+> `document`/`$body`，不再用 `mounted.container`。执行记录见 `docs/rebuild/09c` 文末。
 
 ## 结构
 
 ```
 src/
-├─ styles/             globals.css（只有 @import）+ tokens / legacy / base / shell / settings / bank / upload / review（09b §2）
-├─ AppShell.tsx         顶栏 + 分组侧栏，渲染 <BrandLockup> + 教学范围选择器 + <AccountMenu> + 导航（navItems prop）
-├─ Brand.tsx            BrandMark（圈题）/ BrandLockup（标志 + 字标），09b §3
+├─ styles/
+│  ├─ tokens.css        浅色 / 深色 / 打印三套同名变量（09c）
+│  ├─ base.css          + [hidden]、glass、ambient、减少动态/透明度、按钮补齐（09c）
+│  ├─ components.css    只有 @import（09c）
+│  ├─ components/*.css  每个新组件一份分文件（09c，硬规则见下）
+│  └─ legacy / shell / settings / bank / upload / review（09b §2，现役 TSX 用不到的旧规则原样保留在 legacy.css）
+├─ test-setup.ts · vitest.config.ts   happy-dom + MotionGlobalConfig.skipAnimations（09c）
+├─ storage.ts · theme.ts · useTheme.ts   偏好读写、主题解析与外部 store（09c）
+├─ motion.ts · motionFeatures.ts · MotionProvider.tsx   spring/dur/ease、domMax 异步分包、LazyMotion 包裹（09c）
+├─ UiProviders.tsx      Motion + Dialog + Toast 三个 Provider 一次性接线（09c）
+├─ Portal.tsx · layerStack.ts · useFocusTrap.ts · useScrollLock.ts   叠放层内部件（09c）
+├─ LoopMark.tsx · StatusMark.tsx · categoryTones.ts   圈题笔画、状态标记、题型→色相映射（09c）
+├─ SegmentedControl.tsx · CountUp.tsx · Collapse.tsx · AnimatedList.tsx（09c）
+├─ Select.tsx · Checkbox.tsx（09c，列表框模式 + portal + 搜索 + 分组）
+├─ Dialog.tsx · DialogProvider.tsx · Toast.tsx · ConfirmDialog / PromptDialog（09c）
+├─ Sheet.tsx · FloatingBar.tsx · DropOverlay.tsx · EmptyState.tsx · PageHeader.tsx · ThemeToggle.tsx（09c）
+├─ *.test.tsx           每个组件一份，与组件同目录
+├─ test-utils/{index.ts,mount.tsx,select.ts,dialog.ts}（09c）
+├─ AppShell.tsx         顶栏 + 分组侧栏（可收起 64px 图标栏、悬停浮出、固定），渲染 <BrandLockup> + 教学范围选择器 + <AccountMenu> + 导航（navItems prop）
+├─ Brand.tsx            BrandMark（圈题）/ BrandLockup（标志 + 字标），颜色改读 --brand-*（09c）
 ├─ QuestionNumber.tsx   红圈题号，09b §5.1
 ├─ teacherMode.ts       教学模式中文名
-├─ AccountMenu.tsx      账号菜单（新增，旧系统没有账号体系），纯展示，数据由 app 层注入
+├─ AccountMenu.tsx      账号菜单，纯展示，数据由 app 层注入
 ├─ MathText.tsx         KaTeX 渲染（加了 useMemo，避免每次按键重渲染）
 ├─ NavItem.types.ts     <AppShell> 的导航项类型
 ├─ PlaceholderPage.tsx  三个 app 共用的"骨架阶段"占位页
@@ -52,6 +81,14 @@ grep -nE '@apply|@theme|@layer|@plugin|@utility' src/styles/globals.css   # 应�
 - **不取数。** 这里不能出现 `fetch`、TanStack Query 或 `@jianti/api-client` 的 import。数据由 app 层通过 props 注入。
 - 只能依赖 `@jianti/domain`。
 - 出现第二次跨 app 复制粘贴的组件，就上提到这里。
+- **只用 `m.*`，不用 `motion.*`**（09c）。`LazyMotion strict` 下用 `motion.*` 会直接抛错；新动效特性只从 `motionFeatures.ts`
+  异步加载 `domMax`，不要在组件顶层静态 import `motion/react` 里的重量级导出。
+- **组件样式一件一个文件，放在 `styles/components/`**（09c）；`components.css` 只写 `@import`，不直接放规则。
+- **不写死颜色。** 除 `tokens.css` 外，CSS 与 TS/TSX（含 `style={{ … }}`）里不出现 `#rrggbb`/`rgb(`/`rgba(`，只能 `var(--…)`；
+  例外仅 `public/favicon.svg` 与 `legacy.css` 里原样保留的旧规则。
+- **测试用 `@jianti/ui/test-utils`**（09c）：挂载用 `createUiMount`，动效等待用 `flushMotion`，下拉用 `findSelect`/`readOptions`，
+  对话框用 `dialogByTitle`/`queryDialog`/`submitPrompt`；挂在 `document.body` 的组件（`Select` 列表、`Dialog`、`Sheet`、`Toast`）
+  查 `document`/`$body`，不要查 `mounted.container`（它们不在被挂载的容器内）。
 
 ## 从旧代码搬运
 
