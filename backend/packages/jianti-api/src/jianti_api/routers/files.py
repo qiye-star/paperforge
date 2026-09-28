@@ -26,8 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jianti_api.deps import current_tenant, get_session, storage
 from jianti_api.files_acl import authorize_key
 from jianti_api.schemas import CamelModel
-from jianti_core.errors import PayloadTooLargeError, ValidationError
-from jianti_core.types import TenantContext
+from jianti_core.errors import NotFoundError, PayloadTooLargeError, ValidationError
+from jianti_core.types import Role, TenantContext
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import (
     LIMITS,
@@ -144,12 +144,17 @@ async def create_upload_ticket(
     session: Annotated[AsyncSession, Depends(get_session)],
     store: Annotated[StoragePort, Depends(storage)],
 ) -> UploadTicket:
-    """本阶段的鉴权只到"这个文档/提交属于我的租户，且我确实是这个提交的学生本人"——
+    """两道门：
 
-    ``jianti_api.files_acl.authorize_key`` 的谓词。更细的"这个用途我这个角色能不能用"
-    （比如学生不该能签发 ``purpose=original`` 的票据）留给 10/13 阶段真正的上传流程
-    在自己的业务端点上用 ``require(action)`` 补上；这个端点是共享原语，不预设调用者。
+    1. **角色门**（docs/plan/13 §4.1「上传票据（改）」）：学生只许申请 ``purpose=submission``（答题卡照片），
+       非学生不许申请 ``purpose=submission``——照片只由学生本人上传。不满足一律 404（同全系统「无权与不存在
+       同一响应」）。
+    2. **对象门**：``jianti_api.files_acl.authorize_key``——文档属于本租户；提交是我自己的，且可写
+       （作业进行中、未过截止时间、还没交卷，否则 409 ``assignment_closed``/``assignment_past_due``/
+       ``resource_not_writable``）。
     """
+    if (ctx.role is Role.STUDENT) != (payload.purpose is Purpose.SUBMISSION):
+        raise NotFoundError()
     key, _owner_id = build_upload_key(payload)
     parsed = parse_key(key)  # 服务端拼出来的 key 仍然过一遍同一套穿越防护，不搞特殊通道
     bucket = await authorize_key(session, ctx, parsed, write=True)

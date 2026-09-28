@@ -18,10 +18,12 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.db.enums import SubmissionStatus
 from jianti_adapters.db.models.ingestion import Document
-from jianti_adapters.db.models.teaching import Student, Submission
+from jianti_adapters.db.models.teaching import Assignment, Student, Submission
+from jianti_adapters.teaching.answers_repository import aware
+from jianti_adapters.teaching.students import taught_class_ids
 from jianti_core.errors import NotFoundError, ResourceNotWritableError
+from jianti_core.time import now
 from jianti_core.types import Role, TenantContext
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import (
@@ -33,10 +35,8 @@ from jianti_domains.storage_keys import (
     bucket_for,
     parse_key,
 )
-
-#: 提交处于这两个状态时学生还能继续上传答题卡照片——交卷（``submitted`` 及之后）就不能再写
-#: （docs/plan/13 R1 的学生可写状态）。
-_SUBMISSION_WRITABLE_STATUSES = frozenset({SubmissionStatus.ASSIGNED, SubmissionStatus.IN_PROGRESS})
+from jianti_domains.teaching.access import can_grade_submission
+from jianti_domains.teaching.submission_state import ensure_student_can_write
 
 
 async def authorize_key(
@@ -44,8 +44,9 @@ async def authorize_key(
 ) -> Bucket:
     """校验通过时返回该对象归属的桶（判定本身来自同一次归属行读取，不是拍脑袋的规则）；
 
-    不通过时抛 ``NotFoundError``（跨租户/不存在）或 ``ResourceNotWritableError``
-    （资源存在但当前状态不允许写入）。
+    不通过时抛 ``NotFoundError``（跨租户/不存在/无权）或 ``ResourceNotWritableError``
+    （资源存在但当前状态不允许写入；答题卡照片的写还可能是 ``AssignmentClosedError``/
+    ``AssignmentPastDueError``）。
     """
     if isinstance(parsed, DocumentKey):
         return await _authorize_document_key(session, ctx, parsed, write=write)
@@ -74,23 +75,51 @@ async def _authorize_document_key(
 async def _authorize_submission_key(
     session: AsyncSession, ctx: TenantContext, parsed: SubmissionKey, *, write: bool
 ) -> Bucket:
+    """答题卡照片（docs/plan/13 R13/R21）：
+
+    - **学生**：只能碰自己的提交；写（申请上传票据）还要求提交可写——作业关闭 409 ``assignment_closed``、
+      过期 409 ``assignment_past_due``、已交卷 409 ``resource_not_writable``（``ensure_student_can_write``，
+      与保存草稿 / 确认照片同一个判定、同一个顺序）。
+    - **教师**：只能**读**自己任教（``class_teachers``）班级的提交；写一律 404（照片只由学生本人上传）。
+    - 其余角色（学校管理员本阶段不开放答卷，R21）一律 404。
+    """
     row = (
         await session.execute(
-            select(Submission.status, Student.user_id)
+            select(
+                Submission.status,
+                Submission.class_id,
+                Student.user_id,
+                Assignment.status,
+                Assignment.due_at,
+            )
             .join(Student, Student.id == Submission.student_id)
+            # 外连接：读路径只看提交与学生的归属，不因为作业行缺失（纯测试数据）就变成 404；
+            # 写路径下面单独要求作业存在。
+            .outerjoin(Assignment, Assignment.id == Submission.assignment_id)
             .where(Submission.id == parsed.submission_id, Submission.tenant_id == ctx.tenant_id)
         )
     ).first()
     if row is None:
         raise NotFoundError()
-    status, student_user_id = row
+    status, class_id, student_user_id, assignment_status, due_at = row
 
-    if ctx.role is Role.STUDENT and student_user_id != ctx.user_id:
-        # 这是 deps.py 文档字符串里点名"留给各领域端点自己做"的资源级判断：粗粒度
-        # require(action) 只挡到"学生能不能作答"，挡不到"这份提交是不是他自己的"。
+    if ctx.role is Role.STUDENT:
+        if student_user_id != ctx.user_id:
+            # 这是 deps.py 文档字符串里点名"留给各领域端点自己做"的资源级判断：粗粒度
+            # require(action) 只挡到"学生能不能作答"，挡不到"这份提交是不是他自己的"。
+            raise NotFoundError()
+        if write:
+            if assignment_status is None:
+                raise NotFoundError()
+            ensure_student_can_write(
+                status=status, assignment_status=assignment_status, due_at=aware(due_at), now=now()
+            )
+        return bucket_for(parsed, tenant_id=ctx.tenant_id)
+
+    if write or not can_grade_submission(
+        ctx, taught_class_ids=await taught_class_ids(session, ctx), class_id=class_id
+    ):
         raise NotFoundError()
-    if write and status not in _SUBMISSION_WRITABLE_STATUSES:
-        raise ResourceNotWritableError("作业已批改，不能再修改作答")
     return bucket_for(parsed, tenant_id=ctx.tenant_id)
 
 
