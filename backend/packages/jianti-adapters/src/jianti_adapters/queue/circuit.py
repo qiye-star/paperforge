@@ -3,6 +3,13 @@
 （``jianti_domains.ingestion.retry.record_failure``/``circuit_message``）接到数据库
 上。docs/rebuild/08 §4，stage 08 T11。
 
+## 两条队列、两组列（docs/plan/13 R5/R6）
+
+计数 / 跳闸 / 清零 / 恢复这四件读-改-写按 ``CircuitColumns`` 参数化：``EXTRACTION_CIRCUIT`` 落
+``tenant_settings.extraction_*``，``GRADING_CIRCUIT`` 落 ``tenant_settings.grading_*``。识题的公开函数
+（``record_extraction_failure`` 等）签名与行为不变，只是改成调通用实现；批改的入口在
+``grading_maintenance.py``。批改没有「归位成 paused」这一步（``grading_runs`` 不用 paused 态，R7）。
+
 ## 与 ``jianti_domains.ingestion.retry`` 的分工
 
 ``record_failure(streak, threshold=...) -> (新 streak, 是否应该熔断)`` 与
@@ -33,7 +40,10 @@ extraction_runs），裸 SQL 是为了精确控制锁与 RETURNING 形状。这�
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Final
 from uuid import UUID
 
 from sqlalchemy import text
@@ -42,7 +52,62 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jianti_adapters.db.models import TenantSettings
 from jianti_adapters.queue.maintenance import park_paused_tenants
 from jianti_core.config import settings
-from jianti_domains.ingestion.retry import circuit_message, record_failure, reset_failure_streak
+from jianti_domains.ingestion.retry import circuit_message
+from jianti_domains.task_retry import record_failure, reset_failure_streak
+
+
+@dataclass(frozen=True, slots=True)
+class CircuitColumns:
+    """一条队列的熔断在 ``tenant_settings`` 上占哪几列、阈值读哪个设置、跳闸文案怎么写（docs/plan/13 R5）。
+
+    识题与批改各一个实例（``EXTRACTION_CIRCUIT`` / ``GRADING_CIRCUIT``），同一套读-改-写代码按
+    实例落到各自的列上——R6 要求批改失败**绝不**暂停识题，反之亦然，两组列互不相交是这件事的结构
+    保证（集成测试两个方向都钉住）。列名是 ORM 属性名，只在本模块内部 ``getattr``/``setattr``，
+    不进 SQL 文本。``threshold_setting`` 在每次调用时才从 ``settings`` 读，运营临时改阈值（或测试
+    monkeypatch）立刻生效。
+    """
+
+    streak: str
+    paused: str
+    reason: str
+    paused_at: str
+    threshold_setting: str
+    #: ``(最近一次错误, 生效阈值) -> 教师可见的暂停原因``；阈值必须传真正生效的那个
+    #: （见 ``circuit_message``）。
+    message: Callable[[str, int], str]
+
+
+_GRADING_CIRCUIT_TEMPLATE: Final = (
+    "连续 {threshold} 次自动给分失败，已暂停批改队列。请检查模型配置后点击“恢复”。最近错误：{message}"
+)
+
+
+def grading_circuit_message(last_error: str, threshold: int) -> str:
+    """批改队列的跳闸文案（界面文案写「自动给分」不写「AI」，09b 增补）；截断到 1000 字，同识题。"""
+    return _GRADING_CIRCUIT_TEMPLATE.format(threshold=threshold, message=last_error)[:1000]
+
+
+def _extraction_circuit_message(last_error: str, threshold: int) -> str:
+    return circuit_message(last_error, threshold=threshold)
+
+
+EXTRACTION_CIRCUIT: Final = CircuitColumns(
+    streak="extraction_failure_streak",
+    paused="extraction_paused",
+    reason="extraction_pause_reason",
+    paused_at="extraction_paused_at",
+    threshold_setting="extraction_circuit_threshold",
+    message=_extraction_circuit_message,
+)
+
+GRADING_CIRCUIT: Final = CircuitColumns(
+    streak="grading_failure_streak",
+    paused="grading_paused",
+    reason="grading_pause_reason",
+    paused_at="grading_paused_at",
+    threshold_setting="grading_circuit_threshold",
+    message=grading_circuit_message,
+)
 
 #: extraction_runs 一侧同样要清空到「可以立刻重新领取」的状态，与 document_jobs 一侧的
 #: 语义对齐（都是「教师手动出口，不是自然到点重试」）。
@@ -80,49 +145,90 @@ _RESUME_RUN_SQL = text(
 )
 
 
-async def record_extraction_failure(
-    session: AsyncSession, tenant_id: UUID, *, last_error: str, now: datetime
+async def record_circuit_failure(
+    session: AsyncSession, tenant_id: UUID, *, columns: CircuitColumns, last_error: str, now: datetime
 ) -> bool:
-    """记一次识题失败，返回是否触发了熔断（本次调用使租户从"未暂停"变成"已暂停"）。
+    """按 ``columns`` 记一次失败，返回本次调用是否让这条队列从「未暂停」变成「已暂停」。
 
-    已暂停的租户提前退出，不再计数（旧系统同款语义：``if current?.paused: return``——
-    一个已经暂停的队列不应该让失败计数继续往上跳，否则教师点"全部开始"清零之后，
-    队列里还没处理完的历史失败又会立刻把它冲回暂停）。
+    已暂停的租户提前退出、不再计数（旧系统同款：``if current?.paused: return``——暂停中的队列不该继续涨计数，
+    否则教师点「恢复」清零之后，还没处理完的历史失败会立刻把它冲回暂停）。只动 ``columns`` 那几列；
+    暂停后的任务归位（识题的 ``park_paused_tenants``）由调用方按队列自己决定。
     """
     row = await session.get(TenantSettings, tenant_id, with_for_update=True)
-    if row is not None and row.extraction_paused:
+    if row is not None and getattr(row, columns.paused):
         return False
 
-    current_streak = row.extraction_failure_streak if row is not None else 0
-    new_streak, should_pause = record_failure(current_streak, threshold=settings.extraction_circuit_threshold)
+    threshold: int = getattr(settings, columns.threshold_setting)
+    current_streak: int = getattr(row, columns.streak) if row is not None else 0
+    new_streak, should_pause = record_failure(current_streak, threshold=threshold)
 
     if row is None:
         row = TenantSettings(tenant_id=tenant_id)
         session.add(row)
 
-    row.extraction_failure_streak = new_streak
+    setattr(row, columns.streak, new_streak)
     row.updated_at = now
 
     if should_pause:
-        row.extraction_paused = True
+        setattr(row, columns.paused, True)
         # threshold 必须显式传运行时值（Ruling 2）——教师看到的"连续 N 次"必须是真正
         # 生效的那个 N。终审复核 new minor A：不传的话 circuit_message 会用领域默认值
-        # 3，而上面这一行做出暂停决定用的是 settings.extraction_circuit_threshold，
-        # 运营把它调成 5 时文案会静默说谎。
-        row.extraction_pause_reason = circuit_message(
-            last_error, threshold=settings.extraction_circuit_threshold
-        )
-        row.extraction_paused_at = now
+        # 3，而上面做出暂停决定用的是 settings 里的阈值，运营把它调成 5 时文案会静默说谎。
+        setattr(row, columns.reason, columns.message(last_error, threshold))
+        setattr(row, columns.paused_at, now)
 
     # 显式 flush，不指望调用方后续的某个 ORM 查询顺手把它带上——``session.execute(text(...))``
     # 这种裸 SQL 语句不会触发 autoflush（只有 ORM 编译过的语句才会，见
     # ``sqlalchemy.orm.session.Session._execute_internal`` 的 ``compile_state_cls`` 分支），
     # ``park_paused_tenants`` 接下来就是一条裸 SQL，不显式 flush 的话它会看着一个还没写入
-    # 数据库的 ``extraction_paused``，一行都归位不了；调用方在这之后 ``session.refresh()``
-    # 同理只会读到 flush 之前的旧值。
+    # 数据库的暂停标志，一行都归位不了；调用方在这之后 ``session.refresh()`` 同理只会读到
+    # flush 之前的旧值。
+    await session.flush()
+    return should_pause
+
+
+async def reset_circuit_failure_streak(
+    session: AsyncSession, tenant_id: UUID, *, columns: CircuitColumns, now: datetime
+) -> None:
+    """任务成功时调用。仅当当前未暂停且 streak 非零才写，避免无意义的行更新
+
+    （暂停期间的 streak 留给教师看）。
+    """
+    row = await session.get(TenantSettings, tenant_id, with_for_update=True)
+    if row is None or getattr(row, columns.paused) or getattr(row, columns.streak) == 0:
+        return
+    setattr(row, columns.streak, reset_failure_streak())
+    row.updated_at = now
     await session.flush()
 
-    if not should_pause:
+
+async def clear_circuit_pause(
+    session: AsyncSession, tenant_id: UUID, *, columns: CircuitColumns, now: datetime
+) -> None:
+    """手动恢复的配置行那一半：清暂停标志 / 原因 / 时刻与失败计数。没有配置行就什么都不做（本来就没暂停）。"""
+    row = await session.get(TenantSettings, tenant_id, with_for_update=True)
+    if row is None:
+        return
+    setattr(row, columns.paused, False)
+    setattr(row, columns.reason, None)
+    setattr(row, columns.paused_at, None)
+    setattr(row, columns.streak, 0)
+    row.updated_at = now
+    await session.flush()
+
+
+async def record_extraction_failure(
+    session: AsyncSession, tenant_id: UUID, *, last_error: str, now: datetime
+) -> bool:
+    """记一次识题失败，返回是否触发了熔断（本次调用使租户从"未暂停"变成"已暂停"）。
+
+    计数规则见 ``record_circuit_failure``；识题跳闸之后还要把该租户 ``queued``/``retry_wait`` 的任务归位成
+    ``paused``（批改没有这一步——批改不用 paused 态，暂停期间运行停在原状态，由领取 / 分发的暂停判断挡住）。
+    """
+    tripped = await record_circuit_failure(
+        session, tenant_id, columns=EXTRACTION_CIRCUIT, last_error=last_error, now=now
+    )
+    if not tripped:
         return False
 
     await park_paused_tenants(session)
@@ -131,12 +237,7 @@ async def record_extraction_failure(
 
 async def reset_extraction_failure_streak(session: AsyncSession, tenant_id: UUID, *, now: datetime) -> None:
     """识题成功时调用。仅当当前未暂停且 streak 非零才写，避免无意义的行更新。"""
-    row = await session.get(TenantSettings, tenant_id, with_for_update=True)
-    if row is None or row.extraction_paused or row.extraction_failure_streak == 0:
-        return
-    row.extraction_failure_streak = reset_failure_streak()
-    row.updated_at = now
-    await session.flush()
+    await reset_circuit_failure_streak(session, tenant_id, columns=EXTRACTION_CIRCUIT, now=now)
 
 
 async def pause_tenant(session: AsyncSession, tenant_id: UUID, *, reason: str, now: datetime) -> int:
@@ -177,19 +278,12 @@ async def resume_tenant(session: AsyncSession, tenant_id: UUID, *, now: datetime
     ``document_jobs`` 的页级明细，教师在 UI 上感知到的"任务数"是前者，后者的重排是
     随同发生的内部记账，不单独计入返回值。
     """
-    row = await session.get(TenantSettings, tenant_id, with_for_update=True)
-    if row is not None:
-        row.extraction_paused = False
-        row.extraction_pause_reason = None
-        row.extraction_paused_at = None
-        row.extraction_failure_streak = 0
-        row.updated_at = now
-        # 裸 SQL（下面两条 ``session.execute(text(...))``）不会触发 autoflush，显式 flush
-        # 一下，不然它们各自的 WHERE 子句看到的还是 flush 之前的行版本（这里其实不影响
-        # WHERE 谓词本身——两条语句按 tenant_id/status 过滤，不读 tenant_settings——但保持
-        # "先让 ORM 的修改落地，再跑裸 SQL"这个顺序是本模块统一的纪律，不留下"这次侥幸没
-        # 出问题"的例外）。
-        await session.flush()
+    # ``clear_circuit_pause`` 内部显式 flush：裸 SQL（下面两条 ``session.execute(text(...))``）
+    # 不会触发 autoflush，不先落地的话它们看到的还是 flush 之前的行版本（这里其实不影响
+    # WHERE 谓词本身——两条语句按 tenant_id/status 过滤，不读 tenant_settings——但保持
+    # "先让 ORM 的修改落地，再跑裸 SQL"这个顺序是本模块统一的纪律，不留下"这次侥幸没
+    # 出问题"的例外）。
+    await clear_circuit_pause(session, tenant_id, columns=EXTRACTION_CIRCUIT, now=now)
 
     jobs_result = await session.execute(_RESUME_JOB_SQL, {"tenant_id": tenant_id, "now": now})
     resumed_document_ids = [job_row.document_id for job_row in jobs_result]

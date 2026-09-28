@@ -18,14 +18,27 @@
 ``WHERE status='processing' AND lease_owner=:me`` 让"同一把租约被释放两次"退化成
 第二次 0 行的 no-op,所以这两条路径（``extract_document`` 自己 pop、``on_shutdown``
 兜底释放）即使偶然都跑到,也不会互相打架或重复计数。
+
+## docs/plan/13 R5——``ActiveLease.release`` 回调
+
+批改 worker（``grading-worker``，Task 6c）复用这套钩子，但它持有的是 ``grading_runs`` 的租约。
+条目因此可以带一个 ``release(session, now)`` 回调（通常包着
+``grading_lease.release_grading_lease``），``on_shutdown`` 有回调就调回调，没有就照 08 用
+``document_id`` 调 ``lease.release_lease``。同样的所有权规则适用于批改任务：只有
+``asyncio.CancelledError`` 时保留条目交给 ``on_shutdown``，其余退出路径自己 pop。回调没有行数
+可报，「已释放 N 个」对它计的是「回调正常返回」的次数（重复释放在 SQL 层本来就是无害的 0 行）。
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.engine import get_engine
 from jianti_adapters.db.session import session_scope
@@ -39,12 +52,27 @@ from jianti_core.time import now
 logger = logging.getLogger("jianti.worker")
 
 
+#: ``release(session, now)``：优雅退出时把这把租约还给队列。必须对重复调用无害。
+ReleaseCallback = Callable[[AsyncSession, datetime], Awaitable[None]]
+
+
 @dataclass(slots=True)
 class ActiveLease:
-    """一把当前由本 worker 实例持有的识题租约——``ctx["active"]`` 的 value 形状。"""
+    """一把当前由本 worker 实例持有的租约——``ctx["active"]`` 的 value 形状。
 
-    document_id: UUID
-    tenant_id: UUID
+    识题（08）：``ActiveLease(document_id=..., tenant_id=...)``，``on_shutdown`` 用
+    ``document_id`` 调 ``release_lease``。批改（13）：``ActiveLease(release=..., tenant_id=...)``，
+    ``on_shutdown`` 调 ``release``。两者至少给一个，否则 ``on_shutdown`` 无从释放——构造时就
+    ``TypeError``。
+    """
+
+    document_id: UUID | None = None
+    tenant_id: UUID | None = None
+    release: ReleaseCallback | None = None
+
+    def __post_init__(self) -> None:
+        if self.release is None and self.document_id is None:
+            raise TypeError("ActiveLease 需要 release 回调或 document_id 之一")
 
 
 async def on_startup(ctx: dict[str, Any]) -> None:
@@ -105,14 +133,20 @@ async def on_shutdown(ctx: dict[str, Any]) -> None:
     worker_id: str = ctx["worker_id"]
 
     released = 0
-    for lease_info in list(active.values()):
+    for key, lease_info in list(active.items()):
         try:
             async with session_scope() as session:
-                rowcount = await release_lease(session, lease_info.document_id, worker_id, now=now())
+                if lease_info.release is not None:
+                    await lease_info.release(session, now())
+                    rowcount = 1
+                elif lease_info.document_id is not None:
+                    rowcount = await release_lease(session, lease_info.document_id, worker_id, now=now())
+                else:  # pragma: no cover - __post_init__ 已经挡住
+                    rowcount = 0
             if rowcount:
                 released += 1
         except Exception:
-            logger.exception("释放租约失败，跳过继续下一个：document_id=%s", lease_info.document_id)
+            logger.exception("释放租约失败，跳过继续下一个：lease=%s", key)
 
     logger.info("worker 已释放 %d 个租约", released)
 
@@ -122,4 +156,4 @@ async def on_shutdown(ctx: dict[str, Any]) -> None:
     await get_engine().dispose()
 
 
-__all__ = ["ActiveLease", "on_job_end", "on_job_start", "on_shutdown", "on_startup"]
+__all__ = ["ActiveLease", "ReleaseCallback", "on_job_end", "on_job_start", "on_shutdown", "on_startup"]

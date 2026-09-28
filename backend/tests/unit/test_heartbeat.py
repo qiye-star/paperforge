@@ -102,3 +102,85 @@ async def test_heartbeat_still_cancels_host_task_when_renew_lease_genuinely_retu
             await host_task
 
     assert host_task.cancelled() is True
+
+
+# ── docs/plan/13 R5：注入 ``renew`` 回调（批改队列用同一个心跳，续的是 ``grading_runs``）──
+
+
+async def test_heartbeat_with_injected_renew_passes_session_and_now_and_uses_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """注入模式下心跳只管「开短会话 → 调回调」：回调拿到会话与当拍时间，间隔用构造参数，不读识题的设置。"""
+    monkeypatch.setattr(heartbeat_module, "session_scope", _fake_session_scope)
+    # 识题间隔设得很大：若注入模式误读了它，下面 0.05 秒内一拍都不会跳。
+    monkeypatch.setattr(settings, "extraction_heartbeat_seconds", 3600)
+    calls: list[tuple[object, object]] = []
+
+    async def _renew(session: object, at: object) -> bool:
+        calls.append((session, at))
+        return True
+
+    host_task = asyncio.current_task()
+    assert host_task is not None
+    async with LeaseHeartbeat(renew=_renew, interval_seconds=0.01, host_task=host_task):
+        await asyncio.sleep(0.05)
+
+    assert len(calls) >= 2
+    assert all(session is None for session, _ in calls)  # _fake_session_scope 产出 None
+    stamps = [at for _, at in calls]
+    assert stamps == sorted(stamps)
+
+
+async def test_heartbeat_with_injected_renew_cancels_host_when_lease_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(heartbeat_module, "session_scope", _fake_session_scope)
+
+    async def _renew(session: object, at: object) -> bool:
+        return False
+
+    host_task = asyncio.ensure_future(asyncio.sleep(5))
+    async with LeaseHeartbeat(renew=_renew, interval_seconds=0.01, host_task=host_task):
+        with pytest.raises(asyncio.CancelledError):
+            await host_task
+
+    assert host_task.cancelled() is True
+
+
+async def test_heartbeat_with_injected_renew_swallows_unexpected_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """finding 2 的规则对注入模式同样成立：回调抛非预期异常不能盖过块体的业务异常。"""
+    monkeypatch.setattr(heartbeat_module, "session_scope", _fake_session_scope)
+
+    host_task = asyncio.current_task()
+    assert host_task is not None
+    with pytest.raises(_BusinessError):
+        async with LeaseHeartbeat(renew=_raise_renew_error, interval_seconds=0.01, host_task=host_task):
+            await asyncio.sleep(0.05)
+            raise _BusinessError("宿主任务体内的真实业务异常")
+
+
+def test_heartbeat_rejects_ambiguous_construction() -> None:
+    """两种构造方式二选一。
+
+    注入 ``renew`` 就必须给间隔、且不能再给 ``document_id``；不注入就必须给识题的两个参数。
+    """
+    loop = asyncio.new_event_loop()
+    try:
+        host_task = loop.create_task(asyncio.sleep(0))
+
+        async def _renew(session: object, at: object) -> bool:
+            return True
+
+        with pytest.raises(TypeError):
+            LeaseHeartbeat(renew=_renew, host_task=host_task)
+        with pytest.raises(TypeError):
+            LeaseHeartbeat(
+                renew=_renew, interval_seconds=1, document_id=uuid4(), worker_id="w", host_task=host_task
+            )
+        with pytest.raises(TypeError):
+            LeaseHeartbeat(document_id=uuid4(), host_task=host_task)
+        loop.run_until_complete(host_task)
+    finally:
+        loop.close()
