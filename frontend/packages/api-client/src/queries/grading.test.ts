@@ -190,12 +190,36 @@ describe("invalidateGradingAction", () => {
     expect(spy).toHaveBeenNthCalledWith(3, { queryKey: ["assignments", "a-1", "questions", "q-1", "answers"] });
   });
 
-  it("不带 questionId（整份动作）：只失效前两项", () => {
+  it("既不带 questionId 也不带 allQuestions（评语、重试）：只失效前两项，不动 questionAnswers", () => {
     const client = new QueryClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     invalidateGradingAction(client, { assignmentId: "a-1", submissionId: "sub-1" });
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: qk.submissionReview("sub-1") });
     expect(spy).toHaveBeenNthCalledWith(2, { queryKey: ["assignments", "a-1", "submissions"] });
+  });
+
+  it("allQuestions: true（一键采纳 / 驳回，一次动多道题）：questionAnswers 用不含 questionId 的宽前缀，" +
+    "覆盖该作业下任意题目/班级组合的按题目视图缓存（r0 审查 Important #2）", () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    invalidateGradingAction(client, { assignmentId: "a-1", submissionId: "sub-1", allQuestions: true });
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenNthCalledWith(1, { queryKey: qk.submissionReview("sub-1") });
+    expect(spy).toHaveBeenNthCalledWith(2, { queryKey: ["assignments", "a-1", "submissions"] });
+    expect(spy).toHaveBeenNthCalledWith(3, { queryKey: ["assignments", "a-1", "questions"] });
+  });
+
+  it("allQuestions: true 优先于 questionId（两者都给时走宽前缀，不会同时失效两条）", () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    invalidateGradingAction(client, {
+      assignmentId: "a-1",
+      submissionId: "sub-1",
+      questionId: "q-1",
+      allQuestions: true,
+    });
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenNthCalledWith(3, { queryKey: ["assignments", "a-1", "questions"] });
   });
 });

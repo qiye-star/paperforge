@@ -11,21 +11,24 @@
  *   `fetchGradingQueue()`/`useGradingQueue()`                    → GET  /queue/grading                            批改队列总览（是否暂停/排队/运行/失败数）
  *   `resumeGradingQueue()`                                        → POST /queue/grading/resume                    恢复本租户批改队列
  *
- * `getGradingQueue`/`resumeGradingQueue` 依赖的 T6c 后端合入后补上（控制者已把集成分支合进本
- * worktree）；`qk.gradingQueue()` 键此前已在 `keys.ts` 占位。恢复成功后失效它自己（`GradingQueueOut`
- * 是权威现值，`resumeGradingQueue` 的响应体本身就是恢复后的最新队列状态，照 `queue.ts::useResumeQueue`
- * 直接 `setQueryData` 也可以，这里选择失效重取——批改队列不是高频轮询对象，没有必要为了省一次请求
- * 而多维护一条"响应体与查询结果同形"的隐性假设）。
+ * `qk.gradingQueue()` 键此前在 `keys.ts` 占位，T6c 合入后这里补上了两个端点。恢复成功后失效它自己
+ * （`GradingQueueOut` 是权威现值，`resumeGradingQueue` 的响应体本身就是恢复后的最新队列状态，照
+ * `queue.ts::useResumeQueue` 直接 `setQueryData` 也可以，这里选择失效重取——批改队列不是高频轮询
+ * 对象，没有必要为了省一次请求而多维护一条"响应体与查询结果同形"的隐性假设）。
  *
  * 失效规则（docs/plan/13 Task 9 段落）："改分 / 采纳 / 驳回 / 评语 → 失效
  * `qk.submissionReview(id)`、`qk.assignmentSubmissions(aid)`、`qk.questionAnswers(aid, qid)`"。
  * 这几个端点的 URL 都只带 `submissionId`，不带 `assignmentId`/`questionId` 的完整信息（`reject-ai`/
  * `adopt-all`/评语甚至没有 `questionId`），所以每个 mutation 的入参都额外带一个仅用于失效、不进
- * 请求体/路径的 `assignmentId`（调用方——批改台页面——本来就已知道自己在看哪份作业）；有具体
- * `questionId` 的动作（改分、单题采纳）才失效 `qk.questionAnswers`，整份动作（一键采纳、驳回、
- * 评语、重试）没有单一 `questionId`，只失效前两项。`invalidateGradingAction` 对 `assignmentSubmissions`/
- * `questionAnswers` 用不含 `classId` 尾参数的前缀数组做部分匹配，一次失效覆盖任意 `classId` 过滤下
- * 的缓存条目（`invalidateQueries` 默认 `exact: false`）。
+ * 请求体/路径的 `assignmentId`（调用方——批改台页面——本来就已知道自己在看哪份作业）。有具体
+ * `questionId` 的动作（改分、单题采纳）失效该题的 `qk.questionAnswers(aid, qid)`；`adoptAllAiScores`/
+ * `rejectAiScores` 一次动多道题、没有单一 `questionId`，改用更宽的前缀 `["assignments", aid,
+ * "questions"]`（覆盖该作业下任意 `questionId`/`classId` 组合的按题目视图缓存）——同一份提交里
+ * 每道题的分都可能被这两个端点批量改动，只失效"当前打开的那道题"会让其余题目的按题目视图停留在
+ * 旧分数上（r0 审查 Important #2）。`updateSubmissionComment`/`retrySubmissionGrading` 不改分，
+ * 不需要 `questionAnswers` 这一项。`invalidateGradingAction` 对 `assignmentSubmissions`/
+ * `questionAnswers` 都用不含 `classId` 尾参数的前缀数组做部分匹配，一次失效覆盖任意 `classId`
+ * 过滤下的缓存条目（`invalidateQueries` 默认 `exact: false`）。
  *
  * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
  */
@@ -115,16 +118,21 @@ export function useSubmissionForReview(submissionId: string | null) {
 }
 
 /**
- * 批改动作共用的失效目标。`questionId` 缺省时只失效前两项（整份动作没有单一 `questionId`）。
- * 导出成纯函数是为了能用真 `QueryClient` + `vi.spyOn` 独立单测。
+ * 批改动作共用的失效目标。`allQuestions: true`（`adoptAllAiScores`/`rejectAiScores`，一次动多道题）
+ * 用不含 `questionId` 尾段的前缀 `["assignments", aid, "questions"]`，覆盖该作业下每道题的按题目
+ * 视图；给了具体 `questionId`（改分、单题采纳）只失效那一道题；两者都没给（评语、重试）不失效这
+ * 一项——`updateSubmissionComment`/`retrySubmissionGrading` 不改分，不影响按题目视图。导出成纯函数
+ * 是为了能用真 `QueryClient` + `vi.spyOn` 独立单测。
  */
 export function invalidateGradingAction(
   queryClient: QueryClient,
-  target: { assignmentId: string; submissionId: string; questionId?: string },
+  target: { assignmentId: string; submissionId: string; questionId?: string; allQuestions?: boolean },
 ): void {
   void queryClient.invalidateQueries({ queryKey: qk.submissionReview(target.submissionId) });
   void queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "submissions"] });
-  if (target.questionId) {
+  if (target.allQuestions) {
+    void queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "questions"] });
+  } else if (target.questionId) {
     void queryClient.invalidateQueries({
       queryKey: ["assignments", target.assignmentId, "questions", target.questionId, "answers"],
     });
@@ -167,6 +175,7 @@ export function useAdoptAllAiScores() {
       invalidateGradingAction(queryClient, {
         assignmentId: variables.assignmentId,
         submissionId: variables.submissionId,
+        allQuestions: true,
       }),
   });
 }
@@ -179,6 +188,7 @@ export function useRejectAiScores() {
       invalidateGradingAction(queryClient, {
         assignmentId: variables.assignmentId,
         submissionId: variables.submissionId,
+        allQuestions: true,
       }),
   });
 }
