@@ -33,6 +33,21 @@ round 1 finding 1）里"绝不能让一次兜底失败打断已经在正常进�
 原则：心跳续租失败（DB 连不上之类的非预期错误)绝不该弄丢宿主任务已经产出的真实异常
 ——只有 ``renew_lease`` 明确返回 ``False``（租约真的丢了，这是心跳自己的本职工作)才
 应该取消宿主任务。
+
+## docs/plan/13 R5——续的是哪张表，由调用方注入
+
+批改队列（``grading_runs``）要一模一样的心跳语义（间隔续租、租约丢了取消宿主、非预期异常只记警告），只是
+续租 SQL 不同。所以心跳本身只管「每拍开一个短 ``session_scope()`` → 调 ``renew(session, now)``」，续哪张表由
+``renew`` 回调决定、间隔由 ``interval_seconds`` 决定：
+
+- 批改：``LeaseHeartbeat(renew=..., interval_seconds=settings.grading_heartbeat_seconds, host_task=...)``，
+  ``renew`` 通常是 ``lambda session, at: renew_grading_lease(session, run_id=..., worker_id=..., now=at)``。
+- 识题（08 原样）：``LeaseHeartbeat(document_id=..., worker_id=..., host_task=...)``——不注入时心跳自己拼出
+  识题的续租（``renew_lease`` + ``extraction_lease_seconds``，间隔
+  ``extraction_heartbeat_seconds``），两个名字都在**调用时**才从本模块 / ``settings`` 上取，
+  08 的单测 monkeypatch 它们照样生效。
+
+两种构造方式二选一，混用或缺参数在构造时就 ``TypeError``，不留到第一拍才炸。
 """
 
 from __future__ import annotations
@@ -40,9 +55,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime
 from types import TracebackType
 from typing import Any
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.queue.lease import renew_lease
@@ -52,12 +71,55 @@ from jianti_core.time import now
 logger = logging.getLogger("jianti.worker")
 
 
+#: ``renew(session, now) -> 是否续上``。False = 租约已丢（到期 / 被回收 / 被别人接管），心跳据此取消宿主任务。
+RenewCallback = Callable[[AsyncSession, datetime], Awaitable[bool]]
+
+
+def _extraction_renew(document_id: UUID, worker_id: str) -> RenewCallback:
+    """08 的识题续租。
+
+    ``renew_lease``/``settings`` 在每次调用时才按模块全局名字取，08 单测的 monkeypatch 照样生效。
+    """
+
+    async def _renew(session: AsyncSession, at: datetime) -> bool:
+        return await renew_lease(
+            session, document_id, worker_id, now=at, lease_seconds=settings.extraction_lease_seconds
+        )
+
+    return _renew
+
+
 class LeaseHeartbeat:
     """Async context manager：进入时启动一个后台心跳协程,退出时取消并等待它结束。"""
 
-    def __init__(self, *, document_id: UUID, worker_id: str, host_task: asyncio.Task[Any]) -> None:
-        self._document_id = document_id
-        self._worker_id = worker_id
+    def __init__(
+        self,
+        *,
+        host_task: asyncio.Task[Any],
+        renew: RenewCallback | None = None,
+        interval_seconds: float | None = None,
+        document_id: UUID | None = None,
+        worker_id: str | None = None,
+        label: str | None = None,
+    ) -> None:
+        """两种构造方式见模块 docstring。
+
+        ``label`` 只进日志（注入模式下心跳不认识运行 id，由调用方给一句能定位的描述，如
+        ``run_id=… worker_id=…``）。
+        """
+        if renew is not None:
+            if interval_seconds is None:
+                raise TypeError("LeaseHeartbeat(renew=...) 必须同时给 interval_seconds")
+            if document_id is not None or worker_id is not None:
+                raise TypeError("LeaseHeartbeat 注入 renew 时不再接受 document_id / worker_id")
+            self._renew: RenewCallback = renew
+            self._label = label or "注入的续租回调"
+        else:
+            if document_id is None or worker_id is None:
+                raise TypeError("LeaseHeartbeat 不注入 renew 时必须给 document_id 与 worker_id（识题租约）")
+            self._renew = _extraction_renew(document_id, worker_id)
+            self._label = f"document_id={document_id} worker_id={worker_id}"
+        self._interval_seconds = interval_seconds
         self._host_task = host_task
         self._beat_task: asyncio.Task[None] | None = None
 
@@ -77,18 +139,16 @@ class LeaseHeartbeat:
                 await self._beat_task
 
     async def _beat(self) -> None:
-        interval = settings.extraction_heartbeat_seconds
+        interval = (
+            self._interval_seconds
+            if self._interval_seconds is not None
+            else settings.extraction_heartbeat_seconds
+        )
         while True:
             await asyncio.sleep(interval)
             try:
                 async with session_scope() as session:
-                    renewed = await renew_lease(
-                        session,
-                        self._document_id,
-                        self._worker_id,
-                        now=now(),
-                        lease_seconds=settings.extraction_lease_seconds,
-                    )
+                    renewed = await self._renew(session, now())
             except Exception:
                 # fix round 1 finding 2：非预期异常（DB 抖动之类，不是 renew_lease 正常
                 # 返回 False 那种"租约真的丢了"）——记警告后直接进入下一拍，绝不能让它
@@ -97,21 +157,12 @@ class LeaseHeartbeat:
                 # docstring "fix round 1 finding 2" 一节）。`asyncio.CancelledError`
                 # 不是 `Exception` 的子类，不会被这里吞掉——宿主任务/事件循环发起的
                 # 真正取消仍然会正常传播。
-                logger.warning(
-                    "心跳续租时发生非预期异常，已忽略，等待下一拍：document_id=%s worker_id=%s",
-                    self._document_id,
-                    self._worker_id,
-                    exc_info=True,
-                )
+                logger.warning("心跳续租时发生非预期异常，已忽略，等待下一拍：%s", self._label, exc_info=True)
                 continue
             if not renewed:
-                logger.warning(
-                    "续租失败，取消宿主任务：document_id=%s worker_id=%s",
-                    self._document_id,
-                    self._worker_id,
-                )
+                logger.warning("续租失败，取消宿主任务：%s", self._label)
                 self._host_task.cancel()
                 return
 
 
-__all__ = ["LeaseHeartbeat"]
+__all__ = ["LeaseHeartbeat", "RenewCallback"]

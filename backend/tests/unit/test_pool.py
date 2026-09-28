@@ -107,3 +107,120 @@ async def test_get_task_queue_creates_exactly_one_pool_under_concurrent_first_ac
     pools = {id(q._pool) for q in queues}
     assert len(pools) == 1
     assert pool_module._pool is not None
+
+
+# ── docs/plan/13 R5/R6：通用 enqueue_signal 与批改队列的信号 ──────────────
+
+
+class _FakeArqRedis:
+    """只实现 ``enqueue_job``：记下调用参数，按 ``_job_id`` 去重。
+
+    arq 的真实行为：同 id 的信号已在队列里时返回 None。
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+        self._seen: set[object] = set()
+
+    async def enqueue_job(self, function: str, *args: object, **kwargs: object) -> object | None:
+        self.calls.append((function, args, kwargs))
+        job_id = kwargs.get("_job_id")
+        if job_id in self._seen:
+            return None
+        self._seen.add(job_id)
+        return object()
+
+
+async def test_enqueue_signal_forwards_everything_and_reports_dedup_as_false() -> None:
+    from datetime import timedelta
+
+    fake = _FakeArqRedis()
+
+    first = await pool_module.enqueue_signal(
+        fake,  # type: ignore[arg-type]
+        queue_name="q:test",
+        function="do_it",
+        job_id="do:1",
+        args=("1",),
+        delay_seconds=0.0,
+        expires_seconds=42,
+    )
+    second = await pool_module.enqueue_signal(
+        fake,  # type: ignore[arg-type]
+        queue_name="q:test",
+        function="do_it",
+        job_id="do:1",
+        args=("1",),
+        delay_seconds=3.0,
+        expires_seconds=42,
+    )
+
+    assert (first, second) == (True, False)
+    function, args, kwargs = fake.calls[0]
+    assert (function, args) == ("do_it", ("1",))
+    assert kwargs == {
+        "_job_id": "do:1",
+        "_queue_name": "q:test",
+        "_defer_by": None,  # 0 → 不延迟
+        "_expires": timedelta(seconds=42),
+    }
+    assert fake.calls[1][2]["_defer_by"] == 3.0
+
+
+async def test_enqueue_grading_signal_shape() -> None:
+    """R6：队列 ``jianti:grade``、任务 ``grade_submission``、job id ``grade:{run_id}``。
+
+    TTL = 批改租约 × 4。
+    """
+    from datetime import timedelta
+
+    from jianti_core.config import settings
+
+    fake = _FakeArqRedis()
+    run_id = uuid4()
+
+    assert await pool_module.enqueue_grading_signal(fake, run_id) is True  # type: ignore[arg-type]
+
+    function, args, kwargs = fake.calls[0]
+    assert pool_module.GRADING_QUEUE_NAME == "jianti:grade"
+    assert (function, args) == ("grade_submission", (str(run_id),))
+    assert kwargs["_job_id"] == f"grade:{run_id}"
+    assert kwargs["_queue_name"] == "jianti:grade"
+    assert kwargs["_defer_by"] is None
+    assert pool_module.GRADING_SIGNAL_EXPIRES_SECONDS == settings.grading_lease_seconds * 4
+    assert kwargs["_expires"] == timedelta(seconds=pool_module.GRADING_SIGNAL_EXPIRES_SECONDS)
+
+
+async def test_enqueue_extraction_signal_shape_is_unchanged() -> None:
+    """``enqueue_extraction_signal`` 改成薄包装之后，08 的信号形状一个字段都不变。
+
+    仍返回 arq 的 Job 或 None。
+    """
+    from datetime import timedelta
+
+    fake = _FakeArqRedis()
+    document_id = uuid4()
+
+    job = await pool_module.enqueue_extraction_signal(fake, document_id)  # type: ignore[arg-type]
+    again = await pool_module.enqueue_extraction_signal(fake, document_id)  # type: ignore[arg-type]
+
+    assert job is not None
+    assert again is None
+    function, args, kwargs = fake.calls[0]
+    assert (function, args) == ("extract_document", (str(document_id),))
+    assert kwargs == {
+        "_job_id": f"extract:{document_id}",
+        "_queue_name": "jianti:extract",
+        "_defer_by": None,
+        "_expires": timedelta(seconds=pool_module.DISPATCH_SIGNAL_EXPIRES_SECONDS),
+    }
+
+
+async def test_arq_task_queue_enqueue_grading_delegates_to_the_grading_signal() -> None:
+    fake = _FakeArqRedis()
+    queue = pool_module.ArqTaskQueue(fake)  # type: ignore[arg-type]
+    run_id = uuid4()
+
+    assert await queue.enqueue_grading(tenant_id=uuid4(), run_id=run_id) is True
+    assert await queue.enqueue_grading(tenant_id=uuid4(), run_id=run_id) is False
+    assert fake.calls[0][2]["_queue_name"] == "jianti:grade"

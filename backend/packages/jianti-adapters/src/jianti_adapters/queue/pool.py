@@ -24,6 +24,10 @@ ctx 字典,`dispatch_tick` 不需要另外构造一个 ``ArqTaskQueue`` 实例�
 finding 1 修的就是这个）。现在两条路径都调本模块的 ``enqueue_extraction_signal()``,
 job id 模板、队列名、``_expires`` 绑定值只有这一处来源。
 
+docs/plan/13 R5/R6：真正调 ``enqueue_job()`` 的只剩私有的 ``_enqueue_job()`` 一处；``enqueue_signal()`` 是它的
+通用公开形状（返回 bool），``enqueue_extraction_signal()``（识题，仍返回 ``Job | None``）与
+``enqueue_grading_signal()``（批改，``jianti:grade`` / ``grade:{run_id}``）是两个薄包装。
+
 ``QUEUE_NAME`` 定义在这里而不是 ``jianti_worker/settings.py``——两边都要用到同一个
 队列名（settings.py 的 ``WorkerSettings.queue_name``、dispatch.py 里 `enqueue_job`
 的 ``_queue_name``、这里的 ``enqueue_extraction``），放在 adapters 层这个单一来源,
@@ -33,8 +37,9 @@ worker 层直接 import,避免三份字面量各自维护、迟早漂移。
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import timedelta
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID
 
 from arq import create_pool
@@ -70,6 +75,60 @@ QUEUE_NAME = "jianti:extract"
 DISPATCH_SIGNAL_EXPIRES_SECONDS = settings.extraction_lease_seconds * 4
 
 
+async def _enqueue_job(
+    redis: ArqRedis,
+    *,
+    queue_name: str,
+    function: str,
+    job_id: str,
+    args: Sequence[object],
+    delay_seconds: float,
+    expires_seconds: float,
+) -> Job | None:
+    """全模块唯一一处真正调 ``enqueue_job()`` 的地方——两条队列（识题 / 批改）、两条入队路径（HTTP 首次入队 /
+    分发器每一跳的 redispatch）最终都落到这里，``_defer_by``/``_expires`` 的拼法只有一份（docs/plan/13 R5）。
+
+    返回 arq 的 ``Job``（``None`` = 同 id 的信号已在队列里）。``enqueue_extraction_signal`` 保留这个返回类型——
+    08 的调用方与测试读的是 ``Job | None``，改成 bool 会让「``is not None``」这类断言永远为真、悄悄失效。
+    """
+    return await redis.enqueue_job(
+        function,
+        *args,
+        _job_id=job_id,
+        _queue_name=queue_name,
+        _defer_by=delay_seconds if delay_seconds > 0 else None,
+        _expires=timedelta(seconds=expires_seconds),
+    )
+
+
+async def enqueue_signal(
+    redis: ArqRedis,
+    *,
+    queue_name: str,
+    function: str,
+    job_id: str,
+    args: Sequence[object],
+    delay_seconds: float,
+    expires_seconds: float,
+) -> bool:
+    """通用「排一次调度信号」（docs/plan/13 R5）：返回 False 只表示同 ``job_id`` 的信号已在队列里，不是失败——
+    真正的派发由各自表上的租约状态机与周期性分发器兜底。
+
+    ``args`` 是任务函数的位置参数（4.4 冻结签名里没写，但没有它任务函数拿不到运行 id——``job_id`` 只是去重键，
+    arq 不会把它传给任务函数）。
+    """
+    job = await _enqueue_job(
+        redis,
+        queue_name=queue_name,
+        function=function,
+        job_id=job_id,
+        args=args,
+        delay_seconds=delay_seconds,
+        expires_seconds=expires_seconds,
+    )
+    return job is not None
+
+
 async def enqueue_extraction_signal(
     redis: ArqRedis, document_id: UUID, *, delay_seconds: float = 0.0
 ) -> Job | None:
@@ -91,13 +150,42 @@ async def enqueue_extraction_signal(
     可能需要非零值；`dispatch_tick` 的 redispatch 永远立即执行,调用方不传，
     走下面的默认值 0.0。
     """
-    return await redis.enqueue_job(
-        "extract_document",
-        str(document_id),
-        _job_id=f"extract:{document_id}",
-        _queue_name=QUEUE_NAME,
-        _defer_by=delay_seconds if delay_seconds > 0 else None,
-        _expires=timedelta(seconds=DISPATCH_SIGNAL_EXPIRES_SECONDS),
+    return await _enqueue_job(
+        redis,
+        queue_name=QUEUE_NAME,
+        function="extract_document",
+        job_id=f"extract:{document_id}",
+        args=(str(document_id),),
+        delay_seconds=delay_seconds,
+        expires_seconds=DISPATCH_SIGNAL_EXPIRES_SECONDS,
+    )
+
+
+#: docs/plan/13 R6：批改队列（独立 worker 服务 ``grading-worker``、``GradingWorkerSettings.queue_name``）。
+#: 一个 arq Worker 只消费一个队列，所以批改不能与识题共用 ``jianti:extract``。
+GRADING_QUEUE_NAME: Final = "jianti:grade"
+
+#: 与 ``DISPATCH_SIGNAL_EXPIRES_SECONDS`` 同一个理由、同一个倍数：worker 在 claim 之前就被
+#: SIGKILL 时，没有租约可回收，孤儿 ``arq:job:grade:<id>`` 键只能靠这个 TTL 自愈——远小于 arq
+#: 默认的 24 小时。
+GRADING_SIGNAL_EXPIRES_SECONDS: Final = settings.grading_lease_seconds * 4
+
+
+async def enqueue_grading_signal(redis: ArqRedis, run_id: UUID, *, delay_seconds: float = 0.0) -> bool:
+    """排一次 ``grade_submission(ctx, run_id)``：队列 ``jianti:grade``、job id ``grade:{run_id}``（R6）。
+
+    ``ArqTaskQueue.enqueue_grading``（提交 / 重新自动给分之后的首次入队）与
+    ``grading_dispatch_tick``（每一跳的 redispatch，Task 6c）都必须调这一个函数——08 T17 round 2
+    finding 1 的教训：两条路径各拼一份参数迟早漂移。
+    """
+    return await enqueue_signal(
+        redis,
+        queue_name=GRADING_QUEUE_NAME,
+        function="grade_submission",
+        job_id=f"grade:{run_id}",
+        args=(str(run_id),),
+        delay_seconds=delay_seconds,
+        expires_seconds=GRADING_SIGNAL_EXPIRES_SECONDS,
     )
 
 
@@ -127,10 +215,13 @@ class ArqTaskQueue:
         return job is not None
 
     async def enqueue_grading(self, *, tenant_id: UUID, run_id: UUID) -> bool:
-        """``TaskQueuePort.enqueue_grading`` 的占位：签名先随协议落地（docs/plan/13 Task 1），
-        真正的 ``enqueue_grading_signal``（``jianti:grade`` 队列）由 Task 6a 补实。
+        """入队一次批改信号——委托给 ``enqueue_grading_signal()``（同 ``enqueue_extraction`` 的分工）。
+
+        ``tenant_id`` 同样只是协议要求的参数：``grade_submission`` 在领取租约时自己从
+        ``grading_runs`` 读租户。连接池建池时的 ``default_queue_name`` 是识题队列，这里不依赖它——
+        信号显式带 ``_queue_name``。
         """
-        raise NotImplementedError("enqueue_grading 由 docs/plan/13 Task 6a 实现")
+        return await enqueue_grading_signal(self._pool, run_id)
 
 
 #: arq 0.28.0 真实使用的三个 key 前缀——对着 ``.venv`` 里的 ``arq/constants.py`` 核实过
@@ -242,9 +333,13 @@ def _conformance_check(pool: ArqRedis) -> TaskQueuePort:
 
 __all__ = [
     "DISPATCH_SIGNAL_EXPIRES_SECONDS",
+    "GRADING_QUEUE_NAME",
+    "GRADING_SIGNAL_EXPIRES_SECONDS",
     "QUEUE_NAME",
     "ArqTaskQueue",
     "clear_stale_dispatch_keys",
     "enqueue_extraction_signal",
+    "enqueue_grading_signal",
+    "enqueue_signal",
     "get_task_queue",
 ]
