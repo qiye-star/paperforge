@@ -74,7 +74,9 @@ class StudentMaterialAssetOut(CamelModel):
 
 
 class StudentMaterialOut(CamelModel):
-    #: 打印卷上的「阅读材料（第 x～y 题）」。
+    #: 打印卷上的「阅读材料（第 x～y 题）」；``strip_snapshot_for_student`` 剥离时可能没有标题
+    #: （``material.get("title")``），所以是可空的——与 ``question_snapshots.py`` 的错题本/练习
+    #: 视图共用这一份定义（那边固定按 ``material_title(n, n)`` 生成，恒非空，属于本类型的子集）。
     title: str | None
     content: str | None
     assets: list[StudentMaterialAssetOut]

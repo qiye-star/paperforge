@@ -4684,7 +4684,7 @@ export interface components {
             maxScore: number;
             /** Position */
             position: number;
-            question: components["schemas"]["jianti_api__student_schemas__StudentQuestionOut"];
+            question: components["schemas"]["StudentQuestionOut"];
             /**
              * Questionid
              * Format: uuid
@@ -5142,7 +5142,7 @@ export interface components {
         PracticeItemOut: {
             /** Position */
             position: number;
-            question: components["schemas"]["jianti_api__student_learning_schemas__StudentQuestionOut"];
+            question: components["schemas"]["StudentQuestionOut"];
             /**
              * Questionid
              * Format: uuid
@@ -6015,8 +6015,8 @@ export interface components {
             /** Answer */
             answer: string | null;
             /** Assets */
-            assets: components["schemas"]["jianti_api__student_schemas__StudentAssetOut"][];
-            material: components["schemas"]["jianti_api__student_schemas__StudentMaterialOut"] | null;
+            assets: components["schemas"]["StudentAssetOut"][];
+            material: components["schemas"]["StudentMaterialOut"] | null;
             /** Number */
             number: string;
             /** Options */
@@ -6220,6 +6220,21 @@ export interface components {
              */
             userId: string;
         };
+        /**
+         * StudentAssetOut
+         * @description 作答视图里只有 ``question``/``option`` 两种；成绩页（``ResultQuestionOut``）还可能有 ``answer``。
+         */
+        StudentAssetOut: {
+            /** Height */
+            height: number | null;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+            /** Url */
+            url: string;
+            /** Width */
+            width: number | null;
+        };
         /** StudentMaterialAssetOut */
         StudentMaterialAssetOut: {
             /** Height */
@@ -6229,12 +6244,37 @@ export interface components {
             /** Width */
             width: number | null;
         };
+        /** StudentMaterialOut */
+        StudentMaterialOut: {
+            /** Assets */
+            assets: components["schemas"]["StudentMaterialAssetOut"][];
+            /** Content */
+            content: string | null;
+            /** Title */
+            title: string | null;
+        };
         /** StudentOptionOut */
         StudentOptionOut: {
             /** Content */
             content: string;
             /** Key */
             key: string;
+        };
+        /**
+         * StudentQuestionOut
+         * @description 作答视图的题目：**不含** ``answer``/``analysis``/``answerStatus``/答案图（§4.1）。
+         */
+        StudentQuestionOut: {
+            /** Assets */
+            assets: components["schemas"]["StudentAssetOut"][];
+            material: components["schemas"]["StudentMaterialOut"] | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["StudentOptionOut"][];
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
         };
         /**
          * StudentRevealedQuestionOut
@@ -6248,8 +6288,8 @@ export interface components {
             /** Answer */
             answer: string | null;
             /** Assets */
-            assets: components["schemas"]["jianti_api__student_learning_schemas__StudentAssetOut"][];
-            material: components["schemas"]["jianti_api__student_learning_schemas__StudentMaterialOut"] | null;
+            assets: components["schemas"]["StudentAssetOut"][];
+            material: components["schemas"]["StudentMaterialOut"] | null;
             /** Number */
             number: string;
             /** Options */
@@ -6818,83 +6858,6 @@ export interface components {
         jianti_api__routers__platform__ModelProfileListOut: {
             /** Items */
             items: components["schemas"]["ModelProfileOut"][];
-        };
-        /** StudentAssetOut */
-        jianti_api__student_learning_schemas__StudentAssetOut: {
-            /** Height */
-            height: number | null;
-            /** Optionkey */
-            optionKey: string | null;
-            role: components["schemas"]["AssetRole"];
-            /** Url */
-            url: string;
-            /** Width */
-            width: number | null;
-        };
-        /** StudentMaterialOut */
-        jianti_api__student_learning_schemas__StudentMaterialOut: {
-            /** Assets */
-            assets: components["schemas"]["StudentMaterialAssetOut"][];
-            /** Content */
-            content: string | null;
-            /** Title */
-            title: string;
-        };
-        /**
-         * StudentQuestionOut
-         * @description 学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。
-         */
-        jianti_api__student_learning_schemas__StudentQuestionOut: {
-            /** Assets */
-            assets: components["schemas"]["jianti_api__student_learning_schemas__StudentAssetOut"][];
-            material: components["schemas"]["jianti_api__student_learning_schemas__StudentMaterialOut"] | null;
-            /** Number */
-            number: string;
-            /** Options */
-            options: components["schemas"]["StudentOptionOut"][];
-            /** Stem */
-            stem: string;
-            type: components["schemas"]["QuestionType"];
-        };
-        /**
-         * StudentAssetOut
-         * @description 作答视图里只有 ``question``/``option`` 两种；成绩页（``ResultQuestionOut``）还可能有 ``answer``。
-         */
-        jianti_api__student_schemas__StudentAssetOut: {
-            /** Height */
-            height: number | null;
-            /** Optionkey */
-            optionKey: string | null;
-            role: components["schemas"]["AssetRole"];
-            /** Url */
-            url: string;
-            /** Width */
-            width: number | null;
-        };
-        /** StudentMaterialOut */
-        jianti_api__student_schemas__StudentMaterialOut: {
-            /** Assets */
-            assets: components["schemas"]["StudentMaterialAssetOut"][];
-            /** Content */
-            content: string | null;
-            /** Title */
-            title: string | null;
-        };
-        /**
-         * StudentQuestionOut
-         * @description 作答视图的题目：**不含** ``answer``/``analysis``/``answerStatus``/答案图（§4.1）。
-         */
-        jianti_api__student_schemas__StudentQuestionOut: {
-            /** Assets */
-            assets: components["schemas"]["jianti_api__student_schemas__StudentAssetOut"][];
-            material: components["schemas"]["jianti_api__student_schemas__StudentMaterialOut"] | null;
-            /** Number */
-            number: string;
-            /** Options */
-            options: components["schemas"]["StudentOptionOut"][];
-            /** Stem */
-            stem: string;
-            type: components["schemas"]["QuestionType"];
         };
     };
     responses: never;

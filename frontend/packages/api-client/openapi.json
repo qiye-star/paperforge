@@ -5416,7 +5416,7 @@
             "type": "integer"
           },
           "question": {
-            "$ref": "#/components/schemas/jianti_api__student_schemas__StudentQuestionOut"
+            "$ref": "#/components/schemas/StudentQuestionOut"
           },
           "questionId": {
             "format": "uuid",
@@ -6643,7 +6643,7 @@
             "type": "integer"
           },
           "question": {
-            "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentQuestionOut"
+            "$ref": "#/components/schemas/StudentQuestionOut"
           },
           "questionId": {
             "format": "uuid",
@@ -8948,7 +8948,7 @@
           },
           "assets": {
             "items": {
-              "$ref": "#/components/schemas/jianti_api__student_schemas__StudentAssetOut"
+              "$ref": "#/components/schemas/StudentAssetOut"
             },
             "title": "Assets",
             "type": "array"
@@ -8956,7 +8956,7 @@
           "material": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/jianti_api__student_schemas__StudentMaterialOut"
+                "$ref": "#/components/schemas/StudentMaterialOut"
               },
               {
                 "type": "null"
@@ -9580,6 +9580,60 @@
         "title": "StudentAccountOut",
         "type": "object"
       },
+      "StudentAssetOut": {
+        "description": "作答视图里只有 ``question``/``option`` 两种；成绩页（``ResultQuestionOut``）还可能有 ``answer``。",
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "role",
+          "optionKey",
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "StudentAssetOut",
+        "type": "object"
+      },
       "StudentMaterialAssetOut": {
         "properties": {
           "height": {
@@ -9617,6 +9671,46 @@
         "title": "StudentMaterialAssetOut",
         "type": "object"
       },
+      "StudentMaterialOut": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/StudentMaterialAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "assets"
+        ],
+        "title": "StudentMaterialOut",
+        "type": "object"
+      },
       "StudentOptionOut": {
         "properties": {
           "content": {
@@ -9633,6 +9727,56 @@
           "content"
         ],
         "title": "StudentOptionOut",
+        "type": "object"
+      },
+      "StudentQuestionOut": {
+        "description": "作答视图的题目：**不含** ``answer``/``analysis``/``answerStatus``/答案图（§4.1）。",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/StudentAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudentMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/StudentOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "number",
+          "type",
+          "stem",
+          "options",
+          "assets",
+          "material"
+        ],
+        "title": "StudentQuestionOut",
         "type": "object"
       },
       "StudentRevealedQuestionOut": {
@@ -9662,7 +9806,7 @@
           },
           "assets": {
             "items": {
-              "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentAssetOut"
+              "$ref": "#/components/schemas/StudentAssetOut"
             },
             "title": "Assets",
             "type": "array"
@@ -9670,7 +9814,7 @@
           "material": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentMaterialOut"
+                "$ref": "#/components/schemas/StudentMaterialOut"
               },
               {
                 "type": "null"
@@ -11337,286 +11481,6 @@
           "items"
         ],
         "title": "ModelProfileListOut",
-        "type": "object"
-      },
-      "jianti_api__student_learning_schemas__StudentAssetOut": {
-        "properties": {
-          "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Height"
-          },
-          "optionKey": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Optionkey"
-          },
-          "role": {
-            "$ref": "#/components/schemas/AssetRole"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          },
-          "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Width"
-          }
-        },
-        "required": [
-          "role",
-          "optionKey",
-          "url",
-          "width",
-          "height"
-        ],
-        "title": "StudentAssetOut",
-        "type": "object"
-      },
-      "jianti_api__student_learning_schemas__StudentMaterialOut": {
-        "properties": {
-          "assets": {
-            "items": {
-              "$ref": "#/components/schemas/StudentMaterialAssetOut"
-            },
-            "title": "Assets",
-            "type": "array"
-          },
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "content",
-          "assets"
-        ],
-        "title": "StudentMaterialOut",
-        "type": "object"
-      },
-      "jianti_api__student_learning_schemas__StudentQuestionOut": {
-        "description": "学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。",
-        "properties": {
-          "assets": {
-            "items": {
-              "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentAssetOut"
-            },
-            "title": "Assets",
-            "type": "array"
-          },
-          "material": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentMaterialOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "number": {
-            "title": "Number",
-            "type": "string"
-          },
-          "options": {
-            "items": {
-              "$ref": "#/components/schemas/StudentOptionOut"
-            },
-            "title": "Options",
-            "type": "array"
-          },
-          "stem": {
-            "title": "Stem",
-            "type": "string"
-          },
-          "type": {
-            "$ref": "#/components/schemas/QuestionType"
-          }
-        },
-        "required": [
-          "number",
-          "type",
-          "stem",
-          "options",
-          "assets",
-          "material"
-        ],
-        "title": "StudentQuestionOut",
-        "type": "object"
-      },
-      "jianti_api__student_schemas__StudentAssetOut": {
-        "description": "作答视图里只有 ``question``/``option`` 两种；成绩页（``ResultQuestionOut``）还可能有 ``answer``。",
-        "properties": {
-          "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Height"
-          },
-          "optionKey": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Optionkey"
-          },
-          "role": {
-            "$ref": "#/components/schemas/AssetRole"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          },
-          "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Width"
-          }
-        },
-        "required": [
-          "role",
-          "optionKey",
-          "url",
-          "width",
-          "height"
-        ],
-        "title": "StudentAssetOut",
-        "type": "object"
-      },
-      "jianti_api__student_schemas__StudentMaterialOut": {
-        "properties": {
-          "assets": {
-            "items": {
-              "$ref": "#/components/schemas/StudentMaterialAssetOut"
-            },
-            "title": "Assets",
-            "type": "array"
-          },
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          }
-        },
-        "required": [
-          "title",
-          "content",
-          "assets"
-        ],
-        "title": "StudentMaterialOut",
-        "type": "object"
-      },
-      "jianti_api__student_schemas__StudentQuestionOut": {
-        "description": "作答视图的题目：**不含** ``answer``/``analysis``/``answerStatus``/答案图（§4.1）。",
-        "properties": {
-          "assets": {
-            "items": {
-              "$ref": "#/components/schemas/jianti_api__student_schemas__StudentAssetOut"
-            },
-            "title": "Assets",
-            "type": "array"
-          },
-          "material": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/jianti_api__student_schemas__StudentMaterialOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "number": {
-            "title": "Number",
-            "type": "string"
-          },
-          "options": {
-            "items": {
-              "$ref": "#/components/schemas/StudentOptionOut"
-            },
-            "title": "Options",
-            "type": "array"
-          },
-          "stem": {
-            "title": "Stem",
-            "type": "string"
-          },
-          "type": {
-            "$ref": "#/components/schemas/QuestionType"
-          }
-        },
-        "required": [
-          "number",
-          "type",
-          "stem",
-          "options",
-          "assets",
-          "material"
-        ],
-        "title": "StudentQuestionOut",
         "type": "object"
       }
     }

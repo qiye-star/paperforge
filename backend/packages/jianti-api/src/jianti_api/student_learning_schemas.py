@@ -1,8 +1,10 @@
 """学生端错题本与自主练习的请求 / 响应模型与组装函数（docs/plan/13 Task 8，§4.1「学生」后九行）。
 
 与作答 / 结果（Task 5/7，``student_schemas.py``）分开放，是并行开发时避免同一个文件的合并冲突；
-``StudentQuestionOut`` 在两边形状相同（§4.1 的定义：**不含** ``answer``/``analysis``/``answerStatus``
-与答案图），合入时由控制者收成一份。
+``StudentQuestionOut``/``StudentOptionOut``/``StudentAssetOut``/``StudentMaterialAssetOut``/
+``StudentMaterialOut`` 在两边形状相同（§4.1 的定义：**不含** ``answer``/``analysis``/``answerStatus``
+与答案图），已收成 ``student_schemas.py`` 一份定义，这里 import 复用（避免 OpenAPI 里出现按模块名加前缀
+的重复 schema）。
 
 - 学生出题视图（``StudentQuestionOut``）由 ``strip_snapshot_for_student`` 白名单剥离后再签名，模型本身也没有
   答案字段——两层都挡住；
@@ -32,7 +34,8 @@ from jianti_adapters.teaching.practice_repository import PracticeOptions, Practi
 from jianti_adapters.teaching.question_snapshots import reveal_snapshot_for_student
 from jianti_adapters.teaching.snapshots import sign_snapshot_assets, strip_snapshot_for_student
 from jianti_api.schemas import CamelModel
-from jianti_domains.enums import AssetRole, MistakeSource, PracticeMode, QuestionType
+from jianti_api.student_schemas import StudentQuestionOut
+from jianti_domains.enums import MistakeSource, PracticeMode
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import PRESIGN_GET_TTL_SECONDS
 from jianti_domains.taxonomy import EducationStage
@@ -43,44 +46,11 @@ from jianti_domains.teaching.practice import (
 )
 
 # ── 题目视图 ─────────────────────────────────────────────────────────────────
-
-
-class StudentOptionOut(CamelModel):
-    key: str
-    content: str
-
-
-class StudentAssetOut(CamelModel):
-    #: 出题视图只有 ``question``/``option``；错题本 / 交卷后的视图还有 ``answer``（答案图）。
-    role: AssetRole
-    option_key: str | None
-    #: 预签名下载 URL（300 秒）。
-    url: str
-    width: int | None
-    height: int | None
-
-
-class StudentMaterialAssetOut(CamelModel):
-    url: str
-    width: int | None
-    height: int | None
-
-
-class StudentMaterialOut(CamelModel):
-    title: str
-    content: str | None
-    assets: list[StudentMaterialAssetOut]
-
-
-class StudentQuestionOut(CamelModel):
-    """学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。"""
-
-    number: str
-    type: QuestionType
-    stem: str
-    options: list[StudentOptionOut]
-    assets: list[StudentAssetOut]
-    material: StudentMaterialOut | None
+#
+# StudentOptionOut / StudentAssetOut / StudentMaterialAssetOut / StudentMaterialOut /
+# StudentQuestionOut 定义在 student_schemas.py（上面只 import 了 StudentQuestionOut 本体——
+# 其余三个只是它的嵌套字段类型，这里不直接引用），这里只留错题本专属的
+# StudentRevealedQuestionOut 与组装函数。
 
 
 class StudentRevealedQuestionOut(StudentQuestionOut):
