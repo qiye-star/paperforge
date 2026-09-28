@@ -1,0 +1,56 @@
+/*
+ * 作业列表与布置对话框（docs/plan/13 Task 14）。09b / 09c 规则：只引用 tokens.css 变量、字号 ≥ 12px、字重 ≤ 600、
+ * 无渐变 / 磨砂。朱红（--attention）只给「待复核 > 0」这一处（决策 46）；无标准答案的提示是系统提示，用琥珀 --notice。
+ */
+
+/* ---- 列表页 ---- */
+.assignments-summary { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.assignments-error { display: flex; align-items: center; gap: 12px; padding: 16px; color: var(--attention-text); font-size: 13px; }
+.assignments-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; color: var(--text-3); font-size: 13px; }
+
+.assignment-group { margin-bottom: 16px; overflow: hidden; }
+.assignment-group-title { display: flex; align-items: center; gap: 8px; margin: 0; padding: 14px 18px 10px; font-size: 14px; font-weight: 600; }
+.assignment-group-count { color: var(--text-3); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.assignment-table-scroll { overflow-x: auto; }
+.assignment-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.assignment-table th { padding: 8px 12px; border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); background: var(--surface-2); color: var(--text-3); font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; }
+.assignment-table td { padding: 10px 12px; border-bottom: 1px solid var(--line-2); color: var(--text-2); vertical-align: middle; }
+.assignment-table tbody tr:last-child td { border-bottom: 0; }
+.assignment-table tbody tr:hover { background: var(--row-hover); }
+.assignment-table .num { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.assignment-table .actions { text-align: right; white-space: nowrap; }
+.assignment-actions { display: inline-flex; justify-content: flex-end; gap: 6px; }
+.assignment-title { min-width: 160px; }
+.assignment-title a { color: var(--text); font-weight: 500; text-decoration: none; }
+.assignment-title a:hover { color: var(--primary); text-decoration: underline; }
+.assignment-title .tag { margin-left: 6px; }
+.assignment-classes { max-width: 220px; }
+.assignment-due { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.assignment-code { display: inline-flex; align-items: center; gap: 2px; }
+.assignment-code code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; letter-spacing: .06em; color: var(--text); }
+.assignment-copy { width: 24px; height: 24px; }
+.assignment-copy:hover { background: var(--surface-3); color: var(--primary); }
+
+/* 待复核红圈：朱红圈只表示「需要老师处理」（决策 46）；0 时中性灰字。 */
+.assignment-review-count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; box-sizing: border-box; border-radius: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.assignment-review-count.is-attention { border: 1.5px solid var(--attention); background: var(--surface); color: var(--attention); font-weight: 600; }
+
+/* ---- 布置对话框 ---- */
+.assign-form { display: grid; gap: 14px; }
+.assign-field { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.assign-field > span, .assign-field > legend { padding: 0; color: var(--text-3); font-size: 12px; }
+.assign-classes > legend { margin-bottom: 6px; }
+.assign-class-list { display: flex; flex-wrap: wrap; gap: 8px 18px; max-height: 160px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.assign-class small { margin-left: 6px; color: var(--text-3); font-size: 12px; }
+.assign-no-class a { color: var(--primary); }
+.assign-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: end; }
+.assign-preview { display: grid; gap: 8px; }
+.assign-missing { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); }
+.assign-missing p { margin: 0; color: var(--notice); font-size: 13px; line-height: 1.6; }
+.assign-missing b { font-weight: 600; }
+.assign-ack .ui-check-label { color: var(--text); font-weight: 500; }
+.assign-subjective { margin: 0; }
+
+@media (max-width: 640px) {
+  .assign-row { grid-template-columns: minmax(0, 1fr); }
+}

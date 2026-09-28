@@ -98,7 +98,11 @@ const router = createBrowserRouter([
         lazy: async () => ({ Component: (await import("./features/papers/PaperLibraryPage")).PaperLibraryPage }),
       },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },
-      { path: "assignments", element: <PlaceholderPage title="作业批改" /> },
+      // docs/plan/13 Task 14：作业列表。`/assignments/:assignmentId`（批改台）由 Task 15 另行注册。
+      {
+        path: "assignments",
+        lazy: async () => ({ Component: (await import("./features/assignments/AssignmentsPage")).AssignmentsPage }),
+      },
       // docs/rebuild/10c。用量页懒加载：Recharts 只在这一页用，不进上传工作台的首屏包。
       {
         path: "settings/models",

@@ -5,7 +5,7 @@
  *   的裁切框（首屏即可）。只在选中时请求，不预取。
  * - 元信息与列表同源（`PaperSummaryOut`），写操作后跟着 `/paper-library` 的重新请求一起更新。
  * - 已布置为作业（`assignmentCount > 0`）不能删除；并发下服务端 409 `paper_assigned` 照样显示在确认框里。
- * - 「布置为作业」不在本阶段（13）。
+ * - 「布置为作业」（docs/plan/13 Task 14）：打开 `features/assignments/AssignDialog`；空卷不能布置（服务端 422），按钮置灰。
  */
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -19,6 +19,7 @@ import {
 } from "@jianti/api-client";
 import { buildPaperSheetModel, formatScore, presetByKey, stageLabel, type DraftItem } from "@jianti/domain";
 
+import { AssignDialog } from "../assignments/AssignDialog";
 import { MoveDialog, type MoveTarget } from "./MoveDialog";
 import { NameDialog } from "./NameDialog";
 import { PaperSheet } from "./PaperSheet";
@@ -43,7 +44,7 @@ export type PaperDetailsPanelProps = {
   onDeleted(paperId: string): void;
 };
 
-type DialogKind = "rename" | "move" | "delete" | null;
+type DialogKind = "rename" | "move" | "delete" | "assign" | null;
 
 function useThumbnailModel(paper: Paper | undefined) {
   return useMemo(() => {
@@ -137,6 +138,15 @@ function Details({ summary, folders, onSelect, onDeleted }: PaperDetailsPanelPro
           >
             复制一份
           </button>
+          <button
+            type="button"
+            className="btn paper-assign"
+            disabled={summary.questionCount === 0}
+            title={summary.questionCount === 0 ? "空卷不能布置为作业" : undefined}
+            onClick={() => open("assign")}
+          >
+            布置为作业
+          </button>
           <Link className="btn" to={`${paperPath}/print`} target="_blank" rel="noopener">
             打印学生卷
           </Link>
@@ -182,6 +192,8 @@ function Details({ summary, folders, onSelect, onDeleted }: PaperDetailsPanelPro
           onCancel={close}
         />
       )}
+      {/* 只在打开时挂载：对话框里的 Toast 需要 UiProviders，也让每次打开都从卷名重新起草。 */}
+      {dialog === "assign" && <AssignDialog paper={{ id: summary.id, title: summary.title }} onClose={close} />}
       {dialog === "move" && (
         <MoveDialog
           title={`移动试卷“${summary.title}”`}

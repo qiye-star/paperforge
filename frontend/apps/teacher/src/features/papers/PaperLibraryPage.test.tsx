@@ -376,7 +376,8 @@ describe("PaperLibraryPage——选中与详情", () => {
     expect(link("打印学生卷")?.getAttribute("href")).toBe("/papers/p-1/print");
     expect(link("打印学生卷")?.getAttribute("target")).toBe("_blank");
     expect(link("打印答案卷")?.getAttribute("href")).toBe("/papers/p-1/print/answers");
-    expect(details().textContent).not.toContain("布置为作业");
+    // 13 Task 14：「布置为作业」按钮已落地（对话框的行为见 features/assignments/AssignDialog.test.tsx）。
+    expect(buttonByText(details(), "布置为作业")).toBeDefined();
 
     await act(async () => {
       void navigateTo?.(-1);
@@ -488,6 +489,29 @@ describe("PaperLibraryPage——选中与详情", () => {
     await click(buttonByText(dialog()!, "删除"));
     await waitFor(() => dialog()?.querySelector('[role="alert"]') !== null, "错误文案");
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe("这份试卷已布置为作业，不能删除");
+  });
+
+  it("布置为作业（13 Task 14）：空卷置灰；已布置过的卷照样可以再布置", async () => {
+    on("GET", "/api/paper-library", () =>
+      jsonResponse(
+        library({
+          papers: PAPERS.map((paper) =>
+            paper.id === "p-1" ? { ...paper, assignmentCount: 1 } : paper.id === "p-4" ? { ...paper, questionCount: 0 } : paper,
+          ),
+        }),
+      ),
+    );
+    await renderPage("/papers?paper=p-1");
+    expect(buttonByText(details(), "布置为作业")?.disabled).toBe(false);
+
+    on("GET", "/api/papers/p-4", () => jsonResponse(makePaper({ id: "p-4", title: "开学摸底 · 英语" })));
+    await act(async () => {
+      void navigateTo?.("/papers?paper=p-4");
+    });
+    await waitFor(() => details().querySelector(".paper-details-title")?.textContent === "开学摸底 · 英语", "切到空卷");
+    const assign = buttonByText(details(), "布置为作业")!;
+    expect(assign.disabled).toBe(true);
+    expect(assign.title).toBe("空卷不能布置为作业");
   });
 
   it("复制一份 → POST copy，成功后选中新卷", async () => {
