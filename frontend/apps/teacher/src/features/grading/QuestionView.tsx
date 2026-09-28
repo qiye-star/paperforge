@@ -22,6 +22,7 @@ import {
   formatRate,
   formatScore,
   isWeakRate,
+  isSubmittedStatus,
   pendingCount,
   QUESTION_TYPE_LABELS,
   type AnswerFilter,
@@ -208,6 +209,7 @@ export function QuestionView({
                 }
                 answer={row.answer}
                 score={row.score}
+                submitted={isSubmittedStatus(row.status)}
                 maxScore={item.maxScore}
                 active={index === clampedIndex}
                 busy={actions.isBusy(row.submissionId, item.questionId)}

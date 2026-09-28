@@ -21,6 +21,8 @@ export interface AnswerCardProps {
   busy: boolean;
   /** 作业已关闭：给分栏的写操作全部禁用（13 审查 I3）。 */
   locked?: boolean;
+  /** 学生交了没有（见 ScorePanel）。 */
+  submitted?: boolean;
   error: string | null;
   onActivate: () => void;
   onAdopt: () => void;
@@ -29,7 +31,7 @@ export interface AnswerCardProps {
 }
 
 export function AnswerCard({
-  cardKey, heading, studentName, answer, score, maxScore, active, busy, locked = false, error, onActivate, onAdopt, onSetScore,
+  cardKey, heading, studentName, answer, score, maxScore, active, busy, locked = false, submitted = true, error, onActivate, onAdopt, onSetScore,
   children,
 }: AnswerCardProps) {
   const ref = useRef<HTMLElement>(null);
@@ -40,7 +42,7 @@ export function AnswerCard({
     if (element && typeof element.scrollIntoView === "function") element.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  const classes = ["grading-answer-card", score.needsReview && "is-attention", active && "is-active"].filter(Boolean).join(" ");
+  const classes = ["grading-answer-card", submitted && score.needsReview && "is-attention", active && "is-active"].filter(Boolean).join(" ");
   return (
     <article
       ref={ref}
@@ -59,6 +61,7 @@ export function AnswerCard({
         maxScore={maxScore}
         busy={busy}
         locked={locked}
+        submitted={submitted}
         error={error}
         onAdopt={onAdopt}
         onSetScore={onSetScore}

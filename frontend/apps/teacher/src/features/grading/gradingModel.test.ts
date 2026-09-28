@@ -4,7 +4,7 @@
 import { ApiError } from "@jianti/api-client";
 import { describe, expect, it } from "vitest";
 
-import { makeRow } from "./gradingFixtures";
+import { makeAnswerRow, makeRow, makeScore } from "./gradingFixtures";
 import {
   bankLinkForTag,
   describeGradingError,
@@ -12,8 +12,12 @@ import {
   formatScore,
   isWeakRate,
   parseView,
+  pendingCount,
   publishPlan,
   rejectableSubmissions,
+  rowPendingCount,
+  scoreStateLabel,
+  sortSubmissionRows,
   validateScoreInput,
 } from "./gradingModel";
 
@@ -83,5 +87,29 @@ describe("文案", () => {
     expect(describeGradingError(new ApiError("assignment_closed", 409, "随便什么", {}))).toBe("作业已关闭，不能再改分、采纳或写评语");
     expect(describeGradingError(new ApiError("weird", 500, "作业已关闭", {}))).toBe("操作失败（weird）");
     expect(describeGradingError(new Error("x"))).toBe("网络异常，请稍后重试");
+  });
+});
+
+describe("未交的提交不算待复核（红圈只给需要老师处理的）", () => {
+  it("按题目：未开始 / 作答中的空分不计入待复核", () => {
+    const rows = [
+      { ...makeAnswerRow("s-01", "甲", { needsReview: true, score: null }), status: "assigned" as const },
+      { ...makeAnswerRow("s-02", "乙", { needsReview: true, score: null }), status: "in_progress" as const },
+      makeAnswerRow("s-03", "丙", { needsReview: true, score: 4 }),
+    ];
+    expect(pendingCount(rows)).toBe(1);
+  });
+
+  it("按学生：未交的行待复核数按 0，排序也按 0", () => {
+    const unsubmitted = makeRow({ id: "s-01", name: "甲", status: "assigned", pendingCount: 12 });
+    const submitted = makeRow({ id: "s-02", name: "乙", status: "ai_graded", pendingCount: 2 });
+    expect(rowPendingCount(unsubmitted)).toBe(0);
+    expect(rowPendingCount(submitted)).toBe(2);
+    expect(sortSubmissionRows([unsubmitted, submitted]).map((row) => row.id)).toEqual(["s-02", "s-01"]);
+  });
+
+  it("状态词：没交显示「未交」", () => {
+    expect(scoreStateLabel(makeScore({ needsReview: true, score: null }), false)).toBe("未交");
+    expect(scoreStateLabel(makeScore({ needsReview: true, score: null }))).toBe("待打分");
   });
 });

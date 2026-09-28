@@ -24,7 +24,9 @@ import {
   CLOSED_WRITE_HINT,
   describeGradingError,
   formatScore,
+  isSubmittedStatus,
   QUESTION_TYPE_LABELS,
+  rowPendingCount,
   sortSubmissionRows,
   SUBMISSION_STATUS_LABELS,
 } from "./gradingModel";
@@ -74,10 +76,10 @@ export function StudentView({
                 onClick={() => onSelectSubmission(row.id)}
               >
                 <span
-                  className={row.pendingCount > 0 ? "grading-pending-count is-attention" : "grading-pending-count"}
-                  aria-label={`待复核 ${row.pendingCount}`}
+                  className={rowPendingCount(row) > 0 ? "grading-pending-count is-attention" : "grading-pending-count"}
+                  aria-label={`待复核 ${rowPendingCount(row)}`}
                 >
-                  {row.pendingCount}
+                  {rowPendingCount(row)}
                 </span>
                 <span className="grading-rail-text">
                   <span className="grading-rail-type">
@@ -212,6 +214,7 @@ function SubmissionPanel({ assignmentId, row, closed }: { assignmentId: string; 
                 active={index === clampedIndex}
                 busy={actions.isBusy(row.id, item.questionId)}
                 locked={closed}
+                submitted={isSubmittedStatus(row.status)}
                 error={actions.errorOf(row.id, item.questionId)}
                 onActivate={() => setActiveIndex(index)}
                 onAdopt={() => void actions.adopt(row.id, item.questionId)}

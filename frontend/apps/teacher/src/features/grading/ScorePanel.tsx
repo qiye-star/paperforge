@@ -20,12 +20,14 @@ export interface ScorePanelProps {
   /** 作业已关闭：所有写操作禁用。 */
   locked?: boolean;
   error?: string | null;
+  /** 学生交了没有：没交时不亮「待复核」、状态词显示「未交」（老师仍可给纸质作业打分）。 */
+  submitted?: boolean;
   onAdopt: () => void;
   onSetScore: (score: number, comment: string | null) => void;
 }
 
 export function ScorePanel({
-  score, maxScore, busy = false, locked = false, error = null, onAdopt, onSetScore,
+  score, maxScore, busy = false, locked = false, error = null, submitted = true, onAdopt, onSetScore,
 }: ScorePanelProps) {
   const inputId = useId();
   const [draft, setDraft] = useState(score.score === null ? "" : String(score.score));
@@ -41,7 +43,7 @@ export function ScorePanel({
     setComment(score.comment ?? "");
   }, [score.comment]);
 
-  const attention = score.needsReview;
+  const attention = submitted && score.needsReview;
   const canAdopt = score.aiScore !== null && !score.confirmed;
   const disabled = busy || locked;
   const lockTitle = locked ? CLOSED_WRITE_HINT : undefined;
@@ -70,7 +72,7 @@ export function ScorePanel({
           {formatScore(score.score)}
         </span>
         <span className="grading-score-max muted">/ {formatScore(maxScore)} 分</span>
-        <span className={attention ? "tag attention grading-score-state" : "tag grading-score-state"}>{scoreStateLabel(score)}</span>
+        <span className={attention ? "tag attention grading-score-state" : "tag grading-score-state"}>{scoreStateLabel(score, submitted)}</span>
         {score.lowConfidence ? (
           <span className={attention ? "tag attention grading-low-confidence" : "tag grading-low-confidence"}>置信度低</span>
         ) : null}

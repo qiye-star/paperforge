@@ -27,6 +27,8 @@ export const GRADING_VIEWS: readonly GradingView[] = ["questions", "students", "
 export const WEAK_RATE_THRESHOLD = 0.7;
 /** 教师调分步长。 */
 export const SCORE_STEP = 0.5;
+/** 还没交的提交状态。 */
+const NOT_SUBMITTED: ReadonlySet<SubmissionStatus> = new Set(["assigned", "in_progress"]);
 
 export function parseView(raw: string | null): GradingView {
   return raw !== null && (GRADING_VIEWS as readonly string[]).includes(raw) ? (raw as GradingView) : "questions";
@@ -88,22 +90,41 @@ export function needsTeacher(score: ScoreResult): boolean {
 }
 
 /** 给分栏的状态词。 */
-export function scoreStateLabel(score: ScoreResult): string {
+export function scoreStateLabel(score: ScoreResult, submitted = true): string {
+  if (!submitted) return "未交";
   if (score.needsReview) return score.score === null ? "待打分" : "待复核";
   if (score.gradedBy === "teacher") return "已改分";
   if (score.gradedBy === "auto") return "自动判分";
   return "已采纳";
 }
 
-/** 按题目视图的筛选：待复核 = `needsReview`；已确认 = 其余已交的作答。 */
+/**
+ * 这一份作答算不算「待复核」：还没交（未开始 / 作答中）的一律不算——学生没交，老师没有要处理的事，
+ * 不能亮朱红红圈（决策 46：红圈只表示「需要老师处理」）。已交之后才看 `needsReview`。
+ */
+export function isPendingRow(row: AnswerRow): boolean {
+  return !NOT_SUBMITTED.has(row.status) && row.score.needsReview;
+}
+
+/** 按学生视图一行的待复核数：没交的提交按 0 算（后端 `pendingCount` 把未交提交的空分也数进去了）。 */
+export function rowPendingCount(row: SubmissionRow): number {
+  return NOT_SUBMITTED.has(row.status) ? 0 : row.pendingCount;
+}
+
+/** 这一份提交交了没有（未开始 / 作答中 = 没交）。 */
+export function isSubmittedStatus(status: SubmissionStatus): boolean {
+  return !NOT_SUBMITTED.has(status);
+}
+
+/** 按题目视图的筛选：待复核 = 已交且 `needsReview`；已确认 = 已交且不需要处理；全部含未交的（显示「未交」）。 */
 export function filterAnswers(answers: readonly AnswerRow[], filter: AnswerFilter): AnswerRow[] {
-  if (filter === "pending") return answers.filter((row) => row.score.needsReview);
-  if (filter === "confirmed") return answers.filter((row) => !row.score.needsReview);
+  if (filter === "pending") return answers.filter(isPendingRow);
+  if (filter === "confirmed") return answers.filter((row) => !NOT_SUBMITTED.has(row.status) && !row.score.needsReview);
   return [...answers];
 }
 
 export function pendingCount(answers: readonly AnswerRow[]): number {
-  return answers.filter((row) => row.score.needsReview).length;
+  return answers.filter(isPendingRow).length;
 }
 
 /** 整题一键采纳能采纳多少份：有自动给分、还没确认的。 */
@@ -112,7 +133,6 @@ export function adoptableCount(answers: readonly AnswerRow[]): number {
 }
 
 /** 还没交卷的状态（按题目视图里不出现，发布预估里既不发布也不算跳过）。 */
-const NOT_SUBMITTED: ReadonlySet<SubmissionStatus> = new Set(["assigned", "in_progress"]);
 
 /**
  * 批量发布的预估：将发布 = `reviewed`；跳过 = 已交卷但还没复核完（`submitted`/`ai_grading`/`ai_graded`）。
@@ -147,7 +167,7 @@ export function sortReportStudents(students: AssignmentReport["students"]): Assi
 /** 学生列表（按学生视图）：待复核多的在前，再按学号。 */
 export function sortSubmissionRows(rows: readonly SubmissionRow[]): SubmissionRow[] {
   return [...rows].sort(
-    (a, b) => b.pendingCount - a.pendingCount || zhCollator.compare(a.student.studentNo, b.student.studentNo),
+    (a, b) => rowPendingCount(b) - rowPendingCount(a) || zhCollator.compare(a.student.studentNo, b.student.studentNo),
   );
 }
 
