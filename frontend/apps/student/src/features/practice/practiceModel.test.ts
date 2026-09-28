@@ -6,6 +6,7 @@ import {
   buildFirstRoundBody,
   buildMistakeRedoBody,
   buildSelfJudgeBody,
+  echoedAnswers,
   practiceErrorMessage,
   sessionPhase,
 } from "./practiceModel";
@@ -32,11 +33,23 @@ describe("buildCreateBody", () => {
 });
 
 describe("两轮交卷", () => {
-  it("sessionPhase：没交 = 作答中；有 results 无 score = 等你确认；finishedAt 或 score 有值 = 已完成", () => {
-    expect(sessionPhase({ finishedAt: null, results: null })).toBe("answering");
-    expect(sessionPhase({ finishedAt: null, results: { score: null, items: [] } })).toBe("confirming");
-    expect(sessionPhase({ finishedAt: null, results: { score: 80, items: [] } })).toBe("finished");
-    expect(sessionPhase({ finishedAt: "2026-09-28T08:00:00Z", results: null })).toBe("finished");
+  it("sessionPhase：按后端 status；刚交完一轮、重取没回来时用这轮的 results 顶上", () => {
+    expect(sessionPhase({ status: "in_progress", results: null })).toBe("answering");
+    expect(sessionPhase({ status: "awaiting_confirm", results: { score: null, items: [] } })).toBe("confirming");
+    expect(sessionPhase({ status: "completed", results: { score: 80, items: [] } })).toBe("finished");
+    // 这轮交卷的返回值（会话还是 in_progress / awaiting_confirm）
+    expect(sessionPhase({ status: "in_progress", results: { score: null, items: [] } })).toBe("confirming");
+    expect(sessionPhase({ status: "awaiting_confirm", results: { score: 50, items: [] } })).toBe("finished");
+  });
+  it("echoedAnswers：回显转成本地作答；空选项不带、文字原样", () => {
+    expect(echoedAnswers(null)).toEqual({});
+    expect(
+      echoedAnswers([
+        { questionId: "a", choiceKeys: ["B"], text: null, selfJudgedCorrect: null },
+        { questionId: "b", choiceKeys: null, text: "√2", selfJudgedCorrect: true },
+        { questionId: "c", choiceKeys: [], text: null, selfJudgedCorrect: null },
+      ]),
+    ).toEqual({ a: { choiceKeys: ["B"] }, b: { text: "√2" }, c: {} });
   });
   it("第一轮只带作答了的题；第二轮全部自判完才有请求体", () => {
     expect(buildFirstRoundBody(["a", "b", "c"], { a: { choiceKeys: ["B"] }, b: { text: "  " }, c: { text: "√2" } })).toEqual({

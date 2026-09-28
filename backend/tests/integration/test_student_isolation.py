@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from jianti_adapters.db.models import (
@@ -269,3 +269,32 @@ async def test_student_cannot_load_another_students_submission(
             session, tenant_id=env.tenant_id, student_id=env.students[0][1], submission_id=env.students[0][2]
         )
         assert mine.submission.student_id == env.students[0][1]
+
+
+async def test_list_counts_answered_questions_on_postgres(committed_engine: AsyncEngine, env: Env) -> None:
+    """``answeredCount`` 的数组长度在 PostgreSQL 编译成 ``cardinality``（api 测试的 SQLite 走
+    ``json_array_length``）：空数组 / 只含空白的文字不算，只算自己的提交。
+    """
+    submission_id = env.students[1][2]
+    async with AsyncSession(committed_engine) as session, session.begin():
+        await session.execute(
+            update(SubmissionAnswer)
+            .where(
+                SubmissionAnswer.submission_id == submission_id, SubmissionAnswer.question_id == env.single_id
+            )
+            .values(choice_keys=[], image_keys=[])
+        )
+        await session.execute(
+            update(SubmissionAnswer)
+            .where(
+                SubmissionAnswer.submission_id == submission_id, SubmissionAnswer.question_id == env.solve_id
+            )
+            .values(answer_text="   ", image_keys=[f"submissions/{submission_id}/{env.solve_id}/0.jpg"])
+        )
+    async with AsyncSession(committed_engine) as session:
+        for index, expected in ((0, 2), (1, 1)):
+            [row] = await answers_repository.list_my_submissions(
+                session, tenant_id=env.tenant_id, student_id=env.students[index][1]
+            )
+            assert row.record.submission.id == env.students[index][2]
+            assert (row.question_count, row.answered_count) == (2, expected)

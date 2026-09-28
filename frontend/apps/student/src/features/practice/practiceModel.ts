@@ -4,10 +4,17 @@
  * 契约（docs/plan/13 §4.1 `createPracticeSession` / `submitPractice`，R27 两轮交卷）：
  * - 一次 5~30 题，默认 10；`by_mistake` 带 `questionIds`（1~30）时后端不看 `count`；
  * - 填空归一化不匹配、且这轮没带 `selfJudgedCorrect` → 该题 `needsSelfJudge`，会话保持未结束
- *   （`results` 有值、`finishedAt` 仍为 null）——这就是界面上的「等你确认」中间态；
- * - 第二轮只需给待自判的题带 `selfJudgedCorrect`（作答内容第一轮已锁定，改了也不算数）。
+ *   （后端 `status = awaiting_confirm`）——这就是界面上的「等你确认」中间态；
+ * - 第二轮只需给待自判的题带 `selfJudgedCorrect`（作答内容第一轮已锁定，改了也不算数）；
+ * - `PracticeSessionOut.answers` 回显学生交过的作答（刷新后停在「等你确认」也看得到自己写了什么）。
  */
-import { ApiError, type PracticeCreateRequest, type PracticeSession, type PracticeSubmitRequest } from "@jianti/api-client";
+import {
+  ApiError,
+  type PracticeCreateRequest,
+  type PracticeSession,
+  type PracticeSubmitRequest,
+  type PracticeSummary,
+} from "@jianti/api-client";
 
 export type PracticeMode = PracticeCreateRequest["mode"];
 export type PracticeStage = NonNullable<PracticeCreateRequest["stage"]>;
@@ -75,17 +82,39 @@ export function practiceErrorMessage(error: unknown): string {
   return "网络好像断了，检查一下再试一次。";
 }
 
+export type PracticeStatus = PracticeSummary["status"];
+
+/** 历史列表的状态标签（后端 `status`）。 */
+export const STATUS_LABEL: Record<PracticeStatus, string> = {
+  in_progress: "没做完",
+  awaiting_confirm: "等你确认",
+  completed: "已完成",
+};
+
 export type SessionPhase = "answering" | "confirming" | "finished";
 
 /**
- * 会话阶段：没交过 = 作答中；交过一轮但还没结束（有待自判的题）= 等你确认；`finishedAt` 有值（或这轮交卷的
- * 结果已经带了 `score`，会话刚刚结束、重取还没回来）= 已完成。
+ * 会话阶段以后端 `status` 为准：`completed` = 已完成、`awaiting_confirm` = 等你确认、`in_progress` = 作答中。
+ * 刚交完一轮、重取还没回来时 `status` 还是旧的，`results`（这轮交卷的返回值）先顶上：带了 `score` = 已完成，
+ * 没带 = 等你确认。
  */
-export function sessionPhase(session: Pick<PracticeSession, "finishedAt" | "results">): SessionPhase {
-  if (session.finishedAt) return "finished";
+export function sessionPhase(session: Pick<PracticeSession, "status" | "results">): SessionPhase {
+  if (session.status === "completed") return "finished";
   if (session.results && session.results.score !== null) return "finished";
-  if (session.results) return "confirming";
+  if (session.status === "awaiting_confirm" || session.results) return "confirming";
   return "answering";
+}
+
+/** 后端回显的作答 → 本地作答形状（按题 id）。没回显（没交过）返回空表。 */
+export function echoedAnswers(answers: PracticeSession["answers"]): Record<string, LocalAnswer> {
+  const out: Record<string, LocalAnswer> = {};
+  for (const answer of answers ?? []) {
+    const local: LocalAnswer = {};
+    if (answer.choiceKeys && answer.choiceKeys.length > 0) local.choiceKeys = [...answer.choiceKeys];
+    if (answer.text !== null) local.text = answer.text;
+    out[answer.questionId] = local;
+  }
+  return out;
 }
 
 /** 第二轮请求体：只给待自判的题带学生的自判。未全部自判时返回 null（按钮保持禁用）。 */

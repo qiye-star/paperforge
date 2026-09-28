@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import AfterValidator, ConfigDict, Field, StringConstraints, model_validator
@@ -234,14 +234,42 @@ class PracticeItemOut(CamelModel):
     question: StudentQuestionOut
 
 
+class PracticeAnswerOut(CamelModel):
+    """学生交过的一题作答，形状同 ``PracticeAnswerIn``（没作答的题两项都是 ``null``）。"""
+
+    question_id: UUID
+    choice_keys: list[str] | None
+    text: str | None
+    self_judged_correct: bool | None
+
+
+#: 练习会话的进度：从未交卷 / 第一轮已交、还有填空等自判（R27 两轮交卷的中间态）/ 已结束。
+PracticeStatus = Literal["in_progress", "awaiting_confirm", "completed"]
+
+
+def practice_status(row: PracticeSession) -> PracticeStatus:
+    """按库里的存储判：``finished_at`` 非空 → 已结束；否则有 ``results``（交过第一轮）→ 等自判；
+    否则没交过。
+    """
+    if row.finished_at is not None:
+        return "completed"
+    if row.results is not None:
+        return "awaiting_confirm"
+    return "in_progress"
+
+
 class PracticeSessionOut(CamelModel):
     id: UUID
     mode: PracticeMode
+    status: PracticeStatus
     started_at: datetime
     finished_at: datetime | None
     questions: list[PracticeItemOut]
     #: 交过卷（哪怕还有待自判的题）才有；出题时为 ``null``。
     results: PracticeResultOut | None
+    #: 自己交过的作答（第一轮起锁定，第二轮只补自判），刷新后停在「等你确认」时回显；出题时为 ``null``。
+    #: 与 ``results`` 一样只含此刻仍可见的题。
+    answers: list[PracticeAnswerOut] | None
 
 
 async def session_out(
@@ -268,19 +296,36 @@ async def session_out(
             ],
         )
     )
+    answers = (
+        None
+        if row.answers is None
+        else [
+            PracticeAnswerOut(
+                question_id=UUID(str(item["questionId"])),
+                choice_keys=item.get("choiceKeys"),
+                text=item.get("text"),
+                self_judged_correct=item.get("selfJudgedCorrect"),
+            )
+            for item in row.answers
+            if str(item.get("questionId")) in visible
+        ]
+    )
     return PracticeSessionOut(
         id=row.id,
         mode=row.mode,
+        status=practice_status(row),
         started_at=row.started_at,
         finished_at=row.finished_at,
         questions=questions,
         results=results,
+        answers=answers,
     )
 
 
 class PracticeSummaryOut(CamelModel):
     id: UUID
     mode: PracticeMode
+    status: PracticeStatus
     started_at: datetime
     finished_at: datetime | None
     score: float | None
@@ -291,6 +336,7 @@ def summary_out(row: PracticeSession) -> PracticeSummaryOut:
     return PracticeSummaryOut(
         id=row.id,
         mode=row.mode,
+        status=practice_status(row),
         started_at=row.started_at,
         finished_at=row.finished_at,
         score=_score(row.score),

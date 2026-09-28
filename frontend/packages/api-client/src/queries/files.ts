@@ -25,11 +25,24 @@ import { apiFetchJson, jsonRequest } from "../http";
 export const UPLOAD_NETWORK_DETAIL = "网络中断，图片没有传上去，请重试";
 
 /**
- * 把一个非 `ApiError` 的失败（断网 `TypeError` 等）包成可重试的 `ApiError("upload_failed")`；
- * 已经是 `ApiError`（后端信封 / 直传非 2xx）原样返回——那里面的 `.code` 调用方要用（如 `payload_too_large`）。
+ * 把一次上传步骤的失败统一成带步骤标注的 `ApiError`：
+ * - 非 `ApiError`（断网 `TypeError` 等）→ 可重试的 `ApiError("upload_failed", 0, …)`，`extra` 就是步骤标注；
+ * - 已经是 `ApiError`（后端信封 / 直传非 2xx）→ `code`/`status`/`detail`/`requestId`/`retryable` 原样保留
+ *   （调用方要按 `.code` 给提示，如 `payload_too_large`、`image_*`），只把步骤标注并进 `extra`
+ *   （同名键以步骤标注为准）——这样无论断网还是服务端拒绝，调用方都能从 `extra.step`/`extra.uploaded`
+ *   知道对象是否已经传到存储里（R35：确认步失败时 `uploaded = true`，重试只重做确认）。
  */
 export function asUploadError(reason: unknown, extra: Record<string, unknown>): ApiError {
-  if (reason instanceof ApiError) return reason;
+  if (reason instanceof ApiError) {
+    return new ApiError(
+      reason.code,
+      reason.status,
+      reason.detail,
+      { ...reason.extra, ...extra },
+      reason.requestId,
+      reason.retryable,
+    );
+  }
   return new ApiError("upload_failed", 0, UPLOAD_NETWORK_DETAIL, extra, undefined, true);
 }
 import type { components } from "../generated/schema";

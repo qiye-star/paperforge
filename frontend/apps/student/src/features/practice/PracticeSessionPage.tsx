@@ -1,14 +1,14 @@
 /**
  * `/practice/:sessionId`：练习会话（学生端设计稿「自主练习」画板的作答 / 小结）。
  *
- * 三个阶段（`sessionPhase`）：
+ * 三个阶段（`sessionPhase`，以后端 `status` 为准）：
  * 1. 作答中：一屏一题，选择题「选中即圈」，填空写文本（`$…$` 公式实时预览）；最后一题「交卷」；
  * 2. 等你确认（R27 两轮交卷的中间态）：第一轮交卷后有填空和标准答案写法不同 → 会话**没结束**、作答已锁定，
  *    逐题亮出标准答案，学生对每道待确认的题点「我做对了 / 我做错了」，全部点完才能「确认，完成练习」；
  * 3. 已完成：做对数环（每次练习只揭晓一次）+ 逐题对错、标准答案、解析。
  *
- * 接口缺口：`PracticeSessionOut` 不回显学生自己的作答。本页交卷时的作答留在组件状态里，刷新后「你的答案」
- * 就只能显示「刷新后看不到」（标准答案与对错不受影响）。
+ * 「你的答案」以后端回显的 `PracticeSessionOut.answers` 为准（第一轮起锁定），刷新后停在「等你确认」也看得到；
+ * 刚交完一轮、重取还没回来时先用本页组件状态里的作答。
  */
 import { ApiError, usePracticeSession, useSubmitPractice, type PracticeResult, type PracticeSession } from "@jianti/api-client";
 import { toggleChoice } from "@jianti/domain";
@@ -26,6 +26,7 @@ import "./practice.css";
 import {
   buildFirstRoundBody,
   buildSelfJudgeBody,
+  echoedAnswers,
   isAnswered,
   MODE_LABEL,
   practiceErrorMessage,
@@ -79,8 +80,10 @@ function SessionView({ session }: { session: PracticeSession }) {
   const questions = useMemo(() => [...session.questions].sort((a, b) => a.position - b.position), [session.questions]);
   // 刚交完卷、重取还没回来时先用这次交卷的返回值（两者同形）。
   const results = submit.data ?? session.results;
-  const phase = sessionPhase({ finishedAt: session.finishedAt, results });
+  const phase = sessionPhase({ status: session.status, results });
   const resultById = useMemo(() => new Map((results?.items ?? []).map((item) => [item.questionId, item])), [results]);
+  // 交过卷之后展示的作答：后端回显优先（锁定的那份），没回显的题退回本页状态。
+  const shownAnswers = useMemo(() => ({ ...answers, ...echoedAnswers(session.answers) }), [answers, session.answers]);
 
   function send(body: Parameters<typeof submit.mutate>[0]["body"]) {
     setError(null);
@@ -195,7 +198,7 @@ function SessionView({ session }: { session: PracticeSession }) {
         <ReviewList
           questions={questions}
           resultById={resultById}
-          answers={answers}
+          answers={shownAnswers}
           judging={{ judged, onJudge: (id, value) => setJudged((current) => ({ ...current, [id]: value })) }}
         />
         <div className="sp-confirm-bar">
@@ -221,7 +224,7 @@ function SessionView({ session }: { session: PracticeSession }) {
     );
   }
 
-  return <FinishedView session={session} questions={questions} items={items} resultById={resultById} answers={answers} />;
+  return <FinishedView session={session} questions={questions} items={items} resultById={resultById} answers={shownAnswers} />;
 }
 
 function AnswerControl({ item, value, onChange }: { item: Item; value: LocalAnswer | undefined; onChange: (next: LocalAnswer) => void }) {
@@ -330,7 +333,7 @@ function ReviewList({
             <div className="sl-cmp">
               <div className={verdict === "miss" ? "mine miss" : "mine"}>
                 <small>你的答案</small>
-                {mine ? <AnswerView choiceKeys={mine.choiceKeys} text={mine.text} /> : <p className="sl-empty-answer">刷新后看不到这次的作答</p>}
+                <AnswerView choiceKeys={mine?.choiceKeys} text={mine?.text} />
               </div>
               <div className={standard ? "std" : "std none"}>
                 <small>标准答案</small>

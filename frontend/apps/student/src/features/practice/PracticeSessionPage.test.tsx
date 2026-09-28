@@ -2,7 +2,8 @@
 /**
  * 练习会话（Task 18，R27 两轮交卷）：作答 → 交卷 → 填空不匹配进入「等你确认」中间态（作答锁定、亮标准答案、
  * 全部自判完才能确认）→ 第二轮只带 selfJudgedCorrect → 小结（做对数环）。另测：有没做的题交卷先确认；
- * 刷新后停在「等你确认」时仍能自判；全页不含「AI」与朱红类。
+ * 刷新后停在「等你确认」时按 `status` 进中间态、用回显的 `answers` 显示自己写的内容并仍能自判；
+ * 全页不含「AI」与朱红类。
  */
 import type { components } from "@jianti/api-client";
 import { confirmIn, dialogByTitle, typeValue, type UiMounted } from "@jianti/ui/test-utils";
@@ -73,10 +74,27 @@ beforeEach(() => {
   stub = installFetch();
   stub.on("GET", SESSION_PATH, () => jsonResponse(server));
   stub.on("POST", SUBMIT_PATH, (call) => {
-    const answers = (call.body as { answers: Array<{ selfJudgedCorrect?: boolean }> }).answers;
+    type In = { questionId: string; choiceKeys?: string[]; text?: string; selfJudgedCorrect?: boolean };
+    const answers = (call.body as { answers: In[] }).answers;
     const second = answers.some((answer) => answer.selfJudgedCorrect !== undefined);
     const result = second ? ROUND_TWO : ROUND_ONE;
-    server = { ...server, results: result, finishedAt: second ? "2026-09-28T08:30:00Z" : null };
+    // 照后端：第一轮锁定作答，第二轮只补自判。
+    const echoed: Session["answers"] = second
+      ? (server.answers ?? []).map((answer) => ({
+          ...answer,
+          selfJudgedCorrect: answers.find((a) => a.questionId === answer.questionId)?.selfJudgedCorrect ?? answer.selfJudgedCorrect,
+        }))
+      : QUESTIONS.map(({ questionId }) => {
+          const answer = answers.find((a) => a.questionId === questionId);
+          return { questionId, choiceKeys: answer?.choiceKeys ?? null, text: answer?.text ?? null, selfJudgedCorrect: null };
+        });
+    server = {
+      ...server,
+      results: result,
+      answers: echoed,
+      status: second ? "completed" : "awaiting_confirm",
+      finishedAt: second ? "2026-09-28T08:30:00Z" : null,
+    };
     return jsonResponse(result);
   });
 });
@@ -152,12 +170,21 @@ describe("PracticeSessionPage", () => {
     expect(submits()[0]).toEqual({ answers: [] });
   });
 
-  it("刷新后停在「等你确认」：作答不回显，但仍能自判完成", async () => {
-    server = { ...server, results: ROUND_ONE };
+  it("刷新后停在「等你确认」：按 status 进中间态，回显自己写的内容，仍能自判完成", async () => {
+    server = {
+      ...server,
+      status: "awaiting_confirm",
+      results: ROUND_ONE,
+      answers: [
+        { questionId: "q-a", choiceKeys: ["A"], text: null, selfJudgedCorrect: null },
+        { questionId: "q-b", choiceKeys: null, text: "负根号二", selfJudgedCorrect: null },
+      ],
+    };
     const container = await open();
     expect(phase(container)).toBe("confirming");
     const pending = container.querySelector('[data-review="q-b"]');
-    expect(pending?.textContent).toContain("刷新后看不到这次的作答");
+    expect(pending?.querySelector(".mine")?.textContent).toContain("负根号二");
+    expect(container.querySelector('[data-review="q-a"] .mine')?.textContent).toContain("A");
     await click(pending?.querySelector('[data-judge="miss"]'));
     await click(container.querySelector("[data-confirm-self-judge]"));
     await settle();
@@ -165,9 +192,21 @@ describe("PracticeSessionPage", () => {
   });
 
   it("已完成的练习直接看小结与逐题答案解析", async () => {
-    server = { ...server, results: { score: 50, items: [ROUND_ONE.items[0]!, { ...ROUND_ONE.items[1]!, correct: false, needsSelfJudge: false }] }, finishedAt: "2026-09-28T08:30:00Z" };
+    server = {
+      ...server,
+      status: "completed",
+      results: { score: 50, items: [ROUND_ONE.items[0]!, { ...ROUND_ONE.items[1]!, correct: false, needsSelfJudge: false }] },
+      answers: [
+        { questionId: "q-a", choiceKeys: ["A"], text: null, selfJudgedCorrect: null },
+        { questionId: "q-b", choiceKeys: null, text: null, selfJudgedCorrect: false },
+      ],
+      finishedAt: "2026-09-28T08:30:00Z",
+    };
     const container = await open();
     expect(phase(container)).toBe("finished");
+    // 回显：没作答的题写「没有作答」（不再是「刷新后看不到」）。
+    expect(container.querySelector('[data-review="q-b"] .mine')?.textContent).toContain("没有作答");
+    expect(container.textContent).not.toContain("刷新后看不到");
     expect(container.querySelector("[data-right-count]")?.textContent).toBe("1 / 2");
     expect(container.querySelector('[data-review="q-b"]')?.getAttribute("data-verdict")).toBe("miss");
     expect(container.textContent).toContain("相反数只变符号");

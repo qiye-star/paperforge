@@ -96,13 +96,15 @@ async def _view(session: AsyncSession, store: StoragePort, record: answers.MySub
     summary="我的作业（按截止时间升序，没有截止时间的排后）",
 )
 async def list_my_assignments(ctx: StudentCtx, session: Session) -> list[MyAssignmentOut]:
-    """只含自己的提交；没关联学生档案返回空列表。分数只在 ``published`` 时给（R1）。"""
+    """只含自己的提交；没关联学生档案返回空列表。分数只在 ``published`` 时给（R1）。
+    ``questionCount`` / ``answeredCount`` 给进度环用：已答 = 选项非空、文字非空白或有照片（同交卷时的判定）。
+    """
     student = await resolve_current_student(session, ctx)
     if student is None:
         return []
-    records = await answers.list_my_submissions(session, tenant_id=ctx.tenant_id, student_id=student.id)
+    rows = await answers.list_my_submissions(session, tenant_id=ctx.tenant_id, student_id=student.id)
     current = now()
-    return [my_assignment_out(record, now=current) for record in records]
+    return [my_assignment_out(row, now=current) for row in rows]
 
 
 @router.post(

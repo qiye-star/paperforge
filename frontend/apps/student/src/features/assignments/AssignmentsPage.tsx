@@ -4,11 +4,12 @@
  * 组件树：
  *   AssignmentsPage
  *   ├─ 页头：日期 + 问候 + 摘要（待完成 / 批改中 / 已出分，来自 useMyAssignments）
- *   ├─ hero：DueCard（最近要交：截止最早的未交作业）+ 右侧小卡（错题本 / 今天练一练，只用真实数据，拿不到就不显示）
- *   └─ 全部作业：SegmentedControl 筛选 + AnimatedList（首次数据错峰）的 AssignmentRow
+ *   ├─ hero：DueCard（最近要交：截止最早的未交作业，右侧天青进度环「已答 x / N」）+ 右侧小卡
+ *   │        （错题本 / 今天练一练，只用真实数据，拿不到就不显示）
+ *   └─ 全部作业：SegmentedControl 筛选 + AnimatedList（首次数据错峰）的 AssignmentRow（未交的行带进度条）
  *
- * 设计稿里的学科色块、「本周学习」打卡、「用时」、进度环（已答 x / N）都没有数据来源，不做——
- * `MyAssignmentOut` 没有题数 / 已答题数字段，DueCard 因此不画进度环（见报告「缺字段」）。
+ * 进度来自 `MyAssignmentOut.questionCount / answeredCount`（已答 = 选项非空 / 文字非空白 / 有照片，与交卷判定
+ * 同一口径）。设计稿里的学科色块、「本周学习」打卡、「用时」没有数据来源，不做。
  */
 import {
   getSession,
@@ -22,6 +23,7 @@ import { ArrowRight, BookMarked, Clock, Target } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
+import { ScoreRing as ProgressRing } from "../results/ScoreRing";
 import "./assignments.css";
 import {
   ANSWER_MODE_LABEL,
@@ -32,6 +34,7 @@ import {
   formatToday,
   greeting,
   isDueSoon,
+  isTodo,
   isWritable,
   matchesFilter,
   nearestDue,
@@ -71,10 +74,28 @@ function ScoreRing({ score, max }: { score: number; max: number }) {
   );
 }
 
+function answeredRate(a: MyAssignment): number {
+  return a.questionCount > 0 ? Math.min(1, a.answeredCount / a.questionCount) : 0;
+}
+
+/** 列表行的作答进度（未交的作业才有）：「已答 x / N」+ 天青进度条。 */
+function RowProgress({ assignment }: { assignment: MyAssignment }) {
+  if (!isTodo(assignment) || assignment.questionCount <= 0) return null;
+  return (
+    <span className="sa-prog" data-row-progress>
+      <span className="sa-prog-track" aria-hidden="true">
+        <i style={{ width: `${Math.round(answeredRate(assignment) * 100)}%` }} />
+      </span>
+      <span>已答 {assignment.answeredCount} / {assignment.questionCount}</span>
+    </span>
+  );
+}
+
 function DueCard({ assignment, now }: { assignment: MyAssignment; now: Date }) {
   const soon = isDueSoon(assignment, now);
   const remaining = assignment.dueAt ? formatRemaining(Date.parse(assignment.dueAt) - now.getTime()) : null;
   const started = assignment.status === "in_progress";
+  const progress = `已答 ${assignment.answeredCount} / ${assignment.questionCount}`;
   return (
     <section className="card sa-due" aria-label="最近要交的作业" data-due-card>
       <div className="sa-due-main">
@@ -99,6 +120,15 @@ function DueCard({ assignment, now }: { assignment: MyAssignment; now: Date }) {
           </Link>
         </div>
       </div>
+      {assignment.questionCount > 0 ? (
+        <div className="sa-due-ring" data-due-progress>
+          <ProgressRing rate={answeredRate(assignment)} size={116} stroke={9} tone="sky" label={progress}>
+            <b>{assignment.answeredCount}</b>
+            <span>/ {assignment.questionCount} 题</span>
+          </ProgressRing>
+          <small>{progress}</small>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -270,7 +300,10 @@ export function AssignmentsPage() {
                       <small>{rowMeta(a, now)}</small>
                     </div>
                     <span className="sa-status-label" data-status-label>{STATUS_LABEL[a.status]}</span>
-                    <div className="sa-row-state"><RowStatus assignment={a} now={now} /></div>
+                    <div className="sa-row-state">
+                      <RowStatus assignment={a} now={now} />
+                      <RowProgress assignment={a} />
+                    </div>
                     <div className="sa-row-go"><RowAction assignment={a} /></div>
                   </AnimatedItem>
                 ))}

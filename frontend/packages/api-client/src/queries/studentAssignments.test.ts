@@ -73,6 +73,8 @@ const MY_ASSIGNMENT: MyAssignment = {
   submittedAt: null,
   closed: false,
   pastDue: false,
+  questionCount: 20,
+  answeredCount: 0,
 };
 
 const MY_SUBMISSION: MySubmission = {
@@ -301,7 +303,7 @@ describe("uploadAnswerImage 失败路径（终审 C-I2）：任何一步失败�
     expect(error.extra.uploaded).toBe(failAt === "confirm");
   });
 
-  it("后端返回的 ApiError（如票据 413 payload_too_large）原样上抛，不被改写成 upload_failed", async () => {
+  it("后端返回的 ApiError（如票据 413 payload_too_large）code / status 原样保留，不被改写成 upload_failed", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -314,6 +316,42 @@ describe("uploadAnswerImage 失败路径（终审 C-I2）：任何一步失败�
     const error = await caught(uploadAnswerImage(INPUT));
     expect(error.code).toBe("payload_too_large");
     expect(error.status).toBe(413);
+    expect(error.extra.step).toBe("ticket");
+    expect(error.extra.uploaded).toBe(false);
+  });
+
+  /** 票据、直传成功，确认那一步由 `confirm` 给响应。 */
+  function stubConfirmResponse(confirm: () => Response) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/files/upload-url") {
+          return new Response(JSON.stringify(TICKET), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url === TICKET.url) return new Response(null, { status: 204 });
+        return confirm();
+      }),
+    );
+  }
+
+  it.each<[string, number, boolean]>([
+    ["image_dimension_mismatch", 422, false],
+    ["image_undecodable", 422, false],
+    ["payload_too_large", 413, false],
+    ["internal_error", 500, true],
+  ])("确认步服务端返回 %s → code / status / retryable 保留，extra 带 step=confirm、key、uploaded=true", async (code, status, retryable) => {
+    stubConfirmResponse(
+      () =>
+        new Response(JSON.stringify({ code, detail: "服务端文案", retryable, extra: { reason: "x" } }), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const error = await caught(uploadAnswerImage(INPUT));
+    expect(error.code).toBe(code);
+    expect(error.status).toBe(status);
+    expect(error.retryable).toBe(retryable);
+    expect(error.extra).toMatchObject({ step: "confirm", key: TICKET.key, uploaded: true, reason: "x" });
   });
 
   it("直传被 MinIO 拒（非 2xx、S3 XML 错误体）→ ApiError(upload_failed)，extra.step = upload", async () => {

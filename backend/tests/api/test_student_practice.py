@@ -683,6 +683,7 @@ async def test_history_and_other_students_sessions_are_404(
     assert history[0] == {
         "id": second["id"],
         "mode": "by_tag",
+        "status": "in_progress",
         "startedAt": history[0]["startedAt"],
         "finishedAt": None,
         "score": None,
@@ -719,3 +720,127 @@ async def test_teacher_and_unlinked_student(
     response = await client.post("/student/practice", json={"mode": "random"}, headers=unlinked)
     assert response.status_code == 404
     assert response.json()["code"] == "student_not_linked"
+
+
+# ── 进度与作答回显 ───────────────────────────────────────────────────────────
+
+
+async def test_status_and_answers_echo_through_two_round_submit(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_second_student: SeededStudent,
+    pool: PracticePool,
+) -> None:
+    """``status``：没交过 ``in_progress`` → 第一轮交了、有填空待自判 ``awaiting_confirm``
+    → 全部判定 ``completed``；
+    ``answers`` 回显自己交过的作答（第一轮起锁定），别人的会话仍然 404。
+    """
+    headers = _auth(seeded_student.token)
+    session_id = await _mistake_session(
+        client, session_factory, seeded_teacher, seeded_student, [pool.single.id, pool.fill.id]
+    )
+
+    async def state() -> tuple[str, dict[str, Any]]:
+        history = (await client.get("/student/practice", headers=headers)).json()
+        [row] = [item for item in history if item["id"] == session_id]
+        detail = await client.get(f"/student/practice/{session_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        body = detail.json()
+        assert body["status"] == row["status"]
+        return row["status"], body
+
+    status, body = await state()
+    assert status == "in_progress"
+    assert body["answers"] is None and body["results"] is None
+
+    response = await client.post(
+        f"/student/practice/{session_id}/submit",
+        json={
+            "answers": [
+                {"questionId": str(pool.single.id), "choiceKeys": ["A"]},
+                {"questionId": str(pool.fill.id), "text": "三"},
+            ]
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    status, body = await state()
+    assert status == "awaiting_confirm"
+    assert body["finishedAt"] is None
+    answers = {item["questionId"]: item for item in body["answers"]}
+    assert answers == {
+        str(pool.single.id): {
+            "questionId": str(pool.single.id),
+            "choiceKeys": ["A"],
+            "text": None,
+            "selfJudgedCorrect": None,
+        },
+        str(pool.fill.id): {
+            "questionId": str(pool.fill.id),
+            "choiceKeys": None,
+            "text": "三",
+            "selfJudgedCorrect": None,
+        },
+    }
+
+    # 越权：别人的会话仍然 404，响应里没有我的作答。
+    other = _auth(seeded_second_student.token)
+    response = await client.get(f"/student/practice/{session_id}", headers=other)
+    assert response.status_code == 404
+    assert "三" not in response.text
+    assert (await client.get("/student/practice", headers=other)).json() == []
+
+    response = await client.post(
+        f"/student/practice/{session_id}/submit",
+        json={
+            "answers": [{"questionId": str(pool.fill.id), "text": "改了也不算", "selfJudgedCorrect": True}]
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    status, body = await state()
+    assert status == "completed"
+    answers = {item["questionId"]: item for item in body["answers"]}
+    assert answers[str(pool.fill.id)]["text"] == "三"  # 作答内容第一轮就锁定
+    assert answers[str(pool.fill.id)]["selfJudgedCorrect"] is True
+    assert answers[str(pool.single.id)]["choiceKeys"] == ["A"]
+
+
+async def test_answers_echo_hides_questions_later_assigned(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    pool: PracticePool,
+) -> None:
+    """回显的作答与 ``results`` 同一口径：后来被布置进自己未发布作业的题一并消失（A-I1）。"""
+    headers = _auth(seeded_student.token)
+    response = await client.post(
+        "/student/practice", json={"mode": "by_tag", "tags": ["方程"]}, headers=headers
+    )
+    session_id = response.json()["id"]
+    response = await client.post(
+        f"/student/practice/{session_id}/submit",
+        json={
+            "answers": [
+                {"questionId": str(pool.fill.id), "text": "三"},
+                {"questionId": str(pool.fill_b.id), "text": "x=2"},
+            ]
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    await make_homework(
+        session_factory,
+        seeded_teacher,
+        seeded_student,
+        seeded_class,
+        questions=_homework_questions(pool.fill),
+    )
+
+    body = (await client.get(f"/student/practice/{session_id}", headers=headers)).json()
+    assert [item["questionId"] for item in body["answers"]] == [str(pool.fill_b.id)]
+    assert [item["questionId"] for item in body["results"]["items"]] == [str(pool.fill_b.id)]

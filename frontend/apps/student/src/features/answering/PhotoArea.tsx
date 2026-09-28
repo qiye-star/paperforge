@@ -1,8 +1,12 @@
 /**
  * 每题的拍照区（docs/rebuild/13 Task 17「Phase B 开工须知」）：
- *   选图 / 拍照 → 类型检查 → **10 MB 预检**（压缩前，清晰提示）→ `compressImage`（长边 2000、JPEG 0.85、透明底铺白）
- *   → 压缩后再查一次 10 MB（M7）→ `uploadAnswerImage`（票据 → 直传 → 确认）→ 缩略图 / 删除；
- *   失败显示「重试」：`extra.uploaded === true` 时对象已经在存储里，只重做确认（`confirmAnswerImage`），不重新走票据 + 直传。
+ *   选图 / 拍照 → 类型检查 → `compressImage`（长边 2000、JPEG 0.85、透明底铺白；解码失败提示「这张图片打不开」）
+ *   → **压缩之后**查 10 MB（大原图压缩后通常远小于 10 MB，压缩前拦会误伤手机原图）→ `uploadAnswerImage`
+ *   （票据 → 直传 → 确认）→ 缩略图 / 删除；
+ *   失败只按 `error.code` 给提示：`payload_too_large` / `image_*` / `answer_image_limit` 等服务端校验错误不给重试
+ *   （确认步校验失败时服务端已经删掉对象，重试同一个 key 没有意义）；断网、5xx 等可重试的失败显示「重试」——
+ *   `extra.step === "confirm"` 且 `extra.uploaded === true` 时对象已经在存储里，只重做确认（`confirmAnswerImage`），
+ *   不重新走票据 + 直传；确认时发现对象不在（`upload_not_completed`）则整张重传。
  * 满 3 张（`MAX_IMAGES_PER_ANSWER`）后按钮禁用并说明。显示压缩前后的体积（只对本次会话里传的图有数）。
  *
  * 上传是 `fetch` 直传，拿不到字节级进度——进度只分「正在压缩 / 正在上传」两段，配一个循环的圈题。
@@ -23,7 +27,8 @@ import { ACCEPTED_IMAGE_TYPES, formatBytes, nextImageIndex, type AnswerImage } f
 import { compressImage } from "./compressImage";
 import { readonlyCodeOf, type ReadonlyCode } from "./useAnswerDraft";
 
-export const TOO_LARGE_MESSAGE = "这张图超过 10 MB，换一张或拍小一点";
+export const TOO_LARGE_MESSAGE = "这张图压缩后仍超过 10 MB，换一张或拍小一点";
+const UNDECODABLE_MESSAGE = "这张图片打不开，换一张试试";
 const WRONG_TYPE_MESSAGE = "只能上传 JPG、PNG 或 WebP 格式的图片";
 
 interface Compressed {
@@ -46,13 +51,39 @@ interface PendingUpload {
   retryable: boolean;
 }
 
-function uploadErrorMessage(error: unknown): { message: string; retryable: boolean } {
-  if (error instanceof ApiError) {
-    if (error.code === "payload_too_large") return { message: TOO_LARGE_MESSAGE, retryable: false };
-    if (error.code === "answer_image_limit") return { message: `每道题最多 ${MAX_IMAGES_PER_ANSWER} 张，这张没有加上`, retryable: false };
-    if (error.code === "upload_failed") return { message: "网络断了，图片没有传上去", retryable: true };
+interface UploadFailure {
+  message: string;
+  retryable: boolean;
+  /** 可重试且对象已经在存储里（确认步失败）时的 key：重试只重做确认。 */
+  confirmKey: string | null;
+}
+
+/** 只按 `error.code` 分支（frontend/CLAUDE.md 硬规则）。 */
+function uploadFailure(error: unknown): UploadFailure {
+  const fail = (message: string): UploadFailure => ({ message, retryable: false, confirmKey: null });
+  if (!(error instanceof ApiError)) return { message: "图片没有传上去", retryable: true, confirmKey: null };
+  switch (error.code) {
+    case "payload_too_large":
+      return fail(TOO_LARGE_MESSAGE);
+    case "answer_image_limit":
+      return fail(`每道题最多 ${MAX_IMAGES_PER_ANSWER} 张，这张没有加上`);
+    case "image_undecodable":
+    case "image_format_mismatch":
+    case "image_too_large":
+    case "image_dimension_mismatch":
+    case "image_alpha_requires_png":
+      return fail("这张图片没通过检查，换一张或重新拍一张");
+    case "upload_not_completed":
+      // 确认时对象不在存储里：整张重传（不带 confirmKey）。
+      return { message: "图片没有传上去", retryable: true, confirmKey: null };
+    default:
+      break;
   }
-  return { message: "图片没有传上去", retryable: true };
+  const retryable = error.code === "upload_failed" || error.retryable || error.status >= 500;
+  if (!retryable) return fail("图片没有传上去");
+  const { step, uploaded, key } = error.extra;
+  const confirmKey = step === "confirm" && uploaded === true && typeof key === "string" ? key : null;
+  return { message: error.code === "upload_failed" ? "网络断了，图片没有传上去" : "图片没有传上去", retryable: true, confirmKey };
 }
 
 function makePreview(blob: Blob): string | null {
@@ -129,9 +160,7 @@ export function PhotoArea({ submissionId, questionId, images, disabled, onImages
     } catch (error) {
       const code = readonlyCodeOf(error);
       if (code) onReadonly(code);
-      const { message, retryable } = uploadErrorMessage(error);
-      const extra = error instanceof ApiError ? error.extra : {};
-      const confirmKey = extra.uploaded === true && typeof extra.key === "string" ? extra.key : null;
+      const { message, retryable, confirmKey } = uploadFailure(error);
       patch(item.localId, { stage: "failed", message, retryable: retryable && !code, confirmKey });
     }
   }
@@ -167,10 +196,6 @@ export function PhotoArea({ submissionId, questionId, images, disabled, onImages
       setNotice(WRONG_TYPE_MESSAGE);
       return;
     }
-    if (file.size > MAX_ANSWER_IMAGE_BYTES) {
-      setNotice(TOO_LARGE_MESSAGE);
-      return;
-    }
     const index = nextImageIndex(images.map((image) => image.key), pendingRef.current.map((item) => item.index));
     nextLocalId += 1;
     const item: PendingUpload = {
@@ -190,9 +215,10 @@ export function PhotoArea({ submissionId, questionId, images, disabled, onImages
       compressed = await compressImage(file);
     } catch {
       drop(item.localId);
-      setNotice("这张图片打不开，换一张试试");
+      setNotice(UNDECODABLE_MESSAGE);
       return;
     }
+    // 10 MB 只查压缩之后的体积（后端 / 票据的上限针对的就是要上传的这份字节）。
     if (compressed.blob.size > MAX_ANSWER_IMAGE_BYTES) {
       drop(item.localId);
       setNotice(TOO_LARGE_MESSAGE);

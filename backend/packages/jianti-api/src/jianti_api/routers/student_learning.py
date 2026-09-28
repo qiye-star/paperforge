@@ -170,7 +170,9 @@ async def get_practice_options(ctx: PracticeCtx, session: Session) -> PracticeOp
     summary="我的练习记录（最近的在前，至多 100 条）",
 )
 async def list_my_practice(ctx: PracticeCtx, session: Session) -> list[PracticeSummaryOut]:
-    """没关联学生档案返回空列表。"""
+    """没关联学生档案返回空列表。``status``：``in_progress`` 从未交卷、``awaiting_confirm`` 第一轮已交且有填空
+    等自判、``completed`` 已结束。
+    """
     student = await resolve_current_student(session, ctx)
     if student is None:
         return []
@@ -232,8 +234,9 @@ async def create_practice_session(
 async def get_practice_session(
     session_id: UUID, ctx: PracticeCtx, session: Session, store: Store
 ) -> PracticeSessionOut:
-    """题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）。不是自己的练习 → 404。
-    出题之后被移出练习可见集合的题（比如改成了私人题）不再显示。
+    """题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）与 ``answers``（自己交过的作答，
+    刷新后停在「等你确认」时回显）。不是自己的练习 → 404。
+    出题之后被移出练习可见集合的题（比如改成了私人题）不再显示，结果与作答里也一并去掉。
     """
     student = await require_current_student(session, ctx)
     row = await practice_repository.get_session(
