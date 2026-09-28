@@ -34,8 +34,9 @@ from jianti_domains.storage_keys import (
     parse_key,
 )
 
-#: 提交处于这两个状态时学生还能继续上传答题卡照片；批改完成（GRADED）之后不能再写。
-_SUBMISSION_WRITABLE_STATUSES = frozenset({SubmissionStatus.ASSIGNED, SubmissionStatus.SUBMITTED})
+#: 提交处于这两个状态时学生还能继续上传答题卡照片——交卷（``submitted`` 及之后）就不能再写
+#: （docs/plan/13 R1 的学生可写状态）。
+_SUBMISSION_WRITABLE_STATUSES = frozenset({SubmissionStatus.ASSIGNED, SubmissionStatus.IN_PROGRESS})
 
 
 async def authorize_key(

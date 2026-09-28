@@ -192,6 +192,13 @@ class TenantSettings(TenantScoped, Base):
     extraction_pause_reason: Mapped[str | None]
     extraction_paused_at: Mapped[datetime | None]
     extraction_failure_streak: Mapped[int] = mapped_column(default=0)
+    #: 迁移 0017（docs/plan/13 R6/R20）：批改队列的租户级并发与熔断，与上面五列识题的各自独立——
+    #: 批改连续失败只暂停批改，不会暂停识题。
+    grading_concurrency: Mapped[int] = mapped_column(default=4)
+    grading_paused: Mapped[bool] = mapped_column(default=False)
+    grading_pause_reason: Mapped[str | None]
+    grading_paused_at: Mapped[datetime | None]
+    grading_failure_streak: Mapped[int] = mapped_column(default=0)
     preferred_region: Mapped[str | None]
     preferred_textbook: Mapped[str | None]
     preferred_grades: Mapped[list[Any]] = mapped_column(default=list)
@@ -203,5 +210,10 @@ class TenantSettings(TenantScoped, Base):
         CheckConstraint(
             "extraction_concurrency BETWEEN 1 AND 100",
             name="extraction_concurrency_range",
+        ),
+        #: 迁移 0017：批改并发同一个 1..100 范围。
+        CheckConstraint(
+            "grading_concurrency BETWEEN 1 AND 100",
+            name="grading_concurrency_range",
         ),
     )

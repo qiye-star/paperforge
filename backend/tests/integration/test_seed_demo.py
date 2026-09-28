@@ -10,13 +10,19 @@ from sqlalchemy import select
 
 from jianti_adapters.admin.seed_demo import (
     DEMO_ROLES,
+    DEMO_STUDENT_NAME,
+    DEMO_STUDENT_NO,
     TENANT_HOME_NAME,
     TENANT_OTHER_NAME,
     ensure_demo_account,
+    ensure_demo_student,
     ensure_demo_tenants,
+    ensure_school_mode,
 )
-from jianti_adapters.db.enums import MembershipRole, UserPool
+from jianti_adapters.db.enums import MembershipRole, TeacherMode, UserPool
+from jianti_adapters.db.models.billing import TenantSettings
 from jianti_adapters.db.models.identity import TenantMember
+from jianti_adapters.db.models.teaching import Student
 
 
 async def test_ensure_demo_tenants_is_idempotent_by_name(seed) -> None:
@@ -74,3 +80,70 @@ async def test_ensure_demo_account_is_idempotent(seed) -> None:
         await seed.session.execute(select(TenantMember).where(TenantMember.user_id == first.id))
     ).scalars().all()
     assert len(memberships) == 1, "重复调用不该产生第二条 tenant_members 行"
+
+
+# ── docs/plan/13 R19：demo 学校切到 school 模式 + student-demo 的学生档案 ─────────
+
+
+async def test_ensure_school_mode_creates_settings_row_in_school_mode(seed) -> None:
+    tenants = await ensure_demo_tenants(seed.session)
+    home = tenants[TENANT_HOME_NAME]
+
+    await ensure_school_mode(seed.session, home)
+    await ensure_school_mode(seed.session, home)
+    await seed.session.flush()
+
+    rows = (
+        await seed.session.execute(select(TenantSettings).where(TenantSettings.tenant_id == home.id))
+    ).scalars().all()
+    assert [row.teacher_mode for row in rows] == [TeacherMode.SCHOOL]
+
+
+async def test_ensure_school_mode_flips_an_existing_personal_row(seed) -> None:
+    tenants = await ensure_demo_tenants(seed.session)
+    home = tenants[TENANT_HOME_NAME]
+    await seed.tenant_settings(home, teacher_mode=TeacherMode.PERSONAL, extraction_concurrency=5)
+
+    await ensure_school_mode(seed.session, home)
+    await seed.session.flush()
+
+    row = (
+        await seed.session.execute(select(TenantSettings).where(TenantSettings.tenant_id == home.id))
+    ).scalar_one()
+    assert row.teacher_mode is TeacherMode.SCHOOL
+    assert row.extraction_concurrency == 5, "只改 teacher_mode，不动其余设置"
+
+
+async def test_ensure_demo_student_links_student_demo_idempotently(seed) -> None:
+    tenants = await ensure_demo_tenants(seed.session)
+    home = tenants[TENANT_HOME_NAME]
+    student_role = next(r for r in DEMO_ROLES if r.membership_role is MembershipRole.STUDENT)
+    user = await ensure_demo_account(seed.session, student_role, "sub-student-test", home)
+
+    first = await ensure_demo_student(seed.session, home, user)
+    second = await ensure_demo_student(seed.session, home, user)
+    await seed.session.flush()
+
+    assert first.id == second.id
+    assert (first.student_no, first.name, first.user_id) == (DEMO_STUDENT_NO, DEMO_STUDENT_NAME, user.id)
+    assert DEMO_STUDENT_NO == "S0001"
+    assert DEMO_STUDENT_NAME == "演示学生"
+    rows = (await seed.session.execute(select(Student).where(Student.tenant_id == home.id))).scalars().all()
+    assert len(rows) == 1
+
+
+async def test_ensure_demo_student_links_an_existing_unlinked_roster_row(seed) -> None:
+    """教师先在花名册里手工建了 S0001（没关联账号），种子只补上关联，不新建第二行。"""
+    tenants = await ensure_demo_tenants(seed.session)
+    home = tenants[TENANT_HOME_NAME]
+    student_role = next(r for r in DEMO_ROLES if r.membership_role is MembershipRole.STUDENT)
+    user = await ensure_demo_account(seed.session, student_role, "sub-student-roster", home)
+    roster = Student(tenant_id=home.id, student_no=DEMO_STUDENT_NO, name="花名册里的名字")
+    seed.session.add(roster)
+    await seed.session.flush()
+
+    linked = await ensure_demo_student(seed.session, home, user)
+    await seed.session.flush()
+
+    assert linked.id == roster.id
+    assert linked.user_id == user.id

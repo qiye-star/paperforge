@@ -4,8 +4,11 @@ submissions / submission_scores（docs/rebuild/04 §2.5）。
 
 class_teachers / submission_answers / grading_runs / mistake_book / practice_sessions
 是新表，字段清单是 13/14 阶段设计前的最小可用集合（docs/rebuild/04 §2.5 原文：
-「新增学生作答域」），本阶段只建列，不产生这些新状态机的行——13 阶段据实际需要扩展列，
-不改列的已有语义。
+「新增学生作答域」），04 阶段只建列，不产生这些新状态机的行。
+
+13 阶段（docs/plan/13 §4.2，迁移 0017）按作业闭环的实际需要扩展：提交 7 态（R1）、一名学生一份提交
+（R16）、评分行的可空分与自动给分字段（R2）、批改运行的租约不变量（R7）、错题本 / 练习对齐规格
+§1.4（R15）、一个账号只关联一个学生档案（R17）。
 """
 
 from __future__ import annotations
@@ -14,7 +17,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, UniqueConstraint
+import sqlalchemy as sa
+from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -24,10 +28,12 @@ from jianti_adapters.db.enums import (
     ClassTeacherRole,
     ExtractionRunStatus,
     GradedBy,
+    MistakeSource,
+    PracticeMode,
     SubmissionStatus,
 )
 from jianti_adapters.db.mixins import TenantScoped, TimestampMixin, UUIDPrimaryKey
-from jianti_adapters.db.types import SCORE, TEXT_ARRAY, enum_col
+from jianti_adapters.db.types import JSONB_, SCORE, TEXT_ARRAY, enum_col
 from jianti_core.time import now
 
 
@@ -79,6 +85,15 @@ class Student(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "student_no"),
         Index("ix_students_tenant_id_name", "tenant_id", "name"),
+        # 迁移 0017（docs/plan/13 R17）：一个账号在一个租户里只关联一条学生档案——「当前学生」
+        # 按 ``(tenant_id, user_id)`` 解析，必须唯一；没关联账号的花名册行（NULL）不受限。
+        Index(
+            "uq_students_tenant_id_user_id",
+            "tenant_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("user_id IS NOT NULL"),
+        ),
     )
 
 
@@ -117,6 +132,10 @@ class Assignment(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
     )
     due_at: Mapped[datetime | None]
     total_score: Mapped[Any] = mapped_column(SCORE, default=0)
+    #: 迁移 0017（D5）：多选题部分分开关——少选且没有选错得一半分。每份作业一个，默认关。
+    partial_credit_multiple: Mapped[bool] = mapped_column(default=False)
+    #: 迁移 0017：布置这份作业的教师。账号被删只置空，作业本身保留（同 ``CreatedByMixin`` 的语义）。
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     __table_args__ = (
         Index("ix_assignments_tenant_id_status_updated_at", "tenant_id", "status", "updated_at"),
@@ -163,6 +182,10 @@ class Submission(UUIDPrimaryKey, TenantScoped, Base):
 
     ``INSERT … VALUES (…, 'assigned', ?)`` 一次性为全班学生生成，用 updated_at
     追踪状态变化即可。
+
+    迁移 0017：``started_at``（第一次打开作答）、``published_at``（教师发布）；``graded_at`` 保留，
+    语义是「最后一次变成 ``reviewed`` 的时刻」。一名学生一份提交（R16）——学生同时在多个被选班里时
+    只在第一个班下建一条；旧的 ``(assignment, class, student)`` 唯一约束保留（被新约束蕴含，无害）。
     """
 
     __tablename__ = "submissions"
@@ -175,12 +198,15 @@ class Submission(UUIDPrimaryKey, TenantScoped, Base):
     )
     total_score: Mapped[Any | None] = mapped_column(SCORE)
     teacher_comment: Mapped[str] = mapped_column(default="")
+    started_at: Mapped[datetime | None]
     submitted_at: Mapped[datetime | None]
     graded_at: Mapped[datetime | None]
+    published_at: Mapped[datetime | None]
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
 
     __table_args__ = (
         UniqueConstraint("assignment_id", "class_id", "student_id"),
+        UniqueConstraint("assignment_id", "student_id"),
         Index("ix_submissions_assignment_id_status_updated_at", "assignment_id", "status", "updated_at"),
         Index("ix_submissions_student_id_updated_at", "student_id", "updated_at"),
     )
@@ -200,7 +226,8 @@ class SubmissionScore(TenantScoped, Base):
     question_id: Mapped[UUID] = mapped_column(
         ForeignKey("questions.id", ondelete="RESTRICT"), primary_key=True
     )
-    score: Mapped[Any] = mapped_column(SCORE, default=0)
+    #: 迁移 0017（R2）：可空，NULL = 还没分（自动给分未出结果 / 被驳回 / 无标准答案等教师）。
+    score: Mapped[Any | None] = mapped_column(SCORE)
     graded_by: Mapped[GradedBy] = mapped_column(
         enum_col(GradedBy, "submission_scores_graded_by"), default=GradedBy.TEACHER
     )
@@ -208,11 +235,19 @@ class SubmissionScore(TenantScoped, Base):
     #: 作为审计痕迹，不被覆盖删除。
     ai_score: Mapped[Any | None] = mapped_column(SCORE)
     ai_comment: Mapped[str | None]
+    #: 迁移 0017（R2/R9）：自动给分的得分要点 ``[{point, earned}]`` 与置信度 ``[0, 1]``——同 ``ai_*``，
+    #: 教师操作永不覆盖。
+    ai_key_points: Mapped[list[Any] | None] = mapped_column(JSONB_)
+    ai_confidence: Mapped[Any | None] = mapped_column(sa.Numeric(4, 3))
+    #: 迁移 0017（R2/R3）：教师确认的时刻。客观题判分与教师改分写入即确认；自动给分要教师采纳才确认——
+    #: 一份提交每题 ``score IS NOT NULL AND confirmed_at IS NOT NULL`` 才能进 ``reviewed``。
+    confirmed_at: Mapped[datetime | None]
     comment: Mapped[str] = mapped_column(default="")
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
 
     __table_args__ = (
         Index("ix_submission_scores_question_id_submission_id", "question_id", "submission_id"),
+        CheckConstraint("ai_confidence BETWEEN 0 AND 1", name="ai_confidence_range"),
     )
 
 
@@ -236,40 +271,69 @@ class SubmissionAnswer(TenantScoped, Base):
     choice_keys: Mapped[list[str] | None] = mapped_column(TEXT_ARRAY)
     #: 拍照上传的答题卡图片 key，按页序保序。
     image_keys: Mapped[list[str] | None] = mapped_column(TEXT_ARRAY)
+    #: 迁移 0017：学生最后一次改这道题作答的时刻（规格 §1.1 的 ``answered_at``）。不加 ``kind``——
+    #: 文字 / 选项 / 图片可以并存，由三列是否为空派生，单值 ``kind`` 表达不了。
+    answered_at: Mapped[datetime] = mapped_column(default=now)
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
 
 
 class GradingRun(UUIDPrimaryKey, TenantScoped, Base):
     """新表：AI 批改任务，结构对标 extraction_runs（docs/rebuild/04 §2.5）——
 
-    同一套租约字段、同一套重试字段，13 阶段的批改 worker 复用 08 阶段的队列实现。
-    幂等键约定为 ``{submission_id}:grade-v1``（R4 移交表，见文末笔记），应用层拼接写入。
+    同一套租约字段、同一套重试字段。幂等键约定为 ``{submission_id}:grade-v1``（R4 移交表，见文末笔记），
+    应用层拼接写入。
+
+    迁移 0017（docs/plan/13 R7）：一份提交一条运行，教师「重新自动给分」复用同一行（``failed → queued``、
+    ``attempt = 0``），所以幂等键 NOT NULL；``attempt`` 从 0 起、claim 时 +1（同 08）；
+    加 ``provider``/``model``（本次实际用的模型）、``queued_at``/``updated_at``、``running`` 必有租约的 CHECK
+    与活跃租约的部分索引。
+    批改 SQL 是另起的一套（``jianti_adapters/queue/grading_*.py``，R5），不复用 08 的模块。
     """
 
     __tablename__ = "grading_runs"
 
     submission_id: Mapped[UUID] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"))
     status: Mapped[ExtractionRunStatus] = mapped_column(enum_col(ExtractionRunStatus, "grading_runs_status"))
-    attempt: Mapped[int] = mapped_column(default=1)
-    idempotency_key: Mapped[str | None] = mapped_column(unique=True)
+    attempt: Mapped[int] = mapped_column(default=0)
+    idempotency_key: Mapped[str] = mapped_column(unique=True)
     model_profile_id: Mapped[UUID | None]
+    provider: Mapped[str | None]
+    model: Mapped[str | None]
     result_json: Mapped[dict[str, Any] | None]
     error: Mapped[str | None]
     error_code: Mapped[str | None]
     next_attempt_at: Mapped[datetime | None]
     lease_owner: Mapped[str | None]
     lease_expires_at: Mapped[datetime | None]
+    queued_at: Mapped[datetime] = mapped_column(default=now)
     created_at: Mapped[datetime] = mapped_column(default=now)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
     finished_at: Mapped[datetime | None]
 
     __table_args__ = (
         Index("ix_grading_runs_submission_id_created_at", "submission_id", "created_at"),
         Index("ix_grading_runs_status_next_attempt_at", "status", "next_attempt_at"),
+        CheckConstraint(
+            "status <> 'running' OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)",
+            name="running_has_lease",
+        ),
+        # 租约回收 SQL 的索引支撑：running 行只占全表极小一部分。
+        Index(
+            "ix_grading_runs_lease_expires_at_running",
+            "lease_expires_at",
+            postgresql_where=text("status = 'running'"),
+        ),
     )
 
 
 class MistakeBook(TenantScoped, Base):
-    """新表：错题本。学生做错的题目自动或手动收录，供自主练习域引用。"""
+    """新表：错题本。学生做错的题目自动收录，供自主练习域引用。
+
+    迁移 0017（docs/plan/13 R15）对齐规格 §1.4：``source``/``source_id``（最近一次答错来自哪次作业或练习）、
+    首次 / 最近答错时刻、答错次数、连续做对次数（到 ``MASTERY_STREAK`` 即 ``mastered_at``）。删掉 04 的
+    ``resolved``（被 ``mastered_at`` 取代）与 ``source_submission_id``（被 ``source``/``source_id`` 取代——
+    练习来源没有提交）；``source_id`` 因此不是外键，指向哪张表由 ``source`` 决定。
+    """
 
     __tablename__ = "mistake_book"
 
@@ -277,25 +341,44 @@ class MistakeBook(TenantScoped, Base):
     question_id: Mapped[UUID] = mapped_column(
         ForeignKey("questions.id", ondelete="RESTRICT"), primary_key=True
     )
-    #: 最近一次答错的来源提交，供教师追溯——提交被删（罕见）时置空，错题本条目本身保留。
-    source_submission_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("submissions.id", ondelete="SET NULL")
-    )
-    resolved: Mapped[bool] = mapped_column(default=False)
+    source: Mapped[MistakeSource] = mapped_column(enum_col(MistakeSource, "mistake_book_source"))
+    source_id: Mapped[UUID]
+    first_wrong_at: Mapped[datetime]
+    last_wrong_at: Mapped[datetime]
+    wrong_count: Mapped[int] = mapped_column(default=1)
+    correct_streak: Mapped[int] = mapped_column(default=0)
+    mastered_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=now)
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
 
+    __table_args__ = (
+        Index(
+            "ix_mistake_book_student_id_mastered_at_last_wrong_at",
+            "student_id",
+            "mastered_at",
+            "last_wrong_at",
+        ),
+    )
+
 
 class PracticeSession(UUIDPrimaryKey, TenantScoped, Base):
-    """新表：自主练习会话（决策 5 的四选项之四）。一次会话是学生自己发起的一组题目。"""
+    """新表：自主练习会话（决策 5 的四选项之四）。一次会话是学生自己发起的一组题目。
+
+    迁移 0017（docs/plan/13 §4.2）对齐规格 §1.4：``created_at → started_at``、``completed_at → finished_at``、
+    ``filters → filters_json``（改名），加 ``mode`` 与作答 / 结果快照 ``answers``/``results``。
+    练习不计入成绩。
+    """
 
     __tablename__ = "practice_sessions"
 
     student_id: Mapped[UUID] = mapped_column(ForeignKey("students.id", ondelete="RESTRICT"))
-    filters: Mapped[dict[str, Any] | None]
+    mode: Mapped[PracticeMode] = mapped_column(enum_col(PracticeMode, "practice_sessions_mode"))
+    filters_json: Mapped[dict[str, Any] | None]
     question_ids: Mapped[list[Any]] = mapped_column(default=list)
+    answers: Mapped[list[Any] | None] = mapped_column(JSONB_)
+    results: Mapped[list[Any] | None] = mapped_column(JSONB_)
     score: Mapped[Any | None] = mapped_column(SCORE)
-    created_at: Mapped[datetime] = mapped_column(default=now)
-    completed_at: Mapped[datetime | None]
+    started_at: Mapped[datetime] = mapped_column(default=now)
+    finished_at: Mapped[datetime | None]
 
-    __table_args__ = (Index("ix_practice_sessions_student_id_created_at", "student_id", "created_at"),)
+    __table_args__ = (Index("ix_practice_sessions_student_id_started_at", "student_id", "started_at"),)
