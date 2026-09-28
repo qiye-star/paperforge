@@ -252,6 +252,22 @@ describe("PaperLibraryPage——页眉、文件夹树与列表", () => {
     expect(row("p-4")!.querySelectorAll('[role="gridcell"]')[5]?.textContent).toBe("根目录");
   });
 
+  it("名称列有 title 供省略号 tooltip；学科 / 版式 / 文件夹列携带 library.css 窄容器规则要用的类名", async () => {
+    await renderPage();
+    const p2 = row("p-2")!;
+    expect(p2.querySelector(".paper-row-title")?.getAttribute("title")).toBe("九年级数学期中复习卷");
+    // library.css 的两级 `@container` 靠这些类名把学科 / 版式 / 文件夹列在中栏变窄时依次隐去
+    // （720px 先收版式 / 文件夹，500px 再收学科——三栏布局在 1280 宽下中栏只剩约 420px，两级都要触发）。
+    expect(p2.querySelector(".paper-row-subject")?.textContent).toBe("数学");
+    expect(p2.querySelector(".paper-row-version")?.textContent).toBe("中考数学");
+    expect(p2.querySelector(".paper-row-folder")?.textContent).toBe("九年级上 / 期中复习");
+    // 表头与数据行共用同一份列类名，容器查询才能同时收起表头对应的格子。
+    const head = q(".paper-row-head")!;
+    expect(head.querySelector(".paper-row-subject")?.textContent).toBe("学科");
+    expect(head.querySelector(".paper-row-version")?.textContent).toBe("版式");
+    expect(head.querySelector(".paper-row-folder")?.textContent).toBe("文件夹");
+  });
+
   it("点文件夹改 URL（push）并只列直属试卷；根目录 = folder=root；全部试卷去掉参数", async () => {
     await renderPage();
     await click(treeButton("单元测试"));

@@ -30,6 +30,19 @@ const VIEW_OPTIONS: ReadonlyArray<{ value: LibraryView; label: string }> = [
   { value: "grid", label: "网格" },
 ];
 
+/** 版式 / 文件夹（中栏 < 720px）、再加学科（中栏 < 500px，三栏布局在 1280 宽下就是这样）在中栏变窄时
+ * 依次让位给名称列——详情栏本来就重复展示这三项。`paper-row-version`/`paper-row-folder`/`paper-row-subject`
+ * 类名是 `library.css` 里那两条 `@container` 规则的挂钩，头部与数据行共用同一份类名列表以保持对齐。 */
+const ROW_HEAD_COLUMNS: ReadonlyArray<{ label: string; className?: string }> = [
+  { label: "名称" },
+  { label: "学科", className: "paper-row-subject" },
+  { label: "题数" },
+  { label: "总分" },
+  { label: "版式", className: "paper-row-version" },
+  { label: "文件夹", className: "paper-row-folder" },
+  { label: "修改时间" },
+];
+
 export type PaperTableProps = {
   papers: readonly PaperSummary[];
   folders: readonly PaperFolder[];
@@ -193,9 +206,9 @@ export function PaperTable({
       ) : (
         <div className="paper-rows" role="grid" aria-label="试卷" aria-rowcount={papers.length + 1}>
           <div className="paper-row-head" role="row">
-            {["名称", "学科", "题数", "总分", "版式", "文件夹", "修改时间"].map((label) => (
-              <span key={label} role="columnheader">
-                {label}
+            {ROW_HEAD_COLUMNS.map((column) => (
+              <span key={column.label} role="columnheader" className={column.className}>
+                {column.label}
               </span>
             ))}
           </div>
@@ -208,13 +221,15 @@ export function PaperTable({
               aria-selected={state.paper === paper.id}
               {...interaction(paper.id)}
             >
-              <span role="gridcell" className="paper-row-title">
+              <span role="gridcell" className="paper-row-title" title={paper.title}>
                 {paper.title}
               </span>
-              <span role="gridcell">{paper.subject}</span>
+              <span role="gridcell" className="paper-row-subject">
+                {paper.subject}
+              </span>
               <span role="gridcell">{paper.questionCount}</span>
               <span role="gridcell">{formatScore(paper.totalScore)}</span>
-              <span role="gridcell" className="muted">
+              <span role="gridcell" className="muted paper-row-version">
                 {presetName(paper)}
               </span>
               <span role="gridcell" className="muted paper-row-folder">
