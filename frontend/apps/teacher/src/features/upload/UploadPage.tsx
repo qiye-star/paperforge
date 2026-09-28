@@ -15,18 +15,29 @@
  * 3. **`?resume=:documentId`**（裁定 #10）：文档在队列里可见就高亮，否则只是正常打开拖拽区，
  *    由 checksum 去重接管重复上传——不额外报错。
  * 4. **队列暂停/继续**（docs/rebuild/10 §1.4）：`POST /queue/pause|resume` 的钩子在这里接，
- *    控件渲染在 `QueueView` 里（队列被看的那一处）；`paused` 只读 `GET /queue` 的权威值。
+ *    控件渲染在页头右侧的 `QueuePopover`（09c §6.3，与队列同屏）；`paused` 只读 `GET /queue` 的权威值。
  * 5. **导入查重**（docs/rebuild/10f §2.3）：「仍然上传 / 仍然识别」带 `allowDuplicate: true` 重跑这一个
  *    文件，并记住这个文件名——之后对它的「重试」（比如停在 `waiting_model` 配好模型后）照样带着，
  *    教师不会被同一道查重问第二次；重新「开始上传」一批时清掉。「用已有的」删掉这次上传，再站内
  *    跳到已有文档的审核页。
+ *
+ * ## 09c §六 的版面
+ *
+ * 页头（`PageHeader`「工作台」+ 待审核 / 正在识题两个计数 + 队列按钮 +「导入试卷」）→ 可折叠的导入面板
+ * （`ImportPanel`：拖放区、配对、选中文件清单 | 卷面信息、模型）→ 两个列表（`QueueView`）；整页拖放（`DropOverlay`）。
+ * 选文件改为**并入**选中清单（同名替换，执行口径 7），可逐个移除或清空。服务端识题中的进度只读
+ * `qk.documentProgress` 缓存（不新开 SSE）。
  */
+import { skipToken, useQueries } from "@tanstack/react-query";
+import { LayoutDashboard, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { normalizeUploadConcurrency, DEFAULT_UPLOAD_CONCURRENCY } from "@jianti/domain";
-import { useEducationScope } from "@jianti/ui";
+import { CountUp, DropOverlay, PageHeader, readPref, useEducationScope, writePref } from "@jianti/ui";
 import {
+  qk,
+  type DocumentProgress,
   useBindUnknownAnswer,
   useDocument,
   useDocumentList,
@@ -40,12 +51,15 @@ import {
 
 import { AnswerImportDialog } from "./components/AnswerImportDialog";
 import { ConcurrencyPanel } from "./components/ConcurrencyPanel";
+import { ImportPanel } from "./components/ImportPanel";
 import { ModelSelectPanel } from "./components/ModelSelectPanel";
 import { PairDetectionPrompt } from "./components/PairDetectionPrompt";
+import { PickedFileList } from "./components/PickedFileList";
+import { QueuePopover } from "./components/QueuePopover";
 import { QueueView } from "./components/QueueView";
 import { SourceMetaPanel } from "./components/SourceMetaPanel";
 import { UploadDropzone } from "./components/UploadDropzone";
-import type { QueueTask, UseExistingTarget } from "./components/UploadTaskRow";
+import type { QueueTask, ServerProgress, UseExistingTarget } from "./components/UploadTaskRow";
 import { useAnswerQuestionOptions } from "./lib/answerImportQuestions";
 import {
   DEFAULT_PAIR_CHOICE,
@@ -56,7 +70,9 @@ import {
 import { useAnswerImportOrchestration } from "./hooks/useAnswerImportOrchestration";
 import { useDiscardDuplicateUpload } from "./hooks/useDiscardDuplicateUpload";
 import { usePairDetection } from "./hooks/usePairDetection";
+import { usePdfPageCounts } from "./hooks/usePdfPageCounts";
 import { useUploadOrchestration } from "./hooks/useUploadOrchestration";
+import { IMPORT_OPEN_KEY, resolveImportOpen } from "./lib/importOpen";
 import { mergeProgress, mergeResults, resetTasksForRun } from "./lib/queueTasks";
 import type { DocumentMetadataInput } from "./lib/runFilePipeline";
 
@@ -81,6 +97,10 @@ export function UploadPage() {
   // 教师点过「仍然上传 / 仍然识别」的文件名（docs/rebuild/10f §2.3）。只在发起下一次 `run()` 时读，
   // 不参与渲染，所以用 ref。
   const allowDuplicateRef = useRef<Set<string>>(new Set());
+  // 整页拖放被 accept 滤掉的数量（文案与 UploadDropzone 的拒收提示相同）。
+  const [dropRejected, setDropRejected] = useState(0);
+  // 导入面板开合：null = 跟默认规则走（resolveImportOpen）；手动开合同时写本机偏好，自动展开 / 收起只改这一次会话。
+  const [importOverride, setImportOverride] = useState<boolean | null>(null);
 
   // 选中的模型配置随 `ModelSelectPanel` 走，透传给 hook（每一次 `run()` 读最新值）——不选时
   // 服务端挑默认（findings fix round 1，报告 Concern 1）。**面板会把它的默认回退上报进来**
@@ -93,6 +113,13 @@ export function UploadPage() {
     concurrency: concurrencyValue,
   });
   const pairDetection = usePairDetection(files.map((file) => file.name));
+  const pageCounts = usePdfPageCounts(files);
+  // 按配对选择过滤后真正要上传的文件——「开始上传 N 份」与 startUpload 共用。
+  const chosen = useMemo(() => applyPairChoice(files, pairDetection, pairChoice), [files, pairDetection, pairChoice]);
+  const skippedNames = useMemo(() => {
+    const kept = new Set(chosen);
+    return new Set(files.filter((file) => !kept.has(file)).map((file) => file.name));
+  }, [chosen, files]);
 
   const documentList = useDocumentList({ pageSize: 100 });
   const queueOverview = useQueueOverview();
@@ -147,18 +174,32 @@ export function UploadPage() {
     },
   });
 
-  const handleFiles = useCallback((incoming: File[]) => {
-    setFiles(incoming);
+  /** 选文件 / 拖文件都**并入**选中清单（同名替换，执行口径 7），并展开导入面板。 */
+  const mergeFiles = useCallback((incoming: File[]) => {
+    setFiles((previous) => {
+      const byName = new Map(previous.map((file) => [file.name, file]));
+      for (const file of incoming) byName.set(file.name, file);
+      return [...byName.values()];
+    });
     setPairChoice(DEFAULT_PAIR_CHOICE);
     setFilesByName((previous) => {
       const next = new Map(previous);
       for (const file of incoming) next.set(file.name, file);
       return next;
     });
+    setImportOverride(true);
+  }, []);
+
+  const removeFile = useCallback((name: string) => {
+    setFiles((list) => list.filter((file) => file.name !== name));
+  }, []);
+
+  const clearFiles = useCallback(() => {
+    setFiles([]);
+    setDropRejected(0);
   }, []);
 
   const startUpload = useCallback(async () => {
-    const chosen = applyPairChoice(files, pairDetection, pairChoice);
     if (chosen.length === 0) return;
     setFilesByName((previous) => {
       const next = new Map(previous);
@@ -168,8 +209,10 @@ export function UploadPage() {
     setTasks((previous) => resetTasksForRun(previous, chosen.map((file) => file.name)));
     // 新的一批是新选的文件——上一轮对同名文件的「仍然上传」不延续过来，查重照常拦。
     for (const file of chosen) allowDuplicateRef.current.delete(file.name);
+    // 09c §6.4：点「开始上传」后 500ms 自动收起导入面板（自动收起不写本机偏好）。
+    window.setTimeout(() => setImportOverride(false), 500);
     await orchestration.run(chosen);
-  }, [files, orchestration, pairChoice, pairDetection]);
+  }, [chosen, orchestration]);
 
   const retry = useCallback(
     async (fileName: string) => {
@@ -351,17 +394,95 @@ export function UploadPage() {
     : null;
   const enabledProfileCount = (modelProfiles.data?.items ?? []).filter((p) => p.enabled).length;
 
+  // 页头摘要（09c §6.2）：服务端 reviewing 数；uploading + extracting 数。
+  const reviewingCount = serverDocuments.filter((doc) => doc.status === "reviewing").length;
+  const workingCount = serverDocuments.filter((doc) => doc.status === "uploading" || doc.status === "extracting").length;
+
+  // 导入面板开合（09c §6.4）：没有任何文档也没有本机任务时默认展开；否则按本机记忆。
+  const hasAnything = serverDocuments.length > 0 || tasks.size > 0;
+  const importOpen =
+    importOverride ?? resolveImportOpen({ stored: readPref(IMPORT_OPEN_KEY), hasAnything, loading: documentList.isLoading });
+  function setImportOpenPersisted(open: boolean): void {
+    setImportOverride(open);
+    writePref(IMPORT_OPEN_KEY, open ? "open" : "closed");
+  }
+
+  // 服务端识题中的进度（09c §6.6）：只读 qk.documentProgress 的缓存（当前批次的 SSE 已经在写它）；
+  // enabled:false + skipToken 保证不发请求、不新开连接。
+  const extractingIds = useMemo(
+    () => serverDocuments.filter((doc) => doc.status === "extracting").map((doc) => doc.id),
+    [serverDocuments],
+  );
+  const progressQueries = useQueries({
+    queries: extractingIds.map((id) => ({ queryKey: qk.documentProgress(id), enabled: false as const, queryFn: skipToken })),
+  });
+  const serverProgress = useMemo(() => {
+    const map = new Map<string, ServerProgress>();
+    progressQueries.forEach((query, index) => {
+      const data = query.data as DocumentProgress | undefined;
+      const id = extractingIds[index];
+      if (id && data && data.questionTotal && data.questionTotal > 0) {
+        map.set(id, { done: data.completedCount ?? 0, total: data.questionTotal });
+      }
+    });
+    return map;
+  }, [progressQueries, extractingIds]);
+
   return (
     <div className="page-shell upload-workbench">
-      <header className="page-header">
-        <div>
-          <span className="eyebrow">工作台 / 导入试卷</span>
-          <h1>导入试卷</h1>
-          <p>
-            上传 PDF 后自动识别题目，逐题审核通过后进入题库；原卷与页面图先存盘，模型没配好也不会丢。
-          </p>
-        </div>
-      </header>
+      <PageHeader
+        title="工作台"
+        icon={<LayoutDashboard size={20} strokeWidth={1.75} />}
+        summary={
+          <>
+            <span className="pip attention">
+              <b>
+                <CountUp value={reviewingCount} />
+              </b>{" "}
+              份待审核
+            </span>
+            <span className="pip run">
+              <b>
+                <CountUp value={workingCount} />
+              </b>{" "}
+              份正在识题
+            </span>
+          </>
+        }
+        actions={
+          <>
+            <QueuePopover
+              paused={queueOverview.data?.paused ?? false}
+              pauseReason={queueOverview.data?.pauseReason ?? null}
+              concurrency={concurrencyValue}
+              onPause={handlePauseQueue}
+              onResume={handleResumeQueue}
+              pausePending={pauseQueue.isPending}
+              resumePending={resumeQueue.isPending}
+              error={pauseQueue.error?.message ?? resumeQueue.error?.message ?? null}
+              controlsDisabled={queueOverview.isLoading}
+              concurrencyPanel={
+                <ConcurrencyPanel
+                  value={concurrencyValue}
+                  isRunning={orchestration.isRunning}
+                  saving={setQueueConcurrency.isPending}
+                  error={setQueueConcurrency.error?.message ?? null}
+                  onApply={applyConcurrency}
+                />
+              }
+            />
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-expanded={importOpen}
+              aria-controls="import-panel"
+              onClick={() => setImportOpenPersisted(!importOpen)}
+            >
+              <Upload size={16} aria-hidden="true" /> 导入试卷
+            </button>
+          </>
+        }
+      />
 
       {resumeId ? (
         <p className={resumedDocumentId ? "upload-resume-note found" : "upload-resume-note"}>
@@ -371,58 +492,57 @@ export function UploadPage() {
         </p>
       ) : null}
 
-      {pairDetection.hasPairs && files.length > 0 ? (
-        <PairDetectionPrompt
-          groups={pairDetection.groups}
-          choice={pairChoice}
-          onChoiceChange={setPairChoice}
-        />
-      ) : null}
-
-      <div className="upload-workbench-grid">
-        <div className="upload-workbench-main">
-          <UploadDropzone onFiles={handleFiles} disabled={orchestration.isRunning} />
-          <div className="upload-selection-actions">
-            <span>
-              已选择 <b>{applyPairChoice(files, pairDetection, pairChoice).length}</b> 个文件
-              {pairDetection.hasPairs ? "（已按配对选择过滤）" : ""}
-            </span>
-            <button
-              type="button"
-              className="btn"
-              disabled={files.length === 0 || orchestration.isRunning}
-              onClick={() => void startUpload()}
-            >
-              {orchestration.isRunning ? "上传中…" : "开始上传"}
-            </button>
-          </div>
-        </div>
-        <aside className="upload-workbench-side">
-          <SourceMetaPanel
-            metadata={metadata}
-            disabled={orchestration.isRunning}
-            onChange={(patch) => setMetadata((previous) => ({ ...previous, ...patch }))}
-          />
-          <ModelSelectPanel
-            profiles={modelProfiles.data?.items ?? []}
-            isLoading={modelProfiles.isLoading}
-            hasError={modelProfiles.isError}
-            selectedProfileId={selectedProfileId}
-            defaultProfileId={modelProfiles.data?.defaultProfileId ?? null}
-            onSelect={setSelectedProfileId}
-          />
-          {enabledProfileCount === 0 && !modelProfiles.isLoading ? (
-            <p className="upload-model-fallback">未启用模型时任务会停在「等待模型配置」，重试不重传。</p>
-          ) : null}
-          <ConcurrencyPanel
-            value={concurrencyValue}
-            isRunning={orchestration.isRunning}
-            saving={setQueueConcurrency.isPending}
-            error={setQueueConcurrency.error?.message ?? null}
-            onApply={applyConcurrency}
-          />
-        </aside>
-      </div>
+      <ImportPanel
+        id="import-panel"
+        open={importOpen}
+        fileCount={chosen.length}
+        running={orchestration.isRunning}
+        onCollapse={() => setImportOpenPersisted(false)}
+        onStart={() => void startUpload()}
+        left={
+          <>
+            <UploadDropzone onFiles={mergeFiles} disabled={orchestration.isRunning} />
+            {pairDetection.hasPairs && files.length > 0 ? (
+              <PairDetectionPrompt
+                groups={pairDetection.groups}
+                choice={pairChoice}
+                onChoiceChange={setPairChoice}
+              />
+            ) : null}
+            {dropRejected > 0 ? (
+              <p className="upload-dropzone-rejected">已忽略 {dropRejected} 个非 PDF 文件。</p>
+            ) : null}
+            <PickedFileList
+              files={files}
+              skippedNames={skippedNames}
+              filteredByPair={pairDetection.hasPairs}
+              pageCounts={pageCounts}
+              onRemove={removeFile}
+              onClear={clearFiles}
+            />
+          </>
+        }
+        right={
+          <>
+            <SourceMetaPanel
+              metadata={metadata}
+              disabled={orchestration.isRunning}
+              onChange={(patch) => setMetadata((previous) => ({ ...previous, ...patch }))}
+            />
+            <ModelSelectPanel
+              profiles={modelProfiles.data?.items ?? []}
+              isLoading={modelProfiles.isLoading}
+              hasError={modelProfiles.isError}
+              selectedProfileId={selectedProfileId}
+              defaultProfileId={modelProfiles.data?.defaultProfileId ?? null}
+              onSelect={setSelectedProfileId}
+            />
+            {enabledProfileCount === 0 && !modelProfiles.isLoading ? (
+              <p className="upload-model-fallback">未启用模型时任务会停在「等待模型配置」，重试不重传。</p>
+            ) : null}
+          </>
+        }
+      />
 
       <QueueView
         tasks={queueTasks}
@@ -445,14 +565,7 @@ export function UploadPage() {
               }
             : null
         }
-        paused={queueOverview.data?.paused ?? false}
-        pauseReason={queueOverview.data?.pauseReason ?? null}
-        controlsDisabled={queueOverview.isLoading}
-        pausePending={pauseQueue.isPending}
-        resumePending={resumeQueue.isPending}
-        error={pauseQueue.error?.message ?? resumeQueue.error?.message ?? null}
-        onPause={handlePauseQueue}
-        onResume={handleResumeQueue}
+        serverProgress={serverProgress}
       />
 
       <AnswerImportDialog
@@ -471,6 +584,17 @@ export function UploadPage() {
         onSubmit={submitAnswerImport}
         onBind={bindUnknown}
         bindPending={bindUnknownAnswer.isPending}
+      />
+
+      <DropOverlay
+        disabled={orchestration.isRunning}
+        accept="application/pdf,.pdf"
+        title={(count) => `松手即可导入 ${count} 份 PDF`}
+        hint="支持批量选择，最多 100 份；同一份文件重复上传会被自动去重。"
+        onFiles={(pdfs, rejected) => {
+          if (pdfs.length > 0) mergeFiles(pdfs);
+          setDropRejected(rejected);
+        }}
       />
     </div>
   );

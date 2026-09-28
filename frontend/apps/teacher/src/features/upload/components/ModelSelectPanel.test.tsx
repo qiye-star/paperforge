@@ -11,9 +11,10 @@
  * 面板里有 react-router 的 `<Link>`（去配置模型），整棵渲染在 `<MemoryRouter>` 里。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createElement } from "react";
 import { MemoryRouter } from "react-router";
+
+import { createUiMount, expectSelectValue, readOptions, type UiMounted } from "@jianti/ui/test-utils";
 
 import type { ModelProfile } from "@jianti/api-client";
 
@@ -32,21 +33,17 @@ function profile(id: string, displayName: string, over: Partial<ModelProfile> = 
   } as ModelProfile;
 }
 
+// 09c：<select> 换成 @jianti/ui 的 Select（列表挂在 body），挂载改用 createUiMount；读值 / 选项改用 test-utils。
 let container: HTMLDivElement;
-let root: Root;
+let mounted: UiMounted;
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  mounted = createUiMount();
+  container = mounted.container;
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  container.remove();
+  await mounted.unmount();
   vi.clearAllMocks();
 });
 
@@ -58,22 +55,20 @@ async function renderPanel(props: {
   defaultProfileId?: string | null;
 }): Promise<{ onSelect: ReturnType<typeof vi.fn> }> {
   const onSelect = vi.fn();
-  await act(async () => {
-    root.render(
-      createElement(
-        MemoryRouter,
-        null,
-        createElement(ModelSelectPanel, {
-          profiles: props.profiles,
-          isLoading: props.isLoading ?? false,
-          hasError: props.hasError ?? false,
-          selectedProfileId: props.selectedProfileId ?? null,
-          defaultProfileId: props.defaultProfileId ?? null,
-          onSelect,
-        }),
-      ),
-    );
-  });
+  await mounted.render(
+    createElement(
+      MemoryRouter,
+      null,
+      createElement(ModelSelectPanel, {
+        profiles: props.profiles,
+        isLoading: props.isLoading ?? false,
+        hasError: props.hasError ?? false,
+        selectedProfileId: props.selectedProfileId ?? null,
+        defaultProfileId: props.defaultProfileId ?? null,
+        onSelect,
+      }),
+    ),
+  );
   return { onSelect };
 }
 
@@ -130,8 +125,7 @@ describe("有已启用配置", () => {
       selectedProfileId: "p1",
     });
 
-    const options = [...container.querySelectorAll("option")];
-    expect(options.map((option) => option.textContent)).toEqual(["主力模型"]);
+    expect(await readOptions("识题模型", container)).toEqual(["主力模型"]);
     expect(container.textContent).not.toContain("等待模型配置");
   });
 });
@@ -143,7 +137,7 @@ describe("默认值上报（findings fix round 2，finding #2）", () => {
     });
 
     // 面板显示的就是上报的值——父级拿它同时喂展示与实际入队，两者不会再分叉。
-    expect((container.querySelector("select") as HTMLSelectElement).value).toBe("p1");
+    expectSelectValue("识题模型", "主力模型", container);
     expect(onSelect).toHaveBeenCalledWith("p1");
   });
 
@@ -153,7 +147,7 @@ describe("默认值上报（findings fix round 2，finding #2）", () => {
       selectedProfileId: "p2",
     });
 
-    expect((container.querySelector("select") as HTMLSelectElement).value).toBe("p2");
+    expectSelectValue("识题模型", "备用模型", container);
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -169,7 +163,8 @@ describe("没有显式选择时的默认项（docs/rebuild/10c：全校默认由
       profiles: [profile("p1", "我的模型"), profile("p2", "本校共享")],
       defaultProfileId: "p2",
     });
-    expect((container.querySelector("select") as HTMLSelectElement).value).toBe("p2");
+    // 父级（这里是 onSelect 桩）收到上报；面板在 selectedProfileId 仍为 null 时显示的就是这个回退值。
+    expectSelectValue("识题模型", "本校共享", container);
     expect(onSelect).toHaveBeenCalledWith("p2");
   });
 

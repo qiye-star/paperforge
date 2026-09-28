@@ -2,7 +2,7 @@
  * 09c §4.5 / 规则 2：列表只在这一页**第一次**拿到数据时错峰出现（每条 24ms、最多 8 条、单条 220ms），之后的刷新、
  * 翻页、筛选只做重排（layout="position"）与进出场淡入淡出。staggerKey 换了视为新的一页（比如换了文件夹）。
  */
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
+import { AnimatePresence, m, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { createContext, useContext, useEffect, useRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { ease, exitTransition, spring } from "./motion";
@@ -50,6 +50,8 @@ export type AnimatedItemProps = {
   as?: ItemTag;
   /** 默认 true：位置变化时滑到新位置。 */
   layout?: boolean;
+  /** 覆盖默认的淡出退场（如选中文件清单「移除时右滑淡出」）；减少动态效果时只保留 opacity。 */
+  exit?: TargetAndTransition;
   children: ReactNode;
 } & Omit<
   ComponentPropsWithoutRef<"div">,
@@ -58,7 +60,7 @@ export type AnimatedItemProps = {
 
 const TAGS = { div: m.div, li: m.li, article: m.article } as const;
 
-export function AnimatedItem({ index, as = "div", layout = true, children, ...rest }: AnimatedItemProps) {
+export function AnimatedItem({ index, as = "div", layout = true, exit, children, ...rest }: AnimatedItemProps) {
   const { stagger } = useContext(StaggerContext);
   const reduce = useReducedMotion();
   const delay = stagger && index < STAGGER_LIMIT ? index * STAGGER_STEP : 0;
@@ -68,7 +70,7 @@ export function AnimatedItem({ index, as = "div", layout = true, children, ...re
       layout={layout ? "position" : undefined}
       initial={{ opacity: 0, y: reduce ? 0 : 6 }}
       animate={{ opacity: 1, y: 0, transition: reduce ? { duration: 0.1 } : { duration: ITEM_DURATION, ease: ease.out, delay } }}
-      exit={{ opacity: 0, transition: exitTransition.fade }}
+      exit={exit && !reduce ? { transition: exitTransition.fade, ...exit } : { opacity: 0, transition: exitTransition.fade }}
       transition={spring.snappy}
       {...rest}
     >

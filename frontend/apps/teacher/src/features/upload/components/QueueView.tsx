@@ -11,17 +11,21 @@
  *
  * ## 队列暂停 / 继续
  *
- * 控件挂在**队列正在被看的地方**（docs/rebuild/10 §1.4：暂停是为了让教师能腾出资源处理别的
- * 事，所以它必须和队列状态同屏）。`paused` 是 `GET /queue` 的权威值（`queueOverview.data.paused`，
- * `/queue/events` 的 snapshot 会把它刷新），本组件自己不持有开关状态——点了按钮就发请求，
- * 按钮的进行中/失败态由 `pausePending`/`resumePending`/`error` 三个 prop 描述（错误像并发面板
- * 那样行内呈现，不是 toast）。
+ * 09c §6.3 起控件挪到页头右侧的 `QueuePopover`（页头与队列同屏，docs/rebuild/10 §1.4 的「和队列状态
+ * 同屏」仍成立），本组件只管两个列表。
+ *
+ * ## 09c §6.6 的两个列表
+ *
+ * 「当前批次」「已保存的文档」各是一个 `section.section`；页签换成 `SegmentedControl`（值、计数规则原样：
+ * 计数只算服务端行，「失败」为 0 时隐藏，当前页签消失时回到「全部」）。服务端列表按页签 `key` 重挂——
+ * 切页签不触发「多留 1 秒」，只有页签不变、行的状态变了才多留（`useLingeringRows`）。
  */
 import type { DocumentListItem } from "@jianti/api-client";
-import { Pause, Play } from "lucide-react";
+import { AnimatedList, EmptyState, SegmentedControl, SkeletonRows } from "@jianti/ui";
 import { useState } from "react";
 
-import { UploadTaskRow, type QueueTask, type UseExistingTarget } from "./UploadTaskRow";
+import { useLingeringRows } from "../hooks/useLingeringRows";
+import { UploadTaskRow, type QueueTask, type ServerProgress, type UseExistingTarget } from "./UploadTaskRow";
 
 interface QueueViewProps {
   tasks: readonly QueueTask[];
@@ -39,19 +43,8 @@ interface QueueViewProps {
   useExistingPendingFileName?: string | null;
   /** 「用已有的」失败：哪一行 + 中文说明。 */
   useExistingError?: { fileName: string; message: string } | null;
-  /** 队列是否已暂停（`GET /queue` 的权威值）。 */
-  paused?: boolean;
-  /** 暂停原因（`pauseReason`，可为空）。 */
-  pauseReason?: string | null;
-  onPause?: () => void;
-  onResume?: () => void;
-  /** 暂停 / 继续请求进行中——禁用对应按钮。 */
-  pausePending?: boolean;
-  resumePending?: boolean;
-  /** 暂停/继续失败的中文说明（`ApiError.message`）；非空时行内呈现。 */
-  error?: string | null;
-  /** 整个队列控件是否禁用（比如没有队列总览可读时）。 */
-  controlsDisabled?: boolean;
+  /** 服务端 `extracting` 行的识题进度快照（按 documentId；只读 `qk.documentProgress` 缓存，不新开 SSE）。 */
+  serverProgress?: ReadonlyMap<string, ServerProgress>;
 }
 
 /**
@@ -70,6 +63,9 @@ function tabOf(status: DocumentListItem["status"]): Exclude<DocumentTab, "all"> 
   if (status === "reviewing" || status === "complete" || status === "failed") return status;
   return "working"; // uploading / extracting
 }
+function rowTab(row: QueueTask): Exclude<DocumentTab, "all"> {
+  return row.serverStatus ? tabOf(row.serverStatus) : "working";
+}
 
 /** 服务端文档 → 队列行。纯映射，测试可以直接构造 `serverDocuments` fixture。 */
 function serverTask(document: DocumentListItem): QueueTask {
@@ -82,7 +78,46 @@ function serverTask(document: DocumentListItem): QueueTask {
     serverStatus: document.status,
     contentKind: document.contentKind,
     pageCount: document.pageCount,
+    createdAt: document.createdAt,
   };
+}
+
+const EMPTY_PROGRESS: ReadonlyMap<string, ServerProgress> = new Map();
+
+/** 某个页签下的服务端行。由父级按页签 `key` 重挂，所以「多留 1 秒」只对同一页签里的状态变化生效。 */
+function ServerDocumentList({
+  rows,
+  activeTab,
+  loading,
+  highlightDocumentId,
+  onImportAnswers,
+  serverProgress,
+}: {
+  rows: readonly QueueTask[];
+  activeTab: DocumentTab;
+  loading: boolean;
+  highlightDocumentId: string | null;
+  onImportAnswers?: (documentId: string) => void;
+  serverProgress: ReadonlyMap<string, ServerProgress>;
+}) {
+  const shown = useLingeringRows(rows, (row) => activeTab === "all" || rowTab(row) === activeTab, (row) => row.key);
+  if (shown.length === 0) {
+    return loading ? null : <EmptyState title="这一类里还没有文档" />;
+  }
+  return (
+    <AnimatedList staggerKey={`docs-${activeTab}`} hasData={!loading} as="ul" className="upload-task-list">
+      {shown.map((task, index) => (
+        <UploadTaskRow
+          key={task.key}
+          index={index}
+          task={task}
+          highlighted={Boolean(highlightDocumentId) && task.documentId === highlightDocumentId}
+          onImportAnswers={onImportAnswers}
+          serverProgress={task.documentId ? (serverProgress.get(task.documentId) ?? null) : null}
+        />
+      ))}
+    </AnimatedList>
+  );
 }
 
 export function QueueView({
@@ -97,14 +132,7 @@ export function QueueView({
   onUseExisting,
   useExistingPendingFileName = null,
   useExistingError = null,
-  paused = false,
-  pauseReason = null,
-  onPause,
-  onResume,
-  pausePending = false,
-  resumePending = false,
-  error = null,
-  controlsDisabled = false,
+  serverProgress = EMPTY_PROGRESS,
 }: QueueViewProps) {
   const localDocumentIds = new Set(
     tasks.map((task) => task.documentId).filter((id): id is string => Boolean(id)),
@@ -117,119 +145,90 @@ export function QueueView({
   const [documentTab, setDocumentTab] = useState<DocumentTab>("all");
   const tabCounts = new Map<DocumentTab, number>([["all", serverRows.length]]);
   for (const row of serverRows) {
-    const tab = row.serverStatus ? tabOf(row.serverStatus) : "working";
+    const tab = rowTab(row);
     tabCounts.set(tab, (tabCounts.get(tab) ?? 0) + 1);
   }
-  const visibleTabs = DOCUMENT_TABS.filter((tab) => tab.value !== "failed" || (tabCounts.get("failed") ?? 0) > 0);
-  const activeTab = visibleTabs.some((tab) => tab.value === documentTab) ? documentTab : "all";
-  const shownServerRows =
-    activeTab === "all" ? serverRows : serverRows.filter((row) => (row.serverStatus ? tabOf(row.serverStatus) : "working") === activeTab);
+  const failedHidden = (tabCounts.get("failed") ?? 0) === 0;
+  const activeTab = documentTab === "failed" && failedHidden ? "all" : documentTab;
 
   return (
     <div className="upload-queue">
-      {onPause || onResume ? (
-        <div className="queue-controls" data-queue-controls>
-          <div className="queue-controls-copy">
-            <strong>{paused ? "队列已暂停" : "队列运行中"}</strong>
-            <small>
-              {paused
-                ? pauseReason
-                  ? `暂停原因：${pauseReason}`
-                  : "暂停期间不再取新任务，进行中的任务会走完。"
-                : "暂停后不再取新任务；识别结果与题目都不会丢。"}
-            </small>
-          </div>
-          <button
-            type="button"
-            className={paused ? "btn" : "btn btn-danger"}
-            data-queue-pause
-            disabled={controlsDisabled || paused || pausePending || resumePending}
-            onClick={onPause}
-          >
-            <Pause size={13} /> {pausePending ? "暂停中…" : "暂停队列"}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            data-queue-resume
-            disabled={controlsDisabled || !paused || pausePending || resumePending}
-            onClick={onResume}
-          >
-            <Play size={13} /> {resumePending ? "继续中…" : "继续队列"}
-          </button>
-          {error ? (
-            <p className="error" role="alert">
-              队列操作失败：{error}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
       {tasks.length > 0 ? (
-        <section aria-label="当前批次">
-          <div className="section-title">
-            <h2>当前批次</h2>
-            <p>{tasks.length} 个文件</p>
+        <section className="section" aria-label="当前批次">
+          <div className="section-head">
+            <h2>
+              当前批次 <small>{tasks.length} 个文件</small>
+            </h2>
           </div>
-          <ul className="upload-task-list">
-            {tasks.map((task) => (
-              <UploadTaskRow
-                key={task.key}
-                task={task}
-                highlighted={Boolean(highlightDocumentId) && task.documentId === highlightDocumentId}
-                onRetry={onRetry}
-                retryDisabled={retryDisabled}
-                onImportAnswers={onImportAnswers}
-                onAllowDuplicate={onAllowDuplicate}
-                onUseExisting={onUseExisting}
-                useExistingPending={useExistingPendingFileName === task.fileName}
-                useExistingError={
-                  useExistingError?.fileName === task.fileName ? useExistingError.message : null
-                }
-              />
-            ))}
-          </ul>
+          <div className="rows card">
+            <AnimatedList staggerKey="batch" hasData as="ul" className="upload-task-list">
+              {tasks.map((task, index) => (
+                <UploadTaskRow
+                  key={task.key}
+                  index={index}
+                  task={task}
+                  highlighted={Boolean(highlightDocumentId) && task.documentId === highlightDocumentId}
+                  onRetry={onRetry}
+                  retryDisabled={retryDisabled}
+                  onImportAnswers={onImportAnswers}
+                  onAllowDuplicate={onAllowDuplicate}
+                  onUseExisting={onUseExisting}
+                  useExistingPending={useExistingPendingFileName === task.fileName}
+                  useExistingError={
+                    useExistingError?.fileName === task.fileName ? useExistingError.message : null
+                  }
+                />
+              ))}
+            </AnimatedList>
+          </div>
         </section>
       ) : null}
 
       {serverRows.length > 0 || serverLoading ? (
-        <section aria-label="已保存的文档">
-          <div className="section-title">
-            <h2>已保存的文档</h2>
-            <p>{serverLoading ? "读取中…" : `${serverRows.length} 份`}</p>
-          </div>
-          {serverRows.length > 0 ? (
-            <div className="upload-doc-tabs" role="group" aria-label="按状态筛选文档">
-              {visibleTabs.map((tab) => (
-                <button
-                  type="button"
-                  key={tab.value}
-                  className={`upload-doc-tab${activeTab === tab.value ? " active" : ""}${tab.value === "reviewing" ? " attention" : ""}`}
-                  aria-pressed={activeTab === tab.value}
-                  data-doc-tab={tab.value}
-                  onClick={() => setDocumentTab(tab.value)}
-                >
-                  {tab.label}
-                  <span className="upload-doc-tab-count">{tabCounts.get(tab.value) ?? 0}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <ul className="upload-task-list">
-            {shownServerRows.map((task) => (
-              <UploadTaskRow
-                key={task.key}
-                task={task}
-                highlighted={Boolean(highlightDocumentId) && task.documentId === highlightDocumentId}
-                onImportAnswers={onImportAnswers}
+        <section className="section" aria-label="已保存的文档">
+          <div className="section-head">
+            <h2>
+              已保存的文档 <small>{serverLoading ? "读取中…" : `${serverRows.length} 份`}</small>
+            </h2>
+            {serverRows.length > 0 ? (
+              <SegmentedControl
+                id="doc-tabs"
+                ariaLabel="按状态筛选文档"
+                value={activeTab}
+                onChange={setDocumentTab}
+                options={DOCUMENT_TABS.map((tab) => ({
+                  value: tab.value,
+                  label: tab.label,
+                  count: tabCounts.get(tab.value) ?? 0,
+                  tone: tab.value === "reviewing" ? ("attention" as const) : undefined,
+                  hidden: tab.value === "failed" && failedHidden,
+                  data: { "data-doc-tab": tab.value },
+                }))}
               />
-            ))}
-          </ul>
+            ) : null}
+          </div>
+          <div className="rows card">
+            {serverLoading && serverRows.length === 0 ? (
+              <SkeletonRows rows={4} variant="doc" label="读取中…" />
+            ) : (
+              <ServerDocumentList
+                key={activeTab}
+                rows={serverRows}
+                activeTab={activeTab}
+                loading={serverLoading}
+                highlightDocumentId={highlightDocumentId}
+                onImportAnswers={onImportAnswers}
+                serverProgress={serverProgress}
+              />
+            )}
+          </div>
         </section>
       ) : null}
 
       {isEmpty && !serverLoading ? (
-        <p className="upload-queue-empty">还没有上传记录。拖入 PDF 开始第一份试卷。</p>
+        <div className="upload-queue-empty">
+          <EmptyState title="还没有上传记录。拖入 PDF 开始第一份试卷。" />
+        </div>
       ) : null}
     </div>
   );

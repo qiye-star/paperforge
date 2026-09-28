@@ -42,4 +42,21 @@ describe("AnimatedList", () => {
     expect(view.container.querySelectorAll("li.row")).toHaveLength(1);
     await view.unmount();
   });
+
+  it("exit 可以覆盖默认的淡出（带位移的退场也在动画结束后卸载）", async () => {
+    function Custom({ ids }: { ids: string[] }) {
+      return (
+        <AnimatedList staggerKey="custom" hasData as="ul">
+          {ids.map((id, index) => (
+            <AnimatedItem key={id} as="li" index={index} className="row" exit={{ opacity: 0, x: 24 }}>{id}</AnimatedItem>
+          ))}
+        </AnimatedList>
+      );
+    }
+    const view = await renderWithUi(<Custom ids={["a", "b"]} />);
+    await view.render(<Custom ids={["b"]} />);
+    await flushMotion();
+    expect(view.container.querySelectorAll("li.row")).toHaveLength(1);
+    await view.unmount();
+  });
 });

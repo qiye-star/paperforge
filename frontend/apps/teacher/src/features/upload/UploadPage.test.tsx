@@ -11,11 +11,17 @@
  * 页面本身接了一堆 `@jianti/api-client` 查询与本地编排 hook（上传/答案导入/查重/配对检测），
  * 这里全部换成桩（照 `ModelUsagePage.test.tsx` 的写法：`vi.mock` 整个模块 + `importActual`
  * 保留其余导出），只让 `useDocumentList` 给出这次深链要用到的服务端文档列表。
+ *
+ * 09c：页面用上了 @jianti/ui 的对话框 / 动效组件（挂载改用 `createUiMount`，答案补录弹窗 portal 到 body，
+ * 按标题用 `queryDialog` 找）；服务端识题进度读 `qk.documentProgress` 缓存（`useQueries`），所以外面多包一层
+ * `QueryClientProvider`（空缓存，不发请求）。末尾新增 09c §6.2 / §6.4 的两条：页头摘要计数、导入面板默认开合。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement, type ReactElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement, type ReactElement } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+
+import { createUiMount, queryDialog, type UiMounted } from "@jianti/ui/test-utils";
 
 import {
   useBindUnknownAnswer,
@@ -36,6 +42,7 @@ import { useDiscardDuplicateUpload } from "./hooks/useDiscardDuplicateUpload";
 import { usePairDetection } from "./hooks/usePairDetection";
 import { useUploadOrchestration } from "./hooks/useUploadOrchestration";
 import { useAnswerQuestionOptions } from "./lib/answerImportQuestions";
+import { IMPORT_OPEN_KEY } from "./lib/importOpen";
 
 vi.mock("@jianti/api-client", async () => {
   const actual = await vi.importActual<Record<string, unknown>>("@jianti/api-client");
@@ -99,7 +106,7 @@ function mutationResult(over: Record<string, unknown> = {}) {
 }
 
 let container: HTMLDivElement;
-let root: Root;
+let mounted: UiMounted;
 /** 挂载后观察到的最后一次路由位置——断言 `answerImport` 参数确实被摘掉、其余参数保留。 */
 let lastLocationSearch: string | null;
 
@@ -110,8 +117,8 @@ function LocationProbe(): ReactElement {
 }
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   lastLocationSearch = null;
+  window.localStorage.removeItem(IMPORT_OPEN_KEY);
 
   mocked.bindUnknownAnswer.mockReturnValue(
     mutationResult() as unknown as ReturnType<typeof useBindUnknownAnswer>,
@@ -165,22 +172,21 @@ beforeEach(() => {
     queryResult([]) as unknown as ReturnType<typeof useAnswerQuestionOptions>,
   );
 
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  mounted = createUiMount();
+  container = mounted.container;
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  container.remove();
+  await mounted.unmount();
   vi.clearAllMocks();
 });
 
 async function renderAt(entry: string): Promise<void> {
-  await act(async () => {
-    root.render(
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await mounted.render(
+    createElement(
+      QueryClientProvider,
+      { client: queryClient },
       createElement(
         MemoryRouter,
         { initialEntries: [entry] },
@@ -191,12 +197,22 @@ async function renderAt(entry: string): Promise<void> {
         ),
         createElement(LocationProbe),
       ),
-    );
-  });
+    ),
+  );
 }
 
+/** 答案补录弹窗（09c 起是 @jianti/ui 的 Dialog，portal 到 body，按标题找）。 */
 function dialog(): HTMLElement | null {
-  return container.querySelector('[aria-label="答案卷补充导入"]');
+  return queryDialog("答案卷补充导入");
+}
+
+function documentsReturn(items: DocumentListItem[]): void {
+  mocked.documentList.mockReturnValue(
+    queryResult({
+      items,
+      pagination: { page: 1, pageSize: 100, pageCount: 1, total: items.length },
+    }) as unknown as ReturnType<typeof useDocumentList>,
+  );
 }
 
 describe("UploadPage · ?answerImport= 深链", () => {
@@ -245,5 +261,44 @@ describe("UploadPage · ?answerImport= 深链", () => {
     expect(dialog()).toBeNull();
     expect(lastLocationSearch).not.toContain("answerImport");
     expect(lastLocationSearch).toContain("resume=doc-gone");
+  });
+});
+
+describe("UploadPage · 09c 页头与导入面板", () => {
+  it("页头标题「工作台」；摘要的两个计数来自服务端文档状态（reviewing；uploading + extracting）", async () => {
+    documentsReturn([
+      documentItem({ id: "d-1", name: "甲.pdf", status: "reviewing" }),
+      documentItem({ id: "d-2", name: "乙.pdf", status: "reviewing" }),
+      documentItem({ id: "d-3", name: "丙.pdf", status: "extracting" }),
+      documentItem({ id: "d-4", name: "丁.pdf", status: "uploading" }),
+      documentItem({ id: "d-5", name: "戊.pdf", status: "complete" }),
+    ]);
+    await renderAt("/");
+
+    expect(container.querySelector("h1")?.textContent).toBe("工作台");
+    expect(container.textContent).not.toContain("工作台 / 导入试卷");
+    const pips = [...container.querySelectorAll(".ui-page-summary .pip")].map((pip) => pip.textContent);
+    expect(pips).toEqual(["2 份待审核", "2 份正在识题"]);
+    expect(container.querySelector(".queue-chip")?.textContent).toContain("队列运行中");
+  });
+
+  it("没有任何文档也没有本机任务时导入面板默认展开（不管记忆）；有文档时按记忆收起", async () => {
+    window.localStorage.setItem(IMPORT_OPEN_KEY, "closed");
+    documentsReturn([]);
+    await renderAt("/");
+    const toggle = [...container.querySelectorAll<HTMLButtonElement>(".ui-page-actions button")].find((button) =>
+      button.textContent?.includes("导入试卷"),
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe("import-panel");
+    expect(container.querySelector("#import-panel")).not.toBeNull();
+    expect(container.querySelector(".upload-start")?.textContent).toBe("开始上传 0 份");
+
+    await mounted.unmount();
+    mounted = createUiMount();
+    container = mounted.container;
+    documentsReturn([documentItem({ id: "d-1", name: "甲.pdf" })]);
+    await renderAt("/");
+    expect(container.querySelector("#import-panel")).toBeNull();
   });
 });

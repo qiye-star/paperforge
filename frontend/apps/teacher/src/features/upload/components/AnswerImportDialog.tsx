@@ -10,8 +10,8 @@
  * findings fix round 2 补的一条**不变量**：`open` 转 `false` 时清空文件槽与 `overwrite`（本元素
  * 从不卸载，见下方 `useEffect`）——否则为另一份文档重开时会带着上一份文档的答案 PDF 与覆盖勾选。
  *
- * 复用旧的 `.delete-dialog-backdrop`/`.delete-dialog` 弹窗约定（`@jianti/ui` 里没有通用
- * `<Dialog>`，见 docs/plan/10 §3.1 对 `AnswerImportDialog` 的说明）。
+ * 09c（决策 51）起外层是 `@jianti/ui` 的 `<Dialog>`（portal 到 body、焦点锁、Esc / 点遮罩关闭），未匹配题号的
+ * 题目下拉换成 `Select`；「开始导入」放进对话框底栏。原来手写的 `.delete-dialog` 骨架不再用。
  *
  * 纯展示 + 回调：状态与取数在 `UploadPage`（`useAnswerImportOrchestration`、
  * `useAnswerQuestionOptions`、`useBindUnknownAnswer`），因此本组件可以脱离 Query 断言默认值与列表
@@ -19,6 +19,7 @@
  * 「查看已有的」是 react-router 的 `<Link>`（站内导航，不能整页跳——token 只在内存里），所以只有
  * 渲染 `duplicate_name` 结果时才需要 Router；「仍然上传」带 `allowDuplicate: true` 重新提交同一份文件。
  */
+import { Dialog, Select } from "@jianti/ui";
 import { useEffect, useState, type ChangeEvent } from "react";
 import { Link } from "react-router";
 
@@ -86,19 +87,17 @@ function UnknownNumberBinder({
         aria-label={`搜索第 ${number} 题要绑定的题目`}
         onChange={(event) => setQuery(event.target.value)}
       />
-      <select
+      <Select
         className="answer-import-picker"
-        value={selectedId}
-        aria-label={`第 ${number} 题绑定到`}
-        onChange={(event) => setSelectedId(event.target.value)}
-      >
-        <option value="">选择要绑定的题目…</option>
-        {filtered.map((option) => (
-          <option key={option.id} value={option.id}>
-            {optionLabel(option)}
-          </option>
-        ))}
-      </select>
+        variant="field"
+        value={selectedId || null}
+        placeholder="选择要绑定的题目…"
+        ariaLabel={`第 ${number} 题绑定到`}
+        // 上面已有自己的搜索框（按题号 / 分节名 / 题干），列表里不再叠一个。
+        searchable={false}
+        options={filtered.map((option) => ({ value: option.id, label: optionLabel(option) }))}
+        onChange={setSelectedId}
+      />
       <button
         type="button"
         className="btn answer-import-bind"
@@ -143,8 +142,6 @@ export function AnswerImportDialog({
     setOverwrite(false);
   }, [open]);
 
-  if (!open) return null;
-
   const stats = result?.stats ?? null;
   // 已成功绑定的题号从未匹配列表里去掉——否则绑完还挂在那里，「未匹配 N」也不动（finding #4）。
   const bound = new Set(boundNumbers);
@@ -164,44 +161,17 @@ export function AnswerImportDialog({
   const canForceUpload = Boolean(file) && file?.name === result?.fileName;
 
   return (
-    <div className="delete-dialog-backdrop">
-      <div
-        className="delete-dialog answer-import-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="答案卷补充导入"
-      >
-        <button type="button" className="dialog-close" onClick={onClose} aria-label="关闭">
-          ×
-        </button>
-        <h2>答案卷补充导入</h2>
-        <p className="answer-import-target">
-          目标试卷：{targetDocumentName ?? targetDocumentId ?? "（未选择）"}
-        </p>
-        <p className="answer-import-note">
-          对尚未审核的文档也可以补答案——先入库、后补答案是支持的流程，没有审核门槛。
-        </p>
-
-        <label className="answer-import-file">
-          <span>答案卷 PDF</span>
-          <input type="file" accept="application/pdf,.pdf" onChange={handleFile} />
-          <small>{file ? file.name : "选择答案卷 PDF（最多 80 页、60 MB）"}</small>
-        </label>
-
-        <label className="answer-import-overwrite paper-checkbox">
-          <input
-            type="checkbox"
-            checked={overwrite}
-            onChange={(event) => setOverwrite(event.target.checked)}
-          />
-          <span>覆盖已有答案</span>
-        </label>
-        <p className="answer-import-warning">勾选后会覆盖已有的人工修正。默认只填空。</p>
-
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="答案卷补充导入"
+      size="md"
+      className="answer-import-dialog"
+      footer={
         <div className="answer-import-actions">
           <button
             type="button"
-            className="btn"
+            className="btn btn-primary"
             disabled={!file || isRunning}
             onClick={() => {
               if (file) onSubmit(file, overwrite);
@@ -210,99 +180,122 @@ export function AnswerImportDialog({
             {isRunning ? "导入中…" : "开始导入"}
           </button>
         </div>
+      }
+    >
+      <p className="answer-import-target">
+        目标试卷：{targetDocumentName ?? targetDocumentId ?? "（未选择）"}
+      </p>
+      <p className="answer-import-note">
+        对尚未审核的文档也可以补答案——先入库、后补答案是支持的流程，没有审核门槛。
+      </p>
 
-        {isRunning && progress ? (
-          <p className="answer-import-progress">
-            正在提交第 {progress.batch ?? 1}/{progress.batchCount ?? 1} 批（每批 4 页）
+      <label className="answer-import-file">
+        <span>答案卷 PDF</span>
+        <input type="file" accept="application/pdf,.pdf" onChange={handleFile} />
+        <small>{file ? file.name : "选择答案卷 PDF（最多 80 页、60 MB）"}</small>
+      </label>
+
+      <label className="answer-import-overwrite paper-checkbox">
+        <input
+          type="checkbox"
+          checked={overwrite}
+          onChange={(event) => setOverwrite(event.target.checked)}
+        />
+        <span>覆盖已有答案</span>
+      </label>
+      <p className="answer-import-warning">勾选后会覆盖已有的人工修正。默认只填空。</p>
+
+      {isRunning && progress ? (
+        <p className="answer-import-progress">
+          正在提交第 {progress.batch ?? 1}/{progress.batchCount ?? 1} 批（每批 4 页）
+        </p>
+      ) : null}
+
+      {result ? (
+        result.status === "failed" ? (
+          <p className="answer-import-error">
+            导入失败：{result.error?.message ?? "请稍后重试"}
+            {result.importId ? `（可用同一次导入 id ${result.importId} 重试）` : ""}
           </p>
-        ) : null}
-
-        {result ? (
-          result.status === "failed" ? (
-            <p className="answer-import-error">
-              导入失败：{result.error?.message ?? "请稍后重试"}
-              {result.importId ? `（可用同一次导入 id ${result.importId} 重试）` : ""}
+        ) : result.status === "duplicate_name" ? (
+          <div className="answer-import-duplicate" role="status">
+            <p>
+              <strong>该文档已上传</strong>
+              <span>{duplicate ? duplicateNameDetail(duplicate) : "同名文档此前已上传"}</span>
             </p>
-          ) : result.status === "duplicate_name" ? (
-            <div className="answer-import-duplicate" role="status">
-              <p>
-                <strong>该文档已上传</strong>
-                <span>{duplicate ? duplicateNameDetail(duplicate) : "同名文档此前已上传"}</span>
-              </p>
-              <div className="answer-import-duplicate-actions">
-                {viewExistingId ? (
-                  <Link className="btn" to={`/documents/${viewExistingId}/review`}>
-                    查看已有的
-                  </Link>
-                ) : null}
-                {canForceUpload ? (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={isRunning}
-                    onClick={() => {
-                      if (file) onSubmit(file, overwrite, { allowDuplicate: true });
-                    }}
-                  >
-                    仍然上传
-                  </button>
-                ) : null}
-              </div>
+            <div className="answer-import-duplicate-actions">
+              {viewExistingId ? (
+                <Link className="btn" to={`/documents/${viewExistingId}/review`}>
+                  查看已有的
+                </Link>
+              ) : null}
+              {canForceUpload ? (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={isRunning}
+                  onClick={() => {
+                    if (file) onSubmit(file, overwrite, { allowDuplicate: true });
+                  }}
+                >
+                  仍然上传
+                </button>
+              ) : null}
             </div>
-          ) : (
-            <div className="answer-import-stats">
-              <span className="answer-import-stat">
-                已匹配 <b>{stats?.matchCount ?? 0}</b> 题
-              </span>
-              <span className="answer-import-stat">
-                低置信 <b>{lowConfidenceNumbers.length}</b>
-              </span>
-              <span className="answer-import-stat">
-                未匹配 <b>{unknownNumbers.length}</b>
-              </span>
-              <span className="answer-import-stat">
-                仍缺答案 <b>{missingNumbers.length}</b>
-              </span>
-            </div>
-          )
-        ) : null}
+          </div>
+        ) : (
+          <div className="answer-import-stats">
+            <span className="answer-import-stat">
+              已匹配 <b>{stats?.matchCount ?? 0}</b> 题
+            </span>
+            <span className="answer-import-stat">
+              低置信 <b>{lowConfidenceNumbers.length}</b>
+            </span>
+            <span className="answer-import-stat">
+              未匹配 <b>{unknownNumbers.length}</b>
+            </span>
+            <span className="answer-import-stat">
+              仍缺答案 <b>{missingNumbers.length}</b>
+            </span>
+          </div>
+        )
+      ) : null}
 
-        {lowConfidenceNumbers.length > 0 ? (
-          <p className="answer-import-low">低置信题号：{lowConfidenceNumbers.join("、")}</p>
-        ) : null}
-        {missingNumbers.length > 0 ? (
-          <p className="answer-import-missing">答案卷里仍缺：{missingNumbers.join("、")}</p>
-        ) : null}
+      {lowConfidenceNumbers.length > 0 ? (
+        <p className="answer-import-low">低置信题号：{lowConfidenceNumbers.join("、")}</p>
+      ) : null}
+      {missingNumbers.length > 0 ? (
+        <p className="answer-import-missing">答案卷里仍缺：{missingNumbers.join("、")}</p>
+      ) : null}
 
-        {unknownNumbers.length > 0 ? (
-          <section className="answer-import-unknown" aria-label="未匹配题号">
-            <h3>未匹配题号（请人工绑定）</h3>
-            <p className="answer-import-unknown-hint">
-              {optionsLoading
-                ? "正在读取本文档的题目…"
-                : optionsError
-                  ? "读取本文档的题目失败，暂时不能绑定。请关闭弹窗后重试，或稍后再打开。"
-                  : "这些题号在答案卷里出现了，但没能对上题目。为每一条选择一个目标题目后点「绑定」。"}
+      {unknownNumbers.length > 0 ? (
+        <section className="answer-import-unknown" aria-label="未匹配题号">
+          <h3>未匹配题号（请人工绑定）</h3>
+          <p className="answer-import-unknown-hint">
+            {optionsLoading
+              ? "正在读取本文档的题目…"
+              : optionsError
+                ? "读取本文档的题目失败，暂时不能绑定。请关闭弹窗后重试，或稍后再打开。"
+                : "这些题号在答案卷里出现了，但没能对上题目。为每一条选择一个目标题目后点「绑定」。"}
+          </p>
+          {bindError ? (
+            <p className="answer-import-error" role="alert">
+              绑定失败：{bindError}
             </p>
-            {bindError ? (
-              <p className="answer-import-error" role="alert">
-                绑定失败：{bindError}
-              </p>
-            ) : null}
-            <ul className="answer-import-unknown-list">
-              {unknownNumbers.map((number) => (
-                <UnknownNumberBinder
-                  key={number}
-                  number={number}
-                  options={questionOptions}
-                  disabled={bindPending || optionsLoading}
-                  onBind={onBind}
-                />
-              ))}
-            </ul>
-          </section>
-        ) : null}
-      </div>
-    </div>
+          ) : null}
+          <ul className="answer-import-unknown-list">
+            {unknownNumbers.map((number) => (
+              <UnknownNumberBinder
+                key={number}
+                number={number}
+                options={questionOptions}
+                disabled={bindPending || optionsLoading}
+                onBind={onBind}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </Dialog>
   );
 }
