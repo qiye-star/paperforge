@@ -1,0 +1,70 @@
+/* 成绩 / 错题本 / 练习三页共用（学生端设计稿「成绩与逐题回顾」「错题本」「自主练习」）。
+   只引用 tokens.css 与 student.css 的学段刻度变量；字号 ≥ 12px、字重 ≤ 600、无渐变。
+   结果色：对 = --success、部分 = --c-sky、没掌握 = --notice；不用 --attention。 */
+
+.sl-page { max-width: 1180px; margin: 0 auto; padding: 28px 36px 80px; color: var(--text); font-size: var(--st-fs); }
+.sl-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; }
+.sl-head h1 { margin: 0; font-size: var(--st-h1); font-weight: 600; line-height: 1.3; }
+.sl-eyebrow { margin: 0 0 4px; color: var(--text-3); font-size: var(--st-fs-sm); }
+.sl-sum { margin: 6px 0 0; color: var(--text-3); font-size: var(--st-fs-sm); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.sl-sum b { color: var(--text); font-weight: 600; }
+.sl-pip { display: inline-flex; align-items: center; gap: 6px; }
+.sl-pip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.sl-pip.sky::before { background: var(--c-sky); }
+.sl-pip.miss::before { background: var(--notice); }
+.sl-pip.right::before { background: var(--success); }
+
+.sl-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--st-rc); }
+.sl-section { margin-top: 28px; }
+.sl-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.sl-section-head h2 { margin: 0; font-size: calc(var(--st-fs) + 2px); font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
+.sl-section-head h2 small { color: var(--text-3); font-size: var(--st-fs-sm); font-weight: 400; }
+.sl-link { color: var(--act-fill); font-size: var(--st-fs-sm); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; cursor: pointer; text-decoration: none; }
+.sl-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sl-error { margin: 8px 0 0; color: var(--notice); font-size: var(--st-fs-sm); }
+.sl-muted { color: var(--text-3); }
+
+.tag.sl-sky { background: var(--c-sky-soft); color: var(--c-sky); }
+.tag.sl-right { background: var(--success-soft); color: var(--success); }
+.tag.sl-miss { background: var(--notice-soft); color: var(--notice); }
+
+/* 题目 */
+.sl-question { display: grid; gap: 10px; }
+.sl-stem { margin: 0; font-family: var(--font-paper); font-size: var(--st-q-fs); line-height: 1.9; color: var(--text); white-space: pre-wrap; }
+.sl-material { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--st-r); background: var(--surface-2); font-family: var(--font-paper); line-height: 1.8; white-space: pre-wrap; }
+.sl-material b { font-family: var(--font-ui); font-weight: 600; font-size: var(--st-fs-sm); }
+.sl-images { display: flex; flex-wrap: wrap; gap: 10px; }
+.sl-images img { max-width: min(100%, 360px); height: auto; border-radius: var(--st-r); border: 1px solid var(--line); background: var(--scan-paper); }
+.sl-options { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sl-options li { display: flex; align-items: center; gap: 12px; padding: 8px 14px 8px 10px; border: 1px solid var(--line); border-radius: var(--st-rc); font-family: var(--font-paper); font-size: var(--st-fs); }
+.sl-options li.right { border-color: var(--success-line); background: var(--success-soft); }
+.sl-options li.miss { border-color: var(--notice-line); background: var(--notice-soft); }
+.sl-key { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%; background: var(--surface-2); color: var(--text-2); font-family: var(--font-ui); font-weight: 600; font-size: 13px; }
+.sl-options li.right .sl-key { color: var(--success); background: transparent; }
+.sl-options li.miss .sl-key { color: var(--notice); background: transparent; }
+.sl-option-text { display: grid; gap: 6px; }
+.sl-mine-mark { margin-left: auto; color: var(--text-3); font-family: var(--font-ui); font-size: 12px; }
+.sl-answer { display: grid; gap: 6px; }
+.sl-answer p { margin: 0; font-family: var(--font-paper); font-size: var(--st-fs); line-height: 1.8; white-space: pre-wrap; }
+.sl-answer .sl-images img { max-width: 160px; }
+.sl-empty-answer { margin: 0; color: var(--text-3); font-size: var(--st-fs-sm); }
+
+/* 对照块：我的答案 / 正确答案 */
+.sl-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sl-cmp > div { padding: 14px 16px; border-radius: var(--st-rc); border: 1px solid var(--line); min-width: 0; }
+.sl-cmp small { display: block; color: var(--text-3); font-size: 12px; margin-bottom: 4px; }
+.sl-cmp .mine.miss { border-color: var(--notice-line); background: var(--notice-soft); }
+.sl-cmp .mine.part { border-color: var(--line-strong); background: var(--c-sky-soft); }
+.sl-cmp .std { border-color: var(--success-line); background: var(--success-soft); }
+.sl-cmp .std.none { border-style: dashed; border-color: var(--line-strong); background: var(--surface-2); }
+.sl-cmp .std p { margin: 0; font-family: var(--font-paper); line-height: 1.8; white-space: pre-wrap; }
+.sl-cmp .std.none p { font-family: var(--font-ui); font-size: var(--st-fs-sm); color: var(--text-2); }
+.sl-explain { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-radius: var(--st-rc); background: var(--surface-2); }
+.sl-explain > svg { color: var(--notice); margin-top: 2px; }
+.sl-explain p { margin: 0; font-size: var(--st-fs-sm); line-height: 1.8; color: var(--text-2); white-space: pre-wrap; }
+.sl-explain b { color: var(--text); font-weight: 600; margin-right: 1em; }
+
+@media (max-width: 760px) {
+  .sl-page { padding: 20px 16px 60px; }
+  .sl-cmp { grid-template-columns: 1fr; }
+}
