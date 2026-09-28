@@ -5,13 +5,13 @@
  */
 import { X } from "lucide-react";
 import { AnimatePresence, m, useIsPresent, useReducedMotion } from "motion/react";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLayer } from "./layerStack";
 import { LoopMark } from "./LoopMark";
 import { dur, exitTransition, spring } from "./motion";
 import { Portal } from "./Portal";
-import { useFocusTrap } from "./useFocusTrap";
+import { focusableIn, useFocusTrap } from "./useFocusTrap";
 import { useScrollLock } from "./useScrollLock";
 
 export interface DialogProps {
@@ -49,7 +49,24 @@ function DialogLayer({
   const panelRef = useRef<HTMLDivElement>(null);
   const isTop = useLayer(present);
   useScrollLock(present);
-  useFocusTrap(panelRef, present, { initialFocus, isTop });
+  // 没给 initialFocus 时，默认焦点落在内容区（.ui-dialog-body）的第一个可聚焦元素，其次是操作区
+  // （.ui-dialog-foot，比如只有按钮、没有正文的确认框），都找不到就让 useFocusTrap 自己退回容器。
+  const defaultInitialFocus = useMemo<RefObject<HTMLElement | null>>(
+    () => ({
+      get current() {
+        const root = panelRef.current;
+        if (!root) return null;
+        const body = root.querySelector<HTMLElement>(".ui-dialog-body");
+        const bodyTarget = body ? focusableIn(body)[0] : undefined;
+        if (bodyTarget) return bodyTarget;
+        const foot = root.querySelector<HTMLElement>(".ui-dialog-foot");
+        const footTarget = foot ? focusableIn(foot)[0] : undefined;
+        return footTarget ?? null;
+      },
+    }),
+    [],
+  );
+  useFocusTrap(panelRef, present, { initialFocus: initialFocus ?? defaultInitialFocus, isTop });
 
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -89,9 +106,6 @@ function DialogLayer({
         animate={{ opacity: 1, scale: 1, y: 0, transition: reduce ? { duration: 0.1 } : spring.gentle }}
         exit={{ opacity: 0, scale: reduce ? 1 : 0.98, transition: exitTransition.dialog }}
       >
-        {/* body 排在 DOM 最前，好让没给 initialFocus 时 useFocusTrap 的"第一个可聚焦元素"退回到内容而不是关闭键；
-            用 CSS order 把视觉顺序（头 → 说明 → 内容 → 脚）叠回来。 */}
-        {children !== undefined && children !== null ? <div className="ui-dialog-body">{children}</div> : null}
         <header className="ui-dialog-head">
           <h2 id={titleId}>{title}</h2>
           {hideClose ? null : (
@@ -101,6 +115,7 @@ function DialogLayer({
           )}
         </header>
         {description ? <p id={descriptionId} className="ui-dialog-desc">{description}</p> : null}
+        {children !== undefined && children !== null ? <div className="ui-dialog-body">{children}</div> : null}
         {footer ? <footer className="ui-dialog-foot">{footer}</footer> : null}
       </m.div>
     </div>
@@ -131,6 +146,18 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  // pending 时取消/确认键都 disabled；disabled 元素调 focus() 是空操作，直接把它当 initialFocus 会让焦点
+  // 落空。这里给个 current 是 getter 的引用：目标被禁用时返回 null，Dialog 的兜底顺序就会接着退到内容区、
+  // 操作区，最后是面板本身（tabIndex=-1）。
+  const primaryFocus = useMemo<RefObject<HTMLElement | null>>(
+    () => ({
+      get current() {
+        const target = (tone === "danger" ? cancelRef : confirmRef).current;
+        return target && !target.disabled ? target : null;
+      },
+    }),
+    [tone],
+  );
   return (
     <Dialog
       open={open}
@@ -140,7 +167,7 @@ export function ConfirmDialog({
       role="alertdialog"
       hideClose
       dismissible={!pending}
-      initialFocus={tone === "danger" ? cancelRef : confirmRef}
+      initialFocus={primaryFocus}
       className={["ui-confirm", className].filter(Boolean).join(" ")}
       footer={
         <>

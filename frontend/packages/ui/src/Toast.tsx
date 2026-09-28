@@ -52,7 +52,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: number) => void }) {
-  const [paused, setPaused] = useState(false);
+  // 悬停和键盘焦点（比如 Tab 到关闭键）分开记，只要占了一样就暂停——避免鼠标移开时把还聚焦着的
+  // 计时器提前恢复，或者反过来。
+  const [hovering, setHovering] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovering || focused;
   const remaining = useRef(item.duration);
   useEffect(() => {
     if (paused) return;
@@ -70,8 +74,10 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0, transition: spring.gentle }}
       exit={{ opacity: 0, transition: exitTransition.fade }}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
     >
       <StatusMark kind={item.kind} label={KIND_LABEL[item.kind]} size={16} />
       <span className="ui-toast-text">{item.text}</span>

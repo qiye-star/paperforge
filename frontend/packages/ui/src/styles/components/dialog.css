@@ -5,13 +5,11 @@
 .ui-dialog-sm { width: 440px; }
 .ui-dialog-md { width: 560px; }
 .ui-dialog-lg { width: 820px; }
-/* DOM 顺序是「内容 → 头 → 说明 → 脚」（Dialog.tsx 的注释：没给 initialFocus 时，焦点锁退回 DOM 里第一个
-   可聚焦元素，不能让关闭键抢到内容前面）；这里用 order 把视觉顺序叠回「头 → 说明 → 内容 → 脚」。 */
-.ui-dialog-head { order: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.ui-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .ui-dialog-head h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.5; }
-.ui-dialog-desc { order: 1; margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
-.ui-dialog-body { order: 2; min-height: 0; }
-.ui-dialog-foot { order: 3; display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.ui-dialog-desc { margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.ui-dialog-body { min-height: 0; }
+.ui-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .ui-confirm-message { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.7; white-space: pre-line; }
 .ui-confirm-note { margin-top: 12px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .ui-dialog .error { margin: 12px 0 0; color: var(--attention-text); font-size: 13px; }

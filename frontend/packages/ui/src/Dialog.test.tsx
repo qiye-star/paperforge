@@ -15,7 +15,8 @@ function Harness({ dismissible = true }: { dismissible?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button id="opener" onClick={() => setOpen(true)}>打开</button>
+      {/* 不用 id="opener"：happy-dom 会把这个 id 特殊处理成 window.opener（只有 getter），赋值时抛错。 */}
+      <button id="open-dialog" onClick={() => setOpen(true)}>打开</button>
       <Dialog open={open} onClose={() => setOpen(false)} title="试卷详情" description="说明文字" dismissible={dismissible} className="doc-details">
         <input id="inside" />
       </Dialog>
@@ -27,7 +28,7 @@ describe("Dialog", () => {
   it("挂在 body；modal 语义；标题与说明关联；锁住背后滚动", async () => {
     view = createUiMount();
     await view.render(<Harness />);
-    await clickEl(view.container.querySelector("#opener"));
+    await clickEl(view.container.querySelector("#open-dialog"));
     const dialog = dialogByTitle("试卷详情");
     expect(view.container.contains(dialog)).toBe(false);
     expect(dialog.getAttribute("aria-modal")).toBe("true");
@@ -39,7 +40,7 @@ describe("Dialog", () => {
   it("Esc 与点遮罩关闭，焦点回到打开前的按钮", async () => {
     view = createUiMount();
     await view.render(<Harness />);
-    const opener = view.container.querySelector<HTMLButtonElement>("#opener")!;
+    const opener = view.container.querySelector<HTMLButtonElement>("#open-dialog")!;
     opener.focus();
     await clickEl(opener);
     expect(document.activeElement?.id).toBe("inside");
@@ -57,7 +58,7 @@ describe("Dialog", () => {
   it("dismissible=false 时 Esc 与遮罩都不关", async () => {
     view = createUiMount();
     await view.render(<Harness dismissible={false} />);
-    await clickEl(view.container.querySelector("#opener"));
+    await clickEl(view.container.querySelector("#open-dialog"));
     await keyOn(document.activeElement, "Escape");
     await clickEl($body(".ui-scrim"));
     await flushMotion();

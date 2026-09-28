@@ -25,8 +25,8 @@ export interface PromptOptions {
 }
 
 type Request =
-  | { kind: "confirm"; options: ConfirmOptions; resolve: (ok: boolean) => void }
-  | { kind: "prompt"; options: PromptOptions; resolve: (value: string | null) => void };
+  | { kind: "confirm"; id: number; options: ConfirmOptions; resolve: (ok: boolean) => void }
+  | { kind: "prompt"; id: number; options: PromptOptions; resolve: (value: string | null) => void };
 
 interface DialogApi {
   confirm: (options: ConfirmOptions) => Promise<boolean>;
@@ -39,11 +39,14 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<Request[]>([]);
   const pending = useRef<Request[]>([]);
   pending.current = queue;
+  const nextId = useRef(1);
 
   const api = useMemo<DialogApi>(
     () => ({
-      confirm: (options) => new Promise<boolean>((resolve) => setQueue((list) => [...list, { kind: "confirm", options, resolve }])),
-      prompt: (options) => new Promise<string | null>((resolve) => setQueue((list) => [...list, { kind: "prompt", options, resolve }])),
+      confirm: (options) =>
+        new Promise<boolean>((resolve) => setQueue((list) => [...list, { kind: "confirm", id: nextId.current++, options, resolve }])),
+      prompt: (options) =>
+        new Promise<string | null>((resolve) => setQueue((list) => [...list, { kind: "prompt", id: nextId.current++, options, resolve }])),
     }),
     [],
   );
@@ -70,10 +73,20 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   const confirmOptions = current?.kind === "confirm" ? current.options : null;
   const promptOptions = current?.kind === "prompt" ? current.options : null;
 
+  // 队列里连续两个同类请求之间，`open` 一直是 true、组件不会真的卸载重挂——但 ConfirmDialog /
+  // PromptDialog 内部状态（焦点目标、PromptDialog 记的 value）是按"从 false 变 true"来重置的。
+  // 用请求自己的 id 当 key：id 变了强制重挂，拿到干净的初始状态；真正关闭、回到空队列时沿用上一个
+  // id 当 key，好让 Dialog 自己的退场动画能正常收尾，不被这里的重挂打断。
+  const confirmKey = useRef<number | string>("confirm-empty");
+  if (current?.kind === "confirm") confirmKey.current = current.id;
+  const promptKey = useRef<number | string>("prompt-empty");
+  if (current?.kind === "prompt") promptKey.current = current.id;
+
   return (
     <DialogContext.Provider value={api}>
       {children}
       <ConfirmDialog
+        key={confirmKey.current}
         open={confirmOptions !== null}
         title={confirmOptions?.title ?? ""}
         message={confirmOptions?.message}
@@ -84,6 +97,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
         onCancel={() => settle(false)}
       />
       <PromptDialog
+        key={promptKey.current}
         open={promptOptions !== null}
         title={promptOptions?.title ?? ""}
         label={promptOptions?.label ?? ""}
