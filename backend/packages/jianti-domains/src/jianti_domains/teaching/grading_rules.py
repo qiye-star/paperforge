@@ -99,6 +99,10 @@ def _key_points(value: object) -> tuple[KeyPoint, ...]:
 #: 候选是嵌在里面的东西」。
 _SCORE_KEY_TEXT: Final = re.compile("[\"'“”‘’]score[\"'“”‘’]")
 
+#: LaTeX 的转义花括号 ``\\{`` / ``\\}``（分段函数 ``\\left\\{ … \\right.``、集合 ``\\{1,2\\}``）
+#: 不是结构花括号，数「前文花括号成对」之前先去掉（终审 B-I2）。
+_ESCAPED_BRACE: Final = re.compile(r"\\[{}]")
+
 
 #: ``\uXXXX`` 转义（JSON 字符串里的写法）；统计 ``score`` 之前先解开，``"score"`` 就藏不住。
 _UNICODE_ESCAPE: Final = re.compile(r"\\u([0-9a-fA-F]{4})")
@@ -173,11 +177,14 @@ def _extract_object(content: str) -> dict[str, Any] | None:
     prefix = content[:start]
     # 候选之前的花括号必须成对（比控制者规则多一条，修复轮 3）：前文有没闭合的 ``{``，说明候选
     # 嵌在一个写坏的外层对象里——哪怕外层没有 score 键（复审 probe2 的 A2），也不是干净的输出。
-    # LaTeX 的 ``\\frac{1}{2}`` 成对，不受影响。
+    # LaTeX 的 ``\\frac{1}{2}`` 成对，不受影响；``\\left\\{`` 这类转义花括号先去掉再数
+    # （终审 B-I2：原来它被当成一个没闭合的 ``{``，分段函数的合法输出每次判无效）。
+    # 去掉转义的 ``\\}`` 也让它没法被拿来「配平」写坏的外层对象。
+    structural = _ESCAPED_BRACE.sub("", prefix)
     if (
         _SCORE_KEY_TEXT.search(prefix)
         or prefix.rstrip().endswith("[")
-        or prefix.count("{") != prefix.count("}")
+        or structural.count("{") != structural.count("}")
     ):
         return None
     return value

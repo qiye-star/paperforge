@@ -599,7 +599,15 @@ async def test_closed_assignment_blocks_teacher_writes_but_not_publish(
     row = await _score_row(session_factory, hw.submission_id, SOLVE.id)
     assert row.confirmed_at is None and Decimal(row.score) == Decimal("6")
 
-    # 关闭后仍可发布（发布不改分）。
+    # 关闭后仍可发布（发布不改分）。关闭前已复核完：解答题的自动给分已确认（发布前会先按 R3 重算，
+    # 所以这里要造一份真正每题都确认了的 reviewed，而不是只改状态）。
+    async with session_factory() as session:
+        await session.execute(
+            update(SubmissionScore)
+            .where(SubmissionScore.submission_id == hw.submission_id, SubmissionScore.question_id == SOLVE.id)
+            .values(confirmed_at=now())
+        )
+        await session.commit()
     await set_status(session_factory, hw.submission_id, SubmissionStatus.REVIEWED)
     response = await client.post(
         f"/assignments/{hw.assignment_id}/publish", json={}, headers=auth(teacher_token)
@@ -830,6 +838,77 @@ async def test_publish_only_reviewed_and_writes_mistakes(
         str(graded.submission_id),
         str(grading.submission_id),
     }
+
+
+async def test_all_objective_submission_is_published_in_bulk(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    teacher_token: str,
+    fake_queue: FakeTaskQueue,
+) -> None:
+    """终审 B-I1：全客观题的班级小测不需要逐份「空写」一次就能批量发布。
+
+    - 学生交卷：每题 auto 判分已确认 → 当场 reviewed；
+    - 修复前落库的旧数据（全确认却停在 ai_graded）：``publishAssignment`` 先重算再判，照样发布；
+    - 有题还在自动给分（ai_grading）的提交仍然跳过。
+    """
+    hw = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, questions=(SINGLE,)
+    )
+    response = await client.put(
+        f"/student/submissions/{hw.submission_id}/answers",
+        json={"answers": [{"questionId": str(SINGLE.id), "choiceKeys": ["A"]}]},
+        headers=auth(seeded_student.token),
+    )
+    assert response.status_code == 200, response.text
+    response = await client.post(
+        f"/student/submissions/{hw.submission_id}/submit", headers=auth(seeded_student.token)
+    )
+    assert response.status_code == 200, response.text
+    assert (await _submission(session_factory, hw.submission_id)).status is SubmissionStatus.REVIEWED
+
+    legacy = await add_student_submission(
+        session_factory,
+        hw,
+        seeded_class,
+        student_no="S0200",
+        name="旧数据同学",
+        status=SubmissionStatus.AI_GRADED,
+    )
+    await put_score(
+        session_factory,
+        tenant_id=seeded_teacher.home_tenant.id,
+        submission_id=legacy.submission_id,
+        question_id=SINGLE.id,
+        score=Decimal("4"),
+        graded_by=GradedBy.AUTO,
+        confirmed=True,
+    )
+    grading = await add_student_submission(
+        session_factory,
+        hw,
+        seeded_class,
+        student_no="S0201",
+        name="批改中同学",
+        status=SubmissionStatus.AI_GRADING,
+    )
+
+    response = await client.post(
+        f"/assignments/{hw.assignment_id}/publish", json={}, headers=auth(teacher_token)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "published": 2,
+        "skipped": [{"submissionId": str(grading.submission_id), "reason": "not_reviewed"}],
+    }
+    assert (await _submission(session_factory, hw.submission_id)).status is SubmissionStatus.PUBLISHED
+    legacy_row = await _submission(session_factory, legacy.submission_id)
+    assert legacy_row.status is SubmissionStatus.PUBLISHED
+    assert Decimal(str(legacy_row.total_score)) == Decimal("4")
+    assert (await _submission(session_factory, grading.submission_id)).status is SubmissionStatus.AI_GRADING
 
 
 async def test_publish_rejects_foreign_submission_ids(

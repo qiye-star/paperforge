@@ -34,6 +34,7 @@ from jianti_adapters.db.enums import (
 )
 from jianti_adapters.db.models.identity import TenantMember, User
 from jianti_adapters.db.models.teaching import (
+    Assignment,
     GradingRun,
     Submission,
     SubmissionAnswer,
@@ -569,7 +570,7 @@ async def test_submit_scores_objective_and_queues_grading(
     assert result.status_code == 404
 
 
-async def test_submit_all_objective_correct_goes_to_review_without_run(
+async def test_submit_all_objective_correct_is_reviewed_without_run(
     client: AsyncClient,
     session_factory: SessionFactory,
     seeded_teacher: SeededTeacher,
@@ -605,10 +606,39 @@ async def test_submit_all_objective_correct_goes_to_review_without_run(
         runs = (
             await session.execute(select(GradingRun).where(GradingRun.submission_id == hw.submission_id))
         ).all()
-    assert submission.status is SubmissionStatus.AI_GRADED
+    # 终审 B-I1：每题都已确认（客观题 auto 判分）→ 交卷当场 R3 重算进 reviewed，不必等一次空写。
+    assert submission.status is SubmissionStatus.REVIEWED
+    assert submission.graded_at is not None
     assert Decimal(submission.total_score) == Decimal("12")
     assert runs == []
     assert fake_queue.grading_calls == []
+
+
+async def test_submit_all_objective_with_wrong_answers_is_reviewed(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    fake_queue: FakeTaskQueue,
+) -> None:
+    """全客观题、有错有空白：错与空白都是 auto 0 分且已确认，同样直接 reviewed；学生侧仍显示「批改中」。"""
+    hw = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, questions=(SINGLE, MULTIPLE)
+    )
+    token = seeded_student.token
+    await _save(client, token, hw.submission_id, [{"questionId": str(SINGLE.id), "choiceKeys": ["A"]}])
+    response = await client.post(f"/student/submissions/{hw.submission_id}/submit", headers=auth(token))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "grading", "autoScoredCount": 2, "pendingCount": 0}
+    async with session_factory() as session:
+        submission = (
+            await session.execute(select(Submission).where(Submission.id == hw.submission_id))
+        ).scalar_one()
+    assert submission.status is SubmissionStatus.REVIEWED
+    assert Decimal(submission.total_score) == Decimal("0")
+    result = await client.get(f"/student/submissions/{hw.submission_id}/result", headers=auth(token))
+    assert result.status_code == 404
 
 
 async def test_submit_blank_answers_score_zero_without_run(
@@ -697,6 +727,47 @@ async def test_submit_past_due_is_409(
         f"/student/submissions/{hw.submission_id}/submit", headers=auth(seeded_student.token)
     )
     assert response.status_code == 409 and response.json()["code"] == "assignment_past_due"
+
+
+async def test_submit_closed_is_409(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    fake_queue: FakeTaskQueue,
+) -> None:
+    """终审 C-I4：作业关闭后交卷 409 ``assignment_closed``（已作答的提交也一样），什么都不写。"""
+    hw = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, questions=(SINGLE, SOLVE)
+    )
+    token = seeded_student.token
+    saved = await _save(
+        client, token, hw.submission_id, [{"questionId": str(SINGLE.id), "choiceKeys": ["B"]}]
+    )
+    assert saved.status_code == 200, saved.text
+    async with session_factory() as session:
+        await session.execute(
+            update(Assignment).where(Assignment.id == hw.assignment_id).values(status=AssignmentStatus.CLOSED)
+        )
+        await session.commit()
+
+    response = await client.post(f"/student/submissions/{hw.submission_id}/submit", headers=auth(token))
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "assignment_closed"
+    async with session_factory() as session:
+        submission = (
+            await session.execute(select(Submission).where(Submission.id == hw.submission_id))
+        ).scalar_one()
+        scores = (
+            await session.execute(
+                select(SubmissionScore).where(SubmissionScore.submission_id == hw.submission_id)
+            )
+        ).all()
+    assert submission.status is SubmissionStatus.IN_PROGRESS
+    assert submission.submitted_at is None
+    assert scores == []
+    assert fake_queue.grading_calls == []
 
 
 # ── getMyResult ─────────────────────────────────────────────────────────────
@@ -810,7 +881,8 @@ async def test_recompute_submission_moves_between_ai_graded_and_reviewed(
             ).scalar_one()
             return row.status, Decimal(row.total_score), row.graded_at
 
-    assert (await state())[0] is SubmissionStatus.AI_GRADED
+    # 全客观题：交卷时已经重算进 reviewed（终审 B-I1）；再重算一次保持不变。
+    assert (await state())[0] is SubmissionStatus.REVIEWED
     async with session_factory() as session:
         await recompute_submission(session, submission_id=hw.submission_id, now=now())
         await session.commit()

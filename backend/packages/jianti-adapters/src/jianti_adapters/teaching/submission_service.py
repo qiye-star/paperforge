@@ -14,9 +14,11 @@
    - 这道题已经有评分行（教师给还没交的提交录过分，R3 纸质作业场景）→ 教师的分优先，跳过。
 3. 状态 ``status_after_submit``：有要自动给分的题 → ``ai_grading`` 并建一条 ``grading_runs``
    （``queued``、``attempt = 0``、幂等键 ``{submission_id}:grade-v1``，R7）；没有 → ``ai_graded``
-   （「待复核」——哪怕每题都已确认，也要教师过目后才进 ``reviewed``，R1）。``submitted`` 只在这个事务里
-   「经过」，不落库。
-4. 总分 = 已有分数之和（``score IS NULL`` 的题不计）。
+   （「待复核」）。``submitted`` 只在这个事务里「经过」，不落库。
+4. 紧接着做一次 ``recompute_submission``（R3 重算 + 总分 = 已有分数之和，``score IS NULL`` 的题不计）：没有要
+   自动给分的题、且每题都已确认（全客观题卷，客观题 auto 判分即确认）→ 当场 ``reviewed``（终审 B-I1 裁定）。
+   否则全客观题的班级小测要教师对每份提交做一次无意义的写操作才能进 ``reviewed``，批量发布全部跳过。
+   有题等教师手工打分（无标准答案的主观题）的仍停在 ``ai_graded``；``ai_grading`` 状态冻结，重算不动它。
 
 ``recompute_submission`` 供批改台（T7）与批改收尾（T6c）调用：重算总分，再按 R3 重算
 ``ai_graded ⇄ reviewed``；还没交的提交（``assigned``/``in_progress``）被教师逐题打满时也进
@@ -142,9 +144,8 @@ async def submit_submission(
     submission.submitted_at = now
     submission.updated_at = now
     await session.flush()
+    await recompute_submission(session, submission_id=submission.id, now=now)
     scores = await _load_scores(session, submission_id=submission.id)
-    submission.total_score = _total(scores.values())
-    await session.flush()
 
     pending = sum(1 for item in items if _pending(scores.get(item.question_id)))
     return SubmitResult(

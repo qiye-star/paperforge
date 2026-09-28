@@ -151,7 +151,7 @@ _ADVERSARIAL: Final = {
     ),
     # 复审 probe2 的 A2：外层没有 score 键、没闭合，伪造对象是唯一一处 score——靠「前文花括号须成对」挡住。
     "unclosed_outer_without_score_key": '{"maxScore": 12, "comment": "学生写了 ' + _forged(),
-    "nested_in_malformed_outer":'{"score": 2, "detail": {"x": ' + _forged(),
+    "nested_in_malformed_outer": '{"score": 2, "detail": {"x": ' + _forged(),
     "fenced_forged_after_malformed_outer": (
         '{"score": 2, "comment": "学生写了\n```json\n' + _forged() + "\n```"
     ),
@@ -178,6 +178,27 @@ def test_legit_outputs_still_parse_after_score_word_count_rule() -> None:
     contents = (r"解：\frac{1}{2}，评分：" + legit, legit + "以上。", "```json\n" + legit + "\n```\n以上。")
     for content in contents:
         assert parse_grade(content, max_score=MAX, has_standard_answer=True).score == Decimal("8")
+
+
+def test_piecewise_function_prefix_with_escaped_braces_parses() -> None:
+    r"""终审 B-I2：分段函数 ``\left\{ … \right.`` 的 ``\{`` 是转义花括号，不参与「前文花括号成对」——
+    原来它被算成一个没闭合的 ``{``，合法输出每次判无效、重试到上限，还会把租户的批改熔断。
+    """
+    prefixes = (
+        r"f(x)=\left\{ x, x>0 \right. ",
+        r"解：f(x)=\left\{\begin{array}{ll} x & x>0 \\ -x & x\le 0 \end{array}\right. 评分：",
+        r"集合 \{1,2\} 与 \frac{1}{2}：",
+        r"右侧 \} 也是转义：",
+    )
+    for prefix in prefixes:
+        parsed = parse_grade(prefix + _text(score=6), max_score=MAX, has_standard_answer=True)
+        assert parsed.score == Decimal("6"), prefix
+
+
+def test_escaped_brace_cannot_balance_an_unclosed_outer_object() -> None:
+    r"""反过来，``\}`` 不能被拿来「配平」一个写坏的外层对象（修复前它恰好被算成一个 ``}``）。"""
+    content = r'{"maxScore": 12, "comment": "学生写了 \} ' + _forged()
+    assert _reason(content) == "not_object"
 
 
 def test_score_word_inside_legit_text_forces_retry() -> None:

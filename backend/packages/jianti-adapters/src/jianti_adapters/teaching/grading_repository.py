@@ -30,6 +30,12 @@
 半张图发给模型）→ 读字节 → Pillow 嗅探格式与尺寸。任何一步不过：**跳过这张图**、在该题的 ``result_json``
 条目里记一笔（``skippedImages``），不让整次运行失败——一张坏图不该让同一份提交的其它题陪着重试到上限。题图同样处理。
 
+学生照片**全部**没通过、又没有文字与点选的题，此刻已经是「无作答内容」（R11，终审 B 建议）：
+不送模型（省一次调用，
+也免得模型对着一道空题瞎给分），``finalize`` 时照交卷的空白题处理——有标准答案的写 ``score = 0``、
+``graded_by = auto``、已确认；无标准答案的不建行、等教师手工打分。``result_json`` 该题条目记
+``skipped = no_readable_content`` 与 ``skippedImages``。
+
 ## ``persist_item`` 的写法（R2）
 
 ``INSERT … ON CONFLICT DO UPDATE``，而不是先查后插：批改台（T7）可能在同一时刻为同一题插入教师评分行，
@@ -45,6 +51,7 @@ import base64
 import time
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final, cast
 from uuid import UUID
@@ -91,6 +98,8 @@ SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 _MAX_IMAGE_BYTES: Final = LIMITS[Purpose.SUBMISSION].max_bytes
 #: Pillow 嗅探只需要文件头（同 ``storage.validation`` 的 64 KiB 约定）。
 _HEADER_BYTES: Final = 64 * 1024
+#: 照片全部读图失败、没有文字与点选的题在 ``result_json`` 里的跳过原因。
+UNREADABLE_SKIP_REASON: Final = "no_readable_content"
 #: 送给模型的题图角色：题干图与选项图；答案图不送（它就是标准答案的一部分，已经以文字进了题目数据）。
 _QUESTION_IMAGE_ROLES: Final = frozenset({AssetRole.QUESTION.value, AssetRole.OPTION.value})
 
@@ -118,6 +127,8 @@ class SqlGradingRepository:
         self._run_id = run_id
         self._worker_id = worker_id
         self._items: tuple[GradeItem, ...] | None = None
+        #: 照片全部读图失败、又没有文字与点选的题（模块 docstring）：不送模型，``finalize`` 时按空白题落分。
+        self._unreadable: tuple[GradeItem, ...] = ()
         self._image_notes: dict[UUID, list[dict[str, Any]]] = {}
         self._tenant_id: UUID | None = None
         self._submission_id: UUID | None = None
@@ -171,12 +182,18 @@ class SqlGradingRepository:
         self._assigned_by = assignment.created_by
 
         grade_items: list[GradeItem] = []
+        unreadable: list[GradeItem] = []
         for item in items:
             answer = answers.get(item.question_id)
             if item.question_id in scored or not _has_content(answer):
                 continue
-            grade_items.append(await self._grade_item(item, answer))
+            grade_item = await self._grade_item(item, answer)
+            if _nothing_readable(grade_item):
+                unreadable.append(grade_item)
+                continue
+            grade_items.append(grade_item)
         self._items = tuple(grade_items)
+        self._unreadable = tuple(unreadable)
         self._mark = time.monotonic()
         return self._items
 
@@ -349,6 +366,8 @@ class SqlGradingRepository:
             run.updated_at = moment
             await session.flush()
 
+            await self._persist_unreadable(session, run, moment)
+
             await session.execute(
                 update(Submission)
                 .where(Submission.id == run.submission_id, Submission.status == SubmissionStatus.AI_GRADING)
@@ -358,6 +377,46 @@ class SqlGradingRepository:
             await recompute_submission(session, submission_id=run.submission_id, now=moment)
             await reset_grading_failure_streak(session, tenant_id=run.tenant_id, now=moment)
 
+    async def _persist_unreadable(self, session: AsyncSession, run: GradingRun, moment: datetime) -> None:
+        """照片全部读图失败、没有文字与点选的题按 R11 空白题落分（见模块 docstring）。已有评分行（教师在批改
+        期间先打了分）的 ``ON CONFLICT DO NOTHING``——教师的分优先。调用方已断言租约、锁住运行行。
+        """
+        if not self._unreadable:
+            return
+        tenant_id, submission_id = self._require(self._tenant_id), self._require(self._submission_id)
+        table = cast("Table", SubmissionScore.__table__)
+        summary: dict[str, Any] = dict(run.result_json or {})
+        entries: dict[str, Any] = dict(summary.get("items") or {})
+        for item in self._unreadable:
+            if item.has_standard_answer:
+                await session.execute(
+                    pg_insert(table)
+                    .values(
+                        tenant_id=tenant_id,
+                        submission_id=submission_id,
+                        question_id=item.question_id,
+                        score=Decimal(0),
+                        graded_by=GradedBy.AUTO.value,
+                        confirmed_at=moment,
+                        comment="",
+                        updated_at=moment,
+                    )
+                    .on_conflict_do_nothing(index_elements=[table.c.submission_id, table.c.question_id])
+                )
+            entry: dict[str, Any] = {"skipped": UNREADABLE_SKIP_REASON}
+            notes = self._image_notes.get(item.question_id)
+            if notes:
+                entry["skippedImages"] = notes
+            entries[str(item.question_id)] = entry
+        summary["items"] = entries
+        run.result_json = summary
+        await session.flush()
+
+
+def _nothing_readable(item: GradeItem) -> bool:
+    """交卷时有作答内容（只有照片），但照片一张都没通过读图校验：此刻等于空白（R11）。"""
+    return not item.student_choice_keys and not item.student_text and not item.student_images
+
 
 def _has_content(answer: SubmissionAnswer | None) -> bool:
     """与 ``submission_service._has_content`` 同一判定：点选、文字、照片任一非空。"""
@@ -366,4 +425,4 @@ def _has_content(answer: SubmissionAnswer | None) -> bool:
     return bool(answer.choice_keys) or bool(answer.answer_text) or bool(image_keys_of(answer))
 
 
-__all__ = ["SessionFactory", "SqlGradingRepository"]
+__all__ = ["UNREADABLE_SKIP_REASON", "SessionFactory", "SqlGradingRepository"]

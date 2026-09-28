@@ -3302,10 +3302,11 @@ export interface components {
         };
         /**
          * AssignmentReportOut
-         * @description 班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``。
+         * @description 班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``，
+         *     每题 / 每个知识点的 ``rate`` 在没有可算的数据时同样为 ``null``。
          *
-         *     学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator("zh-CN")`` 排同分者。知识点按正确率升序；
-         *     ``weakQuestionIds`` = 正确率 < 0.7 的题。
+         *     学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator("zh-CN")`` 排同分者。知识点按正确率升序、
+         *     ``null`` 排最后；``weakQuestionIds`` = 正确率 < 0.7 的题（``null`` 的题不算）。
          */
         AssignmentReportOut: {
             /** Assignedcount */
@@ -6412,7 +6413,7 @@ export interface components {
              */
             questionId: string;
             /** Rate */
-            rate: number;
+            rate: number | null;
         };
         /** ReportStudentOut */
         ReportStudentOut: {
@@ -6437,7 +6438,7 @@ export interface components {
             /** Maximum */
             maximum: number;
             /** Rate */
-            rate: number;
+            rate: number | null;
             /** Tag */
             tag: string;
         };

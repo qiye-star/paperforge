@@ -198,3 +198,34 @@ def test_build_report_clamps_score_above_max_and_missing_defaults_to_zero() -> N
     students_by_earned = sorted(report.students, key=lambda r: -r.earned)
     assert students_by_earned[0].earned == Decimal("10")
     assert students_by_earned[1].earned == Decimal("0")
+
+
+# ── 没有已评数据的题 / 标签：rate = None、不算薄弱（终审 B-I3 / C-I5）──────────
+
+
+def test_no_graded_submissions_gives_null_rates_and_no_weak_questions() -> None:
+    """还没有任何已评提交：每题每标签都「没法算」，``rate`` 为 ``None``，一道都不进 ``weak_question_ids``——
+    否则新布置的作业每道题都被标成薄弱（前端红圈满屏）。
+    """
+    report = build_report(ITEMS, [], assigned_count=5)
+    assert [row.rate for row in report.questions] == [None, None, None, None]
+    assert [row.maximum for row in report.questions] == [Decimal("0")] * 4
+    assert {row.tag: row.rate for row in report.tags} == {"代数": None, "应用题": None, "几何": None}
+    assert report.weak_question_ids == ()
+
+
+def test_questions_without_data_are_null_while_the_rest_are_rated() -> None:
+    """部分题有数据、部分没有（0 分题：满分 0，已评提交再多也没有可算的分母）：有数据的照常算、照常判薄弱，
+    没数据的 ``None`` 不判薄弱；只挂在没数据的题上的标签也是 ``None``、排在有数据的标签之后。
+    """
+    rated = ReportItem(question_id=uuid4(), position=1, max_score=Decimal("10"), tags=("函数",))
+    unrated = ReportItem(question_id=uuid4(), position=2, max_score=Decimal("0"), tags=("附加",))
+    submissions = [
+        ScoredSubmission(student_id=uuid4(), student_name="甲", scores={rated.question_id: Decimal("3")}),
+    ]
+    report = build_report([rated, unrated], submissions, assigned_count=1)
+    by_id = {row.question_id: row for row in report.questions}
+    assert by_id[rated.question_id].rate == Decimal("0.3")
+    assert by_id[unrated.question_id].rate is None
+    assert report.weak_question_ids == (rated.question_id,)
+    assert [(row.tag, row.rate) for row in report.tags] == [("函数", Decimal("0.3")), ("附加", None)]

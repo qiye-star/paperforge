@@ -3,6 +3,10 @@
 算法照旧 ``lib/assignment-analytics.ts:9-44`` 手算对齐（该文件只读参考，不 import）；唯一的
 字面偏离是 ``class_average_rate``——旧系统在没有已评提交时返回 ``0``，这里返回 ``None``
 （区分「全班平均分率是 0」与「还没法算平均分率」，供前端渲染「暂无数据」而不是「0%」）。
+每题 / 每个知识点的 ``rate`` 同理（终审 B-I3 / C-I5）：
+分母为 0（还没有任何已评提交，或 0 分题）时为 ``None``，
+不进 ``weak_question_ids``；知识点排序时 ``None`` 排在最后。旧系统在这里返回 0，于是新布置、还没批完的作业
+每道题都被判成薄弱。学生的 ``rate`` 不变（每名已评学生的分母恒为试卷总分）。
 
 哪些提交算「已评」（``reviewed``/``published``）由调用方（``jianti_adapters.teaching.
 report_repository``）筛好再传进来——``ScoredSubmission`` 本身不带 ``status``。零 IO。
@@ -52,7 +56,8 @@ class QuestionRate:
     position: int
     earned: Decimal
     maximum: Decimal
-    rate: Decimal
+    #: ``None`` = 没有可算的数据（分母为 0），不是 0%。
+    rate: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +65,8 @@ class TagRate:
     tag: str
     earned: Decimal
     maximum: Decimal
-    rate: Decimal
+    #: ``None`` = 没有可算的数据（分母为 0），不是 0%。
+    rate: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,8 +81,13 @@ class AssignmentReport:
 
 
 def _rate(earned: Decimal, maximum: Decimal) -> Decimal:
-    """``maximum`` 为 0（或负，不该出现但防御一下）时旧系统按 0 处理，这里照抄。"""
+    """学生的得分率：``maximum`` 为 0（或负，不该出现但防御一下）时旧系统按 0 处理，这里照抄。"""
     return earned / maximum if maximum > 0 else _ZERO
+
+
+def _rate_or_none(earned: Decimal, maximum: Decimal) -> Decimal | None:
+    """题 / 知识点的正确率：分母为 0 就是「没有数据」，返回 ``None``（见模块 docstring）。"""
+    return earned / maximum if maximum > 0 else None
 
 
 def _clamped(raw: Decimal | None, max_score: Decimal) -> Decimal:
@@ -119,7 +130,7 @@ def build_report(
                 position=item.position,
                 earned=earned,
                 maximum=maximum,
-                rate=_rate(earned, maximum),
+                rate=_rate_or_none(earned, maximum),
             )
         )
 
@@ -131,10 +142,11 @@ def build_report(
     tags = tuple(
         sorted(
             (
-                TagRate(tag=tag, earned=earned, maximum=maximum, rate=_rate(earned, maximum))
+                TagRate(tag=tag, earned=earned, maximum=maximum, rate=_rate_or_none(earned, maximum))
                 for tag, (earned, maximum) in tag_totals.items()
             ),
-            key=lambda row: (row.rate, row.tag),
+            # 正确率升序，没有数据的排最后；同率按名字码位。
+            key=lambda row: (row.rate is None, row.rate if row.rate is not None else _ZERO, row.tag),
         )
     )
 
@@ -143,7 +155,9 @@ def build_report(
     class_average_rate = class_earned / class_maximum if class_maximum > 0 else None
 
     weak_question_ids = tuple(
-        question.question_id for question in questions if question.rate < WEAK_RATE_THRESHOLD
+        question.question_id
+        for question in questions
+        if question.rate is not None and question.rate < WEAK_RATE_THRESHOLD
     )
 
     return AssignmentReport(

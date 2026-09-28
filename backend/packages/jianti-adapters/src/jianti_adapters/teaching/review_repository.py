@@ -51,7 +51,11 @@ from jianti_core.types import TenantContext
 from jianti_domains.enums import ExtractionRunStatus, GradedBy, MistakeSource, SubmissionStatus
 from jianti_domains.teaching.access import can_grade_submission
 from jianti_domains.teaching.grading import LOW_CONFIDENCE_THRESHOLD
-from jianti_domains.teaching.submission_state import ensure_teacher_can_score
+from jianti_domains.teaching.submission_state import (
+    REVIEW_RECOMPUTABLE,
+    STUDENT_WRITABLE,
+    ensure_teacher_can_score,
+)
 
 #: 教师调分步长（docs/plan/13 全局约束）。
 SCORE_STEP: Final = Decimal("0.5")
@@ -489,12 +493,20 @@ async def publish(
     关闭的作业照样能发布（R13：发布不改分）。每份发布的提交把每题 ``(question_id, score, max_score)`` 落进
     错题本（R15，``source = assignment``、``source_id = 作业 id``）——学生此刻才看得到分。``reviewed`` 保证每题
     都有分；万一有 ``score IS NULL`` 的题（不该出现）跳过它，不当 0 分入本。
+
+    判 ``reviewed`` 之前先对每份（``ai_graded``/``reviewed``/未交的）提交做一次 R3 重算（终审 B-I1）：
+    每题都已确认
+    却停在 ``ai_graded`` 的提交（修复前交的全客观题卷）照样能批量发布，不必逐份「空写」一次；反过来，状态是
+    ``reviewed`` 却有题未确认的（不该出现）会退回 ``ai_graded`` 被跳过。R8 不受影响——``reviewed`` 仍要求每题
+    ``score`` 与 ``confirmed_at`` 都非空。``ai_grading`` 的提交状态冻结，不重算。
     """
     items = await load_items(session, tenant_id=assignment.tenant_id, assignment_id=assignment.id)
     max_scores = {item.question_id: Decimal(item.max_score) for item in items}
     published = 0
     skipped: list[tuple[UUID, str]] = []
     for submission in submissions:
+        if submission.status in REVIEW_RECOMPUTABLE or submission.status in STUDENT_WRITABLE:
+            await recompute_submission(session, submission_id=submission.id, now=now)
         if submission.status is not SubmissionStatus.REVIEWED:
             skipped.append((submission.id, NOT_REVIEWED))
             continue

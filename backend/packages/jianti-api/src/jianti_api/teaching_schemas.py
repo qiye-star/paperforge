@@ -511,21 +511,24 @@ class ReportQuestionOut(CamelModel):
     position: int
     earned: float
     maximum: float
-    rate: float
+    #: 没有已评提交（或 0 分题）时为 ``null``——「暂无数据」，不是 0%，也不算薄弱。
+    rate: float | None
 
 
 class ReportTagOut(CamelModel):
     tag: str
     earned: float
     maximum: float
-    rate: float
+    #: 同 ``ReportQuestionOut.rate``：没有数据时为 ``null``，排在最后。
+    rate: float | None
 
 
 class AssignmentReportOut(CamelModel):
-    """班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``。
+    """班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``，
+    每题 / 每个知识点的 ``rate`` 在没有可算的数据时同样为 ``null``。
 
-    学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator("zh-CN")`` 排同分者。知识点按正确率升序；
-    ``weakQuestionIds`` = 正确率 < 0.7 的题。
+    学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator("zh-CN")`` 排同分者。知识点按正确率升序、
+    ``null`` 排最后；``weakQuestionIds`` = 正确率 < 0.7 的题（``null`` 的题不算）。
     """
 
     assigned_count: int
@@ -679,13 +682,13 @@ def report_out(report: AssignmentReport) -> AssignmentReportOut:
                 position=row.position,
                 earned=float(row.earned),
                 maximum=float(row.maximum),
-                rate=float(row.rate),
+                rate=_float(row.rate),
             )
             for row in report.questions
         ],
         tags=[
             ReportTagOut(
-                tag=row.tag, earned=float(row.earned), maximum=float(row.maximum), rate=float(row.rate)
+                tag=row.tag, earned=float(row.earned), maximum=float(row.maximum), rate=_float(row.rate)
             )
             for row in report.tags
         ],

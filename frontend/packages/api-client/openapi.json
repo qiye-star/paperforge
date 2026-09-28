@@ -758,7 +758,7 @@
         "type": "object"
       },
       "AssignmentReportOut": {
-        "description": "班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``。\n\n学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator(\"zh-CN\")`` 排同分者。知识点按正确率升序；\n``weakQuestionIds`` = 正确率 < 0.7 的题。",
+        "description": "班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``，\n每题 / 每个知识点的 ``rate`` 在没有可算的数据时同样为 ``null``。\n\n学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator(\"zh-CN\")`` 排同分者。知识点按正确率升序、\n``null`` 排最后；``weakQuestionIds`` = 正确率 < 0.7 的题（``null`` 的题不算）。",
         "properties": {
           "assignedCount": {
             "title": "Assignedcount",
@@ -9227,8 +9227,15 @@
             "type": "string"
           },
           "rate": {
-            "title": "Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
           }
         },
         "required": [
@@ -9286,8 +9293,15 @@
             "type": "number"
           },
           "rate": {
-            "title": "Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
           },
           "tag": {
             "title": "Tag",

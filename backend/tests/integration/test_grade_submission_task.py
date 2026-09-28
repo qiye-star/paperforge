@@ -66,7 +66,7 @@ from jianti_adapters.models.secret_box import encrypt_secret
 from jianti_adapters.queue.grading_maintenance import promote_due_grading_runs, resume_grading
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_core.config import settings as app_settings
-from jianti_core.errors import ModelTimeoutError, QuotaExceededError
+from jianti_core.errors import ModelError, ModelTimeoutError, QuotaExceededError
 from jianti_core.time import now
 from jianti_domains.enums import GradedBy
 from jianti_domains.model_calls import (
@@ -764,6 +764,147 @@ async def test_out_of_range_score_is_retryable_invalid_output(
     assert run.next_attempt_at is not None
     assert set(await _scores(scene)) == {scene.objective_id}  # 越界分数不落库、不夹
     assert (await _submission(scene)).status == "ai_grading"
+
+
+async def test_invalid_model_output_retries_to_failed_without_tripping_the_grading_circuit(
+    committed_seed: _TrackingSeedFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """终审 B-I2 (b)：``GradingOutputInvalidError`` 是这一道题的模型输出问题，不是供应商故障——照常退避重试、
+    到上限判 failed，但**不**计租户批改熔断：连续 3 次（阈值）之后
+    ``grading_paused`` 仍为假、连续失败计数不动，
+    同租户别的提交照常批。
+    """
+    storage = InMemoryStorage()
+    scene = await _scene(committed_seed, storage)
+    model = ScriptedModel(result=_result(scene, "解：f(x) 的评分如下 {不是 JSON"))
+    _install(monkeypatch, model=model, storage=storage)
+
+    outcomes: list[str] = []
+    for attempt in range(1, GRADING_MAX_ATTEMPTS + 1):
+        outcomes.append(await grading_module.grade_submission(_ctx(f"w-{attempt}"), str(scene.run_id)))
+        run = await _run(scene)
+        assert run.attempt == attempt
+        assert run.error_code == "grading_output_invalid"
+        async with session_scope() as session:
+            tenant_settings = await session.get(TenantSettings, scene.tenant_id)
+            assert tenant_settings is None or (
+                tenant_settings.grading_paused is False and tenant_settings.grading_failure_streak == 0
+            ), attempt
+        if run.status == "retry_wait":
+            async with session_scope() as session:
+                await promote_due_grading_runs(session, now=now() + timedelta(days=1))
+
+    assert outcomes == ["retry_wait"] * (GRADING_MAX_ATTEMPTS - 1) + ["failed"]
+    assert (await _submission(scene)).status == "ai_graded"
+    await _assert_objective_untouched(scene)
+
+
+async def test_three_retryable_model_errors_still_trip_the_grading_circuit(
+    committed_seed: _TrackingSeedFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """对照组：可重试的供应商错误（``ModelError``）照旧计数，到阈值暂停本租户批改。"""
+    storage = InMemoryStorage()
+    scene = await _scene(committed_seed, storage)
+    model = ScriptedModel(raises=ModelError("上游 502"))
+    _install(monkeypatch, model=model, storage=storage)
+
+    for attempt in range(1, app_settings.grading_circuit_threshold + 1):
+        assert await grading_module.grade_submission(_ctx(f"w-{attempt}"), str(scene.run_id)) == "retry_wait"
+        async with session_scope() as session:
+            tenant_settings = await session.get(TenantSettings, scene.tenant_id)
+            assert tenant_settings is not None
+            assert tenant_settings.grading_failure_streak == attempt
+            assert tenant_settings.grading_paused is (attempt == app_settings.grading_circuit_threshold)
+            await promote_due_grading_runs(session, now=now() + timedelta(days=1))
+
+
+async def _only_bad_photo_on_fill(scene: Scene) -> None:
+    """把填空题的作答改成「只有一张重新校验不过的照片」：没有文字、没有点选。"""
+    bad_key = submission_image_key(scene.submission_id, scene.fill_id, 2, "jpg")
+    async with session_scope() as session:
+        answer = (
+            await session.execute(
+                select(SubmissionAnswer).where(
+                    SubmissionAnswer.submission_id == scene.submission_id,
+                    SubmissionAnswer.question_id == scene.fill_id,
+                )
+            )
+        ).scalar_one()
+        answer.answer_text = None
+        answer.image_keys = [bad_key]
+
+
+@pytest.mark.parametrize("fill_answer_status", ["present", "missing"])
+async def test_item_whose_photos_all_fail_revalidation_is_not_sent_to_the_model(
+    committed_seed: _TrackingSeedFactory, monkeypatch: pytest.MonkeyPatch, fill_answer_status: str
+) -> None:
+    """终审 B 建议：照片全部重新校验失败、又没有文字与点选的题等于「无作答内容」（R11）——不调模型；
+    有标准答案的 ``score = 0``、``graded_by = auto``、已确认，无标准答案的保持没有分（等教师）；
+    ``result_json`` 记下跳过原因。同一运行里别的题照常批。
+    """
+    storage = InMemoryStorage()
+    scene = await _scene(committed_seed, storage, fill_answer_status=fill_answer_status)
+    await _only_bad_photo_on_fill(scene)
+    model = ScriptedModel(result=_result(scene, _grade_text(score=6, max_score=10)))
+    _install(monkeypatch, model=model, storage=storage)
+
+    assert await grading_module.grade_submission(_ctx(), str(scene.run_id)) == "complete"
+    assert len(model.calls) == 1  # 只批了解答题
+    assert model.calls[0].images == ()
+
+    scores = await _scores(scene)
+    assert scores[scene.solve_id].ai_score == Decimal("6")
+    if fill_answer_status == "present":
+        fill = scores[scene.fill_id]
+        assert fill.score == Decimal("0")
+        assert fill.graded_by == GradedBy.AUTO
+        assert fill.confirmed_at is not None
+        assert fill.ai_score is None and fill.ai_comment is None
+    else:
+        assert scene.fill_id not in scores
+
+    run = await _run(scene)
+    assert run.status == "complete"
+    assert run.result_json is not None
+    entry = run.result_json["items"][str(scene.fill_id)]
+    assert entry["skipped"] == "no_readable_content"
+    assert entry["skippedImages"] == [{"kind": "student", "index": 1, "reason": "image_undecodable"}]
+    submission = await _submission(scene)
+    assert submission.total_score == OBJECTIVE_SCORE + Decimal("6")
+    assert submission.status == "ai_graded"  # 解答题的自动给分还没确认
+    await _assert_objective_untouched(scene)
+
+
+async def test_run_with_only_unreadable_photos_finalizes_without_a_model(
+    committed_seed: _TrackingSeedFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """整份只剩这种题：一次模型都不调（也就不需要可用的模型配置），直接收尾。"""
+    storage = InMemoryStorage()
+    scene = await _scene(committed_seed, storage)
+    await _only_bad_photo_on_fill(scene)
+    async with session_scope() as session:
+        # 解答题已经由教师先打了分（R3），这次运行只剩填空题。
+        session.add(
+            SubmissionScore(
+                tenant_id=scene.tenant_id,
+                submission_id=scene.submission_id,
+                question_id=scene.solve_id,
+                score=Decimal("8"),
+                graded_by=GradedBy.TEACHER,
+                confirmed_at=now(),
+            )
+        )
+    model = ScriptedModel(raises=AssertionError("不该调用模型"))
+    _install(monkeypatch, model=model, storage=storage)
+
+    assert await grading_module.grade_submission(_ctx(), str(scene.run_id)) == "complete"
+    assert model.calls == ()
+    fill = (await _scores(scene))[scene.fill_id]
+    assert (fill.score, fill.graded_by) == (Decimal("0"), GradedBy.AUTO)
+    submission = await _submission(scene)
+    # 每题都有分且已确认 → reviewed（R3）。
+    assert submission.status == "reviewed"
+    assert submission.total_score == OBJECTIVE_SCORE + Decimal("8")
 
 
 async def test_not_claimable_returns_cleanly(committed_seed: _TrackingSeedFactory) -> None:

@@ -55,7 +55,7 @@ from jianti_adapters.queue.circuit import (
     reset_circuit_failure_streak,
 )
 from jianti_core.config import settings
-from jianti_core.errors import JiantiError, LeaseLostError
+from jianti_core.errors import GradingOutputInvalidError, JiantiError, LeaseLostError
 from jianti_core.time import now as current_time
 from jianti_domains.task_retry import BACKOFF_SECONDS, retry_delay_seconds
 
@@ -348,7 +348,9 @@ async def record_grading_failure(
       是另外落的，不受影响）。
     - 两种情况都记一次租户批改熔断（``GRADING_CIRCUIT``，阈值 ``settings.grading_circuit_threshold``）：
       连续失败到阈值 → ``grading_paused``；**绝不**碰 ``extraction_*``（R6）。已暂停的租户不再计数，
-      但运行本身照常记账。
+      但运行本身照常记账。**例外**：``GradingOutputInvalidError`` 不计熔断（终审 B-I2 裁定）——它是这一道题的
+      模型输出写坏了（比如分段函数的 LaTeX 让兜底解析判无效），温度 0 下同一道题会反复坏，不是供应商故障；
+      计进去的话一道题三次尝试就会暂停整个租户的批改队列。它照常退避重试、到上限判 failed。
 
     ``worker_id`` 不在 4.4 冻结签名里——是本任务加的必填参数：没有它就做不了租约断言，僵尸 worker
     会改写别人正在跑的运行（08 的失败路径同样先断言租约：``reconcile_document → repo.finalize``
@@ -379,9 +381,10 @@ async def record_grading_failure(
         await session.execute(_RETRY_SQL, {**params, "next_attempt_at": now + timedelta(seconds=delay)})
         new_status = ExtractionRunStatus.RETRY_WAIT
 
-    await record_circuit_failure(
-        session, held.tenant_id, columns=GRADING_CIRCUIT, last_error=message, now=now
-    )
+    if not isinstance(error, GradingOutputInvalidError):
+        await record_circuit_failure(
+            session, held.tenant_id, columns=GRADING_CIRCUIT, last_error=message, now=now
+        )
     return new_status
 
 

@@ -305,5 +305,50 @@ async def test_report_with_no_graded_submissions(
     body = (await client.get(f"/assignments/{hw.assignment_id}/report", headers=auth(mint_token()))).json()
     assert body["assignedCount"] == 1 and body["gradedCount"] == 0
     assert body["classAverageRate"] is None
-    assert body["students"] == [] and body["weakQuestionIds"] == [str(Q1.id)]
-    assert body["questions"][0]["rate"] == 0
+    # 终审 B-I3 / C-I5：没有已评提交 = 没有数据，``rate`` 为 null、不算薄弱
+    # （原来断言的「全部薄弱、rate 0」是错的）。
+    assert body["students"] == [] and body["weakQuestionIds"] == []
+    assert body["questions"][0]["rate"] is None
+    assert all(tag["rate"] is None for tag in body["tags"])
+
+
+async def test_report_with_some_questions_rated_and_some_without_data(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    mint_token: MintTokenFn,
+) -> None:
+    """部分题有数据、部分没有（0 分题没有可算的分母）：有数据的照常算率、判薄弱；没数据的 ``rate`` 为 null、
+    不算薄弱，只挂在它上面的知识点也是 null、排在最后（终审 B-I3 / C-I5）。
+    """
+    zero = Q(uuid4(), "answer", "戊", "", Decimal("0"))
+    hw = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, questions=(Q1, zero)
+    )
+    tags = {Q1.id: ["代数"], zero.id: ["附加"]}
+    async with session_factory() as session:
+        items = (
+            await session.execute(
+                select(AssignmentItem).where(AssignmentItem.assignment_id == hw.assignment_id)
+            )
+        ).scalars()
+        for item in items:
+            item.snapshot = {**item.snapshot, "tags": tags[item.question_id]}
+        await session.commit()
+    await _graded(
+        session_factory,
+        hw,
+        seeded_class,
+        student_no="S0901",
+        name="赵一",
+        status=SubmissionStatus.REVIEWED,
+        scores={Q1.id: "3", zero.id: "0"},
+    )
+    body = (await client.get(f"/assignments/{hw.assignment_id}/report", headers=auth(mint_token()))).json()
+    assert body["gradedCount"] == 1
+    questions = {row["questionId"]: row["rate"] for row in body["questions"]}
+    assert questions == {str(Q1.id): 0.3, str(zero.id): None}
+    assert body["weakQuestionIds"] == [str(Q1.id)]
+    assert [(row["tag"], row["rate"]) for row in body["tags"]] == [("代数", 0.3), ("附加", None)]
