@@ -58,3 +58,7 @@ next-env.d.ts
 # 留给人来决定，只是不该被误伤。
 /*_transitions.log
 /state_dump.json
+
+# 界面审计工具（09c §11）：登录会话用的独立浏览器 profile、每次运行的报告与截图。
+frontend/tools/ui-audit/.profile/
+frontend/tools/ui-audit/out/
