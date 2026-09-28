@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Final
@@ -99,6 +100,24 @@ def _key_points(value: object) -> tuple[KeyPoint, ...]:
 _SCORE_KEY_TEXT: Final = re.compile("[\"'“”‘’]score[\"'“”‘’]")
 
 
+#: ``\uXXXX`` 转义（JSON 字符串里的写法）；统计 ``score`` 之前先解开，``"score"`` 就藏不住。
+_UNICODE_ESCAPE: Final = re.compile(r"\\u([0-9a-fA-F]{4})")
+#: 作为一个词出现的 ``score``：前后不能紧挨 ASCII 字母 / 下划线——``maxScore`` 不算，``给score2分``
+#: （中文紧贴）算。不用 ``\b``：CJK 字符在 Python 里也是 ``\w``，``\b`` 会漏掉中文紧贴的写法。
+_SCORE_WORD: Final = re.compile(r"(?<![A-Za-z_])score(?![A-Za-z_])", re.IGNORECASE)
+
+
+def _score_word_count(content: str) -> int:
+    """T6c 修复轮 3（控制者规则）：NFKC 归一（全角字母、全角引号 → 半角）、解开 ``\\uXXXX`` 后，
+    ``score`` 这个词出现几次。兜底路径要求恰好 1 次——就是候选对象自己的键；多出来的任何一次
+    （外层坏掉的评分对象、换了引号 / 转义 / 大小写的键、「我给 score 2 分」这类纯文字）都说明
+    输出里不止一份评分，判无效重试。
+    """
+    normalized = unicodedata.normalize("NFKC", content)
+    normalized = _UNICODE_ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), normalized)
+    return len(_SCORE_WORD.findall(normalized))
+
+
 def _extract_object(content: str) -> dict[str, Any] | None:
     """先按整段（可带首尾围栏）解析；不行再走一次**收紧过的**兜底。
 
@@ -127,6 +146,9 @@ def _extract_object(content: str) -> dict[str, Any] | None:
     else:
         return whole if isinstance(whole, dict) else None
 
+    if _score_word_count(content) != 1:
+        return None
+
     last_brace = content.rfind("}")
     # 最后一个 ``}`` 之后天然没有 ``}``，只需再确认没有 ``{``。
     if last_brace == -1 or "{" in content[last_brace + 1 :]:
@@ -149,7 +171,14 @@ def _extract_object(content: str) -> dict[str, Any] | None:
         return None
     value, start = candidates[0]
     prefix = content[:start]
-    if _SCORE_KEY_TEXT.search(prefix) or prefix.rstrip().endswith("["):
+    # 候选之前的花括号必须成对（比控制者规则多一条，修复轮 3）：前文有没闭合的 ``{``，说明候选
+    # 嵌在一个写坏的外层对象里——哪怕外层没有 score 键（复审 probe2 的 A2），也不是干净的输出。
+    # LaTeX 的 ``\\frac{1}{2}`` 成对，不受影响。
+    if (
+        _SCORE_KEY_TEXT.search(prefix)
+        or prefix.rstrip().endswith("[")
+        or prefix.count("{") != prefix.count("}")
+    ):
         return None
     return value
 
