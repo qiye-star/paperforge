@@ -5,10 +5,8 @@
  * 右侧「这次练习」摘要 + 开始。创建成功跳 `/practice/:sessionId`；`practice_no_questions` 等按 `error.code`
  * 给可读提示。设计稿里的知识点掌握度与「大约用时」接口没有数据，不做。
  *
- * 历史列表的已知缺口（docs/plan/13 Task 18「Phase B 开工须知」、执行账本 T8 延后项）：`PracticeSummaryOut`
- * 分不出「交过一轮、等你确认」与「从没交过」——两者都是 `finishedAt = null`、`score = null`，列表里也没有
- * `answers`/`results` 可以做启发式。**临时方案**：列表里两者一律标「没做完」，点进去由会话页按
- * `results` 是否为空区分（那里有完整的 `PracticeSessionOut`）。等后端给摘要补一个状态字段再在这里区分。
+ * 历史列表按后端 `PracticeSummaryOut.status` 标「没做完 / 等你确认 / 已完成」：已完成的画得分环、给「看结果」，
+ * 等你确认的给「去确认」，没做完的给「接着做」。
  */
 import { usePracticeOptions, useMyPractice, type PracticeSummary } from "@jianti/api-client";
 import { EmptyState, SegmentedControl, Select, SkeletonRows } from "@jianti/ui";
@@ -26,6 +24,7 @@ import {
   PRACTICE_COUNTS,
   PRACTICE_DEFAULT,
   STAGE_LABEL,
+  STATUS_LABEL,
   type PracticeMode,
   type PracticeStage,
 } from "./practiceModel";
@@ -277,9 +276,9 @@ function PracticeHistory({ items, pending, failed }: { items: PracticeSummary[] 
   return (
     <ul className="sl-card sp-history">
       {sorted.map((item) => {
-        const finished = Boolean(item.finishedAt);
+        const finished = item.status === "completed";
         return (
-          <li key={item.id} data-practice-row={item.id} data-finished={finished ? "true" : "false"}>
+          <li key={item.id} data-practice-row={item.id} data-status={item.status} data-finished={finished ? "true" : "false"}>
             {finished ? (
               <ScoreRing rate={(item.score ?? 0) / 100} size={44} stroke={12}>
                 <b className="sp-mini">{formatScore(item.score)}</b>
@@ -294,10 +293,11 @@ function PracticeHistory({ items, pending, failed }: { items: PracticeSummary[] 
                 {finished ? ` · 得分 ${formatScore(item.score)}` : ""}
               </small>
             </div>
-            {/* 临时方案：「等你确认」与「从没交过」后端摘要分不出，统一标「没做完」（见文件头）。 */}
-            {finished ? null : <span className="tag sl-sky">没做完</span>}
+            <span className={finished ? "tag sl-right" : "tag sl-sky"} data-status-label>
+              {STATUS_LABEL[item.status]}
+            </span>
             <Link className="btn btn-sm" to={`/practice/${encodeURIComponent(item.id)}`}>
-              {finished ? "看结果" : "接着做"}
+              {finished ? "看结果" : item.status === "awaiting_confirm" ? "去确认" : "接着做"}
             </Link>
           </li>
         );

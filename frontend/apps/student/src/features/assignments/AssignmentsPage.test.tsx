@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * 作业首页（Task 17）：摘要计数、最近要交大卡（最早截止的未交作业、< 6 小时琥珀）、状态文案、筛选、
+ * 作业首页（Task 17）：摘要计数、最近要交大卡（最早截止的未交作业、< 6 小时琥珀、天青进度环）、未交行的进度条、
+ * 状态文案、筛选、
  * 已出分行的得分与「查看结果」、截止 / 关闭后只读、空状态、右侧小卡只用真实数据、文案无「AI」与无朱红令牌类。
  */
 import { act } from "react";
@@ -55,7 +56,15 @@ async function click(element: Element | null) {
 
 const LIST = [
   makeAssignment({ submissionId: "s-later", title: "《背影》· 阅读理解", status: "assigned", dueAt: iso(30 * HOUR) }),
-  makeAssignment({ submissionId: "s-soon", title: "一次函数 · 课时练习（二）", status: "in_progress", dueAt: iso(3 * HOUR), answerMode: "both" }),
+  makeAssignment({
+    submissionId: "s-soon",
+    title: "一次函数 · 课时练习（二）",
+    status: "in_progress",
+    dueAt: iso(3 * HOUR),
+    answerMode: "both",
+    questionCount: 12,
+    answeredCount: 3,
+  }),
   makeAssignment({ submissionId: "s-grading", title: "Unit 3 · 单元小测", status: "grading", submittedAt: iso(-24 * HOUR) }),
   makeAssignment({ submissionId: "s-done", title: "实数 · 单元检测", status: "published", totalScore: 92, maxScore: 100 }),
   makeAssignment({ submissionId: "s-past", title: "声现象 · 课后练习", status: "assigned", pastDue: true, dueAt: iso(-48 * HOUR) }),
@@ -91,8 +100,13 @@ describe("作业首页", () => {
     expect(card?.textContent).toContain("还剩 2 小时");
     expect(card?.textContent).toContain("在线作答，可拍照上传");
     expect(card?.querySelector("[data-due-soon]")?.getAttribute("data-due-soon")).toBe("true");
-    // MyAssignmentOut 没有题数 / 已答数：不画进度环。
-    expect(card?.querySelector(".st-ring")).toBeNull();
+    // 进度环：天青（不是得分的绿色），按已答 / 题数画，旁边写「已答 x / N」。
+    const ring = card?.querySelector("[data-due-progress] .st-ring");
+    expect(ring?.getAttribute("aria-label")).toBe("已答 3 / 12");
+    const val = ring?.querySelector("circle.val");
+    expect(val?.classList.contains("right")).toBe(false);
+    expect((val as SVGElement | null | undefined)?.style.strokeDashoffset).toBe("0.75");
+    expect(card?.querySelector("[data-due-progress]")?.textContent).toContain("已答 3 / 12");
     await click([...card!.querySelectorAll("a")].find((a) => a.textContent?.includes("继续作答")) ?? null);
     expect(currentPath()).toBe("/assignments/s-soon");
   });
@@ -109,6 +123,22 @@ describe("作业首页", () => {
     expect(row("s-done").textContent).toContain("/ 100");
     await click([...row("s-done").querySelectorAll("a")].find((a) => a.textContent === "查看结果") ?? null);
     expect(currentPath()).toBe("/assignments/s-done/result");
+  });
+
+  it("列表行：未交的作业带「已答 x / N」进度条；批改中 / 已出分不带；题数为 0 不画", async () => {
+    page = await openPage([
+      ...LIST,
+      makeAssignment({ submissionId: "s-empty", title: "空作业", status: "assigned", questionCount: 0, answeredCount: 0 }),
+    ]);
+    await settle();
+    const progress = (id: string) => row(id).querySelector<HTMLElement>("[data-row-progress]");
+    expect(progress("s-soon")?.textContent).toContain("已答 3 / 12");
+    expect(progress("s-soon")?.querySelector<HTMLElement>(".sa-prog-track > i")?.style.width).toBe("25%");
+    expect(progress("s-later")?.textContent).toContain("已答 0 / 10");
+    expect(progress("s-past")?.textContent).toContain("已答 0 / 10");
+    expect(progress("s-grading")).toBeNull();
+    expect(progress("s-done")).toBeNull();
+    expect(progress("s-empty")).toBeNull();
   });
 
   it("截止 / 关闭后只读并标明，只给「查看」", async () => {

@@ -170,9 +170,11 @@ export function makeSession(over: Partial<Schemas["PracticeSessionOut"]> = {}): 
   return {
     id: "s-1",
     mode: "by_tag",
+    status: "in_progress",
     startedAt: "2026-09-28T08:00:00Z",
     finishedAt: null,
     results: null,
+    answers: null,
     questions: [],
     ...over,
   };

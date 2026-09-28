@@ -38,8 +38,9 @@ beforeEach(() => {
   stub.on("GET", "/api/student/practice/options", () => jsonResponse(OPTIONS));
   stub.on("GET", "/api/student/practice", () =>
     jsonResponse([
-      { id: "p-done", mode: "by_tag", startedAt: "2026-09-26T08:00:00Z", finishedAt: "2026-09-26T08:20:00Z", score: 80, questionCount: 10 },
-      { id: "p-open", mode: "random", startedAt: "2026-09-27T08:00:00Z", finishedAt: null, score: null, questionCount: 5 },
+      { id: "p-done", mode: "by_tag", status: "completed", startedAt: "2026-09-26T08:00:00Z", finishedAt: "2026-09-26T08:20:00Z", score: 80, questionCount: 10 },
+      { id: "p-open", mode: "random", status: "in_progress", startedAt: "2026-09-27T08:00:00Z", finishedAt: null, score: null, questionCount: 5 },
+      { id: "p-confirm", mode: "by_mistake", status: "awaiting_confirm", startedAt: "2026-09-25T08:00:00Z", finishedAt: null, score: null, questionCount: 6 },
     ]),
   );
   stub.on("POST", "/api/student/practice", () => jsonResponse(makeSession({ id: "s-new" }), 201));
@@ -108,16 +109,26 @@ describe("PracticePage", () => {
     expect(container.textContent).toContain("错题本里暂时没有能重做的题");
   });
 
-  it("历史：完成的显示分数，没完成的统一标「没做完」并可接着做", async () => {
+  it("历史：按 status 标「没做完 / 等你确认 / 已完成」，已完成的显示分数", async () => {
     const container = await open();
-    const done = container.querySelector('[data-practice-row="p-done"]');
-    const pending = container.querySelector('[data-practice-row="p-open"]');
-    expect(done?.textContent).toContain("得分 80");
-    expect(done?.querySelector("a")?.getAttribute("href")).toBe("/practice/p-done");
-    expect(pending?.textContent).toContain("没做完");
-    expect(pending?.textContent).toContain("接着做");
+    const row = (id: string) => container.querySelector(`[data-practice-row="${id}"]`);
+    const label = (id: string) => row(id)?.querySelector("[data-status-label]")?.textContent;
+    expect(label("p-done")).toBe("已完成");
+    expect(row("p-done")?.textContent).toContain("得分 80");
+    expect(row("p-done")?.querySelector(".st-ring")).not.toBeNull();
+    expect(row("p-done")?.querySelector("a")?.textContent).toBe("看结果");
+    expect(row("p-done")?.querySelector("a")?.getAttribute("href")).toBe("/practice/p-done");
+    expect(label("p-open")).toBe("没做完");
+    expect(row("p-open")?.querySelector("a")?.textContent).toBe("接着做");
+    expect(label("p-confirm")).toBe("等你确认");
+    expect(row("p-confirm")?.querySelector("a")?.textContent).toBe("去确认");
+    expect(row("p-confirm")?.querySelector(".st-ring")).toBeNull();
     // 新的在前
-    expect([...container.querySelectorAll("[data-practice-row]")].map((row) => row.getAttribute("data-practice-row"))).toEqual(["p-open", "p-done"]);
+    expect([...container.querySelectorAll("[data-practice-row]")].map((r) => r.getAttribute("data-practice-row"))).toEqual([
+      "p-open",
+      "p-done",
+      "p-confirm",
+    ]);
     expectNoAiNoAttention(container);
   });
 });

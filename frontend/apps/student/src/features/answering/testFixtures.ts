@@ -14,6 +14,8 @@ export function makeAssignment(over: Partial<MyAssignment> = {}): MyAssignment {
     status: "assigned",
     submittedAt: null,
     totalScore: null,
+    questionCount: 10,
+    answeredCount: 0,
     ...over,
   };
 }
