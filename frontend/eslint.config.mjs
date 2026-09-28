@@ -48,6 +48,31 @@ export default tseslint.config(
   },
 
   {
+    // 09c §8.4（决策 51）：不用原生下拉与原生弹窗。
+    files: ["apps/*/src/**/*.{ts,tsx}", "packages/ui/src/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}", "packages/ui/src/test-utils/**"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { name: "confirm", message: "用 @jianti/ui 的 useConfirm()" },
+        { name: "prompt", message: "用 @jianti/ui 的 usePrompt()" },
+        { name: "alert", message: "结果反馈用 useToast()，错误写在出错的位置" },
+      ],
+      "no-restricted-properties": [
+        "error",
+        { object: "window", property: "confirm", message: "用 @jianti/ui 的 useConfirm()" },
+        { object: "window", property: "prompt", message: "用 @jianti/ui 的 usePrompt()" },
+        { object: "window", property: "alert", message: "结果反馈用 useToast()" },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "JSXOpeningElement[name.name='select']", message: "用 @jianti/ui 的 Select" },
+        { selector: "JSXMemberExpression[object.name='motion']", message: "LazyMotion strict：用 m.*，不用 motion.*" },
+      ],
+    },
+  },
+
+  {
     files: ["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
     plugins: { boundaries },
     settings: {
