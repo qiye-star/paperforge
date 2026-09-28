@@ -60,6 +60,22 @@ function sourceOptionSub(source: BankSourceDocumentOut): string {
   return [source.year, source.region, source.textbook, source.school, source.examType].filter(Boolean).join(" · ");
 }
 
+/**
+ * 「来源」选项：同名文档（如三份「2021答案.pdf」）在名字后按服务端顺序补「（1）」「（2）」…，
+ * 否则列表里分不出来；契约里没有上传日期可用，只能靠顺序。名字唯一的不加序号。
+ */
+function sourceOptions(sources: BankSourceDocumentOut[]): SelectOption[] {
+  const total = new Map<string, number>();
+  for (const source of sources) total.set(source.name, (total.get(source.name) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return sources.map((source) => {
+    const ordinal = (seen.get(source.name) ?? 0) + 1;
+    seen.set(source.name, ordinal);
+    const label = (total.get(source.name) ?? 0) > 1 ? `${source.name}（${ordinal}）` : source.name;
+    return { value: source.id, label, sub: sourceOptionSub(source) || undefined };
+  });
+}
+
 /** 年级选项：有值的按原顺序；「未设置年级」（`value === null`）放最后、上方一条分隔线。 */
 function gradeOptions(grades: FacetCount[]): SelectOption[] {
   const named: SelectOption[] = [];
@@ -153,7 +169,7 @@ export function SearchBar({
           neutralValue={ALL}
           options={[
             { value: ALL, label: "全部来源" },
-            ...sources.map((source) => ({ value: source.id, label: source.name, sub: sourceOptionSub(source) || undefined })),
+            ...sourceOptions(sources),
           ]}
           onChange={(value) => onSourceChange(value === ALL ? undefined : value)}
         />

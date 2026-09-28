@@ -112,6 +112,25 @@ describe("SearchBar", () => {
     expect(value.onSourceChange).toHaveBeenCalledWith("doc-1");
   });
 
+  it("来源下拉：同名文档按服务端顺序补序号以便区分，名字唯一的不加；仍可搜索", async () => {
+    const value = props({
+      sources: [
+        source({ id: "dup-a", name: "2021答案.pdf" }),
+        SOURCE_BARE,
+        source({ id: "dup-b", name: "2021答案.pdf" }),
+        source({ id: "dup-c", name: "2021答案.pdf" }),
+      ],
+    });
+    await render(value);
+    expect(await readOptions("来源")).toEqual(["全部来源", "2021答案.pdf（1）", "2022试卷.pdf", "2021答案.pdf（2）", "2021答案.pdf（3）"]);
+    const list = await openSelect("来源");
+    expect(list.closest(".ui-select-pop")?.querySelector(".ui-select-search input")).not.toBeNull();
+    await keyOn(document.activeElement ?? list, "Escape");
+
+    await pickOption("来源", "2021答案.pdf（2）");
+    expect(value.onSourceChange).toHaveBeenCalledWith("dup-b");
+  });
+
   it("「答案」三态：全部 / 有答案 / 无答案，默认全部", async () => {
     const value = props();
     await render(value);
