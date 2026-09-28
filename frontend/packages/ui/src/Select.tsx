@@ -283,7 +283,8 @@ export function Select<T extends string = string>({
       >
         {variant === "pill" && label ? <span className="ui-select-key">{label}</span> : null}
         {selected?.dot ? <i className="ui-select-dot" style={{ background: `var(${selected.dot})` }} aria-hidden="true" /> : null}
-        <span className={selected ? "ui-select-value" : "ui-select-value placeholder"}>{selected?.label ?? placeholder}</span>
+        {/* 窄栏里选中项会被省略号截断，悬停时用 title 看全（界面审计「被裁文字要有省略号 + title」）。 */}
+        <span className={selected ? "ui-select-value" : "ui-select-value placeholder"} title={selected?.label ?? placeholder}>{selected?.label ?? placeholder}</span>
         <ChevronDown className="ui-select-chevron" size={14} aria-hidden="true" />
       </button>
       {name ? <input type="hidden" name={name} value={value ?? ""} /> : null}

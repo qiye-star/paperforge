@@ -388,7 +388,7 @@ export function QuestionEditor({
         </label>
       </div>
 
-      <div className="two-fields">
+      <div className="two-fields two-fields-even">
         <label className="edit-field">
           <span>题型</span>
           <Select

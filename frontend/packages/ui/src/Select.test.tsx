@@ -176,4 +176,18 @@ describe("Select", () => {
     expect(trigger.hasAttribute("data-asset-role-select")).toBe(true);
     expect(trigger.dataset.kind).toBe("role");
   });
+
+  it("显示值带 title（窄栏里被省略号截断时能悬停看全）；没选时是占位文字", async () => {
+    view = createUiMount();
+    await view.render(<Controlled />);
+    expect(findSelect("题型").querySelector(".ui-select-value")?.getAttribute("title")).toBe("全部");
+    await pickOption(findSelect("题型"), "多选题");
+    expect(findSelect("题型").querySelector(".ui-select-value")?.getAttribute("title")).toBe("多选题");
+    await view.unmount();
+    view = createUiMount();
+    await view.render(<Select value={null} options={TYPES} placeholder="添加知识点" ariaLabel="知识点" onChange={vi.fn()} />);
+    const empty = findSelect("知识点").querySelector(".ui-select-value");
+    expect(empty?.classList.contains("placeholder")).toBe(true);
+    expect(empty?.getAttribute("title")).toBe("添加知识点");
+  });
 });
