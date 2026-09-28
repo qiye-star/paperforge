@@ -13,6 +13,8 @@
 .brand { display: inline-flex; align-items: center; color: var(--text); border-radius: var(--radius); }
 .brand-lockup { display: inline-flex; align-items: center; gap: 10px; color: inherit; }
 .brand-mark, .brand-wordmark { display: block; flex: none; }
+.brand-mark .brand-loop { fill: none; stroke: var(--brand-loop); }
+.brand-mark .brand-bar { fill: var(--brand-bar); }
 .app-header-divider { width: 1px; height: 18px; background: var(--line); }
 .app-header-mode { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-3); font-size: 12px; }
 .app-header-end { margin-left: auto; display: flex; align-items: center; gap: 16px; }

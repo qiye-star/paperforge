@@ -141,3 +141,49 @@ h1, h2, h3, h4 { font-weight: 600; }
 /* 危险操作按钮（确认框里的「删除」等）：红圈规则的危险操作例外（09b 规格 §5.2 末条），文字用朱红 */
 .btn-danger-soft { border-color: var(--attention-line); background: var(--surface); color: var(--attention-text); }
 .btn-danger-soft:hover { border-color: var(--attention); color: var(--attention); }
+
+/* ---- 09c §2.5、§三：隐藏、磨砂、光斑、减少动态效果 / 透明度、补齐的按钮与类别色 ---- */
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--text); }
+.num, .ui-count { font-variant-numeric: tabular-nums; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.glass { background: var(--chrome-glass); -webkit-backdrop-filter: blur(22px) saturate(1.8); backdrop-filter: blur(22px) saturate(1.8); }
+.glass-bar { background: var(--bar-glass); -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); }
+.glass-float { background: var(--float-glass); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .glass-bar, .glass-float { background: var(--surface); }
+  .ambient { display: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .glass-bar, .glass-float { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .ambient { display: none; }
+}
+html.no-glass .glass, html.no-glass .glass-bar, html.no-glass .glass-float { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.no-glass .ambient { display: none; }
+
+.ambient { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.orb { position: absolute; border-radius: 50%; filter: blur(64px); opacity: var(--orb-a); }
+.orb.o1 { width: 460px; height: 460px; left: -180px; top: -170px; background: var(--orb-1, var(--orb-blue)); transition: background-color .9s var(--ease-out); }
+.orb.o2 { width: 320px; height: 320px; left: -200px; top: 460px; background: var(--orb-2); opacity: var(--orb-2-a); }
+.orb.o3 { width: 560px; height: 240px; left: 280px; top: -190px; background: var(--orb-3); opacity: calc(var(--orb-a) * .8); }
+
+.btn-sm { height: 28px; padding: 0 10px; font-size: 13px; gap: 5px; }
+.btn-danger-solid { border-color: var(--attention); background: var(--attention); color: var(--on-primary); }
+.btn-danger-solid:hover { filter: brightness(.92); border-color: var(--attention); color: var(--on-primary); }
+.linkish { border: 0; padding: 0; background: none; color: var(--primary); font-weight: 500; cursor: pointer; }
+.linkish:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.k-blue { background: var(--c-blue-soft); color: var(--c-blue); }
+.k-teal { background: var(--c-teal-soft); color: var(--c-teal); }
+.k-violet { background: var(--c-violet-soft); color: var(--c-violet); }
+.k-plum { background: var(--c-plum-soft); color: var(--c-plum); }
+.k-olive { background: var(--c-olive-soft); color: var(--c-olive); }
+.k-sky { background: var(--c-sky-soft); color: var(--c-sky); }
+.k-slate { background: var(--c-slate-soft); color: var(--c-slate); }
+
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}

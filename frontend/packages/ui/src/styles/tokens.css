@@ -1,55 +1,53 @@
 /*
- * 09b §1：设计令牌（决策 45~47）。其余样式文件只引用这里的变量，不写死颜色。
- * 数值与对比度见 docs/rebuild/09b-视觉改版与品牌.md 第一节；设计稿是设计画布「卷匠」页。
+ * 09c §二：设计令牌第二版（决策 45、46、48、49、50）。其余样式只引用这里的变量，不写死颜色。
+ * 顺序：浅色（:root）→ 跟随系统的深色（JS 跑之前就对）→ 显式深色 → 打印强制浅色。两套同名。
+ * 数值与对比度见 docs/rebuild/09c-组件动效与深色模式.md 第二节；设计稿 docs/rebuild/09c-样张.html。
  */
 :root {
-  /* 主色：藏青 */
-  --primary: #1E4F91;
-  --primary-hover: #173F75;
-  --primary-soft: #EAF0F8;
-  --primary-line: #C9D8EE;
-  --primary-ring: rgba(30, 79, 145, .16);
-  --on-primary: #FFFFFF;
+  color-scheme: light;
+  /* ---- 颜色：浅色 ---- */
+  --primary: #1E4F91; --primary-hover: #173F75; --primary-fill: #1E4F91; --primary-fill-hover: #173F75;
+  --primary-soft: #EAF0F8; --primary-line: #C9D8EE; --primary-ring: rgba(30, 79, 145, .18); --on-primary: #FFFFFF;
+  --attention: #B03A24; --attention-text: #9A3220; --attention-soft: #FBEDEA; --attention-line: #EBCDC6;
+  --notice: #A15C07; --notice-soft: #FDF6EC; --notice-line: #F0D6AE;
+  --success: #2B7A4B; --success-soft: #E7F4EC; --success-line: #BFE1CC;
+  --text: #1F2329; --text-2: #4E5561; --text-3: #646A73; --placeholder: #8A9099;
+  --bg: #F2F3F5; --surface: #FFFFFF; --surface-2: #F7F8FA; --surface-3: #E9EBEE;
+  --line: #E3E5E8; --line-2: #EEF0F2; --line-strong: #C9CDD4; --line-hover: #AEB4BD;
+  --row-hover: #FAFBFC; --row-selected: #F3F7FC;
+  --chrome-glass: rgba(255, 255, 255, .56); --chrome-line: rgba(31, 35, 41, .08); --chrome-hover: rgba(31, 35, 41, .05);
+  --bar-glass: rgba(242, 243, 245, .70); --float-glass: rgba(255, 255, 255, .74);
+  --scrim: rgba(31, 35, 41, .32); --scrim-soft: rgba(31, 35, 41, .16); --drop-scrim: rgba(242, 243, 245, .88);
+  --scan-desk: #E4E7EB; --scan-paper: #FFFFFF; --scan-ink: #23262B; --scan-line: #E4E6E9;
+  --switch-off: #B9BFC7;
+  --shadow-1: 0 1px 2px rgba(31, 35, 41, .08);
+  --shadow-pop: 0 10px 28px -6px rgba(31, 35, 41, .20), 0 2px 6px rgba(31, 35, 41, .06);
+  --shadow-float: 0 18px 44px -12px rgba(31, 35, 41, .30), 0 2px 8px rgba(31, 35, 41, .08);
+  --orb-a: .36; --orb-2-a: .36;
+  --c-blue: #2563B8; --c-blue-soft: #EAF1FB; --c-teal: #0A6E67; --c-teal-soft: #E3F3F1;
+  --c-violet: #6A4CC0; --c-violet-soft: #F0ECFA; --c-plum: #984083; --c-plum-soft: #F7EBF4;
+  --c-olive: #5F7418; --c-olive-soft: #F1F4E2; --c-sky: #07698F; --c-sky-soft: #E3F2F8;
+  --c-slate: #4E5561; --c-slate-soft: #E9EBEE;
+  --brand-loop: #B03A24; --brand-bar: #1E4F91;
 
-  /* 红圈：只表示「需要老师处理」（决策 46） */
-  --attention: #B03A24;
-  --attention-text: #9A3220;
-  --attention-soft: #FBEDEA;
-  --attention-line: #EBCDC6;
+  /* ---- 光斑色（两套相同；深色只调不透明度） ---- */
+  --orb-blue: #3B7BD9; --orb-teal: #12A092; --orb-violet: #7B5CD6; --orb-plum: #C0589F;
+  --orb-olive: #7C9A2A; --orb-sky: #2A9BCB; --orb-slate: #7C8796;
+  --orb-2: #8B6BE0; --orb-3: #38A6DA;
 
-  /* 系统提示：同名、同内容、排队、等待模型 */
-  --notice: #A15C07;
-  --notice-soft: #FDF6EC;
-  --notice-line: #F0D6AE;
-
-  /* 文字与底 */
-  --text: #1F2329;
-  --text-2: #4E5561;
-  --text-3: #646A73;
-  --placeholder: #8A9099;
-  --bg: #F2F3F5;
-  --surface: #FFFFFF;
-  --surface-2: #F7F8FA;
-  --surface-3: #E9EBEE;
-  --line: #E3E5E8;
-  --line-2: #EEF0F2;
-  --line-strong: #C9CDD4;
-
-  /* 字体：只用系统字体栈，不请求外部字体（决策 47） */
+  /* ---- 不随主题变的：字体、形状、动效、布局 ---- */
   --font-ui: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", "Hiragino Sans GB", system-ui, sans-serif;
   --font-paper: "Times New Roman", "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
   --font-mono: "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  --radius: 6px; --radius-card: 8px; --radius-lg: 12px;
+  --dur-1: 120ms; --dur-2: 180ms; --dur-3: 240ms; --dur-4: 320ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-in-out: cubic-bezier(.6, 0, .2, 1); --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --topbar-h: 56px;
 
-  --radius: 6px;
-  --radius-card: 8px;
-  --shadow-1: 0 1px 2px rgba(31, 35, 41, .08);
-  --shadow-pop: 0 8px 24px rgba(31, 35, 41, .16);
-
-  /* 09b §1.3：旧变量映射——legacy.css 与旧规则里的引用自动换色 */
+  /* ---- 09b §1.3 旧变量映射（保留；--paper 已无引用，名字让给 --scan-* 以外的将来用途，不再映射） ---- */
   --ink: var(--text);
   --navy: var(--text);
   --muted: var(--text-3);
-  --paper: var(--bg);
   --green: var(--primary);
   --green-dark: var(--primary-hover);
   --green-soft: var(--primary-soft);
@@ -64,3 +62,94 @@
   --surface-raised: var(--surface);
   --surface-sunken: var(--surface-2);
 }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --primary: #7AA8EE; --primary-hover: #9ABDF3; --primary-fill: #3B74CF; --primary-fill-hover: #4A82DA;
+    --primary-soft: rgba(122, 168, 238, .14); --primary-line: rgba(122, 168, 238, .36); --primary-ring: rgba(122, 168, 238, .30); --on-primary: #FFFFFF;
+    --attention: #F07C63; --attention-text: #F39A86; --attention-soft: rgba(240, 124, 99, .14); --attention-line: rgba(240, 124, 99, .38);
+    --notice: #E3A955; --notice-soft: rgba(227, 169, 85, .14); --notice-line: rgba(227, 169, 85, .36);
+    --success: #5DC28C; --success-soft: rgba(93, 194, 140, .14); --success-line: rgba(93, 194, 140, .34);
+    --text: #E6E8EB; --text-2: #B9BFC8; --text-3: #8D94A0; --placeholder: #6C737E;
+    --bg: #0F1115; --surface: #171A1F; --surface-2: #1C2026; --surface-3: #262B33;
+    --line: #2A2F37; --line-2: #21252C; --line-strong: #3A404A; --line-hover: #4A515C;
+    --row-hover: #1B1F25; --row-selected: #1B2432;
+    --chrome-glass: rgba(23, 26, 31, .52); --chrome-line: rgba(255, 255, 255, .07); --chrome-hover: rgba(255, 255, 255, .06);
+    --bar-glass: rgba(15, 17, 21, .66); --float-glass: rgba(30, 34, 40, .76);
+    --scrim: rgba(0, 0, 0, .55); --scrim-soft: rgba(0, 0, 0, .34); --drop-scrim: rgba(15, 17, 21, .88);
+    --scan-desk: #0B0D10; --scan-paper: #F4F4F2; --scan-ink: #23262B; --scan-line: #DFE0E2;
+    --switch-off: #3A404A;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .40);
+    --shadow-pop: 0 12px 32px -8px rgba(0, 0, 0, .60), 0 2px 6px rgba(0, 0, 0, .35);
+    --shadow-float: 0 20px 48px -12px rgba(0, 0, 0, .70), 0 2px 10px rgba(0, 0, 0, .40);
+    --orb-a: .40; --orb-2-a: .24;
+    --c-blue: #7AA8EE; --c-blue-soft: rgba(122, 168, 238, .14); --c-teal: #4CC3B7; --c-teal-soft: rgba(76, 195, 183, .14);
+    --c-violet: #A994F0; --c-violet-soft: rgba(169, 148, 240, .15); --c-plum: #DB8FCB; --c-plum-soft: rgba(219, 143, 203, .14);
+    --c-olive: #AFC45E; --c-olive-soft: rgba(175, 196, 94, .14); --c-sky: #5BC0EA; --c-sky-soft: rgba(91, 192, 234, .14);
+    --c-slate: #AEB5BF; --c-slate-soft: rgba(174, 181, 191, .12);
+    --brand-loop: #E8735B; --brand-bar: #FFFFFF;
+  }
+}
+
+:root[data-theme="dark"] {
+  /* 与上面 @media 里的深色全套逐字相同——改一处必须改两处（T15 的扫描脚本会比对） */
+  color-scheme: dark;
+  --primary: #7AA8EE; --primary-hover: #9ABDF3; --primary-fill: #3B74CF; --primary-fill-hover: #4A82DA;
+  --primary-soft: rgba(122, 168, 238, .14); --primary-line: rgba(122, 168, 238, .36); --primary-ring: rgba(122, 168, 238, .30); --on-primary: #FFFFFF;
+  --attention: #F07C63; --attention-text: #F39A86; --attention-soft: rgba(240, 124, 99, .14); --attention-line: rgba(240, 124, 99, .38);
+  --notice: #E3A955; --notice-soft: rgba(227, 169, 85, .14); --notice-line: rgba(227, 169, 85, .36);
+  --success: #5DC28C; --success-soft: rgba(93, 194, 140, .14); --success-line: rgba(93, 194, 140, .34);
+  --text: #E6E8EB; --text-2: #B9BFC8; --text-3: #8D94A0; --placeholder: #6C737E;
+  --bg: #0F1115; --surface: #171A1F; --surface-2: #1C2026; --surface-3: #262B33;
+  --line: #2A2F37; --line-2: #21252C; --line-strong: #3A404A; --line-hover: #4A515C;
+  --row-hover: #1B1F25; --row-selected: #1B2432;
+  --chrome-glass: rgba(23, 26, 31, .52); --chrome-line: rgba(255, 255, 255, .07); --chrome-hover: rgba(255, 255, 255, .06);
+  --bar-glass: rgba(15, 17, 21, .66); --float-glass: rgba(30, 34, 40, .76);
+  --scrim: rgba(0, 0, 0, .55); --scrim-soft: rgba(0, 0, 0, .34); --drop-scrim: rgba(15, 17, 21, .88);
+  --scan-desk: #0B0D10; --scan-paper: #F4F4F2; --scan-ink: #23262B; --scan-line: #DFE0E2;
+  --switch-off: #3A404A;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .40);
+  --shadow-pop: 0 12px 32px -8px rgba(0, 0, 0, .60), 0 2px 6px rgba(0, 0, 0, .35);
+  --shadow-float: 0 20px 48px -12px rgba(0, 0, 0, .70), 0 2px 10px rgba(0, 0, 0, .40);
+  --orb-a: .40; --orb-2-a: .24;
+  --c-blue: #7AA8EE; --c-blue-soft: rgba(122, 168, 238, .14); --c-teal: #4CC3B7; --c-teal-soft: rgba(76, 195, 183, .14);
+  --c-violet: #A994F0; --c-violet-soft: rgba(169, 148, 240, .15); --c-plum: #DB8FCB; --c-plum-soft: rgba(219, 143, 203, .14);
+  --c-olive: #AFC45E; --c-olive-soft: rgba(175, 196, 94, .14); --c-sky: #5BC0EA; --c-sky-soft: rgba(91, 192, 234, .14);
+  --c-slate: #AEB5BF; --c-slate-soft: rgba(174, 181, 191, .12);
+  --brand-loop: #E8735B; --brand-bar: #FFFFFF;
+}
+
+/* 打印永远浅色（决策 49）：选择器覆盖上面三种情况，放在最后按顺序胜出。与 :root 的浅色全套逐字相同。 */
+@media print {
+  :root, :root:not([data-theme="light"]), :root[data-theme="dark"] {
+    color-scheme: light;
+    --primary: #1E4F91; --primary-hover: #173F75; --primary-fill: #1E4F91; --primary-fill-hover: #173F75;
+    --primary-soft: #EAF0F8; --primary-line: #C9D8EE; --primary-ring: rgba(30, 79, 145, .18); --on-primary: #FFFFFF;
+    --attention: #B03A24; --attention-text: #9A3220; --attention-soft: #FBEDEA; --attention-line: #EBCDC6;
+    --notice: #A15C07; --notice-soft: #FDF6EC; --notice-line: #F0D6AE;
+    --success: #2B7A4B; --success-soft: #E7F4EC; --success-line: #BFE1CC;
+    --text: #1F2329; --text-2: #4E5561; --text-3: #646A73; --placeholder: #8A9099;
+    --bg: #F2F3F5; --surface: #FFFFFF; --surface-2: #F7F8FA; --surface-3: #E9EBEE;
+    --line: #E3E5E8; --line-2: #EEF0F2; --line-strong: #C9CDD4; --line-hover: #AEB4BD;
+    --row-hover: #FAFBFC; --row-selected: #F3F7FC;
+    --chrome-glass: rgba(255, 255, 255, .56); --chrome-line: rgba(31, 35, 41, .08); --chrome-hover: rgba(31, 35, 41, .05);
+    --bar-glass: rgba(242, 243, 245, .70); --float-glass: rgba(255, 255, 255, .74);
+    --scrim: rgba(31, 35, 41, .32); --scrim-soft: rgba(31, 35, 41, .16); --drop-scrim: rgba(242, 243, 245, .88);
+    --scan-desk: #E4E7EB; --scan-paper: #FFFFFF; --scan-ink: #23262B; --scan-line: #E4E6E9;
+    --switch-off: #B9BFC7;
+    --shadow-1: 0 1px 2px rgba(31, 35, 41, .08);
+    --shadow-pop: 0 10px 28px -6px rgba(31, 35, 41, .20), 0 2px 6px rgba(31, 35, 41, .06);
+    --shadow-float: 0 18px 44px -12px rgba(31, 35, 41, .30), 0 2px 8px rgba(31, 35, 41, .08);
+    --orb-a: .36; --orb-2-a: .36;
+    --c-blue: #2563B8; --c-blue-soft: #EAF1FB; --c-teal: #0A6E67; --c-teal-soft: #E3F3F1;
+    --c-violet: #6A4CC0; --c-violet-soft: #F0ECFA; --c-plum: #984083; --c-plum-soft: #F7EBF4;
+    --c-olive: #5F7418; --c-olive-soft: #F1F4E2; --c-sky: #07698F; --c-sky-soft: #E3F2F8;
+    --c-slate: #4E5561; --c-slate-soft: #E9EBEE;
+    --brand-loop: #B03A24; --brand-bar: #1E4F91;
+  }
+}
+
+/* 标志的固定配色（BrandMark tone="light" | "dark"，例如以后印在固定底色上的场合） */
+.brand-tone-light { --brand-loop: #B03A24; --brand-bar: #1E4F91; }
+.brand-tone-dark { --brand-loop: #E8735B; --brand-bar: #FFFFFF; }

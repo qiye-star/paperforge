@@ -9,6 +9,9 @@
  *
  * docs/rebuild/09b（视觉改版与品牌）：BrandMark / BrandLockup（标志「圈题」与字标）、QuestionNumber（红圈题号）；
  * AppShell 改为顶栏 + 分组侧栏；删掉 ClickSpark / GlareHover / BentoCard / DotGridBackdrop 四个特效组件。
+ *
+ * docs/rebuild/09c（组件动效与深色模式）T1：令牌第二版（浅色 / 深色 / 打印）与外观偏好运行时
+ * （storage / theme / useTheme），Brand.tsx 改为读令牌而非写死颜色。
  */
 
 export const JIANTI_UI_PACKAGE_READY = true;
@@ -21,5 +24,8 @@ export * from "./MathText";
 export * from "./NavItem.types";
 export * from "./PlaceholderPage";
 export * from "./QuestionNumber";
+export * from "./storage";
 export * from "./teacherMode";
+export * from "./theme";
 export * from "./useEducationScope";
+export * from "./useTheme";
