@@ -74,6 +74,46 @@ describe("createAutosaveScheduler", () => {
     expect(save).toHaveBeenCalledTimes(2);
   });
 
+  it("保存中 markDirty → flush → 等到第二次保存完成才 resolve", async () => {
+    const firstSave = createDeferred<void>();
+    const secondSave = createDeferred<void>();
+    const save = vi.fn().mockImplementationOnce(() => firstSave.promise).mockImplementationOnce(() => secondSave.promise);
+    const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
+
+    scheduler.markDirty();
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+    expect(save).toHaveBeenCalledTimes(1); // 第一次保存已经发起，还没完成
+
+    scheduler.markDirty(); // 保存进行中又变脏
+
+    let flushResolved = false;
+    const flushPromise = scheduler.flush().then(() => {
+      flushResolved = true;
+    });
+
+    // flush 应该在等第一次保存，不会撇下它直接开始第二次。
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(flushResolved).toBe(false);
+
+    firstSave.resolve();
+    await vi.advanceTimersByTimeAsync(0); // 让第一次保存的完成传播
+
+    // 第一次保存一结束，flush 立刻发起第二次——不必等一个整周期。
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(flushResolved).toBe(false); // 第二次还没完成，flush 不该提前 resolve
+
+    secondSave.resolve();
+    await flushPromise;
+
+    expect(flushResolved).toBe(true);
+    expect(save).toHaveBeenCalledTimes(2);
+
+    // flush 完成后不再脏、也没有残留的定时器，继续推进不会再存。
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS * 2);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
   it("save 失败后下个周期重试，且保留脏标记", async () => {
     const save = vi.fn().mockRejectedValueOnce(new Error("network down")).mockResolvedValueOnce(undefined);
     const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
@@ -115,6 +155,28 @@ describe("createAutosaveScheduler", () => {
 
     scheduler.markDirty();
     scheduler.dispose();
+
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS * 2);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("dispose() 后 flush() 不会保存", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
+
+    scheduler.markDirty();
+    scheduler.dispose();
+    await scheduler.flush();
+
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("dispose() 后 markDirty() 不会再排出保存", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
+
+    scheduler.dispose();
+    scheduler.markDirty();
 
     await vi.advanceTimersByTimeAsync(INTERVAL_MS * 2);
     expect(save).not.toHaveBeenCalled();

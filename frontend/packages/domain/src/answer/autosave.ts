@@ -30,6 +30,9 @@ export function createAutosaveScheduler(opts: CreateAutosaveSchedulerOptions): A
   let saving = false;
   let disposed = false;
   let timerHandle: unknown = null;
+  // 正在进行中的那次 `save()`（含它的错误处理，不含 `performSave` 自己的 finally 调度）；
+  // `flush()` 撞上进行中的保存时等它，而不是撇下它直接开始第二次保存。
+  let inFlight: Promise<void> | null = null;
 
   function clearScheduled(): void {
     if (timerHandle !== null) {
@@ -53,13 +56,20 @@ export function createAutosaveScheduler(opts: CreateAutosaveSchedulerOptions): A
     if (disposed) return;
     saving = true;
     dirty = false;
+    const attempt = (async () => {
+      try {
+        await save();
+      } catch {
+        // 保存失败：保留脏标记，等下一个周期（由下面的 finally 里的 scheduleIfNeeded）重试。
+        dirty = true;
+      }
+    })();
+    inFlight = attempt;
     try {
-      await save();
-    } catch {
-      // 保存失败：保留脏标记，等下一个周期（由 finally 里的 scheduleIfNeeded）重试。
-      dirty = true;
+      await attempt;
     } finally {
       saving = false;
+      if (inFlight === attempt) inFlight = null;
       if (!disposed) scheduleIfNeeded();
     }
   }
@@ -73,7 +83,15 @@ export function createAutosaveScheduler(opts: CreateAutosaveSchedulerOptions): A
     async flush() {
       if (disposed) return;
       clearScheduled();
-      if (!dirty || saving) return;
+      if (saving && inFlight) {
+        // 等正在进行中的那次保存结束——不撇下它、也不让新变的内容白白多等一个整周期。
+        await inFlight;
+        if (disposed) return;
+        // 上面等待期间，performSave 的 finally 可能已经因为仍然脏而重新排了一次定时器；
+        // flush 要立即处理，不留给定时器。
+        clearScheduled();
+      }
+      if (!dirty) return;
       await performSave();
     },
     dispose() {

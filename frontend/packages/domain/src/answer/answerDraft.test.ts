@@ -22,7 +22,8 @@ describe("diffDrafts", () => {
 
   it("choiceKeys 顺序不同但集合相同时算没变", () => {
     const saved = new Map<string, DraftAnswer>([["q1", { questionId: "q1", choiceKeys: ["A", "B"] }]]);
-    const current = new Map<string, DraftAnswer>([["q1", { questionId: "q1", choiceKeys: ["A", "B"] }]]);
+    // current 顺序反过来，但集合还是 {A, B}——不应该被当成变了。
+    const current = new Map<string, DraftAnswer>([["q1", { questionId: "q1", choiceKeys: ["B", "A"] }]]);
 
     expect(diffDrafts(saved, current)).toEqual([]);
   });

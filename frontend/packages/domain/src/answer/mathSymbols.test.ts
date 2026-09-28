@@ -39,6 +39,33 @@ describe("insertSymbol", () => {
     expect(result.text[result.caret]).toBe("}");
   });
 
+  it("n 次根：光标落在方括号里（次数占位符）", () => {
+    const nthRoot = symbolByLabel("n 次根");
+    const result = insertSymbol("", 0, 0, nthRoot);
+
+    expect(result.text).toBe("\\sqrt[]{}");
+    expect(result.text[result.caret - 1]).toBe("[");
+    expect(result.text[result.caret]).toBe("]");
+  });
+
+  it("上标：光标落在花括号里", () => {
+    const sup = symbolByLabel("上标");
+    const result = insertSymbol("x", 1, 1, sup);
+
+    expect(result.text).toBe("x^{}");
+    expect(result.text[result.caret - 1]).toBe("{");
+    expect(result.text[result.caret]).toBe("}");
+  });
+
+  it("下标：光标落在花括号里", () => {
+    const sub = symbolByLabel("下标");
+    const result = insertSymbol("x", 1, 1, sub);
+
+    expect(result.text).toBe("x_{}");
+    expect(result.text[result.caret - 1]).toBe("{");
+    expect(result.text[result.caret]).toBe("}");
+  });
+
   it("空选区（纯光标位置）在原位插入，不吃掉任何文字", () => {
     const pi = symbolByLabel("π");
     const result = insertSymbol("r=", 2, 2, pi);

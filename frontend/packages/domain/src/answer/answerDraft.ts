@@ -3,12 +3,15 @@
 
 export type DraftAnswer = { questionId: string; choiceKeys?: string[]; text?: string };
 
+/** 按集合比较，顺序无关——学生勾选/取消勾选的先后顺序不应该被当成"改动"。 */
 function choiceKeysEqual(a: string[] | undefined, b: string[] | undefined): boolean {
   const ak = a ?? [];
   const bk = b ?? [];
   if (ak.length !== bk.length) return false;
-  for (let i = 0; i < ak.length; i += 1) {
-    if (ak[i] !== bk[i]) return false;
+  const aSorted = [...ak].sort();
+  const bSorted = [...bk].sort();
+  for (let i = 0; i < aSorted.length; i += 1) {
+    if (aSorted[i] !== bSorted[i]) return false;
   }
   return true;
 }
