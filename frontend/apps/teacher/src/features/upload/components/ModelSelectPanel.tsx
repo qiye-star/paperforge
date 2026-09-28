@@ -13,6 +13,7 @@
 import { useEffect } from "react";
 
 import type { ModelProfile } from "@jianti/api-client";
+import { Select } from "@jianti/ui";
 import { Link } from "react-router";
 
 interface ModelSelectPanelProps {
@@ -108,14 +109,16 @@ export function ModelSelectPanel({
         </div>
       </div>
       <div className="upload-model-controls">
-        <select value={selected} onChange={(event) => onSelect(event.target.value)}>
-          {enabled.map((profile) => (
-            <option key={profile.id} value={profile.id}>
-              {profile.displayName}
-              {profile.isMultimodal ? "" : "（非多模态）"}
-            </option>
-          ))}
-        </select>
+        <Select
+          variant="field"
+          ariaLabel="识题模型"
+          value={selected || null}
+          options={enabled.map((profile) => ({
+            value: profile.id,
+            label: profile.displayName + (profile.isMultimodal ? "" : "（非多模态）"),
+          }))}
+          onChange={onSelect}
+        />
       </div>
     </section>
   );

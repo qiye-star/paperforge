@@ -16,11 +16,18 @@
  * `documentId` 是这次上传、还没有题的那份，给它一个审核入口只会误导。
  * 「查看已有的」「用已有的」之后都是**站内导航**（`<Link>` / `useNavigate`）：access token 只在
  * 内存里，整页跳转会把会话一起清掉。
+ *
+ * 09c §6.6：行的外观改成表格行——`StatusMark`｜名称 + 下行（类型小标签 · N 页 · 时间 上传）｜状态词 + 说明
+ * （进度条或提示）｜操作。状态词、说明、按钮文字与顺序全部原样；标记与颜色由 `lib/taskMarks.ts` 决定，
+ * 「查看审核」挪进操作列（待审核行是描边按钮，其余是文字按钮）。
  */
 import type { components } from "@jianti/api-client";
+import { AnimatedItem, CONTENT_KIND_HUE, CONTENT_KIND_LABEL, hueClass, StatusMark } from "@jianti/ui";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
-import { duplicateContentDetail, duplicateNameDetail } from "../lib/duplicateDocument";
+import { duplicateContentDetail, duplicateNameDetail, formatUploadTime } from "../lib/duplicateDocument";
+import { markForTask } from "../lib/taskMarks";
 import { pageContentLockedMessage, type FilePipelineResult, type FileProgress, type PipelineStage } from "../lib/runFilePipeline";
 
 type DocumentStatus = components["schemas"]["DocumentStatus"];
@@ -42,6 +49,8 @@ export interface QueueTask {
   contentKind?: ContentKind | null;
   /** 文档总页数（服务端行有；本地行从 result/progress 取）。 */
   pageCount?: number | null;
+  /** 上传时间（服务端行的 `createdAt`；本地行没有）。 */
+  createdAt?: string | null;
 }
 
 /** 行的视觉分类，决定用哪种边框/底色，也决定"有没有重试按钮"。 */
@@ -240,8 +249,16 @@ const STATE_CLASS: Record<TaskRowState, string> = {
   server: "",
 };
 
+/** 识题进度快照（`qk.documentProgress(id)` 缓存里读出来的），只有服务端 `extracting` 行会有。 */
+export interface ServerProgress {
+  done: number;
+  total: number;
+}
+
 interface UploadTaskRowProps {
   task: QueueTask;
+  /** 在列表里的位置——首次错峰出现的延迟（`AnimatedItem`）。 */
+  index?: number;
   /** `?resume=:documentId` 命中的那一行——加高亮，不做别的。 */
   highlighted?: boolean;
   onRetry?: (fileName: string) => void;
@@ -257,10 +274,62 @@ interface UploadTaskRowProps {
   useExistingPending?: boolean;
   /** 本行的「用已有的」失败了（中文说明，`ApiError.message`）。 */
   useExistingError?: string | null;
+  /** 服务端 `extracting` 行的识题进度（09c §6.6）：有 → 确定进度 +「已识别 x / y 题」；没有 → 不定进度条。 */
+  serverProgress?: ServerProgress | null;
+}
+
+type BarValue = ServerProgress | "indeterminate";
+
+/** 09c §6.6 的进度条。宽度用 `scaleX`（规则 1：只动 transform），不定进度只有循环的 transform 动画。 */
+function ProgressBar({ value }: { value: BarValue }) {
+  if (value === "indeterminate") {
+    return (
+      <div className="upload-task-bar indet" role="progressbar" aria-valuemin={0}>
+        <i />
+      </div>
+    );
+  }
+  const ratio = value.total > 0 ? Math.min(1, Math.max(0, value.done / value.total)) : 0;
+  return (
+    <div className="upload-task-bar" role="progressbar" aria-valuemin={0} aria-valuemax={value.total} aria-valuenow={value.done}>
+      <i style={{ transform: `scaleX(${ratio})` }} />
+    </div>
+  );
+}
+
+/** 本机「渲染页面 / 上传页面」按页数；服务端识题中按快照（没有快照就是不定进度）；其余没有进度条。 */
+function progressOf(task: QueueTask, serverProgress: ServerProgress | null): BarValue | null {
+  const { progress } = task;
+  if (progress && (progress.stage === "rendering" || progress.stage === "uploading_page")) {
+    return progress.pageNumber && progress.pageCount ? { done: progress.pageNumber, total: progress.pageCount } : "indeterminate";
+  }
+  if (!task.result && !progress && task.serverStatus === "extracting") return serverProgress ?? "indeterminate";
+  return null;
+}
+
+/** 行轻闪（09c §6.6）：状态标记换了形，整行底色从 --primary-soft 淡回；1.4s 后去掉 flash 类。 */
+const FLASH_MS = 1400;
+
+function useFlashOnChange(value: string): boolean {
+  const [seen, setSeen] = useState(value);
+  const [flash, setFlash] = useState(false);
+  if (seen !== value) {
+    // 渲染期同步修正状态（与 StatusMark 同一写法）：第一次渲染不闪，之后每次变化闪一次。
+    setSeen(value);
+    setFlash(true);
+  }
+  useEffect(() => {
+    if (!flash) return;
+    // AnimatedItem 不透传 onAnimationEnd（motion 的类型冲突，见 @jianti/ui），所以按动画时长计时去掉。
+    const timer = window.setTimeout(() => setFlash(false), FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [flash, seen]);
+  return flash;
 }
 
 export function UploadTaskRow({
   task,
+  index = 0,
   highlighted = false,
   onRetry,
   retryDisabled = false,
@@ -269,9 +338,17 @@ export function UploadTaskRow({
   onUseExisting,
   useExistingPending = false,
   useExistingError = null,
+  serverProgress = null,
 }: UploadTaskRowProps) {
-  const view = describeTask(task);
-  const classes = ["upload-task", STATE_CLASS[view.state], highlighted ? "is-resumed" : ""]
+  const baseView = describeTask(task);
+  // 有识题快照时，说明换成「已识别 x / y 题」；否则保留 SERVER_STATUS_VIEW.extracting.detail 原文。
+  const view =
+    serverProgress && !task.result && !task.progress && task.serverStatus === "extracting"
+      ? { ...baseView, detail: `已识别 ${serverProgress.done} / ${serverProgress.total} 题` }
+      : baseView;
+  const mark = markForTask(task, view);
+  const flash = useFlashOnChange(mark.kind);
+  const classes = ["upload-task", STATE_CLASS[view.state], highlighted ? "is-resumed" : "", flash ? "flash" : ""]
     .filter(Boolean)
     .join(" ");
 
@@ -279,18 +356,28 @@ export function UploadTaskRow({
     Boolean(onImportAnswers) && Boolean(task.documentId) && task.contentKind === "questions_only";
   const duplicate = view.duplicate ?? null;
   const existingAction = duplicate?.useExisting ?? null;
+  const kind = task.contentKind ?? null;
+  const pages = task.pageCount ?? task.result?.pageCount ?? task.progress?.pageCount ?? null;
+  const uploaded = formatUploadTime(task.createdAt);
+  const progress = progressOf(task, serverProgress);
 
   return (
-    <li className={classes} aria-current={highlighted ? "true" : undefined}>
-      <span className="upload-task-icon" aria-hidden="true">
-        {view.state === "failed" || view.state === "locked" ? "!" : view.state === "ok" || view.state === "deduped" ? "✓" : "·"}
-      </span>
+    <AnimatedItem as="li" index={index} className={classes} aria-current={highlighted ? "true" : undefined}>
+      <StatusMark kind={mark.kind} label={mark.label} />
       <div className="upload-task-body">
-        <strong>{task.fileName}</strong>
+        <strong title={task.fileName}>{task.fileName}</strong>
+        <small className="upload-task-sub">
+          {kind ? <span className={`upload-task-kind ${hueClass(CONTENT_KIND_HUE[kind])}`}>{CONTENT_KIND_LABEL[kind]}</span> : null}
+          {pages ? <span>{pages} 页</span> : null}
+          {uploaded ? <span>{uploaded} 上传</span> : null}
+        </small>
+      </div>
+      <div className="upload-task-status">
         <small>
-          <span className={`upload-task-state ${view.state}`}>{view.label}</span>
+          <span className={`upload-task-state ${view.state} tone-${mark.tone}`}>{view.label}</span>
           {view.detail ? <span className="upload-task-detail">{view.detail}</span> : null}
         </small>
+        {progress ? <ProgressBar value={progress} /> : null}
         {view.note ? <em className="upload-task-note">{view.note}</em> : null}
         {useExistingError && existingAction ? (
           <em className="upload-task-note upload-task-action-error" role="alert">
@@ -300,14 +387,14 @@ export function UploadTaskRow({
       </div>
       <div className="upload-task-actions">
         {duplicate?.viewExistingId ? (
-          <Link className="upload-task-existing" to={`/documents/${duplicate.viewExistingId}/review`}>
+          <Link className="btn btn-sm upload-task-existing" to={`/documents/${duplicate.viewExistingId}/review`}>
             查看已有的
           </Link>
         ) : null}
         {existingAction && onUseExisting ? (
           <button
             type="button"
-            className="upload-task-use-existing"
+            className="btn btn-sm upload-task-use-existing"
             disabled={useExistingPending}
             onClick={() => onUseExisting({ fileName: task.fileName, ...existingAction })}
           >
@@ -317,7 +404,7 @@ export function UploadTaskRow({
         {duplicate?.allowDuplicateLabel && onAllowDuplicate ? (
           <button
             type="button"
-            className="upload-task-force"
+            className="btn btn-sm upload-task-force"
             disabled={retryDisabled || useExistingPending}
             onClick={() => onAllowDuplicate(task.fileName)}
           >
@@ -327,7 +414,7 @@ export function UploadTaskRow({
         {view.retryable && onRetry ? (
           <button
             type="button"
-            className="upload-task-retry"
+            className="btn btn-sm upload-task-retry"
             disabled={retryDisabled}
             onClick={() => onRetry(task.fileName)}
           >
@@ -337,18 +424,21 @@ export function UploadTaskRow({
         {canImportAnswers && task.documentId ? (
           <button
             type="button"
-            className="upload-task-import"
+            className="btn btn-sm upload-task-import"
             onClick={() => onImportAnswers?.(task.documentId as string)}
           >
             导入答案
           </button>
         ) : null}
+        {task.documentId && !duplicate ? (
+          <Link
+            className={mark.kind === "attention" ? "btn btn-sm upload-task-review" : "linkish upload-task-review"}
+            to={`/documents/${task.documentId}/review`}
+          >
+            查看审核
+          </Link>
+        ) : null}
       </div>
-      {task.documentId && !duplicate ? (
-        <Link className="upload-task-review" to={`/documents/${task.documentId}/review`}>
-          查看审核
-        </Link>
-      ) : null}
-    </li>
+    </AnimatedItem>
   );
 }

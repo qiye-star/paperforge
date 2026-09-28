@@ -4,7 +4,11 @@
  *
  * 只收 PDF——非 PDF 会一路走到流水线里当"损坏 PDF"失败，不如在这里过滤掉。过滤掉的数量会
  * 显示出来，避免"拖了 5 个只有 3 个进了队列"的静默吞文件。
+ *
+ * 09c §6.4：放进导入面板左栏；「↑」换成圈题标志，「原卷与页面图先落盘」那一行挪到导入面板底栏。
+ * 整页拖放由页面的 `DropOverlay` 接，这里的拖放只是拖到框里的那一种。
  */
+import { LoopMark } from "@jianti/ui";
 import { useState, type ChangeEvent, type DragEvent } from "react";
 
 interface UploadDropzoneProps {
@@ -51,12 +55,9 @@ export function UploadDropzone({ onFiles, disabled = false }: UploadDropzoneProp
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
       >
-        <span className="upload-symbol" aria-hidden="true">
-          ↑
-        </span>
+        <LoopMark size={44} bars className="upload-symbol" />
         <strong>拖入 PDF，或点击选择文件</strong>
         <p>支持批量选择，最多 100 份；同一份文件重复上传会被自动去重。</p>
-        <span className="upload-reliability">原卷与页面图先落盘，模型没配好也不丢</span>
         <input
           type="file"
           accept="application/pdf,.pdf"
