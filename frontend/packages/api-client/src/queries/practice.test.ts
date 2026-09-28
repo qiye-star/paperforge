@@ -60,6 +60,7 @@ const PRACTICE_OPTIONS: PracticeOptions = {
 const PRACTICE_SUMMARY: PracticeSummary = {
   id: "ps-1",
   mode: "by_tag",
+  status: "in_progress",
   startedAt: "2026-01-01T00:00:00Z",
   finishedAt: null,
   score: null,
@@ -69,10 +70,12 @@ const PRACTICE_SUMMARY: PracticeSummary = {
 const PRACTICE_SESSION: PracticeSession = {
   id: "ps-1",
   mode: "by_tag",
+  status: "in_progress",
   startedAt: "2026-01-01T00:00:00Z",
   finishedAt: null,
   questions: [],
   results: null,
+  answers: null,
 };
 
 describe("fetchPracticeOptions", () => {

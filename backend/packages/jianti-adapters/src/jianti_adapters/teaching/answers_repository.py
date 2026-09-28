@@ -23,8 +23,11 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, Integer, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.compiler import SQLCompiler
+from sqlalchemy.sql.functions import FunctionElement
 
 from jianti_adapters.db.models.teaching import Assignment, AssignmentItem, Submission, SubmissionAnswer
 from jianti_adapters.teaching.assignments_repository import load_items
@@ -68,12 +71,77 @@ class MySubmission:
         )
 
 
+class _array_length(FunctionElement[int]):  # noqa: N801 —— SQLAlchemy 自定义函数的惯用小写命名
+    """文本数组列的元素个数（空数组 / NULL → 0）。``TEXT_ARRAY`` 在 PostgreSQL 是原生 ``text[]``、
+    在 SQLite（api 测试）是 JSON 文本，两边的取长度函数不同。
+    """
+
+    type = Integer()
+    inherit_cache = True
+
+
+@compiles(_array_length, "postgresql")
+def _array_length_pg(element: _array_length, compiler: SQLCompiler, **kw: Any) -> str:
+    return f"COALESCE(cardinality({compiler.process(element.clauses, **kw)}), 0)"
+
+
+@compiles(_array_length, "sqlite")
+def _array_length_sqlite(element: _array_length, compiler: SQLCompiler, **kw: Any) -> str:
+    # JSON 'null' / 非数组 → 0；SQL NULL → NULL，再 COALESCE 成 0。
+    return f"COALESCE(json_array_length({compiler.process(element.clauses, **kw)}), 0)"
+
+
+def answered_condition() -> ColumnElement[bool]:
+    """这道题「已有作答内容」：选项非空 / 文字非空白 / 照片非空，任一即算。
+
+    与交卷时的口径一致（``submission_service._has_content``；保存草稿时只含空白的文字已清成 ``NULL``，
+    这里再 ``trim`` 一次兜底）。前端作答页的 ``isAnswered`` 还把只有空分隔符「；」的填空算未答——前端
+    ``joinBlanks`` 在每个空都没填时存空串，这种文字不会落库，两边口径因此一致。
+    """
+    return (
+        (_array_length(SubmissionAnswer.choice_keys) > 0)
+        | (func.coalesce(func.trim(SubmissionAnswer.answer_text), "") != "")
+        | (_array_length(SubmissionAnswer.image_keys) > 0)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class MySubmissionSummary:
+    """「我的作业」列表的一行：提交 + 作业，外加题数与本人已答题数（进度环用）。"""
+
+    record: MySubmission
+    #: 这份作业的题数（``assignment_items`` 行数）。
+    question_count: int
+    #: 本人已有作答内容的题数（``answered_condition``）。
+    answered_count: int
+
+
 async def list_my_submissions(
     session: AsyncSession, *, tenant_id: UUID, student_id: UUID
-) -> list[MySubmission]:
-    """当前学生的全部提交，按截止时间升序、没有截止时间的排后（同截止时间按布置时间新的在前）。一条查询。"""
+) -> list[MySubmissionSummary]:
+    """当前学生的全部提交，按截止时间升序、没有截止时间的排后（同截止时间按布置时间新的在前）。
+
+    一条查询：题数与已答题数是两个关联标量子查询（``assignment_items`` 按作业、``submission_answers``
+    按提交计数），不按作业逐个回查。
+    """
+    question_count = (
+        select(func.count())
+        .select_from(AssignmentItem)
+        .where(
+            AssignmentItem.tenant_id == tenant_id, AssignmentItem.assignment_id == Submission.assignment_id
+        )
+        .correlate(Submission)
+        .scalar_subquery()
+    )
+    answered_count = (
+        select(func.count())
+        .select_from(SubmissionAnswer)
+        .where(SubmissionAnswer.submission_id == Submission.id, answered_condition())
+        .correlate(Submission)
+        .scalar_subquery()
+    )
     rows = await session.execute(
-        select(Submission, Assignment)
+        select(Submission, Assignment, question_count, answered_count)
         .join(Assignment, Assignment.id == Submission.assignment_id)
         .where(Submission.tenant_id == tenant_id, Submission.student_id == student_id)
         .order_by(
@@ -84,7 +152,12 @@ async def list_my_submissions(
         )
     )
     return [
-        MySubmission(submission=submission, assignment=assignment) for submission, assignment in rows.all()
+        MySubmissionSummary(
+            record=MySubmission(submission=submission, assignment=assignment),
+            question_count=int(questions or 0),
+            answered_count=int(answered or 0),
+        )
+        for submission, assignment, questions, answered in rows.all()
     ]
 
 
@@ -365,7 +438,9 @@ __all__ = [
     "UNSET",
     "AnswerDraft",
     "MySubmission",
+    "MySubmissionSummary",
     "answer_payload",
+    "answered_condition",
     "attach_image",
     "aware",
     "detach_image",

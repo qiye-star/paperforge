@@ -27,7 +27,7 @@ from uuid import UUID
 from pydantic import ConfigDict, Field, StringConstraints
 
 from jianti_adapters.db.models.teaching import AssignmentItem, SubmissionAnswer, SubmissionScore
-from jianti_adapters.teaching.answers_repository import MySubmission, answer_payload
+from jianti_adapters.teaching.answers_repository import MySubmission, MySubmissionSummary, answer_payload
 from jianti_adapters.teaching.snapshots import (
     result_snapshot_for_student,
     sign_snapshot_assets,
@@ -134,6 +134,10 @@ class MyAssignmentOut(CamelModel):
     closed: bool
     #: 已过截止时间（不能再作答）。
     past_due: bool
+    #: 这份作业的题数。
+    question_count: int
+    #: 自己已有作答内容的题数（选项非空 / 文字非空白 / 有照片，任一即算；与交卷时的判定同一口径）。
+    answered_count: int
 
 
 class MySubmissionItemOut(CamelModel):
@@ -234,7 +238,8 @@ def view_status(status: SubmissionStatus) -> StudentStatus:
     return student_view_status(status)
 
 
-def my_assignment_out(record: MySubmission, *, now: datetime) -> MyAssignmentOut:
+def my_assignment_out(row: MySubmissionSummary, *, now: datetime) -> MyAssignmentOut:
+    record = row.record
     submission, assignment = record.submission, record.assignment
     published = submission.status is SubmissionStatus.PUBLISHED
     return MyAssignmentOut(
@@ -251,6 +256,8 @@ def my_assignment_out(record: MySubmission, *, now: datetime) -> MyAssignmentOut
         submitted_at=submission.submitted_at,
         closed=record.closed(),
         past_due=record.past_due(now),
+        question_count=row.question_count,
+        answered_count=row.answered_count,
     )
 
 

@@ -5396,6 +5396,10 @@
           "answerMode": {
             "$ref": "#/components/schemas/AnswerMode"
           },
+          "answeredCount": {
+            "title": "Answeredcount",
+            "type": "integer"
+          },
           "assignmentId": {
             "format": "uuid",
             "title": "Assignmentid",
@@ -5424,6 +5428,10 @@
           "pastDue": {
             "title": "Pastdue",
             "type": "boolean"
+          },
+          "questionCount": {
+            "title": "Questioncount",
+            "type": "integer"
           },
           "status": {
             "enum": [
@@ -5479,7 +5487,9 @@
           "maxScore",
           "submittedAt",
           "closed",
-          "pastDue"
+          "pastDue",
+          "questionCount",
+          "answeredCount"
         ],
         "title": "MyAssignmentOut",
         "type": "object"
@@ -6748,6 +6758,60 @@
         "title": "PracticeAnswerIn",
         "type": "object"
       },
+      "PracticeAnswerOut": {
+        "description": "学生交过的一题作答，形状同 ``PracticeAnswerIn``（没作答的题两项都是 ``null``）。",
+        "properties": {
+          "choiceKeys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choicekeys"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "selfJudgedCorrect": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selfjudgedcorrect"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "questionId",
+          "choiceKeys",
+          "text",
+          "selfJudgedCorrect"
+        ],
+        "title": "PracticeAnswerOut",
+        "type": "object"
+      },
       "PracticeCreateIn": {
         "additionalProperties": false,
         "properties": {
@@ -6992,6 +7056,20 @@
       },
       "PracticeSessionOut": {
         "properties": {
+          "answers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PracticeAnswerOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers"
+          },
           "finishedAt": {
             "anyOf": [
               {
@@ -7033,15 +7111,26 @@
             "format": "date-time",
             "title": "Startedat",
             "type": "string"
+          },
+          "status": {
+            "enum": [
+              "in_progress",
+              "awaiting_confirm",
+              "completed"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "mode",
+          "status",
           "startedAt",
           "finishedAt",
           "questions",
-          "results"
+          "results",
+          "answers"
         ],
         "title": "PracticeSessionOut",
         "type": "object"
@@ -7105,11 +7194,21 @@
             "format": "date-time",
             "title": "Startedat",
             "type": "string"
+          },
+          "status": {
+            "enum": [
+              "in_progress",
+              "awaiting_confirm",
+              "completed"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "mode",
+          "status",
           "startedAt",
           "finishedAt",
           "score",
@@ -21710,7 +21809,7 @@
     },
     "/student/assignments": {
       "get": {
-        "description": "只含自己的提交；没关联学生档案返回空列表。分数只在 ``published`` 时给（R1）。",
+        "description": "只含自己的提交；没关联学生档案返回空列表。分数只在 ``published`` 时给（R1）。\n``questionCount`` / ``answeredCount`` 给进度环用：已答 = 选项非空、文字非空白或有照片（同交卷时的判定）。",
         "operationId": "listMyAssignments",
         "parameters": [
           {
@@ -22009,7 +22108,7 @@
     },
     "/student/practice": {
       "get": {
-        "description": "没关联学生档案返回空列表。",
+        "description": "没关联学生档案返回空列表。``status``：``in_progress`` 从未交卷、``awaiting_confirm`` 第一轮已交且有填空\n等自判、``completed`` 已结束。",
         "operationId": "listMyPractice",
         "parameters": [
           {
@@ -22222,7 +22321,7 @@
     },
     "/student/practice/{session_id}": {
       "get": {
-        "description": "题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）。不是自己的练习 → 404。\n出题之后被移出练习可见集合的题（比如改成了私人题）不再显示。",
+        "description": "题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）与 ``answers``（自己交过的作答，\n刷新后停在「等你确认」时回显）。不是自己的练习 → 404。\n出题之后被移出练习可见集合的题（比如改成了私人题）不再显示，结果与作答里也一并去掉。",
         "operationId": "getPracticeSession",
         "parameters": [
           {

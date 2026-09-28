@@ -73,6 +73,8 @@ const MY_ASSIGNMENT: MyAssignment = {
   submittedAt: null,
   closed: false,
   pastDue: false,
+  questionCount: 20,
+  answeredCount: 0,
 };
 
 const MY_SUBMISSION: MySubmission = {

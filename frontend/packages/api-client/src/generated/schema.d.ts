@@ -2327,6 +2327,7 @@ export interface paths {
         /**
          * 我的作业（按截止时间升序，没有截止时间的排后）
          * @description 只含自己的提交；没关联学生档案返回空列表。分数只在 ``published`` 时给（R1）。
+         *     ``questionCount`` / ``answeredCount`` 给进度环用：已答 = 选项非空、文字非空白或有照片（同交卷时的判定）。
          */
         get: operations["listMyAssignments"];
         put?: never;
@@ -2407,7 +2408,8 @@ export interface paths {
         };
         /**
          * 我的练习记录（最近的在前，至多 100 条）
-         * @description 没关联学生档案返回空列表。
+         * @description 没关联学生档案返回空列表。``status``：``in_progress`` 从未交卷、``awaiting_confirm`` 第一轮已交且有填空
+         *     等自判、``completed`` 已结束。
          */
         get: operations["listMyPractice"];
         put?: never;
@@ -2453,8 +2455,9 @@ export interface paths {
         };
         /**
          * 一次练习的题目（交过卷的带结果）
-         * @description 题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）。不是自己的练习 → 404。
-         *     出题之后被移出练习可见集合的题（比如改成了私人题）不再显示。
+         * @description 题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）与 ``answers``（自己交过的作答，
+         *     刷新后停在「等你确认」时回显）。不是自己的练习 → 404。
+         *     出题之后被移出练习可见集合的题（比如改成了私人题）不再显示，结果与作答里也一并去掉。
          */
         get: operations["getPracticeSession"];
         put?: never;
@@ -4967,6 +4970,8 @@ export interface components {
         /** MyAssignmentOut */
         MyAssignmentOut: {
             answerMode: components["schemas"]["AnswerMode"];
+            /** Answeredcount */
+            answeredCount: number;
             /**
              * Assignmentid
              * Format: uuid
@@ -4980,6 +4985,8 @@ export interface components {
             maxScore: number;
             /** Pastdue */
             pastDue: boolean;
+            /** Questioncount */
+            questionCount: number;
             /**
              * Status
              * @enum {string}
@@ -5474,6 +5481,23 @@ export interface components {
             /** Text */
             text?: string | null;
         };
+        /**
+         * PracticeAnswerOut
+         * @description 学生交过的一题作答，形状同 ``PracticeAnswerIn``（没作答的题两项都是 ``null``）。
+         */
+        PracticeAnswerOut: {
+            /** Choicekeys */
+            choiceKeys: string[] | null;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Selfjudgedcorrect */
+            selfJudgedCorrect: boolean | null;
+            /** Text */
+            text: string | null;
+        };
         /** PracticeCreateIn */
         PracticeCreateIn: {
             /**
@@ -5544,6 +5568,8 @@ export interface components {
         };
         /** PracticeSessionOut */
         PracticeSessionOut: {
+            /** Answers */
+            answers: components["schemas"]["PracticeAnswerOut"][] | null;
             /** Finishedat */
             finishedAt: string | null;
             /**
@@ -5560,6 +5586,11 @@ export interface components {
              * Format: date-time
              */
             startedAt: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_progress" | "awaiting_confirm" | "completed";
         };
         /** PracticeSubmitIn */
         PracticeSubmitIn: {
@@ -5585,6 +5616,11 @@ export interface components {
              * Format: date-time
              */
             startedAt: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_progress" | "awaiting_confirm" | "completed";
         };
         /** PracticeTagOut */
         PracticeTagOut: {

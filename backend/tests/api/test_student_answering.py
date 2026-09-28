@@ -177,6 +177,88 @@ async def test_list_shows_total_score_only_when_published(
     assert response.json()[0]["status"] == "published"
 
 
+async def test_list_counts_questions_and_own_answered_questions(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_second_student: SeededStudent,
+    seeded_class: TeachingClass,
+) -> None:
+    """进度环：``questionCount`` = 作业题数；``answeredCount`` = 选项非空 / 文字非空白 / 有照片的题数，
+    只算自己的。
+    """
+    await add_to_class(session_factory, seeded_class, seeded_second_student)
+    hw = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, second_student=seeded_second_student
+    )
+    small = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, questions=(SINGLE,), title="一道题"
+    )
+
+    async def counts(token: str) -> dict[str, tuple[int, int]]:
+        response = await client.get("/student/assignments", headers=auth(token))
+        assert response.status_code == 200, response.text
+        return {row["submissionId"]: (row["questionCount"], row["answeredCount"]) for row in response.json()}
+
+    assert await counts(seeded_student.token) == {
+        str(hw.submission_id): (4, 0),
+        str(small.submission_id): (1, 0),
+    }
+
+    # 选项、文字各一题；只含空白的文字不算（保存时就清成了 NULL）。
+    response = await _save(
+        client,
+        seeded_student.token,
+        hw.submission_id,
+        [
+            {"questionId": str(SINGLE.id), "choiceKeys": ["B"]},
+            {"questionId": str(FILL.id), "text": " 3 "},
+            {"questionId": str(SOLVE.id), "text": "   "},
+        ],
+    )
+    assert response.status_code == 200, response.text
+    # 直接写库：只有照片的一题算已答；空数组 / 只含空白的文字（绕过保存接口的脏数据）不算。
+    t0 = now()
+    async with session_factory() as session:
+        session.add(
+            SubmissionAnswer(
+                tenant_id=seeded_teacher.home_tenant.id,
+                submission_id=hw.submission_id,
+                question_id=MULTIPLE.id,
+                answer_text=None,
+                choice_keys=None,
+                image_keys=[f"submissions/{hw.submission_id}/{MULTIPLE.id}/0.jpg"],
+                answered_at=t0,
+                updated_at=t0,
+            )
+        )
+        session.add(
+            SubmissionAnswer(
+                tenant_id=seeded_teacher.home_tenant.id,
+                submission_id=small.submission_id,
+                question_id=SINGLE.id,
+                answer_text="  ",
+                choice_keys=[],
+                image_keys=[],
+                answered_at=t0,
+                updated_at=t0,
+            )
+        )
+        await session.commit()
+
+    assert await counts(seeded_student.token) == {
+        str(hw.submission_id): (4, 3),
+        str(small.submission_id): (1, 0),
+    }
+    # 同一份作业里别人的提交：不受我的作答影响，也看不到我的提交。
+    assert await counts(seeded_second_student.token) == {str(hw.other_submission_id): (4, 0)}
+    response = await client.get(
+        f"/student/submissions/{hw.submission_id}", headers=auth(seeded_second_student.token)
+    )
+    assert response.status_code == 404
+
+
 async def test_unlinked_student_gets_empty_list_and_404_for_single(
     client: AsyncClient,
     session_factory: SessionFactory,
