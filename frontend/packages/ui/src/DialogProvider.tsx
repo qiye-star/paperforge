@@ -63,8 +63,15 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   );
 
   const current = queue[0] ?? null;
+  // 双击确认键：两次 click 在同一轮事件循环里先后触发，state 还没来得及重渲染，两次调用看到的都是
+  // 同一个 `current`。不加这道守卫，两次 `setQueue(list => list.slice(1))` 会连续切掉队首两项——
+  // 把下一个排队的请求也吞掉，调用方的 await 永远不会被回答。用请求自己的 id 记一下"已处理过谁"，
+  // 同一个 id 的第二次调用直接短路；等真正的下一个请求成为 `current`（id 不同）时守卫自然放行。
+  const settledId = useRef<number | null>(null);
   function settle(result: boolean | string | null) {
     if (!current) return;
+    if (settledId.current === current.id) return;
+    settledId.current = current.id;
     if (current.kind === "confirm") current.resolve(result === true);
     else current.resolve(typeof result === "string" ? result : null);
     setQueue((list) => list.slice(1));
