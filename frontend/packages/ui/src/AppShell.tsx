@@ -1,6 +1,6 @@
 import { educationStages, subjects, type EducationStage } from "@jianti/domain";
 import { Check, ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { m, useReducedMotion } from "motion/react";
 import { Link, useLocation } from "react-router";
 
@@ -25,7 +25,8 @@ import type { NavItem } from "./NavItem.types";
  * - `.app-frame[data-hue]` 决定模块色（`--mod` 等 CSS 变量）：应用级 `hue` prop 覆盖单个当前导航项
  *   的 `hue`，再覆盖按路由推断的默认值（`defaultHueFor`）。光斑层 `.ambient` 是 `.app-frame` 的第一个
  *   子元素，只做装饰，`aria-hidden`。
- * - `.app-main` 是唯一的滚动容器（`body` 不再滚动），顶栏 / 侧栏磨砂时内容滚过能透出。
+ * - `.app-main` 是唯一的滚动容器（`body` 不再滚动），顶栏 / 侧栏磨砂时内容滚过能透出。路径变化（换页）时
+ *   把它滚回顶部；只改查询参数（题库筛选、`edit=`、翻页）时保持原位。
  * - 打印页、审核台这类整屏页面照旧注册成布局路由之外的兄弟路由，AppShell 不判断当前路径。
  *
  * `navItems` 是 prop——三个 app 各传各的列表，`ui` 不预设业务导航。`teacherMode` 只读：契约里没有
@@ -87,6 +88,15 @@ function AppShellChrome({ children, navItems, teacherMode, accountMenu, teacherC
   const [peek, setPeek] = useState(false);
   const peekTimer = useRef<number | null>(null);
   const reduce = useReducedMotion();
+
+  // `.app-main` 接管了滚动，浏览器不会在换页时替它归零；只看 pathname，查询参数变化不动。
+  const mainRef = useRef<HTMLElement>(null);
+  const lastPathname = useRef(pathname);
+  useLayoutEffect(() => {
+    if (lastPathname.current === pathname) return;
+    lastPathname.current = pathname;
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [pathname]);
 
   function clearPeekTimer() {
     if (peekTimer.current !== null) window.clearTimeout(peekTimer.current);
@@ -166,7 +176,7 @@ function AppShellChrome({ children, navItems, teacherMode, accountMenu, teacherC
           </div>
         </m.div>
       </m.aside>
-      <main className="app-main">{children}</main>
+      <main ref={mainRef} className="app-main">{children}</main>
     </div>
   );
 }

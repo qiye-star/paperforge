@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Archive, LayoutDashboard, Library } from "lucide-react";
 import { act } from "react";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppShell } from "./AppShell";
@@ -96,6 +96,25 @@ describe("AppShell（09c）", () => {
     await flushMotion();
     expect(view!.container.querySelector("aside.sidebar")?.classList.contains("peek")).toBe(true);
     expect(view!.container.querySelector(".side-toggle")?.textContent).toContain("固定侧栏");
+  });
+
+  it("换页时 .app-main 滚回顶部；同一路径只改查询参数时保持滚动位置", async () => {
+    view = createUiMount();
+    await view.render(
+      <MemoryRouter initialEntries={["/bank"]}>
+        <AppShell navItems={NAV} teacherMode="personal" accountMenu={ACCOUNT}>
+          <Link id="to-filter" to="/bank?type=single">筛选</Link>
+        </AppShell>
+      </MemoryRouter>,
+    );
+    const main = view.container.querySelector<HTMLElement>(".app-main")!;
+    main.scrollTop = 480;
+    await clickEl(view.container.querySelector<HTMLAnchorElement>("#to-filter")!);
+    expect(main.scrollTop).toBe(480);
+    const home = [...view.container.querySelectorAll<HTMLAnchorElement>(".side-nav a")].find((link) => link.textContent === "工作台")!;
+    await clickEl(home);
+    expect(view.container.querySelector('.side-nav a[aria-current="page"]')?.textContent).toBe("工作台");
+    expect(main.scrollTop).toBe(0);
   });
 
   it("管理端 / 学生端（teacherContext=false）不显示教学范围与教学模式", async () => {
