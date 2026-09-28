@@ -136,12 +136,35 @@ const LOGGED_IN_CHECK = `(() => {
   return Boolean(backLink);
 })()`;
 
+/**
+ * 等页面「稳定下来」：ms 毫秒内不停地截 1×1 的图来逼浏览器出帧，之后若还有没开始的过渡，再多等最多 3s。
+ *
+ * 为什么不能只 sleep：窗口被别的窗口挡住 / 最小化时（document.visibilityState === "hidden"，--attach
+ * 接管教师自己的窗口时很常见），浏览器不出帧——CSS 过渡一直停在「待开始」，getComputedStyle 读到的还是
+ * 切换前的旧值；requestAnimationFrame 不跑，motion 的进场动画停在第一帧。第一轮矩阵里深色下的 1300 条
+ * 对比度、减少动态效果下的 2 条 transform 动画、减少透明度下的 6 条 backdrop-filter 基本都是这个假象：
+ * 浅色切深色后卡片底色还是白的、文字已经是深色主题的浅灰，于是算出 1.23:1。截图会强制出一帧，所以连续
+ * 截几张极小的图就能让时间线正常往前走（可见时这样做也无害）。
+ */
+async function settle(cdp, ms) {
+  const tick = () => cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } });
+  const start = Date.now();
+  while (Date.now() - start < ms) await tick();
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline && (await evaluate(cdp, "__uiAudit.pendingAnimations()").catch(() => 0)) > 0) await tick();
+}
+
 async function runSteps(cdp, steps) {
   for (const step of steps) {
-    if (step.startsWith("wait:")) await sleep(Number(step.slice(5)));
+    if (step.startsWith("wait:")) await settle(cdp, Number(step.slice(5)));
     else await evaluate(cdp, step);
   }
-  await sleep(900);
+  await settle(cdp, 900);
+}
+
+async function setTheme(cdp, theme, extraFeatures = []) {
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }, ...extraFeatures] });
+  await evaluate(cdp, `(() => { try { localStorage.setItem('jianti.theme', 'system'); } catch {} document.documentElement.dataset.theme = ${JSON.stringify(theme)}; })()`);
 }
 
 /** 一个组合失败后的恢复：站内跳回工作台，为下一个组合让页面回到已知状态；失败不影响继续跑后面的组合。 */
@@ -163,6 +186,9 @@ async function main() {
   await cdp.ready;
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
+  await cdp.send("Page.bringToFront").catch(() => {});
+  const visibility = await evaluate(cdp, "document.visibilityState").catch(() => "unknown");
+  if (visibility !== "visible") console.log(`提示：页面当前不可见（${visibility}），改用截图逼浏览器出帧；把窗口留在前台跑得更快。`);
   if (!(await evaluate(cdp, LOGGED_IN_CHECK).catch(() => false))) {
     console.log("请在打开的浏览器窗口里登录；登录完成后脚本自动继续……");
     while (!(await evaluate(cdp, LOGGED_IN_CHECK).catch(() => false))) await sleep(1000);
@@ -177,8 +203,7 @@ async function main() {
       for (const theme of THEMES) {
         try {
           await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-          await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
-          await evaluate(cdp, `(() => { try { localStorage.setItem('jianti.theme', 'system'); } catch {} document.documentElement.dataset.theme = ${JSON.stringify(theme)}; })()`);
+          await setTheme(cdp, theme);
           await runSteps(cdp, STATE_STEPS[state]);
           const report = await evaluate(cdp, `__uiAudit.run({ allow: ${JSON.stringify(ALLOW)} })`);
           report.state = state;
@@ -193,15 +218,36 @@ async function main() {
       }
     }
   }
-  // 检查 7：减少动态效果 / 减少透明度（1440×900、浅色，每个状态一次）
+  // 检查 7：减少动态效果 / 减少透明度（1440×900、浅色，每个状态一次）。
+  // 以前这里只设了两个 reduce 特性、没带 prefers-color-scheme，也没重设 data-theme，于是实际跑的是上一轮
+  // 留下的深色，报告却写着浅色——现在显式切回浅色。
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-reduced-transparency", value: "reduce" }] });
+  await setTheme(cdp, "light", [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-reduced-transparency", value: "reduce" }]);
+  // 老版本 Chromium 的 DevTools 不认 prefers-reduced-transparency（设了也不报错，只是不生效）。用 matchMedia
+  // 判断是否真的生效；不生效就改用应用自己的「关闭磨砂」开关 html.no-glass 来代替，并在报告里注明。
+  const reducedTransparencyEmulated = await evaluate(cdp, "matchMedia('(prefers-reduced-transparency: reduce)').matches");
+  const transparencyMode = reducedTransparencyEmulated ? "prefers-reduced-transparency" : "html.no-glass（浏览器不支持模拟 prefers-reduced-transparency）";
+  if (!reducedTransparencyEmulated) {
+    console.log("提示：浏览器不支持模拟 prefers-reduced-transparency，减少透明度一项改用 html.no-glass 检查。");
+    await evaluate(cdp, "document.documentElement.classList.add('no-glass'); true");
+  }
   for (const state of STATES) {
     try {
       await runSteps(cdp, STATE_STEPS[state]);
-      await sleep(1000);
+      await settle(cdp, 1000);
       const report = await evaluate(cdp, `__uiAudit.run({ allow: ${JSON.stringify(ALLOW)}, motion: true, transparency: true })`);
       report.state = `${state} · 减少动态效果与透明度`;
+      report.transparencyMode = transparencyMode;
+      // 「关闭磨砂」开关（html.no-glass）也要退回实底（规格 11.5）：媒体特性生效时再单独切一次开关查一遍。
+      if (reducedTransparencyEmulated) {
+        await setTheme(cdp, "light", [{ name: "prefers-reduced-motion", value: "reduce" }]);
+        const hadNoGlass = await evaluate(cdp, "(() => { const had = document.documentElement.classList.contains('no-glass'); document.documentElement.classList.add('no-glass'); return had; })()");
+        await settle(cdp, 300);
+        const noGlass = await evaluate(cdp, "__uiAudit.transparency()");
+        report.checks.transparency.push(...noGlass.map((finding) => ({ ...finding, detail: `（html.no-glass）${finding.detail}` })));
+        if (!hadNoGlass) await evaluate(cdp, "document.documentElement.classList.remove('no-glass'); true");
+        await setTheme(cdp, "light", [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-reduced-transparency", value: "reduce" }]);
+      }
       reports.push(report);
     } catch (error) {
       reports.push({ state: `${state} · 减少动态效果与透明度`, viewport: "1440x900", theme: "light", error: error.message ?? String(error) });
@@ -218,6 +264,8 @@ async function main() {
     const bad = Object.entries(report.checks).filter(([, list]) => list.length);
     if (bad.length) console.log(`✗ ${report.state} ${report.viewport} ${report.theme}: ${bad.map(([name, list]) => `${name}×${list.length}`).join(" ")}`);
   }
+  if (!reducedTransparencyEmulated) await evaluate(cdp, "document.documentElement.classList.remove('no-glass'); true").catch(() => {});
+  await cdp.send("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
   console.log(total === 0 ? `全部通过（${reports.length} 个组合）` : `共 ${total} 条发现，详见 ${path.join(OUT, "report.json")}`);
   cdp.close();
   process.exit(total === 0 ? 0 : 1);

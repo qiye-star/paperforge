@@ -17,6 +17,9 @@ export default tseslint.config(
       "**/coverage/**",
       "**/*.tsbuildinfo",
       "packages/api-client/src/generated/**",
+      // run.mjs 自己起浏览器时的独立 profile（里面是 Edge 自带扩展的 JS）与默认输出目录，都不是仓库代码
+      "tools/ui-audit/.profile/**",
+      "tools/ui-audit/out/**",
     ],
   },
 

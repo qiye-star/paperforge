@@ -75,9 +75,10 @@ node --test tools/ui-audit/audit.test.mjs
 设置环境变量。如果哪天 `packages/ui` 换掉了 happy-dom 或删掉了这个依赖，这条相对路径会跟着失效——报错时
 按 `packages/ui/node_modules/happy-dom` 是否还在决定是换路径还是给 `tools/ui-audit` 单独装一份。
 
-测试只覆盖 `audit.js` 里的纯颜色数学（`parseColor`/`blend`/`contrast`），DOM 相关的 12 类检查靠 T16
-对真实页面跑 `run.mjs` 来验证——`happy-dom` 没有布局引擎，`getBoundingClientRect`/`elementFromPoint`
-在里面测不出真实结果。
+测试覆盖 `audit.js` 里的颜色解析与数学（`parseColor`/`blend`/`contrast`）、底色合成
+（`compositeBackdrops`）与「谁盖住谁」的判定（`coveringControl`，用 happy-dom 的 DOM 树测 `closest`/`contains`）；
+依赖真实布局的部分（`getBoundingClientRect`/`elementFromPoint`/`checkVisibility`）靠 T16 对真实页面跑
+`run.mjs` 来验证——`happy-dom` 没有布局引擎。
 
 ## 白名单维护规则（`attention-allow.json`）
 
@@ -130,14 +131,52 @@ grep -rnE "var\(--attention" frontend/packages/ui/src/styles --include=*.css | g
 - `.material-editor .edit-field em`（`MaterialEditor.tsx` 「未保存」标记）——是「有未保存改动」的状态提示，
   不是九类白名单之一，同样建议换 `--notice` 或中性色，而不是朱红。
 
+## 判定口径与第一轮之后的修正（2026-09-28，T16 分拣）
+
+第一轮 49 个组合的结果（对比度 1300、重叠 143、裁切 9、动画 2、磨砂 6）绝大多数是审计工具自身的问题，
+逐类取证见 `.superpowers/sdd/09c-组件动效与深色模式-实施计划/task-16-triage-report.md`。改动与理由：
+
+1. **页面不可见时不出帧（最大的一类假阳性）。** `--attach` 接管的窗口被挡住时
+   `document.visibilityState === "hidden"`，浏览器不出帧：切主题后 CSS 过渡一直停在「待开始」，
+   `getComputedStyle` 读到的是切换前的旧值（卡片底色还是浅色主题的白，文字已经是深色主题的浅灰 → 1.23:1）；
+   `requestAnimationFrame` 不跑，motion 的进场动画停在第一帧（面板没滑到位 → 重叠；减少动态效果下动画
+   一直「running」→ 动画发现）；`backdrop-filter` 的 1ms 过渡也没走完（→ 磨砂发现）。`run.mjs` 的等待
+   改为 `settle()`：连续截 1×1 的图逼浏览器出帧，再等到 `__uiAudit.pendingAnimations()` 归零（最多 3s）。
+   报告每条多了 `visibility` 与 `pendingAnimations` 两个字段，`pendingAnimations > 0` 的那条结果不可信。
+   **不是放宽**：检查本身一条没改，只是保证检查读到的是稳定后的样式。
+2. **颜色格式。** `parseColor` 以前只认 `rgb()/rgba()`；Chrome 对 `color-mix()` 返回 `color(srgb …)`
+   或 `oklab()/oklch()`，认不出就被当成透明层跳过（审核台节简称因此 1.00:1）。现在支持 rgb / color(srgb |
+   srgb-linear | display-p3) / oklab / oklch；**仍认不出的格式记成一条对比度发现「无法解析颜色」**，
+   不再静默跳过——比原来更严。
+3. **磨砂区的底更严。** 以前遇到不透明祖先底色就只算那一种；现在只要中间隔着 `backdrop-filter` 的层，
+   就在祖先底色之外再算 `--bg`、`--surface` 与页面上实际显示的每个光斑（用光斑自己的颜色与不透明度，
+   不再写死 0.36）——对应规格 11.1 第 5 条「磨砂区按最不利的底算」。更严。
+4. **模态层背后的页面不算重叠（放宽，理由如下）。** 题库编辑面板打开时，遮罩与面板盖住整页，背后卡片上的
+   按钮全被记成「被 textarea 盖住」（第一轮 143 条里的 113 条）。模态打开时背后的页面按设计就点不到，这
+   不是规格 11.1 第 1 条要抓的「控件互相盖住」。判定：中心点命中的元素在某个模态层
+   （`[aria-modal=true]`、`[role=dialog]`、`[role=alertdialog]`、`.ui-scrim`、`.ui-sheet-scrim`）里、而被测
+   元素不在这一层里，就跳过；同一层里的控件互相压住、以及没有模态时的一切重叠照旧报。
+5. **不可见的元素不参与检查（修正，不是放宽）。** `visible()` 加上 `[inert]` 与 `element.checkVisibility()`：
+   关着的 `<details>` 里的内容 Chrome 用 content-visibility 藏起来，`getBoundingClientRect` 却照样给出布局
+   尺寸，审核台「更多」菜单里的按钮因此被当成盖在编辑区上。它们在屏幕上根本不存在。
+6. **减少透明度的模拟。** `run.mjs` 用 `matchMedia('(prefers-reduced-transparency: reduce)')` 判断
+   DevTools 的媒体特性模拟是否生效（本机 Edge 支持）；不生效时改用应用自己的「关闭磨砂」开关
+   `html.no-glass`，报告里 `transparencyMode` 注明用的是哪一种。生效时每个状态**另外**再切一次
+   `html.no-glass` 单独查一遍磨砂（规格 11.5「不支持 / 减少透明度 / 关闭开关三种情况都退回实底」）——更严。
+7. **减少动态效果那一轮的主题。** 以前那一轮没带 `prefers-color-scheme`、也没重设 `data-theme`，实际跑的是
+   上一轮留下的深色、报告却当浅色；现在显式切回浅色。
+8. 删掉了 `closest("input::placeholder")` 这个永远匹配不到的选择器（伪元素不能用在 `closest` 里）。
+
 ## 已知限制
 
 - `document.elementFromPoint` 只查当前视口内可见区域，视口外的重叠查不到（各尺寸各跑一次可以覆盖大部分
   布局）。
 - `checkOverlap` 只检查页面上前 400 个可见交互元素（`.slice(0, 400)`），元素特别多的长列表页尾部不在
   检查范围内。
-- 对比度按「最不利的底色」估算：半透明背景会在几个可能的底色（`--bg`、`--surface`、装饰性光斑与底色的
-  叠加）上各算一次对比度，取最差的一个，可能比人眼实际观感更严格。
+- 对比度按「最不利的底色」估算：半透明背景、以及隔着磨砂层的背景，会在几个可能的底色（`--bg`、`--surface`、
+  页面上显示着的光斑与底色的叠加）上各算一次对比度，取最差的一个，可能比人眼实际观感更严格。
+- 对比度只看 DOM 祖先的 `background-color`，不看 `background-image`（渐变）与定位在文字下面、却不是祖先的
+  元素；原卷（扫描图）上的标签按它自己的底色算。
 - `dialogCalls` 只能抓到当前页面上下文里对 `window.alert/confirm/prompt` 的直接调用；如果代码在 iframe
   或独立弹出窗口里调用原生对话框，这里看不到。
 - `checkMotion` 依赖 `Element.getAnimations()`，只能看到走 Web Animations API（含 `motion`/Framer Motion）
