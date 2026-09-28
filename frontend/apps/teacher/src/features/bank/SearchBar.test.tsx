@@ -7,17 +7,23 @@
  *
  * 挂载/点击/输入走共享的 `features/settings/shared/domTestUtils.ts`（同 `FolderTree.test.tsx`/
  * `TeacherProfileDialog.test.tsx` 的手法），不再本地重写一份 `createRoot`/`fireChange`。
+ *
+ * 09c：原生下拉换成 `Select`（pill），`chooseOption(select, value)` → `pickOption("题型" | "来源" | "年级" | "答案", 选项文字)`；
+ * 「是否有答案」改名「答案」；知识点胶囊去掉「#」；新增年级下拉与 `/` 键聚焦。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 
-import { chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
+import { createUiMount, expectSelectValue, keyOn, openSelect, pickOption, readOptions, type UiMounted } from "@jianti/ui/test-utils";
+
+import { click, typeInto } from "../settings/shared/domTestUtils";
+import { UNSET } from "./bankFilters";
 import { SearchBar, type BankSourceDocumentOut, type SearchBarProps } from "./SearchBar";
 
-let mounted: Mounted;
+let mounted: UiMounted;
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount();
 });
 
 afterEach(async () => {
@@ -78,50 +84,100 @@ describe("SearchBar", () => {
   it("题型下拉：全部 + typeLabels 四项，选中值回传 onTypeChange", async () => {
     const value = props();
     await render(value);
-    const select = mounted.container.querySelectorAll<HTMLSelectElement>(".select-box select")[0]!;
-    const options = Array.from(select.options).map((option) => option.textContent);
-    expect(options).toEqual(["全部", "单选题", "多选题", "填空题", "解答题"]);
+    expect(await readOptions("题型")).toEqual(["全部", "单选题", "多选题", "填空题", "解答题"]);
 
-    await chooseOption(select, "single");
+    await pickOption("题型", "单选题");
     expect(value.onTypeChange).toHaveBeenCalledWith("single");
   });
 
   it("选回「全部」题型时传 undefined", async () => {
     const value = props({ type: "single" });
     await render(value);
-    const select = mounted.container.querySelectorAll<HTMLSelectElement>(".select-box select")[0]!;
-    expect(select.value).toBe("single");
-    await chooseOption(select, "__all__");
+    expectSelectValue("题型", "单选题");
+    await pickOption("题型", "全部");
     expect(value.onTypeChange).toHaveBeenCalledWith(undefined);
   });
 
-  it("来源下拉：按 [year, region, textbook, school, examType, name] 拼标签，选中回传 documentId", async () => {
+  it("来源下拉：主标题是文档名，副标题按 [year, region, textbook, school, examType] 拼，选中回传 documentId", async () => {
     const value = props();
     await render(value);
-    const select = mounted.container.querySelectorAll<HTMLSelectElement>(".select-box select")[1]!;
-    const options = Array.from(select.options).map((option) => option.textContent);
-    expect(options).toEqual(["全部来源", "2021 · 华东 · 人教版 · 一中 · 期中 · 2021答案.pdf", "2022试卷.pdf"]);
+    expect(await readOptions("来源")).toEqual(["全部来源", "2021答案.pdf", "2022试卷.pdf"]);
+    const list = await openSelect("来源");
+    const subs = [...list.querySelectorAll('[role="option"]')].map((option) => option.querySelector(".ui-select-sub")?.textContent ?? null);
+    expect(subs).toEqual([null, "2021 · 华东 · 人教版 · 一中 · 期中", null]);
+    expect(list.closest(".ui-select-pop")?.querySelector(".ui-select-search input")).not.toBeNull();
+    await keyOn(document.activeElement ?? list, "Escape");
 
-    await chooseOption(select, "doc-1");
+    await pickOption("来源", "2021答案.pdf");
     expect(value.onSourceChange).toHaveBeenCalledWith("doc-1");
   });
 
-  it("「是否有答案」三态：全部 / 有答案 / 无答案，默认全部", async () => {
+  it("「答案」三态：全部 / 有答案 / 无答案，默认全部", async () => {
     const value = props();
     await render(value);
-    const select = mounted.container.querySelectorAll<HTMLSelectElement>(".select-box select")[2]!;
-    expect(Array.from(select.options).map((option) => option.textContent)).toEqual(["全部", "有答案", "无答案"]);
-    expect(select.value).toBe("__all__");
+    expect(await readOptions("答案")).toEqual(["全部", "有答案", "无答案"]);
+    expectSelectValue("答案", "全部");
 
-    await chooseOption(select, "missing");
+    await pickOption("答案", "无答案");
     expect(value.onAnswerStatusChange).toHaveBeenCalledWith("missing");
   });
 
-  it("标签条：全部 + #tag，activeTag 决定谁高亮，点「全部」传 undefined", async () => {
+  it("年级下拉：全部 + 各年级（带数量），「未设置年级」在分隔线下、回传 UNSET", async () => {
+    const value = props({
+      grades: [
+        { value: null, count: 2 },
+        { value: "七年级", count: 5 },
+        { value: "八年级", count: 3 },
+      ],
+      onGradeChange: vi.fn(),
+    });
+    await render(value);
+    expect(await readOptions("年级")).toEqual(["全部", "七年级", "八年级", "未设置年级"]);
+    const list = await openSelect("年级");
+    const options = [...list.querySelectorAll('[role="option"]')];
+    expect(options.map((option) => option.querySelector(".ui-select-count")?.textContent ?? null)).toEqual([null, "5", "3", "2"]);
+    const unset = options[3]!;
+    expect(unset.previousElementSibling?.classList.contains("ui-select-sep")).toBe(true);
+    await keyOn(document.activeElement ?? list, "Escape");
+
+    await pickOption("年级", "未设置年级");
+    expect(value.onGradeChange).toHaveBeenCalledWith(UNSET);
+    await render({ ...value, grade: "七年级" });
+    expectSelectValue("年级", "七年级");
+    await pickOption("年级", "全部");
+    expect(value.onGradeChange).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("没传 onGradeChange 时不渲染年级下拉（组卷选题复用）", async () => {
+    await render(props({ grades: [{ value: "七年级", count: 5 }] }));
+    expect(mounted.container.querySelector(".grade-select")).toBeNull();
+  });
+
+  it("在页面上按 / 聚焦搜索框；焦点已在输入框里时不拦", async () => {
+    await render(props());
+    const input = mounted.container.querySelector<HTMLInputElement>(".search-box input")!;
+    const other = document.createElement("input");
+    document.body.appendChild(other);
+    try {
+      await keyOn(document.body, "/");
+      expect(document.activeElement).toBe(input);
+
+      other.focus();
+      const event = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+      other.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+    }
+  });
+
+  it("标签条：全部 + 标签（不带 #），activeTag 决定谁高亮，点「全部」传 undefined", async () => {
     const value = props({ activeTag: "函数" });
     await render(value);
     const buttons = Array.from(mounted.container.querySelectorAll<HTMLButtonElement>(".tag-filters button"));
-    expect(buttons.map((button) => button.textContent)).toEqual(["全部", "#期中", "#函数"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["全部", "期中", "函数"]);
+    expect(buttons[2]!.getAttribute("aria-pressed")).toBe("true");
     expect(buttons[0]!.className).not.toContain("active");
     expect(buttons[2]!.className).toContain("active");
 
@@ -146,6 +202,7 @@ describe("SearchBar", () => {
   it("清空搜索按钮只在有查询词时出现，点击回传空串", async () => {
     await render(props({ query: "" }));
     expect(mounted.container.querySelector(".search-box button")).toBeNull();
+    expect(mounted.container.querySelector(".search-box .kbd")?.textContent).toBe("/");
 
     const value = props({ query: "三角函数" });
     await render(value);

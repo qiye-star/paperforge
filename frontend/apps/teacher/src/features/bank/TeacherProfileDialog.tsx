@@ -5,8 +5,9 @@
  * 后续识题会自动使用对应地区与教材标签」提示都是页面（12 阶段 `BankPage`）的职责——这里不知道
  * 保存是否成功，只知道 `pending`/`error` 两个由页面驱动的展示状态。
  *
- * 对话框骨架照 `settings/shared/ConfirmDialog.tsx`：`.delete-dialog-backdrop` 遮罩 + `role="dialog"`
- * + Esc 关闭 + 点遮罩关闭（忙碌时都不响应）。表单内容复用旧 `components/QuestionBank.tsx` 内联
+ * 09c §7.3：对话框骨架换成 `@jianti/ui` 的 `Dialog`（遮罩 + `role="dialog"` + 焦点锁 + Esc / 点遮罩关闭，
+ * 忙碌时都不响应——`dismissible={!pending}`，关闭按钮在忙碌时也不关）；地区、教材两个原生下拉换成
+ * `Select variant="field"`。表单内容复用旧 `components/QuestionBank.tsx` 内联
  * 展开的「教学画像」表单一节的 class（`teacher-profile-card`/`teacher-profile-form`/
  * `profile-grade-picker`/`profile-save`），旧版是行内展开、这里改成弹窗，样式原样够用。
  *
@@ -14,10 +15,11 @@
  * 初始化，其他学段已经存过的年级不在这里展示，但勾选时只增删当前学段那几个字符串、不会动到它们，
  * 保存时随整个数组一起提交——这正是「其他学段已存的年级保留提交」。
  */
-import { useEffect, useId, useState } from "react";
-import { Check, LoaderCircle, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, LoaderCircle } from "lucide-react";
 
 import { chinaRegions, gradesByStage, textbookEditions, type EducationStage } from "@jianti/domain";
+import { Dialog, Select } from "@jianti/ui";
 import type { components } from "@jianti/api-client";
 
 type BankProfileOut = components["schemas"]["BankProfileOut"];
@@ -53,24 +55,12 @@ export function TeacherProfileDialog({
   onSave,
   onClose,
 }: TeacherProfileDialogProps) {
-  const titleId = useId();
   const [draft, setDraft] = useState<TeacherProfileDraft>(() => draftFromProfile(profile));
 
   // 每次打开都用最新的 profile 重置草稿——避免上次编辑到一半取消后留下的脏状态。
   useEffect(() => {
     if (open) setDraft(draftFromProfile(profile));
   }, [open, profile]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !pending) onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, pending, onClose]);
-
-  if (!open) return null;
 
   const baseTextbookOptions = textbookEditions(subject, stage);
   const textbookOptions = baseTextbookOptions.includes(draft.textbook)
@@ -85,68 +75,70 @@ export function TeacherProfileDialog({
     }));
   }
 
+  function requestClose() {
+    if (!pending) onClose();
+  }
+
   return (
-    <div
-      className="delete-dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !pending) onClose();
-      }}
-    >
-      <div className="card teacher-profile-card editing" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <button className="dialog-close" type="button" aria-label="关闭" disabled={pending} onClick={onClose}>
-          <X size={16} />
+    <Dialog
+      open={open}
+      onClose={requestClose}
+      title="我的教学画像"
+      size="md"
+      className="teacher-profile-card editing"
+      dismissible={!pending}
+      footer={
+        <button
+          type="button"
+          className="btn btn-primary profile-save"
+          disabled={pending}
+          onClick={() => onSave({ region: draft.region, textbook: draft.textbook, grades: draft.grades })}
+        >
+          {pending && <LoaderCircle className="spin" size={12} />}
+          {pending ? "保存中…" : "保存画像"}
         </button>
-        <h2 id={titleId}>我的教学画像</h2>
-        <div className="teacher-profile-form">
-          <label>
-            <span>地区</span>
-            <select value={draft.region} onChange={(event) => setDraft((value) => ({ ...value, region: event.target.value }))}>
-              {chinaRegions.map((region) => (
-                <option key={region}>{region}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>教材版本</span>
-            <select
-              value={draft.textbook}
-              onChange={(event) => setDraft((value) => ({ ...value, textbook: event.target.value }))}
-            >
-              {textbookOptions.map((edition) => (
-                <option key={edition}>{edition}</option>
-              ))}
-            </select>
-          </label>
-          <div className="profile-grade-picker">
-            <span>当前任教年级</span>
-            <div>
-              {currentGrades.map((grade) => {
-                const checked = draft.grades.includes(grade);
-                return (
-                  <button type="button" key={grade} className={checked ? "active" : ""} onClick={() => toggleGrade(grade)}>
-                    {checked && <Check size={10} />}
-                    {grade}
-                  </button>
-                );
-              })}
-            </div>
+      }
+    >
+      <div className="teacher-profile-form">
+        <label>
+          <span>地区</span>
+          <Select
+            variant="field"
+            value={draft.region}
+            options={chinaRegions.map((region) => ({ value: region, label: region }))}
+            searchable="搜索地区"
+            onChange={(region) => setDraft((value) => ({ ...value, region }))}
+          />
+        </label>
+        <label>
+          <span>教材版本</span>
+          <Select
+            variant="field"
+            value={draft.textbook}
+            options={textbookOptions.map((edition) => ({ value: edition, label: edition }))}
+            onChange={(textbook) => setDraft((value) => ({ ...value, textbook }))}
+          />
+        </label>
+        <div className="profile-grade-picker">
+          <span>当前任教年级</span>
+          <div>
+            {currentGrades.map((grade) => {
+              const checked = draft.grades.includes(grade);
+              return (
+                <button type="button" key={grade} className={checked ? "active" : ""} onClick={() => toggleGrade(grade)}>
+                  {checked && <Check size={12} />}
+                  {grade}
+                </button>
+              );
+            })}
           </div>
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <button
-            type="button"
-            className="btn btn-primary profile-save"
-            disabled={pending}
-            onClick={() => onSave({ region: draft.region, textbook: draft.textbook, grades: draft.grades })}
-          >
-            {pending && <LoaderCircle className="spin" size={12} />}
-            {pending ? "保存中…" : "保存画像"}
-          </button>
         </div>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }

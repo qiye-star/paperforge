@@ -4,10 +4,13 @@
  * 检索状态整体放进 URL（`useSearchParams`），不用一堆 `useState`：刷新、前进/后退、分享链接都
  * 应该复现同一个视图，这是旧 `components/QuestionBank.tsx`（45 个 `useState`）明确要改掉的地方。
  *
- * `folderId`（教师自建/未分类文件夹）与 `smart`（按 grade/region/textbook 派生的"智能目录"）
+ * `folderId`（教师自建/未分类文件夹）与 `smart`（按 grade/region/textbook 派生的"智能目录"，09c 起只剩 region/textbook）
  * 二选一——`patchBankUrl` 里设置任一个都会清掉另一个；`parseBankUrl` 遇到 URL 里同时写了两者
  * （比如手改地址栏、或前进/后退到一个旧状态）时，**保留 folderId、丢弃 smart**，以后写入者为准
  * （规格 §1.3 的 URL 形状示例）。
+ *
+ * 09c §7.5：grade 从 smart 里拿出来，与 folderId / smart 都能组合（后端按「且」处理）；旧的 `?grade=` URL 照样认。
+ * `edit`（正在编辑的题 id，09c §7.9）只进 URL、不进请求，改它不重置页码。
  *
  * `toBankFilters` 把 URL 状态 + 外壳的教学范围译成 `GET /bank/overview` 的类型化参数（R4/R5）——
  * 它的结果直接进 `qk.bankOverview(filters)`，query key 因此由 URL 派生（规格 §1.3）。
@@ -20,7 +23,7 @@ export const UNSET = "__unset__";
 /** 「未分类」文件夹（不是一个真实的文件夹 id）。 */
 export const UNFILED = "unfiled";
 
-export type SmartDimension = "grade" | "region" | "textbook";
+export type SmartDimension = "region" | "textbook";
 
 export interface BankUrlState {
   q: string;
@@ -31,15 +34,19 @@ export interface BankUrlState {
   folderId?: string;
   /** value 可以是 `UNSET`（该维度上"未设置"的题）。 */
   smart?: { dimension: SmartDimension; value: string };
+  /** 年级筛选（独立于 folderId / smart）；可以是 `UNSET`。 */
+  grade?: string;
   answerStatus?: "present" | "missing";
   page: number;
   view: "list" | "tiles";
+  /** 正在编辑的题目 id（编辑面板，T11）。 */
+  edit?: string;
 }
 
 const QUESTION_TYPES: readonly QuestionType[] = ["single", "multiple", "fill", "answer"];
 const ANSWER_STATUSES = ["present", "missing"] as const;
 const VIEWS = ["list", "tiles"] as const;
-const SMART_DIMENSIONS: readonly SmartDimension[] = ["grade", "region", "textbook"];
+const SMART_DIMENSIONS: readonly SmartDimension[] = ["region", "textbook"];
 
 function isQuestionType(value: string): value is QuestionType {
   return (QUESTION_TYPES as readonly string[]).includes(value);
@@ -61,7 +68,7 @@ function parsePage(raw: string | null): number {
   return value;
 }
 
-/** 按参数在查询串里出现的顺序，取第一个出现的 grade/region/textbook 作为 smart。 */
+/** 按参数在查询串里出现的顺序，取第一个出现的 region/textbook 作为 smart。 */
 function parseSmart(params: URLSearchParams): BankUrlState["smart"] {
   for (const [key, value] of params.entries()) {
     if ((SMART_DIMENSIONS as readonly string[]).includes(key)) {
@@ -90,6 +97,9 @@ export function parseBankUrl(params: URLSearchParams): BankUrlState {
   const folderId = params.get("folderId");
   if (folderId !== null) state.folderId = folderId;
 
+  const grade = params.get("grade");
+  if (grade) state.grade = grade; // 空的 `grade=` 当没写
+
   const answerStatus = params.get("answerStatus");
   if (answerStatus !== null && isAnswerStatus(answerStatus)) state.answerStatus = answerStatus;
 
@@ -101,6 +111,9 @@ export function parseBankUrl(params: URLSearchParams): BankUrlState {
     const smart = parseSmart(params);
     if (smart) state.smart = smart;
   }
+
+  const edit = params.get("edit");
+  if (edit !== null) state.edit = edit;
 
   return state;
 }
@@ -114,16 +127,18 @@ export function toSearchParams(state: BankUrlState): URLSearchParams {
   if (state.documentId !== undefined) params.set("documentId", state.documentId);
   if (state.folderId !== undefined) params.set("folderId", state.folderId);
   if (state.smart !== undefined) params.set(state.smart.dimension, state.smart.value);
+  if (state.grade !== undefined) params.set("grade", state.grade);
   if (state.answerStatus !== undefined) params.set("answerStatus", state.answerStatus);
   if (state.page !== 1) params.set("page", String(state.page));
   if (state.view !== "list") params.set("view", state.view);
+  if (state.edit !== undefined) params.set("edit", state.edit);
 
   return params;
 }
 
 export function patchBankUrl(state: BankUrlState, patch: Partial<BankUrlState>): BankUrlState {
   const touchesOtherThanPageOrView = Object.keys(patch).some(
-    (key) => key !== "page" && key !== "view",
+    (key) => key !== "page" && key !== "view" && key !== "edit",
   );
 
   const next: BankUrlState = { ...state, ...patch };
@@ -152,9 +167,9 @@ export interface BankScope {
  *   原样保留（地址栏里写了 `tag=` 就是写了）；这里建请求时一律当**没设置**——空串筛不出任何东西，
  *   只会让同一个视图多出一个缓存条目。
  * - `q` 去掉首尾空白再进请求：输入框本身不 trim（否则打到一半的空格会被吃掉），缓存键按 trim 后的值。
- * - `smart` 按维度落到 `grade`/`region`/`textbook` 之一；`UNSET` 哨兵原样透传给服务端。
+ * - `smart` 按维度落到 `region`/`textbook` 之一；`grade` 独立（与 folderId / smart 并列）；`UNSET` 哨兵原样透传给服务端。
  * - `folderId` 原样透传（含 `UNFILED`）；与 `smart` 互斥已经由 `parseBankUrl`/`patchBankUrl` 保证。
- * - `view` 是纯展示，不进请求。
+ * - `view`、`edit` 是纯展示，不进请求。
  */
 export function toBankFilters(state: BankUrlState, scope: BankScope): BankFilters {
   const filters: BankFilters = {
@@ -171,7 +186,20 @@ export function toBankFilters(state: BankUrlState, scope: BankScope): BankFilter
   if (state.documentId) filters.documentId = state.documentId;
   if (state.folderId) filters.folderId = state.folderId;
   else if (state.smart?.value) filters[state.smart.dimension] = state.smart.value;
+  if (state.grade) filters.grade = state.grade;
   if (state.answerStatus) filters.answerStatus = state.answerStatus;
 
   return filters;
+}
+
+/** 检索栏「清除 N 项」的 N：关键词（trim 后非空）、题型、知识点、来源、答案、年级各算 1。 */
+export function activeFilterCount(state: BankUrlState): number {
+  return (
+    Number(Boolean(state.q.trim())) +
+    Number(Boolean(state.type)) +
+    Number(Boolean(state.tag)) +
+    Number(Boolean(state.documentId)) +
+    Number(Boolean(state.answerStatus)) +
+    Number(Boolean(state.grade))
+  );
 }

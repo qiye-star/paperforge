@@ -3,8 +3,13 @@
  * 叠加 10f 的合并显示（来源行）与本阶段新增的「无答案」标记、材料折叠、变式入口置灰。
  *
  * props-in / callbacks-out：不取数、不认识 `@jianti/api-client` 的 hook——「设为主版本」「拆开」这两个动作
- * 只经 `onSetMain(questionId)`/`onOptOut(questionId)` 回调交给容器（`BankPage`，Task 12）落库；`window.confirm`
- * 在这里发起（拆开没有撤销端点，确认文案照抄审核台 `ReviewPage.tsx::optOutMergeNow`），确认后才调用回调。
+ * 只经 `onSetMain(questionId)`/`onOptOut(questionId)` 回调交给容器（`BankPage`，Task 12）落库；确认框（09c 起是
+ * 应用内 `ConfirmDialog`，经 `useConfirm`）在这里发起（拆开没有撤销端点，确认文案照抄审核台
+ * `ReviewPage.tsx::optOutMergeNow`），确认后才调用回调。
+ *
+ * 09c §7.6：元信息一行（题型类别色 · 年级 · 学科 · 卷面信息 · 徽标），文档名不再在元信息里重复（来源行已有）；
+ * 知识点小标签挪进来源行；来源链接改成按钮 → `onOpenSource`（T11 接到编辑面板 + 原卷对照）；「编辑」所有题都有
+ * → `onEdit`；勾选框是 `Checkbox`；详情区走 `Collapse`。
  *
  * 「来源行」（10f §七、决策 43）：`sources[0]` 是主版本（服务端 `load_provenance` 保证），卡片底部始终显示它的
  * `formatQuestionSource`；在合并组里（`merge` 非空）时这一行也带「拆开」（同审核台 `MergeNotice`「本题是主版本」
@@ -21,11 +26,10 @@ import {
   Pencil,
   CopyPlus,
 } from "lucide-react";
-import { MathText } from "@jianti/ui";
-import { formatQuestionSource, typeLabels } from "@jianti/domain";
+import { AnimatedItem, Checkbox, Collapse, MathText, hueClass, questionTypeHue, useConfirm } from "@jianti/ui";
+import { formatQuestionSource, formatVariationSource, typeLabels } from "@jianti/domain";
 
 import type { components } from "@jianti/api-client";
-import { reviewRoutePath } from "../review";
 import { stripLeadingQuestionNumber } from "./questionText";
 
 export type BankQuestionOut = components["schemas"]["BankQuestionOut"];
@@ -33,6 +37,8 @@ type QuestionSourceOut = components["schemas"]["QuestionSourceOut"];
 
 export interface QuestionCardProps {
   question: BankQuestionOut;
+  /** 在当前页里的位置（给 `AnimatedItem` 错峰）。 */
+  index: number;
   selected: boolean;
   expanded: boolean;
   onToggleSelect: () => void;
@@ -43,10 +49,14 @@ export interface QuestionCardProps {
   /** 「设为主版本」，只对「其余来源」的某一条生效，参数是那一条的 `questionId`（未必是本卡片自己的 id）。 */
   onSetMain: (questionId: string) => void;
   /**
-   * 「拆开」，主版本那一行（在组里时）与「其余来源」的每一条都有，先 `window.confirm` 再调用（没有撤销端点）；
+   * 「拆开」，主版本那一行（在组里时）与「其余来源」的每一条都有，先确认再调用（没有撤销端点）；
    * 参数是被拆开那条来源的 `questionId`（可能是本卡片自己的 id，也可能是另一条来源的）。
    */
   onOptOut: (questionId: string) => void;
+  /** 「编辑」——所有题都有（含变式题与原卷已移除的题），参数是本卡片的 id。 */
+  onEdit: (questionId: string) => void;
+  /** 点来源链接：本卡片 id + 被点的那条来源的 `questionId`（T11 打开编辑面板 + 原卷对照）。 */
+  onOpenSource: (questionId: string, sourceQuestionId: string) => void;
 }
 
 const VARIATION_BLOCKED_TITLES: Record<NonNullable<BankQuestionOut["variationBlockedReason"]>, string> = {
@@ -57,7 +67,8 @@ const VARIATION_BLOCKED_TITLES: Record<NonNullable<BankQuestionOut["variationBlo
 };
 
 /** 拆开没有撤销入口——确认文案照抄审核台 `ReviewPage.tsx::optOutMergeNow` 的「已在组里」分支。 */
-const OPT_OUT_CONFIRM_MESSAGE = "把这道题从题库的合并卡片里拆出来？它会单独成卡，以后也不再自动合并（不能撤销）。";
+export const OPT_OUT_CONFIRM_TITLE = "拆开合并卡片";
+export const OPT_OUT_CONFIRM_MESSAGE = "把这道题从题库的合并卡片里拆出来？它会单独成卡，以后也不再自动合并（不能撤销）。";
 
 /** 生成的合成文档没有审核台：来源恰好是这道题自己所在的那份生成文档时不给链接，只显示文字。 */
 function sourceIsLinkable(source: QuestionSourceOut, question: BankQuestionOut): boolean {
@@ -65,17 +76,32 @@ function sourceIsLinkable(source: QuestionSourceOut, question: BankQuestionOut):
   return !(isOwnDocument && question.document.origin === "generated");
 }
 
-function sourceReviewHref(source: QuestionSourceOut): string {
-  return `${reviewRoutePath(source.documentId)}?question=${encodeURIComponent(source.questionId)}`;
-}
-
-function SourceLabel({ source, question }: { source: QuestionSourceOut; question: BankQuestionOut }) {
-  const { title } = formatQuestionSource(source);
-  if (!sourceIsLinkable(source, question)) return <span data-question-source-link={source.questionId}>{title}</span>;
+function SourceLabel({
+  source,
+  question,
+  onOpenSource,
+}: {
+  source: QuestionSourceOut;
+  question: BankQuestionOut;
+  onOpenSource: (questionId: string, sourceQuestionId: string) => void;
+}) {
+  if (!sourceIsLinkable(source, question)) {
+    // 生成的变式文档：写「变式 · 源自《…》」，不写节名与「原卷已移除」（09c §7.7）。
+    return (
+      <span className="src-text" data-question-source-link={source.questionId}>
+        {formatVariationSource(question.document.documentName)}
+      </span>
+    );
+  }
   return (
-    <Link to={sourceReviewHref(source)} data-question-source-link={source.questionId}>
-      {title}
-    </Link>
+    <button
+      type="button"
+      className="src-link"
+      data-question-source-link={source.questionId}
+      onClick={() => onOpenSource(question.id, source.questionId)}
+    >
+      {formatQuestionSource(source).title}
+    </button>
   );
 }
 
@@ -83,83 +109,94 @@ function CardSourceRow({
   question,
   onSetMain,
   onOptOut,
+  onOpenSource,
 }: {
   question: BankQuestionOut;
   onSetMain: (questionId: string) => void;
   onOptOut: (questionId: string) => void;
+  onOpenSource: (questionId: string, sourceQuestionId: string) => void;
 }) {
+  const confirm = useConfirm();
   const [expanded, setExpanded] = useState(false);
   const sources = question.sources ?? [];
   const main = sources[0];
   if (!main) return null;
   const others = sources.slice(1);
+  const mainLinkable = sourceIsLinkable(main, question);
   const { detail } = formatQuestionSource(main);
   const mainQuestionId = question.merge?.mainQuestionId;
 
+  async function confirmOptOut(questionId: string) {
+    if (await confirm({ title: OPT_OUT_CONFIRM_TITLE, message: OPT_OUT_CONFIRM_MESSAGE, confirmLabel: "拆开" })) {
+      onOptOut(questionId);
+    }
+  }
+
   return (
-    <div className="question-source-row" data-question-source-main={main.questionId}>
-      <SourceLabel source={main} question={question} />
-      <small>{detail}</small>
-      {question.merge?.answersDisagree ? (
-        <em className="merge-notice-warning" data-source-answers-disagree>
-          各来源答案不一致
-        </em>
-      ) : null}
-      {/* 主版本这一行本身就在组里（`merge` 非空）时也能拆开——同 10f 审核台 MergeNotice「本题是主版本」
-          分支：没有「设为主版本」（它已经是），但「拆开」照给，否则教师永远没法把当前显示的这一份从
-          合并卡片里拆出来（后端 optOutQuestionMerge 对主版本同样生效）。 */}
-      {question.merge ? (
-        <button
-          type="button"
-          className="btn btn-small"
-          data-source-optout={main.questionId}
-          onClick={() => {
-            if (window.confirm(OPT_OUT_CONFIRM_MESSAGE)) onOptOut(main.questionId);
-          }}
-        >
-          拆开
-        </button>
-      ) : null}
+    <div className="question-source-block">
+      <div className="question-source-row" data-question-source-main={main.questionId}>
+        <SourceLabel source={main} question={question} onOpenSource={onOpenSource} />
+        {mainLinkable ? <small className="src-time">{detail}</small> : null}
+        <QuestionTags tags={question.tags} />
+        {others.length > 0 ? (
+          <button
+            type="button"
+            className="linkish src-toggle"
+            data-question-source-toggle
+            onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+          >
+            另见 {others.length} 份
+          </button>
+        ) : null}
+        {/* 主版本这一行本身就在组里（`merge` 非空）时也能拆开——同 10f 审核台 MergeNotice「本题是主版本」
+            分支：没有「设为主版本」（它已经是），但「拆开」照给，否则教师永远没法把当前显示的这一份从
+            合并卡片里拆出来（后端 optOutQuestionMerge 对主版本同样生效）。 */}
+        {question.merge ? (
+          <button
+            type="button"
+            className="linkish src-optout"
+            data-source-optout={main.questionId}
+            onClick={() => void confirmOptOut(main.questionId)}
+          >
+            拆开
+          </button>
+        ) : null}
+        {question.merge?.answersDisagree ? (
+          <em className="merge-notice-warning" data-source-answers-disagree>
+            各来源答案不一致
+          </em>
+        ) : null}
+      </div>
       {others.length > 0 ? (
-        <button
-          type="button"
-          className="clear-filter"
-          data-question-source-toggle
-          onClick={() => setExpanded((value) => !value)}
-          aria-expanded={expanded}
-        >
-          另见 {others.length} 份
-        </button>
-      ) : null}
-      {expanded && others.length > 0 ? (
-        <ul className="question-source-others" data-question-source-others>
-          {others.map((source) => (
-            <li key={source.questionId} data-question-source-other={source.questionId}>
-              <SourceLabel source={source} question={question} />
-              <small>{formatQuestionSource(source).detail}</small>
-              {source.questionId !== mainQuestionId ? (
+        <Collapse open={expanded} className="question-source-others-wrap">
+          <ul className="question-source-others" data-question-source-others>
+            {others.map((source) => (
+              <li key={source.questionId} data-question-source-other={source.questionId}>
+                <SourceLabel source={source} question={question} onOpenSource={onOpenSource} />
+                <small>{formatQuestionSource(source).detail}</small>
+                {source.questionId !== mainQuestionId ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    data-source-set-main={source.questionId}
+                    onClick={() => onSetMain(source.questionId)}
+                  >
+                    设为主版本
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className="btn btn-small"
-                  data-source-set-main={source.questionId}
-                  onClick={() => onSetMain(source.questionId)}
+                  className="btn btn-ghost btn-sm"
+                  data-source-optout={source.questionId}
+                  onClick={() => void confirmOptOut(source.questionId)}
                 >
-                  设为主版本
+                  拆开
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className="btn btn-small"
-                data-source-optout={source.questionId}
-                onClick={() => {
-                  if (window.confirm(OPT_OUT_CONFIRM_MESSAGE)) onOptOut(source.questionId);
-                }}
-              >
-                拆开
-              </button>
-            </li>
-          ))}
-        </ul>
+              </li>
+            ))}
+          </ul>
+        </Collapse>
       ) : null}
     </div>
   );
@@ -176,12 +213,12 @@ function VariationBadges({ question }: { question: BankQuestionOut }) {
       ) : null}
       {review && review.mode === "multi_agent" ? (
         <span className={`variation-review-badge ${review.status}`}>
-          <Check size={10} /> {review.status === "revised" ? "审校后修订" : "双 Agent 审校"}
+          <Check size={12} /> {review.status === "revised" ? "审校后修订" : "独立审校"}
         </span>
       ) : null}
       {review && review.mode === "rules" ? (
         <span className="variation-review-badge rules">
-          <Check size={10} /> 规则校验
+          <Check size={12} /> 规则校验
         </span>
       ) : null}
     </>
@@ -192,16 +229,22 @@ function QuestionTags({ tags }: { tags: BankQuestionOut["tags"] }) {
   const list = tags ?? [];
   const shown = list.slice(0, 3);
   const rest = list.length - shown.length;
+  if (list.length === 0) return null;
   return (
-    <>
-      {shown.map((tag) => (
-        <span className="question-tag" key={tag.id} data-tag-source={tag.source}>
-          #{tag.name}
-          {tag.source === "ai" ? <sup>自动</sup> : null}
-        </span>
-      ))}
+    <span className="question-tags">
+      {shown.map((tag) =>
+        tag.source === "ai" ? (
+          <span className="question-tag auto" key={tag.id} data-tag-source={tag.source} title="自动标签：审核时可以确认或去掉">
+            {tag.name}
+          </span>
+        ) : (
+          <span className="question-tag" key={tag.id} data-tag-source={tag.source}>
+            {tag.name}
+          </span>
+        ),
+      )}
       {rest > 0 ? <span className="question-tag">+{rest}</span> : null}
-    </>
+    </span>
   );
 }
 
@@ -339,6 +382,7 @@ function QuestionExpandedDetails({ question }: { question: BankQuestionOut }) {
 
 export function QuestionCard({
   question,
+  index,
   selected,
   expanded,
   onToggleSelect,
@@ -347,56 +391,60 @@ export function QuestionCard({
   onSelectGroup,
   onSetMain,
   onOptOut,
+  onEdit,
+  onOpenSource,
 }: QuestionCardProps) {
-  const sourceLabel = [
+  const paperMeta = [
     question.document.year,
     question.document.region,
     question.document.textbook,
     question.document.school,
     question.document.examType,
-    question.document.documentName,
   ]
     .filter(Boolean)
     .join(" · ");
   const blockedReason = question.variationBlockedReason;
-  const canEdit = question.document.origin === "original" && !question.document.sourceRemoved;
 
   return (
-    <article
+    <AnimatedItem
+      as="article"
+      index={index}
       className={`question-card ${selected ? "selected " : ""}${expanded ? "expanded" : ""}`}
       data-question-card={question.id}
     >
-      <button
-        type="button"
+      <Checkbox
         className="question-check"
-        onClick={onToggleSelect}
-        aria-label={`${selected ? "取消选择" : "选择"}第 ${question.number} 题`}
-      >
-        {selected ? <Check size={13} /> : null}
-      </button>
+        checked={selected}
+        onChange={onToggleSelect}
+        ariaLabel={`${selected ? "取消选择" : "选择"}第 ${question.number} 题`}
+      />
 
       <div className="question-card-main">
         <div className="question-meta">
-          <span className="pill gray">{typeLabels[question.type]}</span>
+          <span className={`q-type ${hueClass(questionTypeHue(question.type))}`}>{typeLabels[question.type]}</span>
           <span>
             {question.document.grade} · {question.document.subject}
           </span>
-          <span className="source-label" title={question.document.documentName}>
-            {sourceLabel}
-          </span>
+          {paperMeta ? (
+            <>
+              <i className="sep" aria-hidden="true" />
+              <span className="paper-meta">{paperMeta}</span>
+            </>
+          ) : null}
           <span className="source-question-number">· 原题号 {question.number}</span>
-          <VariationBadges question={question} />
-          {question.answerStatus === "missing" ? (
-            <span className="pill gray" data-answer-missing>
-              无答案
-            </span>
-          ) : null}
-          {question.assets.length > 0 ? (
-            <span className="has-image">
-              <ImageIcon size={12} /> 含图
-            </span>
-          ) : null}
-          <QuestionTags tags={question.tags} />
+          <span className="badges">
+            <VariationBadges question={question} />
+            {question.answerStatus === "missing" ? (
+              <span className="tag attention" data-answer-missing>
+                无答案
+              </span>
+            ) : null}
+            {question.assets.length > 0 ? (
+              <span className="has-image">
+                <ImageIcon size={12} aria-hidden="true" /> 含图
+              </span>
+            ) : null}
+          </span>
         </div>
 
         {question.material ? <QuestionMaterial material={question.material} onSelectGroup={onSelectGroup} /> : null}
@@ -407,9 +455,11 @@ export function QuestionCard({
           </span>
         </button>
 
-        {expanded ? <QuestionExpandedDetails question={question} /> : null}
+        <Collapse open={expanded}>
+          <QuestionExpandedDetails question={question} />
+        </Collapse>
 
-        <CardSourceRow question={question} onSetMain={onSetMain} onOptOut={onOptOut} />
+        <CardSourceRow question={question} onSetMain={onSetMain} onOptOut={onOptOut} onOpenSource={onOpenSource} />
       </div>
 
       <div className="question-actions">
@@ -427,15 +477,13 @@ export function QuestionCard({
             去补录答案
           </Link>
         ) : null}
-        <button type="button" className="row-action expand-action" onClick={onToggleExpand} aria-expanded={expanded}>
-          {expanded ? "收起" : "展开"} <ChevronDown size={13} />
+        <button type="button" className="row-action edit-action" onClick={() => onEdit(question.id)}>
+          <Pencil size={13} /> 编辑
         </button>
-        {canEdit ? (
-          <Link className="row-action" to={reviewRoutePath(question.documentId)}>
-            <Pencil size={13} /> 编辑
-          </Link>
-        ) : null}
+        <button type="button" className="row-action expand-action" onClick={onToggleExpand} aria-expanded={expanded}>
+          {expanded ? "收起" : "展开"} <ChevronDown size={13} className="chev" />
+        </button>
       </div>
-    </article>
+    </AnimatedItem>
   );
 }
