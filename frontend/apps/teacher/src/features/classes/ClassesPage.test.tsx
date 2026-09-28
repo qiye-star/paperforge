@@ -469,6 +469,37 @@ describe("ClassesPage——归档", () => {
     expect(classButtons()).toHaveLength(2);
   });
 
+  it("已归档的班级只读：没有「添加学生」、关联 / 解除、移出与「操作」列，只有「恢复为在教」和一句说明", async () => {
+    on("GET", "/api/classes/c-old", () => jsonResponse(detail(C_OLD, C2_STUDENTS)));
+    await renderPage("/classes?view=archived&class=c-old");
+    await waitFor(() => rosterNames().length === 3, "归档班名单加载");
+
+    const panel = q('[data-roster-class="c-old"]')!;
+    expect(panel.querySelector("[data-roster-readonly]")?.textContent).toBe("已归档的班级只读，恢复后才能改名单");
+    // 除筛选下拉外只剩一个操作按钮
+    expect([...panel.querySelectorAll("button:not([aria-haspopup])")].map((button) => button.textContent?.trim())).toEqual(["恢复为在教"]);
+    expect(panel.querySelector("[data-link-account], [data-unlink-account], [data-remove-student]")).toBeNull();
+    expect([...panel.querySelectorAll("th")].map((th) => th.textContent)).toEqual(["学号", "姓名", "座号", "账号"]);
+    // 账号状态仍然显示
+    expect(row("s-1").textContent).toContain("赵子涵的账号");
+  });
+
+  it("「恢复为在教」不需确认，直接 PATCH {archived: false}，切回在教视图后名单恢复可编辑", async () => {
+    on("GET", "/api/classes/c-old", () => jsonResponse(detail(C_OLD, C2_STUDENTS)));
+    on("PATCH", "/api/classes/c-old", () => jsonResponse({ ...C_OLD, archived: false }));
+    await renderPage("/classes?view=archived&class=c-old");
+    await waitFor(() => rosterNames().length === 3, "归档班名单加载");
+
+    on("GET", "/api/classes", () => jsonResponse([C1, C2, { ...C_OLD, archived: false }]));
+    on("GET", "/api/classes/c-old", () => jsonResponse(detail({ ...C_OLD, archived: false }, C2_STUDENTS)));
+    await clickEl(q("[data-archive-toggle]"));
+    await waitFor(() => callsTo("PATCH", "/api/classes/c-old").length === 1, "PATCH 发出");
+    expect(callsTo("PATCH", "/api/classes/c-old")[0]!.body).toEqual({ archived: false });
+    await waitFor(() => params().get("view") === null && q("[data-remove-student]") !== null, "恢复为可编辑");
+    expect(q("[data-roster-readonly]")).toBeNull();
+    expect(buttonIn(q(".roster-actions")!, "添加学生")).toBeTruthy();
+  });
+
   it("「归档班级」先确认，再 PATCH {archived: true}；成功后切到已归档视图并保持选中", async () => {
     on("PATCH", "/api/classes/c-2", () => jsonResponse({ ...C2, archived: true }));
     await renderPage("/classes?class=c-2");

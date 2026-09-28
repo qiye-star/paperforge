@@ -43,6 +43,7 @@
 .roster-search input::placeholder { color: var(--placeholder); }
 
 .roster-error { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); color: var(--text); font-size: 13px; line-height: 1.6; }
+.roster-readonly { margin: 0 0 10px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.6; }
 .roster-status { padding: 16px 0; }
 .roster-status p { margin: 0 0 10px; color: var(--attention-text); font-size: 14px; }
 .roster-empty { padding: 40px 16px; }

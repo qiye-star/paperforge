@@ -5,6 +5,7 @@
  *   这里不做本地列表修补。
  * - 移出班级、解除关联、归档都先经 `useConfirm()`（09c §8.2：lint 已禁原生 confirm）。
  * - 错误留在出错的位置（对话框里、或名单上方的 `role="alert"` 行内提示），成功只发 Toast（09c §4.9）。
+ * - 已归档的班级只读：隐藏「添加学生」、关联 / 解除、移出（整列「操作」），只留「恢复为在教」，名单上方一句说明。
  * - 画板里的「导入名单」（CSV 属 14 阶段）、「近 5 次得分率」列（没有接口）、勾选列（没有批量操作）都不做，不放死按钮。
  */
 import { useMemo, useState } from "react";
@@ -47,6 +48,8 @@ export interface RosterPanelProps {
 
 export function RosterPanel({ summary, onArchivedChange }: RosterPanelProps) {
   const classId = summary.id;
+  // 已归档的班级只读：只留「恢复为在教」（控制者裁定）。
+  const readOnly = summary.archived;
   const detailQuery = useClass(classId);
   const accountsQuery = useStudentAccounts();
   const addStudent = useAddClassStudent();
@@ -174,16 +177,18 @@ export function RosterPanel({ summary, onArchivedChange }: RosterPanelProps) {
           <button type="button" className="btn btn-sm" disabled={updateClass.isPending} onClick={() => void toggleArchived()} data-archive-toggle>
             {summary.archived ? "恢复为在教" : "归档班级"}
           </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => {
-              setAddError(null);
-              setAddOpen(true);
-            }}
-          >
-            添加学生
-          </button>
+          {readOnly ? null : (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                setAddError(null);
+                setAddOpen(true);
+              }}
+            >
+              添加学生
+            </button>
+          )}
         </div>
       </header>
 
@@ -208,6 +213,12 @@ export function RosterPanel({ summary, onArchivedChange }: RosterPanelProps) {
         />
       </div>
 
+      {readOnly ? (
+        <p className="roster-readonly" data-roster-readonly>
+          已归档的班级只读，恢复后才能改名单
+        </p>
+      ) : null}
+
       {rowError ? (
         <p className="roster-error" role="alert">
           {rowError}
@@ -227,7 +238,7 @@ export function RosterPanel({ summary, onArchivedChange }: RosterPanelProps) {
         <EmptyState
           className="roster-empty"
           title="这个班还没有学生"
-          description="点「添加学生」按学号把学生加进名单。"
+          description={readOnly ? undefined : "点「添加学生」按学号把学生加进名单。"}
         />
       ) : visible.length === 0 ? (
         <EmptyState className="roster-empty" title="没有符合条件的学生" description="换个关键词，或把账号状态改回「全部」。" />
@@ -240,7 +251,7 @@ export function RosterPanel({ summary, onArchivedChange }: RosterPanelProps) {
                 <th scope="col">姓名</th>
                 <th scope="col">座号</th>
                 <th scope="col">账号</th>
-                <th scope="col" className="roster-ops-head">操作</th>
+                {readOnly ? null : <th scope="col" className="roster-ops-head">操作</th>}
               </tr>
             </thead>
             <tbody>
@@ -260,6 +271,7 @@ export function RosterPanel({ summary, onArchivedChange }: RosterPanelProps) {
                         <span className="account-state" data-account-state="unlinked">未关联</span>
                       )}
                     </td>
+                    {readOnly ? null : (
                     <td className="roster-ops">
                       <div className="roster-ops-inner">
                       {student.account ? (
@@ -285,6 +297,7 @@ export function RosterPanel({ summary, onArchivedChange }: RosterPanelProps) {
                       </button>
                       </div>
                     </td>
+                    )}
                   </tr>
                 );
               })}

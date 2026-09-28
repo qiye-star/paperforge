@@ -33,6 +33,8 @@ export function describeUpdateClassError(err: unknown): string {
 
 export function describeAddStudentError(err: unknown): string {
   if (!(err instanceof ApiError)) return NETWORK;
+  // 两种 409（已在本班 / R30 学号属于不任教班级且姓名不同）服务端同为 duplicate_name、无 extra 区分，
+  // 暂合一句；待后端 extra.reason 拆分（14）。
   if (err.code === "duplicate_name") {
     return "没有加入：这个学号的学生已经在本班，或者学号属于你不任教的班级里另一名学生（姓名不一致）。请核对学号和姓名";
   }
