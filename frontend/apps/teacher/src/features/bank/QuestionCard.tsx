@@ -57,6 +57,8 @@ export interface QuestionCardProps {
   onEdit: (questionId: string) => void;
   /** 点来源链接：本卡片 id + 被点的那条来源的 `questionId`（T11 打开编辑面板 + 原卷对照）。 */
   onOpenSource: (questionId: string, sourceQuestionId: string) => void;
+  /** 刚在编辑面板里保存过：卡片轻闪一下（`.flash`）。 */
+  flash?: boolean;
 }
 
 const VARIATION_BLOCKED_TITLES: Record<NonNullable<BankQuestionOut["variationBlockedReason"]>, string> = {
@@ -393,6 +395,7 @@ export function QuestionCard({
   onOptOut,
   onEdit,
   onOpenSource,
+  flash = false,
 }: QuestionCardProps) {
   const paperMeta = [
     question.document.year,
@@ -409,7 +412,7 @@ export function QuestionCard({
     <AnimatedItem
       as="article"
       index={index}
-      className={`question-card ${selected ? "selected " : ""}${expanded ? "expanded" : ""}`}
+      className={`question-card ${selected ? "selected " : ""}${expanded ? "expanded" : ""}${flash ? " flash" : ""}`}
       data-question-card={question.id}
     >
       <Checkbox

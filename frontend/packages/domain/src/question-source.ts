@@ -93,3 +93,11 @@ export function formatVariationSource(documentName: string): string {
   const title = base.replace(GENERATED_PREFIX, "").trim();
   return title ? `变式 · 源自《${title}》` : "变式题";
 }
+
+/**
+ * 09c §7.10：文档名是不是后端生成变式时起的名字（带「AI 变式 · 」前缀）。题目详情（`QuestionOut`）没有文档的 `origin`，
+ * 题库刷新打开编辑面板、这道题又不在当前页时，只能按名字判断它是不是变式题。
+ */
+export function isGeneratedDocumentName(documentName: string): boolean {
+  return /^\s*AI\s*变式\s*·/i.test(documentName);
+}

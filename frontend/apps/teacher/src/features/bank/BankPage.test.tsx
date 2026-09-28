@@ -34,14 +34,17 @@ import { EducationScopeProvider, useEducationScope } from "@jianti/ui";
 
 import {
   $body,
+  cancelIn,
   confirmIn,
   createUiMount,
   expectSelectValue,
   flushMotion,
+  keyOn,
   pickOption,
   queryDialog,
   readOptions,
   submitPrompt,
+  typeValue,
   type UiMounted,
 } from "@jianti/ui/test-utils";
 
@@ -1130,8 +1133,108 @@ describe("BankPage——合并卡片与教学画像", () => {
 // 页头（09c §7.2）：标题、概况、列表 / 平铺切换（原 BulkActions 的两条视图用例搬到这里）
 // ---------------------------------------------------------------------------
 
-describe("BankPage——编辑的兜底（T11 之前）", () => {
-  it("原卷题的「编辑」站内打开审核台并定位到这道题；原卷已移除的题不跳", async () => {
+// ---------------------------------------------------------------------------
+// 就地编辑面板 + 原卷对照（09c §7.9~§7.10；原「编辑的兜底」一条改为面板里的「在审核台打开」）
+// ---------------------------------------------------------------------------
+
+describe("BankPage——就地编辑面板与原卷对照", () => {
+  function questionDetail(id: string, documentId = "doc-1") {
+    return {
+      id, documentId, sectionId: "sec-1", number: "1", type: "single", stem: "第一题", options: [{ key: "A", content: "甲" }],
+      answer: "A", analysis: "", answerStatus: "present", pageNumber: 1, bbox: null, status: "approved", needsHumanReview: false,
+      confidence: 0.9, score: 5, visibility: "private", folderId: null, sources: [], tags: [], merge: null, mergeOptOut: false,
+    };
+  }
+
+  function reviewData(documentId: string) {
+    return {
+      document: { id: documentId },
+      pages: [{ id: `${documentId}-p1`, pageNumber: 1, width: 800, height: 1100, status: "ready", imageUrl: `/img/${documentId}/1.jpg` }],
+      sections: [{ id: "s1", questions: [] }],
+      reviewReady: true, integrityFailure: null, sectionWarnings: [], stats: {},
+    };
+  }
+
+  function editSheet(): HTMLElement | null {
+    return query(".question-edit-sheet");
+  }
+
+  function compareSheet(): HTMLElement | null {
+    return query(".source-compare-sheet");
+  }
+
+  beforeEach(() => {
+    on("GET", "/api/questions/*", (call) => jsonResponse(questionDetail(decodeURIComponent(call.url.pathname.split("/").pop()!))));
+    on("GET", "/api/documents/*", (call) => jsonResponse(reviewData(call.url.pathname.split("/")[3]!)));
+  });
+
+  it("点卡片的「编辑」→ URL 带 edit=、页码不变，编辑面板打开；原卷对照按本机记忆决定开不开", async () => {
+    window.localStorage.setItem("jianti.bank.compareOpen", "1");
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ pagination: { page: 2, pageCount: 3, pageSize: 30, total: 90 } })));
+    await renderPage("/bank?page=2");
+    await click(query('[data-question-card="q-1"] .edit-action'));
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null, "编辑面板到数");
+    expect(currentParams().get("edit")).toBe("q-1");
+    expect(currentParams().get("page")).toBe("2");
+    expect(callsTo("GET", "/api/questions/q-1")).toHaveLength(1);
+    expect(compareSheet()).not.toBeNull();
+    expect(editSheet()!.querySelector('button[aria-pressed="true"]')!.textContent).toContain("原卷对照");
+
+    // 在面板里收起对照 → 本机记住「关」，下次点「编辑」不再打开
+    await click(compareSheet()!.querySelector('[aria-label="收起原卷对照"]'));
+    await flushMotion();
+    expect(window.localStorage.getItem("jianti.bank.compareOpen")).toBe("0");
+    expect(compareSheet()).toBeNull();
+  });
+
+  it("点来源链接 → 两个面板都打开，对照的是被点的那一份来源", async () => {
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(overview({ items: [makeQuestion({ id: "q-1", stem: "第一题", sources: [source("q-1", "2021答案.pdf"), source("q-2", "2021答案-副本.pdf")] })] })),
+    );
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .src-toggle')); // 展开「另见」
+    await click(query('[data-question-card="q-1"] button[data-question-source-link="q-2"]'));
+    await waitFor(() => Boolean(compareSheet()?.querySelector(".scan-page img")), "对照页图");
+    expect(currentParams().get("edit")).toBe("q-1");
+    expect(editSheet()).not.toBeNull();
+    expect(callsTo("GET", "/api/documents/doc-q-2/review")).toHaveLength(1);
+    expect(callsTo("GET", "/api/documents/doc-q-1/review")).toHaveLength(0);
+    const pressed = [...compareSheet()!.querySelectorAll('.src-tabs .chip[aria-pressed="true"]')].map((chip) => chip.textContent);
+    expect(pressed).toEqual(["2021答案-副本 · 一、选择题 · 第 1 题"]);
+  });
+
+  it("带 ?edit=q-1 挂载 → 面板打开（刷新恢复）；关闭 → URL 去掉 edit", async () => {
+    await renderPage("/bank?edit=q-1");
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null, "编辑面板到数");
+    expect(compareSheet()).toBeNull(); // 本机没有记住开着对照
+    await click(editSheet()!.querySelector('.qd-head [aria-label="关闭"]'));
+    await waitFor(() => !currentParams().has("edit"), "URL 去掉 edit");
+    await flushMotion();
+    expect(editSheet()).toBeNull();
+  });
+
+  it("面板里有改动时点目录里的另一个文件夹 → 先问「放弃未保存的修改？」，取消则不跳；确认后跳过去并关掉面板", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ folders: [makeFolder({ id: "f-1", name: "期中", questionCount: 1 })] })));
+    await renderPage("/bank?edit=q-1");
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null, "编辑面板到数");
+    await typeValue(editSheet()!.querySelector("textarea"), "改过的题干");
+
+    await click(query(".bank-folder-row .dir-item"));
+    await flushMotion();
+    expect(queryDialog("放弃未保存的修改？")).not.toBeNull();
+    await cancelIn("放弃未保存的修改？");
+    expect(currentParams().get("folderId")).toBeNull();
+    expect(currentParams().get("edit")).toBe("q-1");
+    expect(editSheet()!.querySelector("textarea")!.value).toBe("改过的题干");
+
+    await click(query(".bank-folder-row .dir-item"));
+    await flushMotion();
+    await confirmIn("放弃未保存的修改？");
+    await waitFor(() => currentParams().get("folderId") === "f-1", "跳到文件夹");
+    expect(currentParams().has("edit")).toBe(false);
+  });
+
+  it("原卷题的面板里「在审核台打开」站内跳到审核台并定位到这道题；原卷已移除的题没有这个入口", async () => {
     on("GET", "/api/bank/overview", () =>
       jsonResponse(
         overview({
@@ -1143,8 +1246,11 @@ describe("BankPage——编辑的兜底（T11 之前）", () => {
       ),
     );
     let pathname = "";
+    let search = "";
     function PathProbe(): null {
-      pathname = useLocation().pathname;
+      const location = useLocation();
+      pathname = location.pathname;
+      search = location.search;
       return null;
     }
     await mounted.render(
@@ -1160,11 +1266,49 @@ describe("BankPage——编辑的兜底（T11 之前）", () => {
     await waitFor(() => query('[data-question-card="q-gone"]') !== null, "题库页挂载");
 
     await click(query('[data-question-card="q-gone"] .edit-action'));
-    expect(pathname).toBe("/bank");
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null, "原卷已移除的题也能编辑");
+    expect([...editSheet()!.querySelectorAll("a")].some((link) => link.textContent?.includes("在审核台打开"))).toBe(false);
+    await click(editSheet()!.querySelector('.qd-head [aria-label="关闭"]'));
+    await flushMotion();
 
     await click(query('[data-question-card="q-1"] .edit-action'));
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null, "编辑面板到数");
+    const link = [...editSheet()!.querySelectorAll<HTMLAnchorElement>("a")].find((element) => element.textContent?.includes("在审核台打开"));
+    await click(link);
     await waitFor(() => pathname !== "/bank", "跳到审核台");
-    expect(pathname).toMatch(/\/documents\/.+\/review$/);
+    expect(pathname).toBe("/documents/doc-1/review");
+    expect(search).toBe("?question=q-1");
+  });
+
+  it("对照开着：Tab 从编辑面板最后一个可聚焦元素进到原卷对照；在对照里按 Esc 只收起对照，编辑面板还在、焦点回到「原卷对照」", async () => {
+    window.localStorage.setItem("jianti.bank.compareOpen", "1");
+    await renderPage("/bank?edit=q-1");
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null && compareSheet() !== null, "两块面板都开着");
+    const focusable = [...editSheet()!.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")];
+    focusable[focusable.length - 1]!.focus();
+    await keyOn(document.activeElement, "Tab");
+    expect(compareSheet()!.contains(document.activeElement)).toBe(true);
+
+    await keyOn(document.activeElement, "Escape");
+    await flushMotion();
+    expect(compareSheet()).toBeNull();
+    expect(editSheet()).not.toBeNull();
+    expect(currentParams().get("edit")).toBe("q-1");
+    expect(window.localStorage.getItem("jianti.bank.compareOpen")).toBe("0");
+    expect(document.activeElement?.textContent).toContain("原卷对照");
+  });
+
+  it("保存成功后卡片轻闪（.flash），并重新请求题库总览", async () => {
+    on("PATCH", "/api/questions/q-1", () => jsonResponse(questionDetail("q-1")));
+    await renderPage("/bank?edit=q-1");
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null, "编辑面板到数");
+    const before = overviewCalls().length;
+    await typeValue(editSheet()!.querySelector("textarea"), "新题干");
+    await click(buttonByText(editSheet()!, "保存"));
+    await waitFor(() => overviewCalls().length > before, "保存后重新请求总览");
+    await waitFor(() => query('[data-question-card="q-1"]')?.classList.contains("flash") ?? false, "卡片轻闪");
+    expect(callsTo("PATCH", "/api/questions/q-1")[0]!.body).toEqual({ stem: "新题干" });
+    expect(toastText()).toContain("已保存第 1 题");
   });
 });
 

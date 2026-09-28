@@ -99,6 +99,8 @@ export function SearchBar({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      // 编辑面板等模态层开着时筛选条在遮罩下面，不去抢焦点。
+      if (document.querySelector('[aria-modal="true"], .ui-sheet-scrim')) return; // 有伙伴面板时编辑面板不标 aria-modal，遮罩还在
       const target = event.target as HTMLElement | null;
       if (target && (target.closest("input, textarea, [contenteditable='true']") || target.isContentEditable)) return;
       event.preventDefault();

@@ -51,6 +51,8 @@ export interface QuestionGridProps {
   isFetching: boolean;
   pagination: Pagination;
   onPageChange: (page: number) => void;
+  /** 刚保存过的那张卡片（轻闪一下，09c §7.9）。 */
+  flashId?: string | null;
   /** 追加在 `.bank-content` 后面的类名——题库页的资源管理器布局传 `explorer-content`，弹窗里复用时不传。 */
   className?: string;
 }
@@ -76,6 +78,7 @@ export function QuestionGrid({
   isFetching,
   pagination,
   onPageChange,
+  flashId = null,
   className,
 }: QuestionGridProps) {
   const allPageSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id));
@@ -131,6 +134,7 @@ export function QuestionGrid({
               onOptOut={onOptOut}
               onEdit={onEdit}
               onOpenSource={onOpenSource}
+              flash={flashId === item.id}
             />
           ))}
         </AnimatedList>
