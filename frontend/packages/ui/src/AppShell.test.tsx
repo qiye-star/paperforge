@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Archive, LayoutDashboard, Library } from "lucide-react";
+import { act } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -88,8 +89,10 @@ describe("AppShell（09c）", () => {
     localStorage.setItem("jianti.sidebar", "collapsed");
     await mount("/");
     const link = view!.container.querySelector<HTMLAnchorElement>(".side-nav a")!;
-    link.focus();
-    link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await act(async () => {
+      link.focus();
+      link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
     await flushMotion();
     expect(view!.container.querySelector("aside.sidebar")?.classList.contains("peek")).toBe(true);
     expect(view!.container.querySelector(".side-toggle")?.textContent).toContain("固定侧栏");

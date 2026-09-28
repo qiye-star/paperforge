@@ -4,7 +4,6 @@
 /* ---- 09c §5.1：骨架。主区是唯一的滚动容器，放在顶栏下面（grid-row: 1 / -1），内容滚过顶栏时透过磨砂可见 ---- */
 .app-frame {
   --side-w: 208px;
-  --mod: var(--c-blue); --mod-soft: var(--c-blue-soft); --orb-1: var(--orb-blue);
   position: relative; height: 100vh; overflow: hidden;
   display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: var(--topbar-h) minmax(0, 1fr);
   background: var(--bg);
