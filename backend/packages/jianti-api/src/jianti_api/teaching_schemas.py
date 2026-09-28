@@ -4,7 +4,7 @@
 
 - 班级（``routers/classes.py``，Task 3）
 - 作业（``routers/assignments.py``，Task 4）
-- 批改 / 报表（Task 7 起）
+- 批改 / 报表（``routers/submissions.py`` 与 ``routers/assignments.py`` 后五个端点，Task 7）
 
 分值出参是 JSON number（``float(Decimal)``，同 ``paper_schemas``）。快照在库里就是 camelCase 字典
 （``jianti_adapters.teaching.snapshots``），出参模型 ``model_validate`` 直接吃；题图 ``key`` 在组装前已经
@@ -17,26 +17,39 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Annotated, Any
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, StringConstraints
 
-from jianti_adapters.db.models.teaching import AssignmentItem
+from jianti_adapters.db.models.teaching import (
+    AssignmentItem,
+    GradingRun,
+    Student,
+    SubmissionAnswer,
+    SubmissionScore,
+)
 from jianti_adapters.teaching.assignments_repository import AssignmentPreview, AssignmentSummary
+from jianti_adapters.teaching.review_repository import PublishResult, ReviewTarget, SubmissionRow
 from jianti_adapters.teaching.snapshots import sign_snapshot_assets
 from jianti_api.pagination import PageParams
 from jianti_api.schemas import CamelModel
+from jianti_api.student_schemas import AnswerOut, answer_out
 from jianti_domains.enums import (
     AnswerMode,
     AnswerStatus,
     AssetRole,
     AssignmentStatus,
+    ExtractionRunStatus,
+    GradedBy,
     QuestionType,
     SubmissionStatus,
 )
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import PRESIGN_GET_TTL_SECONDS
+from jianti_domains.teaching.analytics import AssignmentReport
+from jianti_domains.teaching.grading import LOW_CONFIDENCE_THRESHOLD
 
 # ── 班级（Task 3，``routers/classes.py``）───────────────────────────────────
 
@@ -334,8 +347,357 @@ async def detail_out(
     )
 
 
+# ── 批改 / 报表（docs/plan/13 Task 7，``routers/submissions.py`` 与 ``routers/assignments.py`` 后五个端点）──
+#
+# 教师视图：快照**不剥离**（含答案、解析、答案图），题图经 ``sign_snapshot_assets`` 签名；作答照片复用学生端的
+# ``answer_out``（同一套 ``submissions/`` 对象签名、同一个 ``AnswerOut`` 出参模型）。
+# 缺评分行的题（T5：待自动给分的题交卷时不建行）读作 ``score = null``、未确认、需要复核。
+
+#: 整卷评语 / 单题评语上限（旧系统 ≤ 1000 字）。
+MAX_TEACHER_COMMENT = 1000
+
+TeacherComment = Annotated[str, Field(max_length=MAX_TEACHER_COMMENT)]
+
+
+class AiKeyPointOut(CamelModel):
+    point: str
+    earned: bool
+
+
+class ScoreOut(CamelModel):
+    """一道题的评分（§4.1）。``needsReview`` = 还没分或还没确认；``lowConfidence`` = 自动给分置信度 < 0.7。"""
+
+    score: float | None
+    #: ``auto`` 客观题判分、``ai`` 自动给分（含教师采纳后）、``teacher`` 教师改过；没有评分行时为 ``null``。
+    graded_by: GradedBy | None
+    confirmed: bool
+    #: 教师写的单题评语；没有评分行时为 ``null``。
+    comment: str | None
+    #: 自动给分的原始分（教师改分后仍保留，R2）。
+    ai_score: float | None
+    ai_comment: str | None
+    ai_key_points: list[AiKeyPointOut] | None
+    ai_confidence: float | None
+    low_confidence: bool
+    needs_review: bool
+
+
+class ReviewStudentOut(CamelModel):
+    id: UUID
+    name: str
+    student_no: str
+
+
+class GradingStatusOut(CamelModel):
+    """这份提交的批改运行（R20）：``failed`` 时批改台显示「自动给分失败：{原因}」+「重新自动给分」。"""
+
+    status: ExtractionRunStatus
+    error: str | None
+    error_code: str | None
+
+
+class ReviewItemOut(CamelModel):
+    question_id: UUID
+    position: int
+    max_score: float
+    snapshot: AssignmentSnapshotOut
+    answer: AnswerOut
+    score: ScoreOut
+
+
+class SubmissionReviewOut(CamelModel):
+    id: UUID
+    #: 教师侧完整的 7 态（``ai_graded`` 界面文案是「待复核」）。
+    status: SubmissionStatus
+    student: ReviewStudentOut
+    class_name: str
+    teacher_comment: str
+    total_score: float | None
+    grading: GradingStatusOut | None
+    items: list[ReviewItemOut]
+
+
+class SetScoreIn(CamelModel):
+    """``0 ≤ score ≤ maxScore``、0.5 的整数倍（否则 422）。``comment`` 不给就不改单题评语。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    score: float
+    comment: TeacherComment | None = None
+
+
+class UpdateSubmissionCommentIn(CamelModel):
+    model_config = ConfigDict(extra="forbid")
+
+    teacher_comment: TeacherComment
+
+
+class AdoptedOut(CamelModel):
+    #: 这次采纳了几道题（整题一键采纳时是几份提交）。
+    adopted: int
+
+
+class RejectedOut(CamelModel):
+    rejected: int
+
+
+class RetryGradingOut(CamelModel):
+    #: 批改信号是否发出；``false`` 时运行已回到队列，由周期派发兜底。
+    queued: bool
+
+
+class SubmissionRowOut(CamelModel):
+    id: UUID
+    student: ReviewStudentOut
+    class_id: UUID
+    class_name: str
+    status: SubmissionStatus
+    total_score: float | None
+    submitted_at: datetime | None
+    #: 还需要教师处理的题数（没分或没确认）。
+    pending_count: int
+    #: 置信度低且还没确认的自动给分题数（红圈）。
+    low_confidence_count: int
+    #: 自动给分失败（可「重新自动给分」）。
+    grading_failed: bool
+
+
+class QuestionAnswerOut(CamelModel):
+    submission_id: UUID
+    student: ReviewStudentOut
+    status: SubmissionStatus
+    answer: AnswerOut
+    score: ScoreOut
+
+
+class QuestionAnswersOut(CamelModel):
+    """按题目视图：这道题 + 任教班级里每名学生的作答与分。"""
+
+    item: AssignmentItemOut
+    answers: list[QuestionAnswerOut]
+
+
+class PublishIn(CamelModel):
+    """``submissionIds`` 缺省 = 任教班级里这份作业还没发布的全部提交。
+
+    其中 ``reviewed`` 的发布，其余跳过。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    submission_ids: Annotated[list[UUID], AfterValidator(_dedupe)] | None = None
+
+
+class PublishSkippedOut(CamelModel):
+    submission_id: UUID
+    reason: Literal["not_reviewed"]
+
+
+class PublishOut(CamelModel):
+    published: int
+    skipped: list[PublishSkippedOut]
+
+
+class ReportStudentOut(CamelModel):
+    student_id: UUID
+    name: str
+    earned: float
+    maximum: float
+    rate: float
+
+
+class ReportQuestionOut(CamelModel):
+    question_id: UUID
+    position: int
+    earned: float
+    maximum: float
+    rate: float
+
+
+class ReportTagOut(CamelModel):
+    tag: str
+    earned: float
+    maximum: float
+    rate: float
+
+
+class AssignmentReportOut(CamelModel):
+    """班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``。
+
+    学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator("zh-CN")`` 排同分者。知识点按正确率升序；
+    ``weakQuestionIds`` = 正确率 < 0.7 的题。
+    """
+
+    assigned_count: int
+    graded_count: int
+    class_average_rate: float | None
+    students: list[ReportStudentOut]
+    questions: list[ReportQuestionOut]
+    tags: list[ReportTagOut]
+    weak_question_ids: list[UUID]
+
+
+def _float(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+def score_out(row: SubmissionScore | None) -> ScoreOut:
+    """评分行 → ``ScoreOut``；缺行（T5 不建行的待自动给分题）= 没分、未确认、需要复核。"""
+    if row is None:
+        return ScoreOut(
+            score=None,
+            graded_by=None,
+            confirmed=False,
+            comment=None,
+            ai_score=None,
+            ai_comment=None,
+            ai_key_points=None,
+            ai_confidence=None,
+            low_confidence=False,
+            needs_review=True,
+        )
+    confidence = None if row.ai_confidence is None else Decimal(row.ai_confidence)
+    key_points = None
+    if row.ai_key_points is not None:
+        key_points = [
+            AiKeyPointOut(point=str(point.get("point", "")), earned=bool(point.get("earned")))
+            for point in row.ai_key_points
+            if isinstance(point, Mapping)
+        ]
+    return ScoreOut(
+        score=_float(row.score),
+        graded_by=row.graded_by,
+        confirmed=row.confirmed_at is not None,
+        comment=row.comment,
+        ai_score=_float(row.ai_score),
+        ai_comment=row.ai_comment,
+        ai_key_points=key_points,
+        ai_confidence=_float(confidence),
+        low_confidence=confidence is not None and confidence < LOW_CONFIDENCE_THRESHOLD,
+        needs_review=row.score is None or row.confirmed_at is None,
+    )
+
+
+def review_student_out(student: Student) -> ReviewStudentOut:
+    return ReviewStudentOut(id=student.id, name=student.name, student_no=student.student_no)
+
+
+async def teacher_snapshot_out(store: StoragePort, snapshot: Mapping[str, Any]) -> AssignmentSnapshotOut:
+    return AssignmentSnapshotOut.model_validate(
+        await sign_snapshot_assets(store, snapshot, expires=PRESIGN_GET_TTL_SECONDS)
+    )
+
+
+async def item_out(store: StoragePort, item: AssignmentItem) -> AssignmentItemOut:
+    return AssignmentItemOut(
+        question_id=item.question_id,
+        position=item.position,
+        max_score=float(item.max_score),
+        snapshot=await teacher_snapshot_out(store, item.snapshot),
+    )
+
+
+async def submission_review_out(
+    store: StoragePort,
+    target: ReviewTarget,
+    items: Sequence[AssignmentItem],
+    answers: Mapping[UUID, SubmissionAnswer],
+    scores: Mapping[UUID, SubmissionScore],
+    run: GradingRun | None,
+) -> SubmissionReviewOut:
+    submission = target.submission
+    return SubmissionReviewOut(
+        id=submission.id,
+        status=submission.status,
+        student=review_student_out(target.student),
+        class_name=target.class_name,
+        teacher_comment=submission.teacher_comment,
+        total_score=_float(submission.total_score),
+        grading=(
+            None
+            if run is None
+            else GradingStatusOut(status=run.status, error=run.error, error_code=run.error_code)
+        ),
+        items=[
+            ReviewItemOut(
+                question_id=item.question_id,
+                position=item.position,
+                max_score=float(item.max_score),
+                snapshot=await teacher_snapshot_out(store, item.snapshot),
+                answer=await answer_out(store, answers.get(item.question_id)),
+                score=score_out(scores.get(item.question_id)),
+            )
+            for item in items
+        ],
+    )
+
+
+def submission_row_out(row: SubmissionRow) -> SubmissionRowOut:
+    submission = row.submission
+    return SubmissionRowOut(
+        id=submission.id,
+        student=review_student_out(row.student),
+        class_id=submission.class_id,
+        class_name=row.class_name,
+        status=submission.status,
+        total_score=_float(submission.total_score),
+        submitted_at=submission.submitted_at,
+        pending_count=row.pending_count,
+        low_confidence_count=row.low_confidence_count,
+        grading_failed=row.grading_failed,
+    )
+
+
+def publish_out(result: PublishResult) -> PublishOut:
+    return PublishOut(
+        published=result.published,
+        skipped=[
+            PublishSkippedOut(submission_id=submission_id, reason="not_reviewed")
+            for submission_id, _ in result.skipped
+        ],
+    )
+
+
+def report_out(report: AssignmentReport) -> AssignmentReportOut:
+    return AssignmentReportOut(
+        assigned_count=report.assigned_count,
+        graded_count=report.graded_count,
+        class_average_rate=_float(report.class_average_rate),
+        students=[
+            ReportStudentOut(
+                student_id=row.student_id,
+                name=row.name,
+                earned=float(row.earned),
+                maximum=float(row.maximum),
+                rate=float(row.rate),
+            )
+            for row in report.students
+        ],
+        questions=[
+            ReportQuestionOut(
+                question_id=row.question_id,
+                position=row.position,
+                earned=float(row.earned),
+                maximum=float(row.maximum),
+                rate=float(row.rate),
+            )
+            for row in report.questions
+        ],
+        tags=[
+            ReportTagOut(
+                tag=row.tag, earned=float(row.earned), maximum=float(row.maximum), rate=float(row.rate)
+            )
+            for row in report.tags
+        ],
+        weak_question_ids=list(report.weak_question_ids),
+    )
+
+
 __all__ = [
     "MAX_ASSIGNMENT_CLASSES",
+    "MAX_TEACHER_COMMENT",
+    "AdoptedOut",
+    "AiKeyPointOut",
     "AssignmentClassOut",
     "AssignmentCountsOut",
     "AssignmentCreateIn",
@@ -343,14 +705,41 @@ __all__ = [
     "AssignmentItemOut",
     "AssignmentListParams",
     "AssignmentPreviewOut",
+    "AssignmentReportOut",
     "AssignmentSnapshotOut",
     "AssignmentSummaryOut",
+    "GradingStatusOut",
+    "PublishIn",
+    "PublishOut",
+    "PublishSkippedOut",
+    "QuestionAnswerOut",
+    "QuestionAnswersOut",
+    "RejectedOut",
+    "ReportQuestionOut",
+    "ReportStudentOut",
+    "ReportTagOut",
+    "RetryGradingOut",
+    "ReviewItemOut",
+    "ReviewStudentOut",
+    "ScoreOut",
+    "SetScoreIn",
     "SnapshotAssetOut",
     "SnapshotMaterialAssetOut",
     "SnapshotMaterialOut",
     "SnapshotOptionOut",
+    "SubmissionReviewOut",
+    "SubmissionRowOut",
+    "UpdateSubmissionCommentIn",
     "counts_out",
     "detail_out",
+    "item_out",
     "preview_out",
+    "publish_out",
+    "report_out",
+    "review_student_out",
+    "score_out",
+    "submission_review_out",
+    "submission_row_out",
     "summary_out",
+    "teacher_snapshot_out",
 ]

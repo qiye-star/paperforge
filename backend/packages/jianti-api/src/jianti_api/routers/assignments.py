@@ -2,11 +2,12 @@
 
 路由声明顺序（字面量路径在参数路径之前）：``GET /assignments/preview`` → ``GET /assignments``
 → ``POST /assignments`` → ``GET /assignments/{assignment_id}`` → ``POST …/close`` →
-``POST …/reopen``。
+``POST …/reopen``；Task 7 追加的 ``…/report``、``…/submissions``、``…/questions/{question_id}/answers``、
+``…/questions/{question_id}/adopt``、``…/publish`` 段数或末段字面量各不相同，互不冲突。
 
 权限一律 ``ASSIGNMENT_CREATE``（只有教师 ◐）；「仅任教班级」由 ``taught_class_ids`` +
 ``can_assign_to``（布置）/「至少任教其中一个班」（读、关闭、重新开放，R21）补上，不满足一律
-404。学校管理员本阶段只开放报表端点（Task 7）。
+404。学校管理员本阶段只开放报表端点（Task 7，见文件末尾「批改台与报表」一段）。
 
 ``createAssignment`` 的流程（一个请求事务）：任教且未归档的班级 → 取快照
 （``build_assignment_items``，试卷不存在 404）→ 空卷 422 → 缺答案未确认 409 →
@@ -22,29 +23,47 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.db.models.teaching import Assignment
+from jianti_adapters.teaching import answers_repository as answers_repo
 from jianti_adapters.teaching import assignments_repository as repo
+from jianti_adapters.teaching import report_repository as report_repo
+from jianti_adapters.teaching import review_repository as review
 from jianti_adapters.teaching.snapshots import build_assignment_items
 from jianti_adapters.teaching.students import taught_class_ids
 from jianti_api.deps import get_session, require, storage
 from jianti_api.pagination import Page as PageResult
 from jianti_api.pagination import Pagination, parse_sort
+from jianti_api.student_schemas import answer_out
 from jianti_api.teaching_schemas import (
+    AdoptedOut,
     AssignmentCreateIn,
     AssignmentDetailOut,
     AssignmentListParams,
     AssignmentPreviewOut,
+    AssignmentReportOut,
     AssignmentSummaryOut,
+    PublishIn,
+    PublishOut,
+    QuestionAnswerOut,
+    QuestionAnswersOut,
+    SubmissionRowOut,
     detail_out,
+    item_out,
     preview_out,
+    publish_out,
+    report_out,
+    review_student_out,
+    score_out,
+    submission_row_out,
     summary_out,
 )
 from jianti_core.errors import AssignmentMissingAnswersError, NotFoundError, ValidationError
 from jianti_core.time import now
-from jianti_core.types import TenantContext
-from jianti_domains.enums import AssignmentStatus
+from jianti_core.types import Role, TenantContext
+from jianti_domains.enums import AssignmentStatus, SubmissionStatus
 from jianti_domains.identity.policy import Action
 from jianti_domains.ports import StoragePort
-from jianti_domains.teaching.access import can_assign_to
+from jianti_domains.teaching.access import can_assign_to, can_view_report
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 
@@ -205,3 +224,174 @@ async def close_assignment(assignment_id: UUID, ctx: TeacherCtx, session: Sessio
 async def reopen_assignment(assignment_id: UUID, ctx: TeacherCtx, session: Session) -> AssignmentSummaryOut:
     """``→ active``，重复调用幂等。至少任教其中一个班，否则 404。"""
     return await _set_status(session, ctx, assignment_id, AssignmentStatus.ACTIVE)
+
+
+# ── 批改台与报表（Task 7）────────────────────────────────────────────────────
+#
+# 批改类端点（提交列表、按题目视图、整题采纳、发布）权限是 ``SUBMISSION_GRADE``（只有教师 ◐），
+# 范围 = 作业的班 ∩ 任教班级；报表是 ``SUBMISSION_VIEW_OTHERS``：教师同上，学校管理员看本校全部班（R21）。
+# ``?classId=`` 不在范围里一律 404。
+
+GraderCtx = Annotated[TenantContext, Depends(require(Action.SUBMISSION_GRADE))]
+ReportCtx = Annotated[TenantContext, Depends(require(Action.SUBMISSION_VIEW_OTHERS))]
+ClassFilter = Annotated[UUID | None, Query(alias="classId")]
+
+
+def _narrow(scope: frozenset[UUID], class_id: UUID | None) -> frozenset[UUID]:
+    if class_id is None:
+        return scope
+    if class_id not in scope:
+        raise NotFoundError()
+    return frozenset({class_id})
+
+
+async def _grading_scope(
+    session: AsyncSession, ctx: TenantContext, assignment_id: UUID, class_id: UUID | None
+) -> tuple[Assignment, frozenset[UUID]]:
+    """任教教师可见的作业 + 批改范围（作业的班 ∩ 任教班级，可再缩到一个班）。"""
+    taught = await taught_class_ids(session, ctx)
+    assignment = await repo.load_visible_assignment(
+        session, tenant_id=ctx.tenant_id, taught=taught, assignment_id=assignment_id
+    )
+    _, assignment_classes = await report_repo.load_assignment_classes(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id
+    )
+    return assignment, _narrow(assignment_classes & taught, class_id)
+
+
+@router.get(
+    "/{assignment_id}/report",
+    response_model=AssignmentReportOut,
+    operation_id="getAssignmentReport",
+    summary="班级报表：学生得分率、每题正确率、知识点、薄弱题",
+)
+async def get_assignment_report(
+    assignment_id: UUID,
+    ctx: ReportCtx,
+    session: Session,
+    class_id: ClassFilter = None,
+) -> AssignmentReportOut:
+    """只统计已复核 / 已发布的提交（R23）；教师只含任教班级，学校管理员含本校全部班级。
+    教师一个班都没任教、``classId`` 不在可见范围 → 404。
+    """
+    assignment, assignment_classes = await report_repo.load_assignment_classes(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment_id
+    )
+    taught = await taught_class_ids(session, ctx)
+    if not can_view_report(ctx, taught_class_ids=taught, assignment_class_ids=assignment_classes):
+        raise NotFoundError()
+    scope = assignment_classes & taught if ctx.role is Role.TEACHER else assignment_classes
+    report = await report_repo.load_report(session, assignment=assignment, class_ids=_narrow(scope, class_id))
+    return report_out(report)
+
+
+@router.get(
+    "/{assignment_id}/submissions",
+    response_model=list[SubmissionRowOut],
+    operation_id="listAssignmentSubmissions",
+    summary="批改台·按学生：任教班级的全部提交与待处理数",
+)
+async def list_assignment_submissions(
+    assignment_id: UUID,
+    ctx: GraderCtx,
+    session: Session,
+    class_id: ClassFilter = None,
+) -> list[SubmissionRowOut]:
+    """按班名、学号排序；含没交的提交（纸质作业可由教师逐题录分，R3）。"""
+    assignment, scope = await _grading_scope(session, ctx, assignment_id, class_id)
+    rows = await review.list_submission_rows(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id, class_ids=scope
+    )
+    return [submission_row_out(row) for row in rows]
+
+
+@router.get(
+    "/{assignment_id}/questions/{question_id}/answers",
+    response_model=QuestionAnswersOut,
+    operation_id="listQuestionAnswers",
+    summary="批改台·按题目：这道题每名学生的作答与得分",
+)
+async def list_question_answers(
+    assignment_id: UUID,
+    question_id: UUID,
+    ctx: GraderCtx,
+    session: Session,
+    store: Annotated[StoragePort, Depends(storage)],
+    class_id: ClassFilter = None,
+) -> QuestionAnswersOut:
+    """题目快照含答案；作答照片签成 300 秒的 URL。题不在这份作业里 404。"""
+    assignment, scope = await _grading_scope(session, ctx, assignment_id, class_id)
+    item = await review.load_assignment_item(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id, question_id=question_id
+    )
+    rows = await review.list_submission_rows(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id, class_ids=scope
+    )
+    result: list[QuestionAnswerOut] = []
+    for row in rows:
+        submission_id = row.submission.id
+        answer = await answers_repo.load_answer(session, submission_id=submission_id, question_id=question_id)
+        scores = await review.load_scores(session, submission_id=submission_id)
+        result.append(
+            QuestionAnswerOut(
+                submission_id=submission_id,
+                student=review_student_out(row.student),
+                status=row.submission.status,
+                answer=await answer_out(store, answer),
+                score=score_out(scores.get(question_id)),
+            )
+        )
+    return QuestionAnswersOut(item=await item_out(store, item), answers=result)
+
+
+@router.post(
+    "/{assignment_id}/questions/{question_id}/adopt",
+    response_model=AdoptedOut,
+    operation_id="adoptQuestionAiScores",
+    summary="整题一键采纳：这道题所有还没确认的自动给分",
+)
+async def adopt_question_ai_scores(
+    assignment_id: UUID, question_id: UUID, ctx: GraderCtx, session: Session
+) -> AdoptedOut:
+    """只确认 ``gradedBy = ai`` 且有自动给分分数的行；教师改过的分不动。
+
+    作业已结束 409 ``assignment_closed``。
+    """
+    assignment, scope = await _grading_scope(session, ctx, assignment_id, None)
+    await review.load_assignment_item(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id, question_id=question_id
+    )
+    submissions = await review.lock_submissions(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id, class_ids=scope
+    )
+    adopted = await review.adopt_question(
+        session, assignment=assignment, submissions=submissions, question_id=question_id, now=now()
+    )
+    return AdoptedOut(adopted=adopted)
+
+
+@router.post(
+    "/{assignment_id}/publish",
+    response_model=PublishOut,
+    operation_id="publishAssignment",
+    summary="发布成绩（只发已复核的提交）",
+)
+async def publish_assignment(
+    assignment_id: UUID, payload: PublishIn, ctx: GraderCtx, session: Session
+) -> PublishOut:
+    """``submissionIds`` 缺省 = 任教班级里还没发布的全部提交。只发布已复核的，其余进 ``skipped``
+    （``reason = not_reviewed``），不因个别未复核整批失败。任何一个 id 不在任教范围内 → 整批 404。
+    作业已结束也能发布（发布不改分）。发布时错题自动进学生的错题本。
+    """
+    assignment, scope = await _grading_scope(session, ctx, assignment_id, None)
+    submissions = await review.lock_submissions(
+        session,
+        tenant_id=ctx.tenant_id,
+        assignment_id=assignment.id,
+        class_ids=scope,
+        submission_ids=payload.submission_ids,
+    )
+    if payload.submission_ids is None:
+        submissions = [item for item in submissions if item.status is not SubmissionStatus.PUBLISHED]
+    result = await review.publish(session, assignment=assignment, submissions=submissions, now=now())
+    return publish_out(result)
