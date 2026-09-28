@@ -22,6 +22,41 @@
         "title": "AcceptVariationCandidatesRequest",
         "type": "object"
       },
+      "AddClassStudentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "seatNumber": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seatnumber"
+          },
+          "studentNo": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Studentno",
+            "type": "string"
+          }
+        },
+        "required": [
+          "studentNo",
+          "name"
+        ],
+        "title": "AddClassStudentRequest",
+        "type": "object"
+      },
       "AnswerImportBatchRequest": {
         "additionalProperties": false,
         "description": "``POST .../batches`` 的请求体。\n\n``import_id`` 缺省时新建一行导入并返回它的 id；带上时必须是**本目标卷**的既有导入\n（否则 404）。``extra=\"forbid\"`` 是这里一条实打实的防线：旧实现往这个 body 里塞\nbase64 dataURL 的 ``images`` 数组，多传一个键就 422，不给那条反模式留回头的路。",
@@ -1372,6 +1407,301 @@
           "updatedCount"
         ],
         "title": "BatchUpdateQuestionsResult",
+        "type": "object"
+      },
+      "ClassCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "grade": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Grade",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "schoolYear": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Schoolyear",
+            "type": "string"
+          },
+          "subject": {
+            "default": "数学",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "grade",
+          "schoolYear"
+        ],
+        "title": "ClassCreateRequest",
+        "type": "object"
+      },
+      "ClassDetailOut": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "myRole": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Myrole"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schoolYear": {
+            "title": "Schoolyear",
+            "type": "string"
+          },
+          "studentCount": {
+            "title": "Studentcount",
+            "type": "integer"
+          },
+          "students": {
+            "items": {
+              "$ref": "#/components/schemas/ClassStudentOut"
+            },
+            "title": "Students",
+            "type": "array"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "grade",
+          "subject",
+          "schoolYear",
+          "archived",
+          "studentCount",
+          "students"
+        ],
+        "title": "ClassDetailOut",
+        "type": "object"
+      },
+      "ClassStudentAccountOut": {
+        "description": "班内学生行挂的已关联账号（没关联时整个 ``account`` 字段是 ``None``，不是这个模型的实例）。",
+        "properties": {
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName"
+        ],
+        "title": "ClassStudentAccountOut",
+        "type": "object"
+      },
+      "ClassStudentOut": {
+        "description": "建 / 删 / 关联账号三个端点，以及班级详情里 ``students`` 数组的每一项。",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassStudentAccountOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seatNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seatnumber"
+          },
+          "studentNo": {
+            "title": "Studentno",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "studentNo",
+          "name",
+          "seatNumber",
+          "account"
+        ],
+        "title": "ClassStudentOut",
+        "type": "object"
+      },
+      "ClassSummaryOut": {
+        "description": "列表 / 建班 / 改班的响应。``myRole`` 是当前账号在这个班的任教角色\n\n（``lead``/``assistant``），当前账号不在该班的 ``class_teachers`` 里（比如学校管理员\n看别人任教的班）时是 ``None``——前端据此判断\"编辑权限\"以外的\"是否是我的班\"标签。",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "myRole": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Myrole"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schoolYear": {
+            "title": "Schoolyear",
+            "type": "string"
+          },
+          "studentCount": {
+            "title": "Studentcount",
+            "type": "integer"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "grade",
+          "subject",
+          "schoolYear",
+          "archived",
+          "studentCount"
+        ],
+        "title": "ClassSummaryOut",
+        "type": "object"
+      },
+      "ClassUpdateRequest": {
+        "additionalProperties": false,
+        "description": "全部字段可选——只传其中几个就只改那几项。``archived`` 用 ``is not None`` 判断是否要改\n\n（不像 ``question_folders.py`` 的 ``parent_id`` 那样需要区分\"缺省\"与\"显式 null\"：这里\n没有哪个字段的\"清空\"语义等于 ``None``，任何一个字段传了就一定是有意义的新值）。",
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "schoolYear": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schoolyear"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "title": "ClassUpdateRequest",
         "type": "object"
       },
       "ConfirmOriginalUploadRequest": {
@@ -2911,6 +3241,29 @@
           "numbers"
         ],
         "title": "IntegrityFailureOut",
+        "type": "object"
+      },
+      "LinkStudentAccountRequest": {
+        "additionalProperties": false,
+        "description": "``userId: null`` 解除关联，非空则关联到该账号（须为本租户 ``role=student`` 且未关联\n\n其他学生行）。",
+        "properties": {
+          "userId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userid"
+          }
+        },
+        "required": [
+          "userId"
+        ],
+        "title": "LinkStudentAccountRequest",
         "type": "object"
       },
       "LogoutRequest": {
@@ -7492,6 +7845,51 @@
         "title": "SmartFillSectionIn",
         "type": "object"
       },
+      "StudentAccountOut": {
+        "description": "``GET /classes/student-accounts``：本租户 ``role=student`` 的成员，供教师挑选来关联\n\n到花名册行。``linked_student_id`` 非空说明这个账号已经关联了某个学生档案（前端据此\n禁用重复关联、或提示\"已关联\"）。",
+        "properties": {
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "linkedStudentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedstudentid"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName",
+          "email",
+          "linkedStudentId"
+        ],
+        "title": "StudentAccountOut",
+        "type": "object"
+      },
       "TagOut": {
         "description": "题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），\n\n与这里的 ``tags`` 不是同一张表——本文件只读 ``tags``/``question_tags``，从不写\n``tag_catalog``。",
         "properties": {
@@ -9648,6 +10046,651 @@
         "summary": "保存教师档案（地区 / 教材版本 / 任教年级，租户级）",
         "tags": [
           "bank"
+        ]
+      }
+    },
+    "/classes": {
+      "get": {
+        "operationId": "listClasses",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "includeArchived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Includearchived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ClassSummaryOut"
+                  },
+                  "title": "Response Listclasses",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "班级列表（教师只看任教班级，学校管理员看全部）",
+        "tags": [
+          "classes"
+        ]
+      },
+      "post": {
+        "operationId": "createClass",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "建班（创建者自动成为 lead）",
+        "tags": [
+          "classes"
+        ]
+      }
+    },
+    "/classes/student-accounts": {
+      "get": {
+        "operationId": "listStudentAccounts",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StudentAccountOut"
+                  },
+                  "title": "Response Liststudentaccounts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "本租户可关联的学生账号（role=student 的成员）",
+        "tags": [
+          "classes"
+        ]
+      }
+    },
+    "/classes/{class_id}": {
+      "get": {
+        "operationId": "getClass",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "class_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Class Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "班级详情（含学生名单）",
+        "tags": [
+          "classes"
+        ]
+      },
+      "patch": {
+        "operationId": "updateClass",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "class_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Class Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改班（改名 / 改年级学科学年 / 归档还原）",
+        "tags": [
+          "classes"
+        ]
+      }
+    },
+    "/classes/{class_id}/students": {
+      "post": {
+        "operationId": "addClassStudent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "class_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Class Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddClassStudentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassStudentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "加学生（按学号 upsert 花名册行，已在班 409）",
+        "tags": [
+          "classes"
+        ]
+      }
+    },
+    "/classes/{class_id}/students/{student_id}": {
+      "delete": {
+        "operationId": "removeClassStudent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "class_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Class Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "student_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Student Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "移除学生（只删班级关系，花名册行保留）",
+        "tags": [
+          "classes"
+        ]
+      }
+    },
+    "/classes/{class_id}/students/{student_id}/account": {
+      "put": {
+        "operationId": "linkStudentAccount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "class_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Class Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "student_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Student Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkStudentAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassStudentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "关联 / 解除学生账号",
+        "tags": [
+          "classes"
         ]
       }
     },

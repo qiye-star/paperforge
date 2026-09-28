@@ -147,6 +147,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 班级列表（教师只看任教班级，学校管理员看全部） */
+        get: operations["listClasses"];
+        put?: never;
+        /** 建班（创建者自动成为 lead） */
+        post: operations["createClass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classes/student-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本租户可关联的学生账号（role=student 的成员） */
+        get: operations["listStudentAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classes/{class_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 班级详情（含学生名单） */
+        get: operations["getClass"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 改班（改名 / 改年级学科学年 / 归档还原） */
+        patch: operations["updateClass"];
+        trace?: never;
+    };
+    "/classes/{class_id}/students": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 加学生（按学号 upsert 花名册行，已在班 409） */
+        post: operations["addClassStudent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classes/{class_id}/students/{student_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 移除学生（只删班级关系，花名册行保留） */
+        delete: operations["removeClassStudent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classes/{class_id}/students/{student_id}/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 关联 / 解除学生账号 */
+        put: operations["linkStudentAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents": {
         parameters: {
             query?: never;
@@ -2173,6 +2277,15 @@ export interface components {
             /** Candidateids */
             candidateIds: string[];
         };
+        /** AddClassStudentRequest */
+        AddClassStudentRequest: {
+            /** Name */
+            name: string;
+            /** Seatnumber */
+            seatNumber?: string | null;
+            /** Studentno */
+            studentNo: string;
+        };
         /**
          * AnswerImportBatchRequest
          * @description ``POST .../batches`` 的请求体。
@@ -2676,6 +2789,122 @@ export interface components {
         BatchUpdateQuestionsResult: {
             /** Updatedcount */
             updatedCount: number;
+        };
+        /** ClassCreateRequest */
+        ClassCreateRequest: {
+            /** Grade */
+            grade: string;
+            /** Name */
+            name: string;
+            /** Schoolyear */
+            schoolYear: string;
+            /**
+             * Subject
+             * @default 数学
+             */
+            subject: string;
+        };
+        /** ClassDetailOut */
+        ClassDetailOut: {
+            /** Archived */
+            archived: boolean;
+            /** Grade */
+            grade: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Myrole */
+            myRole?: string | null;
+            /** Name */
+            name: string;
+            /** Schoolyear */
+            schoolYear: string;
+            /** Studentcount */
+            studentCount: number;
+            /** Students */
+            students: components["schemas"]["ClassStudentOut"][];
+            /** Subject */
+            subject: string;
+        };
+        /**
+         * ClassStudentAccountOut
+         * @description 班内学生行挂的已关联账号（没关联时整个 ``account`` 字段是 ``None``，不是这个模型的实例）。
+         */
+        ClassStudentAccountOut: {
+            /** Displayname */
+            displayName: string;
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /**
+         * ClassStudentOut
+         * @description 建 / 删 / 关联账号三个端点，以及班级详情里 ``students`` 数组的每一项。
+         */
+        ClassStudentOut: {
+            account: components["schemas"]["ClassStudentAccountOut"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Seatnumber */
+            seatNumber: string | null;
+            /** Studentno */
+            studentNo: string;
+        };
+        /**
+         * ClassSummaryOut
+         * @description 列表 / 建班 / 改班的响应。``myRole`` 是当前账号在这个班的任教角色
+         *
+         *     （``lead``/``assistant``），当前账号不在该班的 ``class_teachers`` 里（比如学校管理员
+         *     看别人任教的班）时是 ``None``——前端据此判断"编辑权限"以外的"是否是我的班"标签。
+         */
+        ClassSummaryOut: {
+            /** Archived */
+            archived: boolean;
+            /** Grade */
+            grade: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Myrole */
+            myRole?: string | null;
+            /** Name */
+            name: string;
+            /** Schoolyear */
+            schoolYear: string;
+            /** Studentcount */
+            studentCount: number;
+            /** Subject */
+            subject: string;
+        };
+        /**
+         * ClassUpdateRequest
+         * @description 全部字段可选——只传其中几个就只改那几项。``archived`` 用 ``is not None`` 判断是否要改
+         *
+         *     （不像 ``question_folders.py`` 的 ``parent_id`` 那样需要区分"缺省"与"显式 null"：这里
+         *     没有哪个字段的"清空"语义等于 ``None``，任何一个字段传了就一定是有意义的新值）。
+         */
+        ClassUpdateRequest: {
+            /** Archived */
+            archived?: boolean | null;
+            /** Grade */
+            grade?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Schoolyear */
+            schoolYear?: string | null;
+            /** Subject */
+            subject?: string | null;
         };
         /**
          * ConfirmOriginalUploadRequest
@@ -3216,6 +3445,16 @@ export interface components {
             code: components["schemas"]["IntegrityCode"];
             /** Numbers */
             numbers: (number | string)[];
+        };
+        /**
+         * LinkStudentAccountRequest
+         * @description ``userId: null`` 解除关联，非空则关联到该账号（须为本租户 ``role=student`` 且未关联
+         *
+         *     其他学生行）。
+         */
+        LinkStudentAccountRequest: {
+            /** Userid */
+            userId: string | null;
         };
         /** LogoutRequest */
         LogoutRequest: {
@@ -4974,6 +5213,26 @@ export interface components {
             scoreSequence?: number[];
         };
         /**
+         * StudentAccountOut
+         * @description ``GET /classes/student-accounts``：本租户 ``role=student`` 的成员，供教师挑选来关联
+         *
+         *     到花名册行。``linked_student_id`` 非空说明这个账号已经关联了某个学生档案（前端据此
+         *     禁用重复关联、或提示"已关联"）。
+         */
+        StudentAccountOut: {
+            /** Displayname */
+            displayName: string;
+            /** Email */
+            email: string | null;
+            /** Linkedstudentid */
+            linkedStudentId: string | null;
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /**
          * TagOut
          * @description 题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），
          *
@@ -5750,6 +6009,290 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listClasses: {
+        parameters: {
+            query?: {
+                includeArchived?: boolean;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSummaryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createClass: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listStudentAccounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentAccountOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getClass: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateClass: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    addClassStudent: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddClassStudentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassStudentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    removeClassStudent: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                class_id: string;
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    linkStudentAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                class_id: string;
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkStudentAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassStudentOut"];
                 };
             };
             /** @description Validation Error */

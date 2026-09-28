@@ -41,8 +41,14 @@
   ``replacePaperTemplate``/``deletePaperTemplate`` 全部真实，见 ``paper_templates.py``；
   四个内置预设不入库，只存教师自建 ``kind = custom`` 行，R22）
 
+- ``/classes``（13 Task 3：教师班级管理——``listStudentAccounts``/``listClasses``/
+  ``createClass``/``getClass``/``updateClass``/``addClassStudent``/``removeClassStudent``/
+  ``linkStudentAccount`` 全部真实，见 ``classes.py``；``Action.CLASS_MANAGE`` 粗粒度门 +
+  ``jianti_domains.teaching.access.can_manage_class`` 资源级判断，教师只见任教班级，
+  学校管理员看全部）
+
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
-``classes``、``assignments``、``submissions``、``practice``（13）。
+``assignments``、``submissions``、``practice``（13 其余任务）。
 """
 
 from fastapi import APIRouter
@@ -51,6 +57,7 @@ from jianti_api.routers import (
     answer_imports,
     auth,
     bank,
+    classes,
     documents,
     files,
     health,
@@ -101,6 +108,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     models.router,
     usage.router,
     queue.router,
+    # 13 阶段 Task 3：教师班级管理（``/classes``，独立前缀，与其余 router 无冲突）。
+    classes.router,
 )
 
 __all__ = [
@@ -108,6 +117,7 @@ __all__ = [
     "answer_imports",
     "auth",
     "bank",
+    "classes",
     "documents",
     "files",
     "health",
