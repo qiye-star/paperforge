@@ -4268,6 +4268,72 @@
         "title": "MergeTargetOut",
         "type": "object"
       },
+      "MistakeOut": {
+        "properties": {
+          "firstWrongAt": {
+            "format": "date-time",
+            "title": "Firstwrongat",
+            "type": "string"
+          },
+          "lastWrongAt": {
+            "format": "date-time",
+            "title": "Lastwrongat",
+            "type": "string"
+          },
+          "masteredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masteredat"
+          },
+          "practicable": {
+            "title": "Practicable",
+            "type": "boolean"
+          },
+          "question": {
+            "$ref": "#/components/schemas/StudentRevealedQuestionOut"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MistakeSource"
+          },
+          "wrongCount": {
+            "title": "Wrongcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "questionId",
+          "question",
+          "wrongCount",
+          "firstWrongAt",
+          "lastWrongAt",
+          "masteredAt",
+          "source",
+          "practicable"
+        ],
+        "title": "MistakeOut",
+        "type": "object"
+      },
+      "MistakeSource": {
+        "description": "docs/rebuild/13 §1.4：错题最近一次来自作业还是自主练习。",
+        "enum": [
+          "assignment",
+          "practice"
+        ],
+        "title": "MistakeSource",
+        "type": "string"
+      },
       "ModelPresetListOut": {
         "properties": {
           "catalogFetchedAt": {
@@ -5956,6 +6022,448 @@
           "items"
         ],
         "title": "PlatformUsageSummaryOut",
+        "type": "object"
+      },
+      "PracticeAnswerIn": {
+        "additionalProperties": false,
+        "properties": {
+          "choiceKeys": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[A-H]$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choicekeys"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "selfJudgedCorrect": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selfjudgedcorrect"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "questionId"
+        ],
+        "title": "PracticeAnswerIn",
+        "type": "object"
+      },
+      "PracticeCreateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "default": 10,
+            "maximum": 30.0,
+            "minimum": 5.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "questionIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 30,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questionids"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "primary",
+                  "middle",
+                  "high"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "PracticeCreateIn",
+        "type": "object"
+      },
+      "PracticeItemOut": {
+        "properties": {
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "question": {
+            "$ref": "#/components/schemas/StudentQuestionOut"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "position",
+          "question"
+        ],
+        "title": "PracticeItemOut",
+        "type": "object"
+      },
+      "PracticeMode": {
+        "description": "docs/rebuild/13 §1.4：自主练习的三种出题方式——按知识点、按错题、按学段学科随机。",
+        "enum": [
+          "by_tag",
+          "by_mistake",
+          "random"
+        ],
+        "title": "PracticeMode",
+        "type": "string"
+      },
+      "PracticeOptionsOut": {
+        "properties": {
+          "mistakeCount": {
+            "title": "Mistakecount",
+            "type": "integer"
+          },
+          "stages": {
+            "items": {
+              "enum": [
+                "primary",
+                "middle",
+                "high"
+              ],
+              "type": "string"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Subjects",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PracticeTagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags",
+          "subjects",
+          "stages",
+          "mistakeCount"
+        ],
+        "title": "PracticeOptionsOut",
+        "type": "object"
+      },
+      "PracticeResultItemOut": {
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "correct": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct"
+          },
+          "needsSelfJudge": {
+            "title": "Needsselfjudge",
+            "type": "boolean"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "standardAnswer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standardanswer"
+          }
+        },
+        "required": [
+          "questionId",
+          "correct",
+          "needsSelfJudge",
+          "standardAnswer",
+          "analysis"
+        ],
+        "title": "PracticeResultItemOut",
+        "type": "object"
+      },
+      "PracticeResultOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PracticeResultItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "score",
+          "items"
+        ],
+        "title": "PracticeResultOut",
+        "type": "object"
+      },
+      "PracticeSessionOut": {
+        "properties": {
+          "finishedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/PracticeItemOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "results": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PracticeResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startedAt": {
+            "format": "date-time",
+            "title": "Startedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "startedAt",
+          "finishedAt",
+          "questions",
+          "results"
+        ],
+        "title": "PracticeSessionOut",
+        "type": "object"
+      },
+      "PracticeSubmitIn": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/PracticeAnswerIn"
+            },
+            "maxItems": 30,
+            "title": "Answers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answers"
+        ],
+        "title": "PracticeSubmitIn",
+        "type": "object"
+      },
+      "PracticeSummaryOut": {
+        "properties": {
+          "finishedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PracticeMode"
+          },
+          "questionCount": {
+            "title": "Questioncount",
+            "type": "integer"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "title": "Startedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "startedAt",
+          "finishedAt",
+          "score",
+          "questionCount"
+        ],
+        "title": "PracticeSummaryOut",
+        "type": "object"
+      },
+      "PracticeTagOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "count"
+        ],
+        "title": "PracticeTagOut",
         "type": "object"
       },
       "PrintAssetOut": {
@@ -8489,6 +8997,271 @@
           "linkedStudentId"
         ],
         "title": "StudentAccountOut",
+        "type": "object"
+      },
+      "StudentAssetOut": {
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "role",
+          "optionKey",
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "StudentAssetOut",
+        "type": "object"
+      },
+      "StudentMaterialAssetOut": {
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "StudentMaterialAssetOut",
+        "type": "object"
+      },
+      "StudentMaterialOut": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/StudentMaterialAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "assets"
+        ],
+        "title": "StudentMaterialOut",
+        "type": "object"
+      },
+      "StudentOptionOut": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "content"
+        ],
+        "title": "StudentOptionOut",
+        "type": "object"
+      },
+      "StudentQuestionOut": {
+        "description": "学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/StudentAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudentMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/StudentOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "number",
+          "type",
+          "stem",
+          "options",
+          "assets",
+          "material"
+        ],
+        "title": "StudentQuestionOut",
+        "type": "object"
+      },
+      "StudentRevealedQuestionOut": {
+        "description": "学生已经可以看答案时的视图（错题本）：多出答案、解析与答案图。\n\n无标准答案的题 ``answer`` 为 ``null``、也不带答案图。",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/StudentAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudentMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/StudentOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "number",
+          "type",
+          "stem",
+          "options",
+          "assets",
+          "material",
+          "answer",
+          "analysis"
+        ],
+        "title": "StudentRevealedQuestionOut",
         "type": "object"
       },
       "TagOut": {
@@ -18901,6 +19674,611 @@
         "summary": "恢复识题队列",
         "tags": [
           "queue"
+        ]
+      }
+    },
+    "/student/mistakes": {
+      "get": {
+        "description": "题目带答案与解析（学生此刻已经看过得分）。``practicable`` 为假的错题（来自教师私人题、\n无标准答案、解答题……）只能在这里看，不能进「错题重做」。没关联学生档案返回空列表。",
+        "operationId": "listMyMistakes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "includeMastered",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Includemastered",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MistakeOut"
+                  },
+                  "title": "Response Listmymistakes",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "我的错题本（最近答错的在前；默认不含已掌握）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/mistakes/{question_id}": {
+      "delete": {
+        "description": "删行；以后再做错会重新入本、从 1 次算起。不在自己的错题本里 → 404。",
+        "operationId": "removeMyMistake",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "从错题本移除一道题",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/mistakes/{question_id}/mastered": {
+      "post": {
+        "description": "置 ``masteredAt``（已掌握的保持原时刻）；之后再做错会回到未掌握。不在自己的错题本里 → 404。",
+        "operationId": "markMistakeMastered",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MistakeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "把一道错题标记为已掌握",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/practice": {
+      "get": {
+        "description": "没关联学生档案返回空列表。",
+        "operationId": "listMyPractice",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PracticeSummaryOut"
+                  },
+                  "title": "Response Listmypractice",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "我的练习记录（最近的在前，至多 100 条）",
+        "tags": [
+          "student"
+        ]
+      },
+      "post": {
+        "description": "只出本校校本库里有标准答案、已入库的单选 / 多选 / 填空题；``by_mistake`` 只出自己错题本里\n未掌握、且满足同样条件的题（来自教师私人题的错题不能练）。一道都没有 → 422 ``practice_no_questions``。\n题目不含答案与解析。",
+        "operationId": "createPracticeSession",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeSessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "开始一次自主练习（按知识点 / 错题重做 / 随机）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/practice/options": {
+      "get": {
+        "description": "只统计能进练习的题（本校校本库、有标准答案、单选 / 多选 / 填空、已入库）。没关联学生档案返回全空。",
+        "operationId": "getPracticeOptions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeOptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "自主练习的出题选项（知识点、学科、学段、可重做的错题数）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/practice/{session_id}": {
+      "get": {
+        "description": "题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）。不是自己的练习 → 404。\n出题之后被移出练习可见集合的题（比如改成了私人题）不再显示。",
+        "operationId": "getPracticeSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeSessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "一次练习的题目（交过卷的带结果）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/practice/{session_id}/submit": {
+      "post": {
+        "description": "返回每题对错、标准答案与解析；做错的题进错题本（``source = practice``）。填空归一化后不相等且没带\n``selfJudgedCorrect`` → ``needsSelfJudge``、不入本、会话不结束：看过标准答案后再交一次，只补自判（作答内容\n第一轮就已锁定）。全部判定后 ``score`` = 做对题数 / 总题数 × 100，会话结束；再交 409\n``resource_not_writable``。练习不计入成绩。",
+        "operationId": "submitPractice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeSubmitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "交练习：选择题与填空自动判，判不出的填空看标准答案自判",
+        "tags": [
+          "student"
         ]
       }
     },

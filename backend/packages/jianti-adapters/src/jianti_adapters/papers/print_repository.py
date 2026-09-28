@@ -7,6 +7,9 @@
 
 查询条数固定：``load_paper`` 的两条（试卷 + 条目）+ 题目 1 条 + 题图 1 条，有材料时再加材料正文 /
 材料图各 1 条——与卷里有多少题、多少材料无关。
+
+``load_question_assets`` / ``load_materials`` 是公开的：docs/plan/13 的自主练习与错题本按题 id（不经试卷）
+取题图与材料，复用同一套 key 选择（``crop_key`` 优先）与排序，不另写一份。
 """
 
 from __future__ import annotations
@@ -43,7 +46,7 @@ async def _load_questions(
     return {question.id: question for question in rows.scalars()}
 
 
-async def _load_question_assets(
+async def load_question_assets(
     session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
 ) -> dict[UUID, list[PrintAsset]]:
     """一批题的题图，``ORDER BY position, created_at, id``。一条查询。"""
@@ -74,7 +77,7 @@ async def _load_question_assets(
     return assets
 
 
-async def _load_materials(
+async def load_materials(
     session: AsyncSession, *, tenant_id: UUID, material_ids: Sequence[UUID]
 ) -> dict[UUID, PrintMaterial]:
     """这些题所属的材料正文 + 材料图。两条查询（材料 id 为空时零条）。"""
@@ -132,11 +135,11 @@ async def load_print_rows(
     record = await load_paper(session, tenant_id=tenant_id, paper_id=paper_id)
     question_ids = [item.question_id for item in record.items]
     questions = await _load_questions(session, tenant_id=tenant_id, question_ids=question_ids)
-    assets = await _load_question_assets(session, tenant_id=tenant_id, question_ids=question_ids)
+    assets = await load_question_assets(session, tenant_id=tenant_id, question_ids=question_ids)
     material_ids = [
         question.material_id for question in questions.values() if question.material_id is not None
     ]
-    materials = await _load_materials(session, tenant_id=tenant_id, material_ids=material_ids)
+    materials = await load_materials(session, tenant_id=tenant_id, material_ids=material_ids)
 
     items: list[PrintItem] = []
     material_order: list[UUID] = []
@@ -167,4 +170,4 @@ async def load_print_rows(
     return record, items, ordered_materials
 
 
-__all__ = ["MATERIAL_ASSET_LABEL", "load_print_rows"]
+__all__ = ["MATERIAL_ASSET_LABEL", "load_materials", "load_print_rows", "load_question_assets"]
