@@ -206,6 +206,7 @@ beforeEach(() => {
   installFetch();
   on("GET", "/api/paper-library", () => jsonResponse(library()));
   on("GET", "/api/papers/p-1", () => jsonResponse(makePaper({ id: "p-1", title: "方程与不等式周测", folderId: "f-unit" })));
+  on("GET", "/api/tenant/settings", () => jsonResponse({ teacherMode: "personal" }));
 });
 
 afterEach(async () => {
@@ -376,8 +377,8 @@ describe("PaperLibraryPage——选中与详情", () => {
     expect(link("打印学生卷")?.getAttribute("href")).toBe("/papers/p-1/print");
     expect(link("打印学生卷")?.getAttribute("target")).toBe("_blank");
     expect(link("打印答案卷")?.getAttribute("href")).toBe("/papers/p-1/print/answers");
-    // 13 Task 14：「布置为作业」按钮已落地（对话框的行为见 features/assignments/AssignDialog.test.tsx）。
-    expect(buttonByText(details(), "布置为作业")).toBeDefined();
+    // 个人模式不显示「布置为作业」（学校模式的用例见下方 13 Task 14）。
+    expect(details().textContent).not.toContain("布置为作业");
 
     await act(async () => {
       void navigateTo?.(-1);
@@ -491,7 +492,21 @@ describe("PaperLibraryPage——选中与详情", () => {
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe("这份试卷已布置为作业，不能删除");
   });
 
+  it("布置为作业（13 Task 14）：个人模式不渲染、学校模式渲染", async () => {
+    await renderPage("/papers?paper=p-1");
+    await waitFor(() => callsTo("GET", "/api/tenant/settings").length > 0, "读取教学模式");
+    await flushMotion();
+    expect(buttonByText(details(), "布置为作业")).toBeUndefined();
+
+    on("GET", "/api/tenant/settings", () => jsonResponse({ teacherMode: "school" }));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["tenant"] });
+    });
+    await waitFor(() => buttonByText(details(), "布置为作业") !== undefined, "学校模式出现按钮");
+  });
+
   it("布置为作业（13 Task 14）：空卷置灰；已布置过的卷照样可以再布置", async () => {
+    on("GET", "/api/tenant/settings", () => jsonResponse({ teacherMode: "school" }));
     on("GET", "/api/paper-library", () =>
       jsonResponse(
         library({
@@ -502,6 +517,7 @@ describe("PaperLibraryPage——选中与详情", () => {
       ),
     );
     await renderPage("/papers?paper=p-1");
+    await waitFor(() => buttonByText(details(), "布置为作业") !== undefined, "学校模式出现按钮");
     expect(buttonByText(details(), "布置为作业")?.disabled).toBe(false);
 
     on("GET", "/api/papers/p-4", () => jsonResponse(makePaper({ id: "p-4", title: "开学摸底 · 英语" })));

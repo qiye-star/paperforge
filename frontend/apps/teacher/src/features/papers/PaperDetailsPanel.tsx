@@ -5,13 +5,15 @@
  *   的裁切框（首屏即可）。只在选中时请求，不预取。
  * - 元信息与列表同源（`PaperSummaryOut`），写操作后跟着 `/paper-library` 的重新请求一起更新。
  * - 已布置为作业（`assignmentCount > 0`）不能删除；并发下服务端 409 `paper_assigned` 照样显示在确认框里。
- * - 「布置为作业」（docs/plan/13 Task 14）：打开 `features/assignments/AssignDialog`；空卷不能布置（服务端 422），按钮置灰。
+ * - 「布置为作业」（docs/plan/13 Task 14）：打开 `features/assignments/AssignDialog`；空卷不能布置（服务端 422），按钮置灰；
+ *   只在学校模式显示（与导航里作业 / 班级的 `schoolOnly` 同一口径，teacherMode 取 `useTeacherMode`，加载中按个人模式处理）。
  */
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { ConfirmDialog } from "@jianti/ui";
 import {
   useCopyPaper,
+  useTeacherMode,
   useDeletePaper,
   usePaper,
   useUpdatePaperMeta,
@@ -75,6 +77,7 @@ function Details({ summary, folders, onSelect, onDeleted }: PaperDetailsPanelPro
   const updateMeta = useUpdatePaperMeta();
   const deletePaper = useDeletePaper();
   const copyPaper = useCopyPaper();
+  const { teacherMode } = useTeacherMode();
 
   const preset = presetByKey(summary.presetKey);
   const sectionCount = paper ? new Set(paper.items.map((item) => item.sectionId)).size : null;
@@ -138,15 +141,17 @@ function Details({ summary, folders, onSelect, onDeleted }: PaperDetailsPanelPro
           >
             复制一份
           </button>
-          <button
-            type="button"
-            className="btn paper-assign"
-            disabled={summary.questionCount === 0}
-            title={summary.questionCount === 0 ? "空卷不能布置为作业" : undefined}
-            onClick={() => open("assign")}
-          >
-            布置为作业
-          </button>
+          {teacherMode === "school" && (
+            <button
+              type="button"
+              className="btn paper-assign"
+              disabled={summary.questionCount === 0}
+              title={summary.questionCount === 0 ? "空卷不能布置为作业" : undefined}
+              onClick={() => open("assign")}
+            >
+              布置为作业
+            </button>
+          )}
           <Link className="btn" to={`${paperPath}/print`} target="_blank" rel="noopener">
             打印学生卷
           </Link>
