@@ -53,6 +53,5 @@
   ".upload-doc-tab.attention",
   ".upload-dropzone-rejected",
   ".upload-model-setting > p.error",
-  ".upload-task-action-error",
-  "[role=alert]"
+  ".upload-task-action-error"
 ]

@@ -95,7 +95,11 @@ grep -rnE "var\(--attention" frontend/packages/ui/src/styles --include=*.css | g
 | `.btn-danger-soft`, `.btn-danger-solid`, `.icon-danger`, `.explorer-commandbar > button.danger`, `.basket-item-actions button.danger`, `.bank-delete-selected`, `.basket-destructive-actions button.permanent-delete`, `.asset-card-actions button.danger`, `.review-more-menu > div > button.danger`, `.material-editor-danger .btn.danger`, `.dialog-icon` | 危险按钮 | 各处删除 / 移出题库等破坏性操作的按钮与删除确认对话框图标 |
 | `.field-error`, `.form-error`, `.editor-inline-error`, `.bank-notice.error`, `.answer-import-error`, `.queue-controls > p.error`, `.upload-concurrency > p.error`, `.upload-model-setting > p.error`, `.upload-task-action-error`, `.upload-dropzone-rejected`, `.review-save-state.danger`, `.ui-dialog .error`, `.connection-state.failed` | 错误提示 | 表单校验、保存失败、模型连接测试失败等错误文案 |
 | `.sm-attention`, `.ui-seg-count.attention`, `.ui-toast.attention`, `.upload-doc-tab.attention` | 待审 / 需人工核查（通用组件） | `StatusMark`/`SegmentedControl`/`Toast`/文档页签的 `tone="attention"`——这些组件只在调用方判定「需要老师处理」时才会传入该 tone，样式本身是复用的视觉令牌 |
-| `[role=alert]` | 错误提示 / 冲突题框 | 各处用 `role="alert"` 包裹的提示区块（`ReviewReadinessBanner` 等），与具体类名清单是同一批元素的双重命中，留着是为了 `role` 变化时仍然放行 |
+
+不用 `[role=alert]` 这种不带类名的属性选择器兜底：当前所有用 `role="alert"` 包裹的提示区块（如
+`ReviewReadinessBanner`）都已经被上表里具体的类名选择器（`.review-readiness-banner` 等）覆盖到了；留着
+`[role=alert]` 只会让将来任何一处新加 `role="alert"` 的元素（哪怕它不该用朱红）都被自动放行，是比逐类名
+白名单更容易被滥用的口子，所以不收进 `attention-allow.json`。
 
 ### grep 命中但**不在**白名单里的（报给控制者，不在本任务里改）
 
@@ -109,6 +113,8 @@ grep -rnE "var\(--attention" frontend/packages/ui/src/styles --include=*.css | g
 
 - `document.elementFromPoint` 只查当前视口内可见区域，视口外的重叠查不到（各尺寸各跑一次可以覆盖大部分
   布局）。
+- `checkOverlap` 只检查页面上前 400 个可见交互元素（`.slice(0, 400)`），元素特别多的长列表页尾部不在
+  检查范围内。
 - 对比度按「最不利的底色」估算：半透明背景会在几个可能的底色（`--bg`、`--surface`、装饰性光斑与底色的
   叠加）上各算一次对比度，取最差的一个，可能比人眼实际观感更严格。
 - `dialogCalls` 只能抓到当前页面上下文里对 `window.alert/confirm/prompt` 的直接调用；如果代码在 iframe
