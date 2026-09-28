@@ -1,2 +1,114 @@
-export {};
-// 由 T4 实现
+/**
+ * 09c §4.8：给原来 window.confirm / prompt 的调用点一对一替换用——`if (!window.confirm(x)) return;` 改成
+ * `if (!(await confirm({ title, message: x, confirmLabel }))) return;`，文案原样搬。请求排队，一次只显示一个。
+ */
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { ConfirmDialog, PromptDialog } from "./Dialog";
+
+export interface ConfirmOptions {
+  title: string;
+  message?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: "primary" | "danger";
+}
+
+export interface PromptOptions {
+  title: string;
+  label: string;
+  defaultValue?: string;
+  placeholder?: string;
+  maxLength?: number;
+  validate?: (value: string) => string | null;
+  confirmLabel?: string;
+}
+
+type Request =
+  | { kind: "confirm"; options: ConfirmOptions; resolve: (ok: boolean) => void }
+  | { kind: "prompt"; options: PromptOptions; resolve: (value: string | null) => void };
+
+interface DialogApi {
+  confirm: (options: ConfirmOptions) => Promise<boolean>;
+  prompt: (options: PromptOptions) => Promise<string | null>;
+}
+
+const DialogContext = createContext<DialogApi | null>(null);
+
+export function DialogProvider({ children }: { children: ReactNode }) {
+  const [queue, setQueue] = useState<Request[]>([]);
+  const pending = useRef<Request[]>([]);
+  pending.current = queue;
+
+  const api = useMemo<DialogApi>(
+    () => ({
+      confirm: (options) => new Promise<boolean>((resolve) => setQueue((list) => [...list, { kind: "confirm", options, resolve }])),
+      prompt: (options) => new Promise<string | null>((resolve) => setQueue((list) => [...list, { kind: "prompt", options, resolve }])),
+    }),
+    [],
+  );
+
+  // 卸载时把还没回答的请求都当作「取消」，调用方的 await 不会悬着。
+  useEffect(
+    () => () => {
+      for (const request of pending.current) {
+        if (request.kind === "confirm") request.resolve(false);
+        else request.resolve(null);
+      }
+    },
+    [],
+  );
+
+  const current = queue[0] ?? null;
+  function settle(result: boolean | string | null) {
+    if (!current) return;
+    if (current.kind === "confirm") current.resolve(result === true);
+    else current.resolve(typeof result === "string" ? result : null);
+    setQueue((list) => list.slice(1));
+  }
+
+  const confirmOptions = current?.kind === "confirm" ? current.options : null;
+  const promptOptions = current?.kind === "prompt" ? current.options : null;
+
+  return (
+    <DialogContext.Provider value={api}>
+      {children}
+      <ConfirmDialog
+        open={confirmOptions !== null}
+        title={confirmOptions?.title ?? ""}
+        message={confirmOptions?.message}
+        confirmLabel={confirmOptions?.confirmLabel ?? "确定"}
+        cancelLabel={confirmOptions?.cancelLabel}
+        tone={confirmOptions?.tone}
+        onConfirm={() => settle(true)}
+        onCancel={() => settle(false)}
+      />
+      <PromptDialog
+        open={promptOptions !== null}
+        title={promptOptions?.title ?? ""}
+        label={promptOptions?.label ?? ""}
+        defaultValue={promptOptions?.defaultValue}
+        placeholder={promptOptions?.placeholder}
+        maxLength={promptOptions?.maxLength}
+        validate={promptOptions?.validate}
+        confirmLabel={promptOptions?.confirmLabel ?? "确定"}
+        onSubmit={(value) => settle(value)}
+        onCancel={() => settle(null)}
+      />
+    </DialogContext.Provider>
+  );
+}
+
+function useDialogApi(hook: string): DialogApi {
+  const api = useContext(DialogContext);
+  if (!api) throw new Error(`${hook} 需要外层的 <DialogProvider>（应用在 main.tsx 里包了 <UiProviders>；测试用 test-utils 的 createUiMount）`);
+  return api;
+}
+
+export function useConfirm(): DialogApi["confirm"] {
+  return useDialogApi("useConfirm").confirm;
+}
+
+export function usePrompt(): DialogApi["prompt"] {
+  return useDialogApi("usePrompt").prompt;
+}
