@@ -70,11 +70,13 @@ export function useThemeColors<K extends string>(names: readonly K[]): Record<K,
   const { resolved } = useTheme();
   const key = names.join("|");
   return useMemo(() => {
+    // resolved 是重算的触发器：主题一变，<html> 上同名变量的计算值就变了，
+    // 但函数体不直接读它（读的是 document 的当前计算值）——显式引用一下，让依赖数组名副其实。
+    void resolved;
     const style = getComputedStyle(document.documentElement);
     const out = {} as Record<K, string>;
     for (const name of key.split("|") as K[]) out[name] = style.getPropertyValue(`--${name}`).trim();
     return out;
-    // resolved 是重算的触发器：主题一变，同名变量的计算值就变了（它是组件内的值，lint 不会报多余依赖）。
   }, [resolved, key]);
 }
 
