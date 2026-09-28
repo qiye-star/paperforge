@@ -27,6 +27,7 @@
   --c-blue: #2563B8; --c-blue-soft: #EAF1FB; --c-teal: #0A6E67; --c-teal-soft: #E3F3F1;
   --c-violet: #6A4CC0; --c-violet-soft: #F0ECFA; --c-plum: #984083; --c-plum-soft: #F7EBF4;
   --c-olive: #5F7418; --c-olive-soft: #F1F4E2; --c-sky: #07698F; --c-sky-soft: #E3F2F8;
+  --act-fill: #07698F; --act-fill-hover: #055A7A; --act-ring: rgba(7, 105, 143, .20); /* 13：学生端主操作（天青实底，白字 6:1） */
   --c-slate: #4E5561; --c-slate-soft: #E9EBEE;
   --brand-loop: #B03A24; --brand-bar: #1E4F91;
 
@@ -87,6 +88,7 @@
     --c-blue: #7AA8EE; --c-blue-soft: rgba(122, 168, 238, .14); --c-teal: #4CC3B7; --c-teal-soft: rgba(76, 195, 183, .14);
     --c-violet: #A994F0; --c-violet-soft: rgba(169, 148, 240, .15); --c-plum: #DB8FCB; --c-plum-soft: rgba(219, 143, 203, .14);
     --c-olive: #AFC45E; --c-olive-soft: rgba(175, 196, 94, .14); --c-sky: #5BC0EA; --c-sky-soft: rgba(91, 192, 234, .14);
+    --act-fill: #1C79A7; --act-fill-hover: #186C96; --act-ring: rgba(91, 192, 234, .30);
     --c-slate: #AEB5BF; --c-slate-soft: rgba(174, 181, 191, .12);
     --brand-loop: #E8735B; --brand-bar: #FFFFFF;
   }
@@ -116,6 +118,7 @@
   --c-blue: #7AA8EE; --c-blue-soft: rgba(122, 168, 238, .14); --c-teal: #4CC3B7; --c-teal-soft: rgba(76, 195, 183, .14);
   --c-violet: #A994F0; --c-violet-soft: rgba(169, 148, 240, .15); --c-plum: #DB8FCB; --c-plum-soft: rgba(219, 143, 203, .14);
   --c-olive: #AFC45E; --c-olive-soft: rgba(175, 196, 94, .14); --c-sky: #5BC0EA; --c-sky-soft: rgba(91, 192, 234, .14);
+  --act-fill: #1C79A7; --act-fill-hover: #186C96; --act-ring: rgba(91, 192, 234, .30);
   --c-slate: #AEB5BF; --c-slate-soft: rgba(174, 181, 191, .12);
   --brand-loop: #E8735B; --brand-bar: #FFFFFF;
 }
@@ -145,6 +148,7 @@
     --c-blue: #2563B8; --c-blue-soft: #EAF1FB; --c-teal: #0A6E67; --c-teal-soft: #E3F3F1;
     --c-violet: #6A4CC0; --c-violet-soft: #F0ECFA; --c-plum: #984083; --c-plum-soft: #F7EBF4;
     --c-olive: #5F7418; --c-olive-soft: #F1F4E2; --c-sky: #07698F; --c-sky-soft: #E3F2F8;
+    --act-fill: #07698F; --act-fill-hover: #055A7A; --act-ring: rgba(7, 105, 143, .20); /* 13：学生端主操作（天青实底，白字 6:1） */
     --c-slate: #4E5561; --c-slate-soft: #E9EBEE;
     --brand-loop: #B03A24; --brand-bar: #1E4F91;
   }

@@ -1,0 +1,61 @@
+/* 学生端表达层（docs/rebuild/13 Phase B + 学生端设计稿「卷匠 · 学生端」）。
+   只引用 packages/ui 的 tokens.css 变量，不写死颜色（09b/09c 规则）；字号 ≥ 12px、字重 ≤ 600。
+   结果色：对 = --success、部分 = --c-sky、没对 = --notice；学生端不用 --attention（朱红只属于教师端「需要老师处理」）。
+   各页面自己的样式放在 features/<页>/<页>.css，同样只引用令牌。 */
+
+/* ---------- 学段刻度 ---------- */
+.student-stage,
+.student-stage[data-stage="middle"] {
+  --st-fs: 15px; --st-fs-sm: 13px; --st-fs-xs: 12px; --st-q-fs: 17px; --st-h1: 22px; --st-hero: 52px;
+  --st-r: 8px; --st-rc: 12px; --st-rl: 16px; --st-opt-h: 56px; --st-gap: 16px;
+  font-size: var(--st-fs);
+}
+.student-stage[data-stage="primary"] {
+  --st-fs: 16px; --st-fs-sm: 14px; --st-fs-xs: 13px; --st-q-fs: 19px; --st-h1: 24px; --st-hero: 60px;
+  --st-r: 10px; --st-rc: 16px; --st-rl: 20px; --st-opt-h: 66px; --st-gap: 20px;
+}
+.student-stage[data-stage="high"] {
+  --st-fs: 14px; --st-fs-sm: 13px; --st-fs-xs: 12px; --st-q-fs: 16px; --st-h1: 20px; --st-hero: 48px;
+  --st-r: 6px; --st-rc: 10px; --st-rl: 12px; --st-opt-h: 48px; --st-gap: 14px;
+}
+.student-stage { min-height: 100%; }
+
+/* ---------- 学生端主操作按钮：天青实底（令牌 --act-fill，深色下白字 ≥ 4.5:1） ---------- */
+.student-stage .btn-act {
+  border-color: var(--act-fill); background: var(--act-fill); color: var(--on-primary, #fff);
+}
+.student-stage .btn-act:hover {
+  border-color: var(--act-fill-hover); background: var(--act-fill-hover); color: var(--on-primary, #fff);
+}
+.student-stage .btn-act:focus-visible { box-shadow: 0 0 0 3px var(--act-ring); }
+
+/* ---------- 圈题：选中即圈 / 结果圈 ---------- */
+.st-loop { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.st-loop.draw { stroke-dashoffset: 1; animation: st-loop-in .46s var(--ease-out) forwards; }
+@keyframes st-loop-in { to { stroke-dashoffset: 0; } }
+
+.st-qmark {
+  position: relative; display: inline-grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px;
+  font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text-2);
+}
+.st-qmark svg { position: absolute; inset: -4px; width: 42px; height: 42px; overflow: visible; }
+.st-qmark.right { color: var(--success); }
+.st-qmark.right .st-loop { stroke: var(--success); stroke-width: 6; }
+.st-qmark.part { color: var(--c-sky); }
+.st-qmark.part .st-loop { stroke: var(--c-sky); stroke-width: 6; }
+.st-qmark.miss { color: var(--notice); }
+.st-qmark.miss .st-loop { stroke: var(--notice); stroke-width: 5; stroke-dasharray: .06 .05; }
+
+/* ---------- 进度环 ---------- */
+.st-ring { position: relative; display: grid; place-items: center; }
+.st-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.st-ring .track { fill: none; stroke: var(--surface-3); }
+.st-ring .val { fill: none; stroke: var(--c-sky); stroke-linecap: round; transition: stroke-dashoffset .6s var(--ease-out); }
+.st-ring .val.right { stroke: var(--success); }
+.st-ring .val.reveal { animation: st-ring-reveal 1.1s var(--ease-out) both; }
+@keyframes st-ring-reveal { from { stroke-dashoffset: 1; } to { stroke-dashoffset: var(--off); } }
+.st-ring .in { position: relative; display: grid; justify-items: center; line-height: 1.1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .st-loop.draw, .st-ring .val.reveal { animation-duration: 1ms; }
+}
