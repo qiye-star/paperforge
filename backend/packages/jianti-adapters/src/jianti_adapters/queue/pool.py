@@ -281,7 +281,22 @@ async def clear_stale_dispatch_keys(redis: _DeletableRedis, document_id: UUID) -
     比起"因为理论上不会存在就不清"更保险——万一未来某个任务忘了带上
     ``keep_result=0``，这里的清理不会因此漏掉。
     """
-    job_id = f"extract:{document_id}"
+    await _clear_stale_job_keys(redis, f"extract:{document_id}")
+
+
+async def clear_stale_grading_keys(redis: _DeletableRedis, run_id: UUID) -> None:
+    """``clear_stale_dispatch_keys`` 的批改版（docs/plan/13 Task 6c）：清 ``grade:{run_id}`` 的三个 arq 键。
+
+    同一个病根：批改 worker 被 SIGKILL 时 arq 自己的收尾不跑，``arq:job:grade:<id>`` 孤儿化，
+    ``grading_dispatch_tick`` 之后每一跳的 ``enqueue_grading_signal`` 都会被它静默挡住——``grading_runs``
+    看起来是健康的 queued，实际要等 ``GRADING_SIGNAL_EXPIRES_SECONDS`` 过完才会被再次执行。调用方是
+    ``grading_dispatch_tick``：``reap_grading_leases`` 回收到的**每一个**运行都清一次（不论回收成 retry_wait
+    还是 failed——failed 的运行教师点「重新自动给分」后也要能立刻入队）。
+    """
+    await _clear_stale_job_keys(redis, f"grade:{run_id}")
+
+
+async def _clear_stale_job_keys(redis: _DeletableRedis, job_id: str) -> None:
     await redis.delete(
         _ARQ_JOB_KEY_PREFIX + job_id,
         _ARQ_IN_PROGRESS_KEY_PREFIX + job_id,
@@ -338,6 +353,7 @@ __all__ = [
     "QUEUE_NAME",
     "ArqTaskQueue",
     "clear_stale_dispatch_keys",
+    "clear_stale_grading_keys",
     "enqueue_extraction_signal",
     "enqueue_grading_signal",
     "enqueue_signal",

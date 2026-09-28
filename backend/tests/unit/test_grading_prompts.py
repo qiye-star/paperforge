@@ -144,10 +144,13 @@ def test_missing_standard_answer_requires_null_score() -> None:
     assert "残留的旧答案" not in prompt
     assert '"score":null' in prompt
     assert "score 必须为 null" in prompt
+    # T6b 审查遗留 (b)：不能一边要 score 为 null、一边让模型「据此给出总分」。
+    assert "给出总分" not in prompt
 
 
 def test_present_standard_answer_does_not_ask_for_null_score() -> None:
     prompt = grading_prompt(_item())
+    assert "再据此给出总分" in prompt
     assert '"score":null' not in prompt
     assert "score 必须为 null" not in prompt
 
