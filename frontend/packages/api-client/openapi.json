@@ -206,6 +206,16 @@
         "title": "AnswerImportStatus",
         "type": "string"
       },
+      "AnswerMode": {
+        "description": "docs/rebuild/04 §2.5 新增字段，对应决策 5 的四选项之三（在线作答/拍照上传/两者）。",
+        "enum": [
+          "online",
+          "photo",
+          "both"
+        ],
+        "title": "AnswerMode",
+        "type": "string"
+      },
       "AnswerRegionOut": {
         "description": "一道题的答案区（正确答案 + 答案解析）。10e（决策 35）起读 ``question_regions`` 的 ``part = answer``\n（可拖动、``manual`` 永不被重新识别覆盖）；还没有这种行的旧文档回退到 10d 的变体载荷 ``spans``\n（``source = auto_text``），见 ``_answer_regions_by_question``。",
         "properties": {
@@ -304,6 +314,430 @@
         ],
         "title": "AssetSource",
         "type": "string"
+      },
+      "AssignmentClassOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AssignmentClassOut",
+        "type": "object"
+      },
+      "AssignmentCountsOut": {
+        "description": "任教班级下的提交按教师视角折叠（R1）：``grading`` = 已交 + 自动给分中，\n``toReview`` = 待复核（``ai_graded``）。",
+        "properties": {
+          "assigned": {
+            "title": "Assigned",
+            "type": "integer"
+          },
+          "grading": {
+            "title": "Grading",
+            "type": "integer"
+          },
+          "inProgress": {
+            "title": "Inprogress",
+            "type": "integer"
+          },
+          "published": {
+            "title": "Published",
+            "type": "integer"
+          },
+          "reviewed": {
+            "title": "Reviewed",
+            "type": "integer"
+          },
+          "toReview": {
+            "title": "Toreview",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assigned",
+          "inProgress",
+          "grading",
+          "toReview",
+          "reviewed",
+          "published"
+        ],
+        "title": "AssignmentCountsOut",
+        "type": "object"
+      },
+      "AssignmentCreateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledgeMissingAnswers": {
+            "default": false,
+            "title": "Acknowledgemissinganswers",
+            "type": "boolean"
+          },
+          "answerMode": {
+            "$ref": "#/components/schemas/AnswerMode"
+          },
+          "classIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Classids",
+            "type": "array"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "paperId": {
+            "format": "uuid",
+            "title": "Paperid",
+            "type": "string"
+          },
+          "partialCreditMultiple": {
+            "default": false,
+            "title": "Partialcreditmultiple",
+            "type": "boolean"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "paperId",
+          "title",
+          "classIds",
+          "answerMode"
+        ],
+        "title": "AssignmentCreateIn",
+        "type": "object"
+      },
+      "AssignmentDetailOut": {
+        "properties": {
+          "answerMode": {
+            "$ref": "#/components/schemas/AnswerMode"
+          },
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/AssignmentClassOut"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AssignmentCountsOut"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssignmentItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "partialCreditMultiple": {
+            "title": "Partialcreditmultiple",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssignmentStatus"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "totalScore": {
+            "title": "Totalscore",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "code",
+          "status",
+          "answerMode",
+          "dueAt",
+          "totalScore",
+          "partialCreditMultiple",
+          "classes",
+          "counts",
+          "items"
+        ],
+        "title": "AssignmentDetailOut",
+        "type": "object"
+      },
+      "AssignmentItemOut": {
+        "properties": {
+          "maxScore": {
+            "title": "Maxscore",
+            "type": "number"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/AssignmentSnapshotOut"
+          }
+        },
+        "required": [
+          "questionId",
+          "position",
+          "maxScore",
+          "snapshot"
+        ],
+        "title": "AssignmentItemOut",
+        "type": "object"
+      },
+      "AssignmentPreviewOut": {
+        "properties": {
+          "missingAnswerCount": {
+            "title": "Missinganswercount",
+            "type": "integer"
+          },
+          "missingAnswerNumbers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missinganswernumbers",
+            "type": "array"
+          },
+          "questionCount": {
+            "title": "Questioncount",
+            "type": "integer"
+          },
+          "subjectiveCount": {
+            "title": "Subjectivecount",
+            "type": "integer"
+          },
+          "totalScore": {
+            "title": "Totalscore",
+            "type": "number"
+          }
+        },
+        "required": [
+          "questionCount",
+          "totalScore",
+          "missingAnswerCount",
+          "missingAnswerNumbers",
+          "subjectiveCount"
+        ],
+        "title": "AssignmentPreviewOut",
+        "type": "object"
+      },
+      "AssignmentSnapshotOut": {
+        "description": "布置时刻的题目快照（含答案 / 解析，教师视图；R18）。",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answerStatus": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SnapshotMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "sectionId": {
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "number",
+          "type",
+          "stem",
+          "options",
+          "answer",
+          "analysis",
+          "answerStatus",
+          "tags",
+          "sectionId",
+          "assets",
+          "material"
+        ],
+        "title": "AssignmentSnapshotOut",
+        "type": "object"
+      },
+      "AssignmentStatus": {
+        "description": "lib/school-workflow.ts 实测取值（draft/active/closed）。",
+        "enum": [
+          "draft",
+          "active",
+          "closed"
+        ],
+        "title": "AssignmentStatus",
+        "type": "string"
+      },
+      "AssignmentSummaryOut": {
+        "properties": {
+          "answerMode": {
+            "$ref": "#/components/schemas/AnswerMode"
+          },
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/AssignmentClassOut"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AssignmentCountsOut"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "partialCreditMultiple": {
+            "title": "Partialcreditmultiple",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssignmentStatus"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "totalScore": {
+            "title": "Totalscore",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "code",
+          "status",
+          "answerMode",
+          "dueAt",
+          "totalScore",
+          "partialCreditMultiple",
+          "classes",
+          "counts"
+        ],
+        "title": "AssignmentSummaryOut",
+        "type": "object"
       },
       "AuthConfigApp": {
         "properties": {
@@ -4172,6 +4606,26 @@
         "title": "MoveQuestionsResult",
         "type": "object"
       },
+      "Page_AssignmentSummaryOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssignmentSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[AssignmentSummaryOut]",
+        "type": "object"
+      },
       "Page_DocumentListItemOut_": {
         "properties": {
           "items": {
@@ -7492,6 +7946,153 @@
         "title": "SmartFillSectionIn",
         "type": "object"
       },
+      "SnapshotAssetOut": {
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "role",
+          "optionKey",
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "SnapshotAssetOut",
+        "type": "object"
+      },
+      "SnapshotMaterialAssetOut": {
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "SnapshotMaterialAssetOut",
+        "type": "object"
+      },
+      "SnapshotMaterialOut": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotMaterialAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "content",
+          "assets"
+        ],
+        "title": "SnapshotMaterialOut",
+        "type": "object"
+      },
+      "SnapshotOptionOut": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "content"
+        ],
+        "title": "SnapshotOptionOut",
+        "type": "object"
+      },
       "TagOut": {
         "description": "题目标签的最小投影。``tag_catalog`` 是另一件事（按学科/学段的候选目录），\n\n与这里的 ``tags`` 不是同一张表——本文件只读 ``tags``/``question_tags``，从不写\n``tag_catalog``。",
         "properties": {
@@ -9101,6 +9702,512 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/assignments": {
+      "get": {
+        "description": "只含至少一个班是自己任教的作业；班级与各状态计数只算任教班级（R21）。排序固定，不接受 ``sort``。",
+        "operationId": "listAssignments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AssignmentStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AssignmentSummaryOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "我的作业列表（进行中 → 草稿 → 已结束，再按更新时间降序）",
+        "tags": [
+          "assignments"
+        ]
+      },
+      "post": {
+        "description": "班级必须都是自己任教且未归档的（否则整批 404）；空卷 422 ``validation_failed``；有缺标准答案的题且\n``acknowledgeMissingAnswers`` 为假 → 409 ``assignment_missing_answers``（``extra.missingAnswerCount``）；\n作业码连撞 10 次 → 503 ``assignment_code_exhausted``。同时在几个被选班里的学生只在 ``classIds`` 最靠前的\n班下建一份提交（R16）。",
+        "operationId": "createAssignment",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignmentCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "把试卷布置给任教班级（每名学生一份提交）",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/preview": {
+      "get": {
+        "description": "与布置时写入的快照同一套取数（卷面题序、0 分题按 1 分计）。试卷不存在 / 跨租户 404。",
+        "operationId": "previewAssignment",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "paperId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Paperid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "布置前预览：题数、总分、缺标准答案的题号、解答题数",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}": {
+      "get": {
+        "description": "至少任教其中一个班才可见，否则 404（R21）。",
+        "operationId": "getAssignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "作业详情：摘要 + 题目快照（含答案与解析，题图已签名）",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/close": {
+      "post": {
+        "description": "重复调用幂等。至少任教其中一个班，否则 404。",
+        "operationId": "closeAssignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "结束作业（学生不能再作答，教师不能再改分；仍可发布）",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/reopen": {
+      "post": {
+        "description": "``→ active``，重复调用幂等。至少任教其中一个班，否则 404。",
+        "operationId": "reopenAssignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "重新开放已结束的作业",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
     "/auth/config": {
       "get": {
         "description": "公开端点，登录前就要能拿到。未配置 client_id 的应用不出现在列表里\n（开发环境常见：还没把 Casdoor 凭据填进 deploy/.env 的那几个应用）。",

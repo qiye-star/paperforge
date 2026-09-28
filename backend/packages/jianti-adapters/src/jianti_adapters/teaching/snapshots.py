@@ -1,0 +1,287 @@
+"""作业题目快照：布置时取数、学生视图剥离、题图签名（docs/plan/13 R18，§4.4）。
+
+``assignment_items.snapshot`` 是布置时刻的题目副本——题库里的原题之后再改，已布置的作业
+不受影响。形状（camelCase，JSONB 原样存）::
+
+    {number, type, stem, options: [{key, content}], answer, analysis, answerStatus, tags: [name],
+     sectionId, assets: [{role, optionKey, key, width, height}],
+     material: {id, title, content, assets: [{key, width, height}]} | null}
+
+取数复用组卷打印的 ``papers.print_repository.load_print_rows``（题干、选项、答案、解析、
+``answer_status``、题图、材料一次取齐），再补一条标签查询。三处与打印一致、刻意不按
+``paper_items.position`` 原样排：
+
+- **题序 = 卷面题序**：条目按试卷设置的板块顺序分桶（不认识的板块归入第一个，
+  ``resolve_section``），桶内按 ``position``；``number`` 是连续的卷面题号（``"1"`` 起），
+  与打印的 ``buildPaperSheetModel`` 同一个算法——学生拿到的题号必须与教师手里的纸质卷一致。
+  ``assignment_items.position`` 就是这个序号减 1。
+- **材料标题**：``question_materials`` 没有标题列，取打印卷上的「阅读材料（第 x～y 题）」
+  （相邻同材料小题为一组）。
+- **题图 key 是题目自己的 key**，不复制对象：``assignment_items.question_id`` RESTRICT
+  让题删不掉，图也就不会被回收。
+
+``max_score = paper_items.score > 0 ? score : 1``（旧 ``lib/school-workflow.ts``）：
+0 分题布置后按 1 分计，不然得分率的分母是 0。
+
+学生视图（``strip_snapshot_for_student``）用**白名单**产出 ``StudentQuestionOut`` 的字段
+——快照以后加了什么新字段，默认也不会漏给学生。签名（``sign_snapshot_assets``）只在剥离
+之后做：学生视图里连一条答案图的 URL 都签不出来。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Final
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from jianti_adapters.db.models.bank import QuestionTag, Tag
+from jianti_adapters.papers.print_repository import load_print_rows
+from jianti_adapters.papers.repository import paper_settings
+from jianti_core.errors import InvalidStorageKeyError
+from jianti_domains.enums import AnswerStatus, AssetRole, QuestionType
+from jianti_domains.papers.print_view import PrintAsset, PrintItem, PrintMaterial
+from jianti_domains.papers.settings import resolve_section
+from jianti_domains.ports import StoragePort
+from jianti_domains.storage_keys import Bucket, DocumentKey, parse_key
+
+#: 卷面 0 分的题布置后的满分（旧系统 ``maxScore = score > 0 ? score : 1``）。
+ZERO_SCORE_MAX: Final = Decimal(1)
+
+
+@dataclass(frozen=True, slots=True)
+class AssignmentItemDraft:
+    """一道待写入 ``assignment_items`` 的题。``position`` 0 起，等于卷面题号减 1。"""
+
+    question_id: UUID
+    position: int
+    max_score: Decimal
+    snapshot: dict[str, Any]
+
+    @property
+    def number(self) -> str:
+        return str(self.snapshot["number"])
+
+    @property
+    def question_type(self) -> QuestionType:
+        return QuestionType(self.snapshot["type"])
+
+    @property
+    def answer_status(self) -> AnswerStatus:
+        return AnswerStatus(self.snapshot["answerStatus"])
+
+
+def item_max_score(paper_score: Decimal) -> Decimal:
+    return paper_score if paper_score > 0 else ZERO_SCORE_MAX
+
+
+def material_title(start_number: int, end_number: int) -> str:
+    """与打印卷 ``materialHeading`` 逐字一致。"""
+    if start_number == end_number:
+        return f"阅读材料（第 {start_number} 题）"
+    return f"阅读材料（第 {start_number}～{end_number} 题）"
+
+
+def _asset_snapshot(asset: PrintAsset) -> dict[str, Any]:
+    return {
+        "role": asset.role.value,
+        "optionKey": asset.option_key,
+        "key": asset.storage_key,
+        "width": asset.width,
+        "height": asset.height,
+    }
+
+
+def _material_asset_snapshot(asset: PrintAsset) -> dict[str, Any]:
+    # 材料图没有 role / optionKey（``print_repository`` 只填了占位值），不进快照。
+    return {"key": asset.storage_key, "width": asset.width, "height": asset.height}
+
+
+async def _load_tags(
+    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+) -> dict[UUID, list[str]]:
+    """一批题的标签名（按名字排序，快照稳定）。一条查询。"""
+    if not question_ids:
+        return {}
+    rows = await session.execute(
+        select(QuestionTag.question_id, Tag.name)
+        .join(Tag, Tag.id == QuestionTag.tag_id)
+        .where(QuestionTag.tenant_id == tenant_id, QuestionTag.question_id.in_(list(question_ids)))
+        .order_by(QuestionTag.question_id, Tag.name)
+    )
+    tags: dict[UUID, list[str]] = {}
+    for question_id, name in rows.all():
+        tags.setdefault(question_id, []).append(name)
+    return tags
+
+
+def _ordered(
+    items: Sequence[PrintItem], section_ids: Sequence[str], resolve: Callable[[str], str]
+) -> list[tuple[str, PrintItem]]:
+    """按板块顺序分桶、桶内保持 ``position`` 序（``items`` 已经是 ``position`` 升序）。"""
+    buckets: dict[str, list[PrintItem]] = {section_id: [] for section_id in section_ids}
+    for item in items:
+        buckets[resolve(item.section_id)].append(item)
+    return [(section_id, item) for section_id in section_ids for item in buckets[section_id]]
+
+
+def _material_titles(ordered: Sequence[tuple[str, PrintItem]]) -> dict[int, str]:
+    """下标 → 材料标题：相邻且同一材料的小题为一组，标题写这一组的起止题号。"""
+    titles: dict[int, str] = {}
+    index = 0
+    while index < len(ordered):
+        material_id = ordered[index][1].material_id
+        end = index + 1
+        if material_id is not None:
+            while end < len(ordered) and ordered[end][1].material_id == material_id:
+                end += 1
+            title = material_title(index + 1, end)
+            for member in range(index, end):
+                titles[member] = title
+        index = end
+    return titles
+
+
+async def build_assignment_items(
+    session: AsyncSession, *, tenant_id: UUID, paper_id: UUID
+) -> list[AssignmentItemDraft]:
+    """一份试卷的全部作业题目（含答案的完整快照），卷面题序。不存在 / 跨租户 → ``NotFoundError``。
+
+    查询条数固定：``load_print_rows`` 的 4~6 条 + 标签 1 条。空卷返回空列表（由调用方决定 422 与否）。
+    """
+    record, items, materials = await load_print_rows(session, tenant_id=tenant_id, paper_id=paper_id)
+    settings = paper_settings(record.paper)
+    section_ids = [section.id for section in settings.sections]
+    ordered = _ordered(items, section_ids, lambda section_id: resolve_section(section_id, settings))
+    titles = _material_titles(ordered)
+    material_by_id: dict[UUID, PrintMaterial] = {material.id: material for material in materials}
+    tags = await _load_tags(session, tenant_id=tenant_id, question_ids=[item.question_id for item in items])
+
+    drafts: list[AssignmentItemDraft] = []
+    for position, (section_id, item) in enumerate(ordered):
+        material = material_by_id.get(item.material_id) if item.material_id is not None else None
+        snapshot: dict[str, Any] = {
+            "number": str(position + 1),
+            "type": item.type.value,
+            "stem": item.stem,
+            "options": [{"key": key, "content": content} for key, content in item.options],
+            "answer": item.answer,
+            "analysis": item.analysis,
+            "answerStatus": item.answer_status.value,
+            "tags": list(tags.get(item.question_id, ())),
+            "sectionId": section_id,
+            "assets": [_asset_snapshot(asset) for asset in item.assets],
+            "material": (
+                None
+                if material is None
+                else {
+                    "id": str(material.id),
+                    "title": titles[position],
+                    "content": material.content,
+                    "assets": [_material_asset_snapshot(asset) for asset in material.assets],
+                }
+            ),
+        }
+        drafts.append(
+            AssignmentItemDraft(
+                question_id=item.question_id,
+                position=position,
+                max_score=item_max_score(item.score),
+                snapshot=snapshot,
+            )
+        )
+    return drafts
+
+
+def strip_snapshot_for_student(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    """学生作答视图（``StudentQuestionOut`` 的字段，白名单）：去掉 ``answer``/``analysis``/``answerStatus``、
+    ``role = answer`` 的题图、``tags``/``sectionId`` 与材料 id。返回新字典，输入不被修改。
+    """
+    material = snapshot.get("material")
+    return {
+        "number": snapshot.get("number"),
+        "type": snapshot.get("type"),
+        "stem": snapshot.get("stem"),
+        "options": copy.deepcopy(list(snapshot.get("options") or ())),
+        "assets": [
+            copy.deepcopy(dict(asset))
+            for asset in snapshot.get("assets") or ()
+            if asset.get("role") != AssetRole.ANSWER.value
+        ],
+        "material": (
+            None
+            if not material
+            else {
+                "title": material.get("title"),
+                "content": material.get("content"),
+                "assets": copy.deepcopy(list(material.get("assets") or ())),
+            }
+        ),
+    }
+
+
+def _bucket(key: str) -> Bucket | None:
+    """快照里的 key 都是本租户题目的文档对象（``load_print_rows`` 按租户取），一律私有文档桶。
+
+    14 阶段公共题库的题进卷之后，平台租户的对象在公开桶——届时快照要带上归属租户再用 ``bucket_for``。
+    不是文档对象的 key、或 key 语法不合法（都是脏数据）返回 ``None``，调用方丢掉这张图，不签。
+    """
+    try:
+        parsed = parse_key(key)
+    except InvalidStorageKeyError:
+        return None
+    return Bucket.DOCUMENTS if isinstance(parsed, DocumentKey) else None
+
+
+async def sign_snapshot_assets(
+    store: StoragePort, snapshot: Mapping[str, Any], *, expires: int
+) -> dict[str, Any]:
+    """把快照（完整或剥离后的都行）里每张图的 ``key`` 换成预签名 ``url``，题图与材料图都换。
+
+    学生本身无权读 ``documents/`` 前缀（``files_acl``），所以学生看题不走 ``/files/url``：调用方先按提交归属
+    校验，再用这里签名——签名只是本地 SigV4 计算，``asyncio.gather`` 并发算完。返回新字典，输入不被修改。
+    """
+    signed = copy.deepcopy(dict(snapshot))
+    groups: list[list[dict[str, Any]]] = [signed.get("assets") or []]
+    material = signed.get("material")
+    if material:
+        groups.append(material.get("assets") or [])
+
+    targets: list[tuple[dict[str, Any], str, Bucket]] = []
+    for group in groups:
+        kept: list[dict[str, Any]] = []
+        for asset in group:
+            key = asset.get("key")
+            if not isinstance(key, str):
+                continue
+            bucket = _bucket(key)
+            if bucket is None:
+                continue
+            kept.append(asset)
+            targets.append((asset, key, bucket))
+        group[:] = kept
+
+    urls = await asyncio.gather(
+        *(store.presigned_get(key, bucket=bucket, expires=expires) for _, key, bucket in targets)
+    )
+    for (asset, _, _), url in zip(targets, urls, strict=True):
+        del asset["key"]
+        asset["url"] = url
+    return signed
+
+
+__all__ = [
+    "ZERO_SCORE_MAX",
+    "AssignmentItemDraft",
+    "build_assignment_items",
+    "item_max_score",
+    "material_title",
+    "sign_snapshot_assets",
+    "strip_snapshot_for_student",
+]

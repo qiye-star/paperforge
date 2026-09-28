@@ -11,22 +11,31 @@ from __future__ import annotations
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, insert, select, text, update
+import pytest
+from sqlalchemy import delete, func, insert, select, text, update
 
 from jianti_adapters.db.models import (
     Assignment,
+    AssignmentItem,
+    ClassStudent,
     GradingRun,
     MistakeBook,
     Paper,
     PracticeSession,
+    QuestionTag,
     Student,
     Submission,
     SubmissionAnswer,
     SubmissionScore,
+    Tag,
     TeachingClass,
     Tenant,
 )
+from jianti_adapters.teaching import assignments_repository
+from jianti_adapters.teaching.snapshots import build_assignment_items
+from jianti_core.errors import AssignmentCodeExhaustedError
 from jianti_core.time import now
+from jianti_domains.enums import AnswerMode
 from tests.integration._helpers import assert_violates, relation_exists
 from tests.integration._seed import SeedFactory
 
@@ -357,3 +366,134 @@ async def test_deleting_paper_referenced_by_assignment_raises_restrict(seed: See
         delete(Paper).where(Paper.id == assignment.paper_id),
         constraint="fk_assignments_paper_id_papers",
     )
+
+
+# ── 布置作业（docs/plan/13 Task 4）：作业码 SAVEPOINT 重试、一名学生一份提交，在真实 PostgreSQL 上 ──
+#
+# SQLite 撞唯一约束不会中止事务，api 测试证明不了「SAVEPOINT 让事务撞约束之后仍可继续」——PostgreSQL 撞约束
+# 会把整个事务置为 aborted，没有 SAVEPOINT 的话下一条语句就是 ``InFailedSQLTransactionError``。
+
+
+async def _assignable_paper(seed: SeedFactory, tenant: Tenant) -> Paper:
+    document = await seed.document(tenant.id, status="complete")
+    section = await seed.section(document)
+    first = await seed.question(document, section, "1", status="approved")
+    second = await seed.question(document, section, "2", status="approved", type="answer", score=0)
+    tag = Tag(tenant_id=tenant.id, name="一元一次方程")
+    seed.session.add(tag)
+    await seed.session.flush()
+    seed.session.add(QuestionTag(tenant_id=tenant.id, question_id=first.id, tag_id=tag.id))
+    paper = await seed.paper(tenant, title="布置用卷")
+    await seed.paper_item(paper, first, position=0, score=Decimal(3))
+    await seed.paper_item(paper, second, position=1, score=Decimal(0))
+    return paper
+
+
+async def _create(seed: SeedFactory, tenant: Tenant, paper: Paper, class_ids: list[UUID]) -> UUID:
+    items = await build_assignment_items(seed.session, tenant_id=tenant.id, paper_id=paper.id)
+    return await assignments_repository.create_assignment(
+        seed.session,
+        tenant_id=tenant.id,
+        created_by=None,
+        paper_id=paper.id,
+        title="第一次作业",
+        class_ids=class_ids,
+        due_at=None,
+        answer_mode=AnswerMode.BOTH,
+        partial_credit_multiple=False,
+        items=items,
+        now=now(),
+    )
+
+
+async def test_create_assignment_retries_code_collision_inside_savepoint(
+    seed: SeedFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = await seed.tenant(kind="school")
+    paper = await _assignable_paper(seed, tenant)
+    klass = await _class(seed, tenant)
+    taken = await _assignment(seed, tenant)
+    codes = iter([taken.assignment_code, taken.assignment_code, "FRESH234"])
+    monkeypatch.setattr(assignments_repository, "generate_assignment_code", lambda: next(codes))
+
+    assignment_id = await _create(seed, tenant, paper, [klass.id])
+
+    # 事务没有被撞约束中止：后续语句照常执行，新作业用的是第三个码。
+    stored = (
+        await seed.session.execute(select(Assignment).where(Assignment.id == assignment_id))
+    ).scalar_one()
+    assert stored.assignment_code == "FRESH234"
+    assert Decimal(stored.total_score) == Decimal(4)  # 3 + 0 分题按 1 分
+    snapshots = (
+        await seed.session.execute(
+            select(AssignmentItem.snapshot, AssignmentItem.max_score)
+            .where(AssignmentItem.assignment_id == assignment_id)
+            .order_by(AssignmentItem.position)
+        )
+    ).all()
+    assert [row.snapshot["number"] for row in snapshots] == ["1", "2"]
+    assert snapshots[0].snapshot["tags"] == ["一元一次方程"]
+    assert [row.max_score for row in snapshots] == [Decimal(3), Decimal(1)]
+
+
+async def test_create_assignment_gives_up_after_ten_collisions_and_leaves_no_rows(
+    seed: SeedFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = await seed.tenant(kind="school")
+    paper = await _assignable_paper(seed, tenant)
+    klass = await _class(seed, tenant)
+    taken = await _assignment(seed, tenant)
+    calls: list[str] = []
+
+    def _taken() -> str:
+        calls.append(taken.assignment_code)
+        return taken.assignment_code
+
+    monkeypatch.setattr(assignments_repository, "generate_assignment_code", _taken)
+    with pytest.raises(AssignmentCodeExhaustedError):
+        await _create(seed, tenant, paper, [klass.id])
+
+    assert len(calls) == 10
+    # 事务仍然可用，布置用卷上没有留下任何作业行。
+    count = (
+        await seed.session.execute(
+            select(func.count()).select_from(Assignment).where(Assignment.paper_id == paper.id)
+        )
+    ).scalar_one()
+    assert count == 0
+
+
+async def test_create_assignment_puts_shared_student_under_first_class_only(seed: SeedFactory) -> None:
+    tenant = await seed.tenant(kind="school")
+    paper = await _assignable_paper(seed, tenant)
+    first_class = await _class(seed, tenant, name="一班")
+    second_class = await _class(seed, tenant, name="二班")
+    shared = await _student(seed, tenant, "S001")
+    only_first = await _student(seed, tenant, "S002")
+    only_second = await _student(seed, tenant, "S003")
+    seed.session.add_all(
+        [
+            ClassStudent(tenant_id=tenant.id, class_id=first_class.id, student_id=shared.id),
+            ClassStudent(tenant_id=tenant.id, class_id=second_class.id, student_id=shared.id),
+            ClassStudent(tenant_id=tenant.id, class_id=first_class.id, student_id=only_first.id),
+            ClassStudent(tenant_id=tenant.id, class_id=second_class.id, student_id=only_second.id),
+        ]
+    )
+    await seed.session.flush()
+
+    assignment_id = await _create(seed, tenant, paper, [second_class.id, first_class.id])
+
+    rows = dict(
+        (
+            await seed.session.execute(
+                select(Submission.student_id, Submission.class_id).where(
+                    Submission.assignment_id == assignment_id
+                )
+            )
+        ).all()
+    )
+    assert rows == {
+        shared.id: second_class.id,  # classIds[0]
+        only_first.id: first_class.id,
+        only_second.id: second_class.id,
+    }
