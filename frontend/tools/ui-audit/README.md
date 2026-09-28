@@ -1,0 +1,117 @@
+# 界面审计工具（09c §11）
+
+用 DevTools 协议驱动本机浏览器，在真实登录会话里对工作台 / 题库 / 审核台 / 设置页做一遍静态检查：
+横向溢出、文字裁切、控件重叠、字号 / 字重、界面文案里出现「AI」、朱红只用在「需要老师处理」、
+文字对比度、原生 `<select>`、原生 `alert/confirm/prompt` 调用、（可选）减少动态效果下的残留动画、
+减少透明度下的残留磨砂。
+
+## 前提
+
+- 本机 `docker compose`（或等价的后端 + 前端 dev server）已经起着，`--base` 指向的地址能打开登录页。
+- 教师账号能登录（access token 只在内存里，整页刷新会退出登录，所以本工具全程只做站内跳转）。
+- 本机装有 Edge 或 Chrome；找不到时设置环境变量 `CHROMIUM_EXECUTABLE_PATH` 指向可执行文件。
+
+## 命令
+
+```bash
+# 在 frontend/ 下
+node --check tools/ui-audit/run.mjs        # 只做语法检查，不启动浏览器
+node tools/ui-audit/run.mjs --base http://localhost --out tools/ui-audit/out
+node tools/ui-audit/run.mjs --base http://localhost --out tools/ui-audit/out \
+  --sizes 1280x800,1366x768,1440x900,1920x1080 --themes light,dark \
+  --states workbench,bank,bank-edit,review,models,usage
+```
+
+运行后会打开一个**有界面**的独立浏览器窗口（独立的 `--user-data-dir`，不影响你平时用的浏览器 profile），
+打印「请在打开的浏览器窗口里登录」，脚本轮询等待 `.app-frame` 出现（即登录完成），随后接管：切视口尺寸、
+切 `prefers-color-scheme`，六个静态状态各点一次站内链接，每个组合跑一次 `__uiAudit.run` 并截图。最后再用
+`prefers-reduced-motion` / `prefers-reduced-transparency` 各状态跑一次（检查 7）。退出码：有发现 → 1，全部
+通过 → 0，脚本自身出错 → 2。
+
+`--upload` 目前只是预留在文档里的开关，本任务不实现「开始上传」这一步真正的文件选择与上传（避免往本机
+题库写测试文档）；真要覆盖上传状态，由 T16 在浏览器里手动走一遍再单独跑一次 `__uiAudit.run()`。
+
+## 输出
+
+- `out/report.json`：每个组合一条 `AuditReport`（`url`/`viewport`/`theme`/`state`/`checks`），`checks` 下
+  12 类检查各是一个 `Finding[]`（`{ selector, detail }`），空数组即通过。
+- `out/<state>-<宽>x<高>-<主题>.png`：对应组合的整页截图，供人工复核用。
+
+## 规格 11.2 里 `run.mjs` 不覆盖的部分
+
+规格「脚本流程」里导入选文件与配对、切页签、四个下拉各选一次、勾选 → 移动 → 删除（取消）、新建文件夹
+（取消）、编辑 → 改题干 → 放弃、对照翻页与缩放、切外观、收起侧栏 → 浮出，由 T16 在浏览器里按清单
+手动 / 半自动走完，每一步之后调用一次 `__uiAudit.run()`（重点看 `dialogCalls` 与 `nativeSelect` 两项：
+非空即违规）。`run.mjs` 只负责六个静态状态 × 尺寸 × 主题的矩阵，是长期可重跑的回归检查，不是完整验收。
+
+## 运行测试
+
+```bash
+# 在 frontend/ 下
+node --test tools/ui-audit/audit.test.mjs
+```
+
+`happy-dom` 不是 `tools/` 自己的依赖，`frontend/node_modules` 里解析不到它，且 Node 的 ESM 解析器不认
+`NODE_PATH`（那只对 CommonJS `require` 有效）。`packages/ui`（走 vitest + happy-dom）已经装了这个版本，
+测试直接用相对路径 `../../packages/ui/node_modules/happy-dom/lib/index.js` 导入，不必再装一份，也不用
+设置环境变量。如果哪天 `packages/ui` 换掉了 happy-dom 或删掉了这个依赖，这条相对路径会跟着失效——报错时
+按 `packages/ui/node_modules/happy-dom` 是否还在决定是换路径还是给 `tools/ui-audit` 单独装一份。
+
+测试只覆盖 `audit.js` 里的纯颜色数学（`parseColor`/`blend`/`contrast`），DOM 相关的 12 类检查靠 T16
+对真实页面跑 `run.mjs` 来验证——`happy-dom` 没有布局引擎，`getBoundingClientRect`/`elementFromPoint`
+在里面测不出真实结果。
+
+## 白名单维护规则（`attention-allow.json`）
+
+朱红（`--attention` / `--attention-text` / `--attention-soft` / `--attention-line`）只给「需要老师处理」
+（决策 46）：待审 / 冲突题号与文档、冲突题框、无答案、漏题检查、待绑定图片、需人工核查、学科待确认、
+危险按钮、错误提示。`checkAttention` 会扫全页用到这四个变量的元素，`allow` 里的选择器（`element.closest`
+匹配即放行）就是「已确认属于这九类之一」的清单。
+
+新增一处红色用法时：
+
+```bash
+grep -rnE "var\(--attention" frontend/packages/ui/src/styles --include=*.css | grep -v legacy.css
+```
+
+对每条新出现的选择器，去它的 `.tsx` 找到实际渲染场景，确认能归到九类白名单里的哪一类，写一句理由再加进
+`attention-allow.json`；**归不进去的不要塞白名单**，那是要改颜色（多半该换 `--notice`）的产品代码问题，
+报给控制者。
+
+当前清单与白名单类别的对应（本次生成时逐条核对过）：
+
+| 选择器 | 白名单类别 | 场景 |
+|---|---|---|
+| `.q-no.is-attention`, `.pip.attention`, `.tag.attention` | 待审 / 冲突题号与文档 | 题号红圈、`PageHeader` 摘要行「N 份待审核」、列表项标签 |
+| `.question-box.status-conflict`, `.question-box.status-pending` | 冲突题框 | 原卷对照面板里冲突 / 待处理的题目框 |
+| `.model-assessment .needs-review` | 需人工核查 | 审核台模型置信度评估「需要复核」 |
+| `.section-subject-review` | 学科待确认 | 分节学科待确认按钮 |
+| `.missing-check-toggle`, `.missing-check-item`, `.missing-check-kind`, `.missing-check-count > i` | 漏题检查 | 漏题检查条与其展开列表 |
+| `.review-readiness-banner`, `.readiness-row`, `.readiness-action`, `.readiness-plain`, `.readiness-locked-note` | 漏题检查 / 无答案 / 待绑定图片 | 「无法完成审核」就绪提示条（缺页、题号非法、待绑定图片各一行） |
+| `.loose-image-box`, `.loose-image-title .eyebrow`, `.loose-rail`, `.loose-rail-item`, `.loose-bind-warning` | 待绑定图片 | 原卷上「未绑定题目」的散图标记与侧栏 |
+| `.answer-connector-marker.status-conflict`, `.answer-region-chip > .answer-region-remove` | 冲突题框 / 危险按钮 | 答案连线冲突标记；删除答案区（危险操作）的悬停态 |
+| `.diff-panel`, `.diff-row`, `.diff-toggle`, `.diff-value-vision` | 需人工核查 | 模型识别值与人工修正值不一致的对照面板 |
+| `.q-no.is-attention.is-selected` 由上一条 `.q-no.is-attention` 覆盖（同一元素追加类名） | 同上 | — |
+| `.btn-danger-soft`, `.btn-danger-solid`, `.icon-danger`, `.explorer-commandbar > button.danger`, `.basket-item-actions button.danger`, `.bank-delete-selected`, `.basket-destructive-actions button.permanent-delete`, `.asset-card-actions button.danger`, `.review-more-menu > div > button.danger`, `.material-editor-danger .btn.danger`, `.dialog-icon` | 危险按钮 | 各处删除 / 移出题库等破坏性操作的按钮与删除确认对话框图标 |
+| `.field-error`, `.form-error`, `.editor-inline-error`, `.bank-notice.error`, `.answer-import-error`, `.queue-controls > p.error`, `.upload-concurrency > p.error`, `.upload-model-setting > p.error`, `.upload-task-action-error`, `.upload-dropzone-rejected`, `.review-save-state.danger`, `.ui-dialog .error`, `.connection-state.failed` | 错误提示 | 表单校验、保存失败、模型连接测试失败等错误文案 |
+| `.sm-attention`, `.ui-seg-count.attention`, `.ui-toast.attention`, `.upload-doc-tab.attention` | 待审 / 需人工核查（通用组件） | `StatusMark`/`SegmentedControl`/`Toast`/文档页签的 `tone="attention"`——这些组件只在调用方判定「需要老师处理」时才会传入该 tone，样式本身是复用的视觉令牌 |
+| `[role=alert]` | 错误提示 / 冲突题框 | 各处用 `role="alert"` 包裹的提示区块（`ReviewReadinessBanner` 等），与具体类名清单是同一批元素的双重命中，留着是为了 `role` 变化时仍然放行 |
+
+### grep 命中但**不在**白名单里的（报给控制者，不在本任务里改）
+
+- `.answer-import-warning`（`AnswerImportDialog.tsx` 「勾选后会覆盖已有的人工修正」、`ReviewPage.tsx`
+  「本阶段暂不支持修改」）——是提醒性说明文字，不是待审 / 冲突 / 无答案 / 漏题 / 待绑定图片 / 需人工核查 /
+  学科待确认 / 危险按钮 / 错误提示里的任何一类，用朱红偏跳脱决策 46，建议换 `--notice`。
+- `.material-editor .edit-field em`（`MaterialEditor.tsx` 「未保存」标记）——是「有未保存改动」的状态提示，
+  不是九类白名单之一，同样建议换 `--notice` 或中性色，而不是朱红。
+
+## 已知限制
+
+- `document.elementFromPoint` 只查当前视口内可见区域，视口外的重叠查不到（各尺寸各跑一次可以覆盖大部分
+  布局）。
+- 对比度按「最不利的底色」估算：半透明背景会在几个可能的底色（`--bg`、`--surface`、装饰性光斑与底色的
+  叠加）上各算一次对比度，取最差的一个，可能比人眼实际观感更严格。
+- `dialogCalls` 只能抓到当前页面上下文里对 `window.alert/confirm/prompt` 的直接调用；如果代码在 iframe
+  或独立弹出窗口里调用原生对话框，这里看不到。
+- `checkMotion` 依赖 `Element.getAnimations()`，只能看到走 Web Animations API（含 `motion`/Framer Motion）
+  的动画；纯 CSS `transition`（无 `@keyframes`）不在其列。
