@@ -88,7 +88,7 @@ describe("SelectionBasket", () => {
     expect(rows[1]!.textContent).toContain("原题号 7");
   });
 
-  it("变式题：不写「原题号」（合成文档里的序号）与合成文档名，出处写成「AI 变式 · 由《…》…第 N 题生成」", async () => {
+  it("变式题：不写「原题号」（合成文档里的序号）与合成文档名，出处写成「变式 · 源自《…》第 N 题」，不出现「AI」", async () => {
     const variation = makeQuestion({
       id: "q-v",
       number: "1",
@@ -117,7 +117,8 @@ describe("SelectionBasket", () => {
     expect(row.textContent).toContain("变式题干");
     expect(row.textContent).not.toContain("原题号");
     expect(row.textContent).not.toContain("2021答案.pdf");
-    expect(row.querySelector("small")!.textContent).toBe("AI 变式 · 由《2021答案》数学部分第 11 题生成");
+    expect(row.querySelector("small")!.textContent).toBe("变式 · 源自《2021答案》第 11 题");
+    expect(row.textContent).not.toMatch(/AI/i);
   });
 
   it("边界处的上移/下移禁用；点击把 (index, offset) 交给 onMove", async () => {

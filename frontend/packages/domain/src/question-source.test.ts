@@ -89,25 +89,30 @@ describe("formatQuestionSource", () => {
 });
 
 describe("formatQuestionSource：变式合成文档（origin = generated）", () => {
-  it("标题写父题出处「AI 变式 · 由《2021答案》数学部分第 11 题生成」，不重复「AI 变式」、不写合成文档自己的题号", () => {
-    expect(formatQuestionSource(generated()).title).toBe("AI 变式 · 由《2021答案》数学部分第 11 题生成");
+  it("标题写「变式 · 源自《父题文档》第 N 题」：去掉前缀与扩展名、不写节名、不写合成文档自己的题号，不出现「AI」", () => {
+    const title = formatQuestionSource(generated()).title;
+    expect(title).toBe("变式 · 源自《2021答案》第 11 题");
+    expect(title).not.toMatch(/AI/i);
   });
 
   it("说明只有时间：不写「上传」，也不写「原卷已移除」（合成文档本来就没有原卷）", () => {
     expect(formatQuestionSource(generated()).detail).toBe("9月27日 10:49");
   });
 
-  it("父题节名 / 题号为空的那一段略过", () => {
+  it("父题题号为空时不接题号；父题文档本身是变式文档时照样去掉前缀", () => {
     const from = { documentName: "2021答案.pdf", sectionLabel: " ", number: "11" };
-    expect(formatQuestionSource(generated({ generatedFrom: from })).title).toBe("AI 变式 · 由《2021答案》第 11 题生成");
+    expect(formatQuestionSource(generated({ generatedFrom: from })).title).toBe("变式 · 源自《2021答案》第 11 题");
     expect(formatQuestionSource(generated({ generatedFrom: { ...from, number: "" } })).title).toBe(
-      "AI 变式 · 由《2021答案》生成",
+      "变式 · 源自《2021答案》",
     );
+    expect(
+      formatQuestionSource(generated({ generatedFrom: { ...from, documentName: "AI 变式 · 2021答案.pdf" } })).title,
+    ).toBe("变式 · 源自《2021答案》第 11 题");
   });
 
-  it("父题已删除（generatedFrom 为 null）：退回合成文档名「AI 变式 · 2021答案」", () => {
+  it("父题已删除（generatedFrom 为 null）：按合成文档名退回「变式 · 源自《2021答案》」", () => {
     expect(formatQuestionSource(generated({ generatedFrom: null }))).toEqual({
-      title: "AI 变式 · 2021答案",
+      title: "变式 · 源自《2021答案》",
       detail: "9月27日 10:49",
     });
   });

@@ -9,7 +9,8 @@
  *
  * 变式采用时合成的文档（`origin = "generated"`，名字「AI 变式 · 2021答案.pdf」、节名「AI 变式」）另写一句：
  *
- *   title  = 「AI 变式 · 由《2021答案》数学部分第 11 题生成」（父题的出处；父题已删除时退回合成文档名「AI 变式 · 2021答案」）
+ *   title  = 「变式 · 源自《2021答案》第 11 题」（09c §7.7：父题的文档名去掉「AI 变式 · 」前缀与扩展名、不写节名；
+ *            父题已删除时按合成文档名写「变式 · 源自《2021答案》」）。界面不出现「AI」（09c 审计第 3 项）
  *   detail = 「9月27日 23:48」（采用时间；不写「上传」，也不写「原卷已移除」——合成文档本来就没有原卷，
  *            服务端的 `sourceRemoved` 对它恒为真，是写锁不是「被移除」）
  *
@@ -45,9 +46,6 @@ export interface FormattedQuestionSource {
   /** 「9月27日 10:49 上传」，原卷已移除时「9月27日 10:49 上传 · 原卷已移除」；合成文档只有「9月27日 23:48」 */
   detail: string;
 }
-
-/** 合成文档那条来源的标签（与服务端合成文档的节名一致）。 */
-const GENERATED_LABEL = "AI 变式";
 
 const PDF_SUFFIX = /\.pdf$/i;
 
@@ -98,14 +96,15 @@ function uploadedLabel(uploadedAt: string): string {
   return time ? `${time} 上传` : "上传时间未知";
 }
 
-/** 合成文档来源的标题：「AI 变式 · 由《2021答案》数学部分第 11 题生成」，父题节名 / 题号为空的那段略过。 */
+/**
+ * 合成文档来源的标题：「变式 · 源自《2021答案》第 11 题」。父题已删除时按合成文档名退回「变式 · 源自《2021答案》」；
+ * 父题题号为空、或文档名去完前缀什么都不剩（「变式题」）时不接题号。
+ */
 function generatedTitle(source: QuestionSourceFields): string {
   const from = source.generatedFrom;
-  // 父题已删除：合成文档名本身就是「AI 变式 · 原卷名」。
-  if (!from) return questionSourceDocumentTitle(source.documentName);
-  const number = from.number.trim();
-  const location = `${from.sectionLabel.trim()}${number ? `第 ${number} 题` : ""}`;
-  return `${GENERATED_LABEL} · 由《${questionSourceDocumentTitle(from.documentName)}》${location}生成`;
+  const base = formatVariationSource(from ? from.documentName : source.documentName);
+  const number = from?.number.trim() ?? "";
+  return number && base !== VARIATION_FALLBACK ? `${base}第 ${number} 题` : base;
 }
 
 /** 一个来源的两行文字（见文件头）。 */
@@ -120,6 +119,9 @@ export function formatQuestionSource(source: QuestionSourceFields): FormattedQue
   return { title, detail: source.sourceRemoved ? `${uploaded} · 原卷已移除` : uploaded };
 }
 
+/** 变式题的文档名去掉前缀后什么都不剩时的写法。 */
+const VARIATION_FALLBACK = "变式题";
+
 /** 生成文档的名字前缀（后端生成变式时写的「AI 变式 · 」，可能叠了几层）。界面不写「AI」（决策 45）。 */
 const GENERATED_PREFIX = /^(?:\s*AI\s*变式\s*·\s*)+/i;
 
@@ -130,7 +132,7 @@ const GENERATED_PREFIX = /^(?:\s*AI\s*变式\s*·\s*)+/i;
 export function formatVariationSource(documentName: string): string {
   const base = questionSourceDocumentTitle(documentName.replace(GENERATED_PREFIX, ""));
   const title = base.replace(GENERATED_PREFIX, "").trim();
-  return title ? `变式 · 源自《${title}》` : "变式题";
+  return title ? `变式 · 源自《${title}》` : VARIATION_FALLBACK;
 }
 
 /**

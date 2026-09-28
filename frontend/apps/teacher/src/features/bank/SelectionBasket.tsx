@@ -38,7 +38,7 @@ export interface SelectionBasketProps {
 /**
  * 一条已选题的文字：类型 · 原题号、题干、来源文档名。变式题（住在合成文档里）同题卡顶部的规则：不写「原题号」（那是
  * 合成文档里的序号）与合成文档名；篮子里没有单独的来源行，出处就写在这里——`formatQuestionSource` 的
- * 「AI 变式 · 由《2021答案》数学部分第 11 题生成」（父题已删除时同题卡退回「变式 · 源自《…》」）。
+ * 「变式 · 源自《2021答案》第 11 题」（父题已删除时退回「变式 · 源自《…》」）。
  */
 function BasketItemText({ question }: { question: BankQuestionOut }) {
   const generated = question.document.origin === "generated";

@@ -422,12 +422,13 @@ describe("QuestionCard 来源行", () => {
     expect(value.onOpenSource).toHaveBeenCalledWith("q-main", "q-other");
   });
 
-  it("变式题的来源行写父题出处 + 采用时间：不重复「AI 变式」、不写合成文档的题号、没有「上传」「原卷已移除」", async () => {
+  it("变式题的来源行写父题出处 + 采用时间：不出现「AI」、不写合成文档的题号、没有「上传」「原卷已移除」", async () => {
     await render(props({ question: generatedQuestion() }));
     const row = mounted.container.querySelector(".question-source-row")!;
     expect(row.querySelector('[data-question-source-link="q-variation"]')!.textContent).toBe(
-      "AI 变式 · 由《2021答案》数学部分第 11 题生成",
+      "变式 · 源自《2021答案》第 11 题",
     );
+    expect(row.textContent).not.toMatch(/AI/i);
     expect(row.querySelector("small")!.textContent).toBe("9月27日 10:49");
     expect(row.textContent).not.toContain("原卷已移除");
     expect(row.textContent).not.toContain("上传");
