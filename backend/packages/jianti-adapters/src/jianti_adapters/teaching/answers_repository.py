@@ -222,6 +222,7 @@ def _clean_choice_keys(item: AssignmentItem, keys: Sequence[str] | None) -> list
     unique = list(dict.fromkeys(keys))
     options = item.snapshot.get("options") or []
     allowed = {option.get("key") for option in options if isinstance(option, Mapping)}
+    allowed.discard(None)  # 脏快照里没有 key 的选项不算数，全没有就退回 A~H
     for key in unique:
         valid = key in allowed if allowed else bool(_FALLBACK_CHOICE.match(key))
         if not valid:

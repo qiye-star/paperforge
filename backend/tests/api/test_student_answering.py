@@ -870,3 +870,24 @@ async def test_recompute_submission_moves_between_ai_graded_and_reviewed(
             await session.execute(select(Submission).where(Submission.id == paper.submission_id))
         ).scalar_one()
     assert row.status is SubmissionStatus.REVIEWED and Decimal(row.total_score) == Decimal("11.5")
+
+
+async def test_start_on_closed_or_past_due_unstarted_is_409(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+) -> None:
+    closed = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, status=AssignmentStatus.CLOSED
+    )
+    late = await make_homework(
+        session_factory, seeded_teacher, seeded_student, seeded_class, due_at=now() - timedelta(minutes=1)
+    )
+    for hw, code in ((closed, "assignment_closed"), (late, "assignment_past_due")):
+        response = await client.post(
+            f"/student/submissions/{hw.submission_id}/start", headers=auth(seeded_student.token)
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == code

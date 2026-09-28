@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.models.ingestion import Document
-from jianti_adapters.db.models.teaching import Assignment, Student, Submission
-from jianti_adapters.teaching.answers_repository import aware
+from jianti_adapters.db.models.teaching import Assignment, Student, Submission, SubmissionAnswer
 from jianti_adapters.teaching.students import taught_class_ids
 from jianti_core.errors import NotFoundError, ResourceNotWritableError
 from jianti_core.time import now
@@ -34,6 +34,7 @@ from jianti_domains.storage_keys import (
     SubmissionKey,
     bucket_for,
     parse_key,
+    submission_image_key,
 )
 from jianti_domains.teaching.access import can_grade_submission
 from jianti_domains.teaching.submission_state import ensure_student_can_write
@@ -56,6 +57,11 @@ async def authorize_key(
 async def _authorize_document_key(
     session: AsyncSession, ctx: TenantContext, parsed: DocumentKey, *, write: bool
 ) -> Bucket:
+    if ctx.role is Role.STUDENT:
+        # R18：学生无权读写 ``documents/`` 前缀（原卷带答案、页图、题图、答案图）。学生看题图只走服务端
+        # 按提交归属签好的 URL（``sign_snapshot_assets``）；作答视图的题图 URL 里带着 documentId，而原卷
+        # key 是固定路径——这里不拦，学生就能在发布前拿 ``/files/url`` 签出整份带答案的原卷。
+        raise NotFoundError()
     document = (
         await session.execute(
             select(Document).where(
@@ -112,8 +118,9 @@ async def _authorize_submission_key(
             if assignment_status is None:
                 raise NotFoundError()
             ensure_student_can_write(
-                status=status, assignment_status=assignment_status, due_at=aware(due_at), now=now()
+                status=status, assignment_status=assignment_status, due_at=_aware(due_at), now=now()
             )
+            await _ensure_slot_free(session, parsed)
         return bucket_for(parsed, tenant_id=ctx.tenant_id)
 
     if write or not can_grade_submission(
@@ -123,8 +130,35 @@ async def _authorize_submission_key(
     return bucket_for(parsed, tenant_id=ctx.tenant_id)
 
 
+def _aware(value: datetime | None) -> datetime | None:
+    """PostgreSQL 返回带时区的时间；测试用的 SQLite 返回 naive 的（存的是 UTC）。"""
+    return value if value is None or value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def _ensure_slot_free(session: AsyncSession, parsed: SubmissionKey) -> None:
+    """已经挂在作答上的照片槽位不再签写票据（409 ``resource_not_writable``）：槽位 key 是固定的
+    （``submissions/{sid}/{qid}/{n}``），重签一张就能在不经确认（像素 / 格式 / 尺寸校验）的情况下把已确认的
+    照片悄悄换掉。要换图先删除再传。确认端点在「已挂上 → 幂等返回」之后才调这里，不受影响。
+    """
+    image_keys = (
+        await session.execute(
+            select(SubmissionAnswer.image_keys).where(
+                SubmissionAnswer.submission_id == parsed.submission_id,
+                SubmissionAnswer.question_id == parsed.question_id,
+            )
+        )
+    ).scalar_one_or_none()
+    key = submission_image_key(parsed.submission_id, parsed.question_id, parsed.index, parsed.extension)
+    if image_keys and key in image_keys:
+        raise ResourceNotWritableError("这张照片已经提交，请先删除再重新上传")
+
+
 async def _authorize_document_reads(
-    session: AsyncSession, *, tenant_id: UUID, parsed: Mapping[str, DocumentKey]
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    parsed: Mapping[str, DocumentKey],
+    role: Role | None = None,
 ) -> dict[str, Bucket]:
     """一批 ``DocumentKey`` 的读授权：**一条**查询核对它们引用的文档都属于本租户（任一不属于 → 404）。
 
@@ -135,6 +169,8 @@ async def _authorize_document_reads(
     document_ids = {key.document_id for key in parsed.values()}
     if not document_ids:
         return {}
+    if role is Role.STUDENT:
+        raise NotFoundError()  # 同 ``_authorize_document_key``：学生无权读 ``documents/`` 前缀（R18）
     found = set(
         (
             await session.execute(
@@ -192,6 +228,7 @@ async def sign_download_urls(
         session,
         tenant_id=ctx.tenant_id,
         parsed={key: value for key, value in parsed.items() if isinstance(value, DocumentKey)},
+        role=ctx.role,
     )
     for key, value in parsed.items():
         if not isinstance(value, DocumentKey):

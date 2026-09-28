@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from httpx import AsyncClient, Response
 from sqlalchemy import select, update
@@ -18,7 +18,7 @@ from jianti_adapters.db.enums import AnswerMode, AssignmentStatus
 from jianti_adapters.db.models.teaching import Assignment, SubmissionAnswer, TeachingClass
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_core.time import now
-from jianti_domains.storage_keys import Bucket
+from jianti_domains.storage_keys import Bucket, page_key
 from tests.api._student_env import (
     SINGLE,
     SOLVE,
@@ -310,3 +310,55 @@ async def test_teacher_reads_photos_only_for_taught_classes(
     ):
         response = await read(token)
         assert response.status_code == 404, response.text
+
+
+async def test_student_cannot_sign_any_document_key(
+    client: AsyncClient,
+    seeded_student: SeededStudent,
+    seeded_questions: SeededQuestions,
+    mint_token: MintTokenFn,
+) -> None:
+    """R18：学生无权读 ``documents/`` 前缀——原卷（带答案）、页图、题图都 404；学生看题图只走服务端按提交
+    归属签好的 URL。作答视图的题图 URL 里带着 documentId，原卷 key 又是固定路径，这条门必须在 ACL 里。
+    """
+    document_id = seeded_questions.document.id
+    question_id = seeded_questions.questions[0].id
+    keys = [
+        f"documents/{document_id}/original/source.pdf",
+        page_key(document_id, 1, "a" * 64, "png"),
+        f"documents/{document_id}/crops/{question_id}/{uuid4()}.jpg",
+    ]
+    for key in keys:
+        student = await client.get("/files/url", params={"key": key}, headers=auth(seeded_student.token))
+        assert student.status_code == 404, (key, student.text)
+        teacher = await client.get("/files/url", params={"key": key}, headers=auth(mint_token()))
+        assert teacher.status_code == 200, (key, teacher.text)
+
+
+async def test_ticket_for_already_attached_photo_is_409(
+    client: AsyncClient,
+    memory_storage: InMemoryStorage,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+) -> None:
+    """已确认的照片不能靠重新申请同一个槽位的票据悄悄覆盖（绕过确认时的图片校验）：要换图先删再传。"""
+    hw = await make_homework(session_factory, seeded_teacher, seeded_student, seeded_class)
+    token = seeded_student.token
+    key = await _upload(client, memory_storage, token, hw, SOLVE.id, 0)
+    assert (await _confirm(client, token, hw, SOLVE.id, key)).status_code == 200
+
+    again = await _ticket(client, token, hw.submission_id, SOLVE.id, 0)
+    assert again.status_code == 409, again.text
+    assert again.json()["code"] == "resource_not_writable"
+    # 别的槽位照常可以申请。
+    assert (await _ticket(client, token, hw.submission_id, SOLVE.id, 1)).status_code == 200
+
+    removed = await client.delete(
+        f"/student/submissions/{hw.submission_id}/answers/{SOLVE.id}/images",
+        params={"key": key},
+        headers=auth(token),
+    )
+    assert removed.status_code == 200
+    assert (await _ticket(client, token, hw.submission_id, SOLVE.id, 0)).status_code == 200
