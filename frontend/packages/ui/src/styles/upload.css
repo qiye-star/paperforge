@@ -4,10 +4,15 @@
 /* ============================================================
    别处还在用、历史上落在这个文件里的共用规则（原样保留）
    ------------------------------------------------------------
-   .delete-dialog*（题库教师档案、审核台、设置页的旧弹窗骨架）、.paper-checkbox、.section-title 的外边距——
-   工作台自己已不再用它们，但删掉会改到别的页，各页的替换在各自任务里做。
+   .paper-checkbox、.section-title 的外边距——工作台自己已不再用它们，
+   但删掉会改到别的页，各页的替换在各自任务里做。
+   .delete-dialog* / .dialog-close / .dialog-icon / .delete-warning 的旧弹窗骨架已随
+   09c §8.3 的 Dialog 迁移清空（题库教师档案、审核台、设置页都已换成共用 Dialog），
+   删掉——`.delete-dialog { width/padding/box-shadow }` 与 `.ui-dialog`/`.ui-dialog-md`
+   同优先级但排在其后，会覆盖新 Dialog 的尺寸与阴影；`.delete-dialog` 类名本身仍挂在
+   审核台「试卷详情」的 Dialog 上（见 review.css 的 `.ui-dialog.delete-dialog` 头部样式，
+   specificity 更高，不受这次删除影响）。
    ============================================================ */
-.delete-dialog-backdrop { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--primary) 46%, transparent); }.delete-dialog { position: relative; width: min(520px, 100%); padding: 24px; box-shadow: var(--shadow-pop); }.dialog-close { position: absolute; right: 14px; top: 14px; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--radius); background: var(--surface-2); color: var(--muted); cursor: pointer; }.dialog-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: var(--radius-card); background: var(--notice-soft); color: var(--attention-text); }.delete-dialog h2 { margin: 13px 0 4px; font-size: 20px; }.delete-warning { display: flex; align-items: flex-start; gap: 6px; margin: 13px 0 0; padding: 9px 10px; border-radius: var(--radius); background: var(--notice-soft); color: var(--notice); font-size: 12px; line-height: 1.45; }.delete-warning svg { flex: 0 0 auto; margin-top: 1px; }
 .paper-checkbox { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-2); font-size: 12px; }
 .section-title { margin-bottom: 18px; }
 
