@@ -6,20 +6,29 @@
  *
  * 挂载/点击走共享的 `features/settings/shared/domTestUtils.ts`（同 `FolderTree.test.tsx`/
  * `TeacherProfileDialog.test.tsx` 的手法）；`MemoryRouter` 包装仍需本地做——`QuestionCard`
- * 内部用了 `react-router` 的 `Link`（编辑/去补录答案/来源行），domTestUtils 不掺路由。
+ * 内部用了 `react-router` 的 `Link`（去补录答案），domTestUtils 不掺路由。
+ *
+ * 09c：挂载改 `createUiMount`；「选择当前页」换成 `Checkbox`（按 aria-label 找、`active` 类 → `aria-checked`）；
+ * 空状态是 `EmptyState`（`.ui-empty`），页面可传入；新增骨架行、位置（crumbs）、编辑 / 来源回调转发。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { MemoryRouter } from "react-router";
 
-import { buttonByText, click, createMount, type Mounted } from "../settings/shared/domTestUtils";
+import { createUiMount, type UiMounted } from "@jianti/ui/test-utils";
+
+import { buttonByText, click } from "../settings/shared/domTestUtils";
 import { QuestionGrid, type BankQuestionOut, type Pagination, type QuestionGridProps } from "./QuestionGrid";
 
-let mounted: Mounted;
+let mounted: UiMounted;
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount();
 });
+
+function selectPage(): HTMLButtonElement {
+  return mounted.container.querySelector<HTMLButtonElement>('.bank-list-head [role="checkbox"]')!;
+}
 
 afterEach(async () => {
   await mounted.unmount();
@@ -99,6 +108,9 @@ function props(over: Partial<QuestionGridProps> = {}): QuestionGridProps {
     onSelectGroup: vi.fn(),
     onSetMain: vi.fn(),
     onOptOut: vi.fn(),
+    onEdit: vi.fn(),
+    onOpenSource: vi.fn(),
+    staggerKey: "test",
     isFetching: false,
     pagination: pagination(),
     onPageChange: vi.fn(),
@@ -126,12 +138,31 @@ describe("QuestionGrid 视图与列表", () => {
 
   it("空状态：「这个文件夹还是空的」", async () => {
     await render(props({ items: [] }));
-    expect(mounted.container.querySelector(".empty-state")!.textContent).toContain("这个文件夹还是空的");
+    expect(mounted.container.querySelector(".ui-empty")!.textContent).toContain("这个文件夹还是空的");
   });
 
   it("查询中不显示空状态（即使 items 为空）", async () => {
     await render(props({ items: [], isFetching: true }));
-    expect(mounted.container.querySelector(".empty-state")).toBeNull();
+    expect(mounted.container.querySelector(".ui-empty")).toBeNull();
+  });
+
+  it("页面传入的 emptyState 替代缺省空状态", async () => {
+    await render(props({ items: [], emptyState: createElement("p", { className: "custom-empty" }, "没有符合条件的题目") }));
+    expect(mounted.container.querySelector(".custom-empty")!.textContent).toBe("没有符合条件的题目");
+    expect(mounted.container.textContent).not.toContain("这个文件夹还是空的");
+  });
+
+  it("首次加载：6 行骨架 + 视觉隐藏的「正在加载题库…」，不渲染卡片与空状态", async () => {
+    await render(props({ items: [], isFirstLoad: true }));
+    expect(mounted.container.querySelectorAll(".ui-skel-row.question")).toHaveLength(6);
+    expect(mounted.container.querySelector('[role="status"]')!.textContent).toBe("正在加载题库…");
+    expect(mounted.container.querySelector(".question-cards")).toBeNull();
+    expect(mounted.container.querySelector(".ui-empty")).toBeNull();
+  });
+
+  it("crumbs 渲染在列表头里", async () => {
+    await render(props({ crumbs: createElement("nav", { "aria-label": "当前位置" }, "题库 / 期中") }));
+    expect(mounted.container.querySelector('.bank-list-head .crumbs nav[aria-label="当前位置"]')!.textContent).toBe("题库 / 期中");
   });
 });
 
@@ -174,28 +205,34 @@ describe("QuestionGrid 分页", () => {
 });
 
 describe("QuestionGrid 页全选", () => {
-  it("当前页未全选时点击触发 onToggleSelectPage；已全选时按钮带 active 类", async () => {
+  it("当前页未全选时点击触发 onToggleSelectPage；已全选时 aria-checked=true、aria-label 变「取消选择当前页」", async () => {
     const value = props({ selectedIds: new Set() });
     await render(value);
-    const selectAll = mounted.container.querySelector<HTMLButtonElement>(".bank-list-head button")!;
-    expect(selectAll.className).not.toContain("active");
-    await click(selectAll);
+    expect(selectPage().getAttribute("aria-checked")).toBe("false");
+    expect(selectPage().getAttribute("aria-label")).toBe("选择当前页");
+    await click(selectPage());
     expect(value.onToggleSelectPage).toHaveBeenCalledTimes(1);
 
     await render(props({ selectedIds: new Set(["q-1", "q-2"]) }));
-    expect(mounted.container.querySelector(".bank-list-head button")!.className).toContain("active");
+    expect(selectPage().getAttribute("aria-checked")).toBe("true");
+    expect(selectPage().getAttribute("aria-label")).toBe("取消选择当前页");
+  });
+
+  it("当前页选了一部分时是 mixed", async () => {
+    await render(props({ selectedIds: new Set(["q-1"]) }));
+    expect(selectPage().getAttribute("aria-checked")).toBe("mixed");
   });
 
   it("没有题目时页全选按钮禁用", async () => {
     await render(props({ items: [] }));
-    expect(mounted.container.querySelector<HTMLButtonElement>(".bank-list-head button")!.disabled).toBe(true);
+    expect(selectPage().disabled).toBe(true);
   });
 
   it("查询中显示「查询中…」，否则显示总数", async () => {
     await render(props({ isFetching: true }));
-    expect(mounted.container.querySelector(".bank-list-head span")!.textContent).toContain("查询中");
+    expect(mounted.container.querySelector(".bank-list-head .list-head-count")!.textContent).toContain("查询中");
     await render(props({ isFetching: false, pagination: pagination({ total: 42 }) }));
-    expect(mounted.container.querySelector(".bank-list-head span")!.textContent).toBe("42 道题");
+    expect(mounted.container.querySelector(".bank-list-head .list-head-count")!.textContent).toBe("42 道题");
   });
 });
 
@@ -247,5 +284,15 @@ describe("QuestionGrid 逐题回调转发", () => {
     await click(mounted.container.querySelector("[data-question-source-toggle]"));
     await click(mounted.container.querySelector('[data-source-set-main="q-other"]'));
     expect(value.onSetMain).toHaveBeenCalledWith("q-other");
+  });
+
+  it("onEdit / onOpenSource 透传给题卡", async () => {
+    const value = props();
+    await render(value);
+    const second = mounted.container.querySelector('[data-question-card="q-2"]')!;
+    await click(second.querySelector(".edit-action"));
+    expect(value.onEdit).toHaveBeenCalledWith("q-2");
+    await click(second.querySelector('[data-question-source-link="q-2"]'));
+    expect(value.onOpenSource).toHaveBeenCalledWith("q-2", "q-2");
   });
 });

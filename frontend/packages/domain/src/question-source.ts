@@ -80,3 +80,16 @@ export function formatQuestionSource(source: QuestionSourceFields): FormattedQue
   const uploaded = uploadedLabel(source.uploadedAt);
   return { title, detail: source.sourceRemoved ? `${uploaded} · 原卷已移除` : uploaded };
 }
+
+/** 生成文档的名字前缀（后端生成变式时写的「AI 变式 · 」，可能叠了几层）。界面不写「AI」（决策 45）。 */
+const GENERATED_PREFIX = /^(?:\s*AI\s*变式\s*·\s*)+/i;
+
+/**
+ * 09c §7.7：变式题的来源一句。`document.origin === "generated"` 时用它替代「AI 变式 · … · 原卷已移除」那一长串：
+ * 去掉「AI 变式 · 」前缀与 `.pdf`，写成「变式 · 源自《2021答案》」；去完什么都不剩时写「变式题」。
+ */
+export function formatVariationSource(documentName: string): string {
+  const base = questionSourceDocumentTitle(documentName.replace(GENERATED_PREFIX, ""));
+  const title = base.replace(GENERATED_PREFIX, "").trim();
+  return title ? `变式 · 源自《${title}》` : "变式题";
+}

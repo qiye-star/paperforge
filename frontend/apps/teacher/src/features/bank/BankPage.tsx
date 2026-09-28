@@ -2,7 +2,7 @@
  * 题库页容器（`/bank`，docs/rebuild/11 §1.2~§1.5、Task 12 brief + 控制者裁定 R-PAR2/R-PAR8/R-PAR10）。
  *
  * 这一层是旧 `components/QuestionBank.tsx`（45 个 `useState`）拆完之后**唯一**持有状态与写操作的地方：
- * 子组件（`FolderTree`/`SearchBar`/`QuestionGrid`/`BulkActions`/`SelectionBasket`/`TeacherProfileDialog`）
+ * 子组件（`FolderTree`/`SearchBar`/`QuestionGrid`/`SelectionBar`/`SelectionBasket`/`TeacherProfileDialog`）
  * 全是 props-in / callbacks-out，这里把它们接到 URL、查询与 mutation 上。
  *
  * - **检索状态在 URL 里**（`bankFilters.ts`）：`parseBankUrl(searchParams)` 是唯一的真相，
@@ -16,20 +16,23 @@
  * - **服务端权威计数**（规格 §1.4）：所有写操作都走 api-client 的 mutation，它们自己失效 `["bank"]`；
  *   这里**没有**任何对 `stats`/`questionCount`/分面的本地加减或乐观插入，数字只来自重新请求的总览。
  *   本地即时反馈只给纯 UI 状态：选择（按选入顺序、跨页/跨筛选保留）、展开、弹窗开关、提示条。
- * - 删除确认在 `BulkActions`/`SelectionBasket` 里各自做过（共用 `buildDeleteConfirmMessage`），这里不再确认；
- *   写操作的错误一律经 `describeBankError` 按 `code` 翻译：批量移动/删除给 `BulkActions` 的 `error`，
+ * - 删除确认在 `SelectionBar`/`SelectionBasket` 里各自做过（共用 `buildDeleteConfirmMessage`），这里不再确认；
+ *   写操作的错误一律经 `describeBankError` 按 `code` 翻译：批量移动/删除给 `SelectionBar` 的 `error`，
  *   教学画像给弹窗的 `error`，其余（文件夹、合并、选中整组）走页面级 `.bank-notice.error`。
+ *   成功提示（已创建 / 已移动 / 已永久删除 / 画像已保存 / 变式已采用、已放弃）09c 起改成 `Toast`（§7.8）。
  * - 「生成变式」记下 `variation.source`（点击时那张卡片的快照），在它上面挂 `VariationDialog`（Task 16，按来源 id 换 key：
  *   每次打开都是新状态机、新幂等键）。关闭、采用成功、放弃成功都清掉它；批量删除成功且删掉的就是这道题时也清掉。
  *   来源题从当前这一页的数据里消失时，**只在对话框还没发出请求时**（`variation.active === false`，由对话框的
  *   `onActiveChange` 报上来）才清掉：生成要好几分钟，期间切回窗口 / 前进后退都会重新拉取，这张卡片可能只是被别处
  *   新入库的题挤到了下一页、或合并组换了主版本（R20 本来就容忍）——这时卸载对话框，POST 照样在服务端跑完计费、
- *   候选成了孤儿，重开又是新键、再计费一次；原题真的被删 / 改了，服务端在检查点 ②/③ 会拒绝。采用成功的提示走页面级
- *   `.bank-notice`，计数照旧只来自 `useAcceptVariationCandidates` 失效后重新请求的总览。
+ *   候选成了孤儿，重开又是新键、再计费一次；原题真的被删 / 改了，服务端在检查点 ②/③ 会拒绝。采用成功的提示走
+ *   `Toast`，计数照旧只来自 `useAcceptVariationCandidates` 失效后重新请求的总览。
+ * - 09c §7.1~§7.2：页头用 `@jianti/ui` 的 `PageHeader`（标题「题库」、概况数字 `CountUp`、右侧列表 / 平铺
+ *   `SegmentedControl`）；版面两列（目录栏 · 吸顶筛选条 + 列表）；有选中时底部升起 `SelectionBar`，选题篮开关在这里。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
-import { ChevronRight, House, LoaderCircle, RotateCw, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+import { ChevronRight, Grid2X2, House, Library, List, RotateCw, X } from "lucide-react";
 
 import {
   fetchApprovedQuestions,
@@ -48,9 +51,18 @@ import {
   type QuestionFolder,
 } from "@jianti/api-client";
 import { moveOrderedItem, type QuestionType } from "@jianti/domain";
-import { useEducationScope } from "@jianti/ui";
+import {
+  CountUp,
+  EmptyState,
+  PageHeader,
+  SegmentedControl,
+  SkeletonRows,
+  useEducationScope,
+  useToast,
+} from "@jianti/ui";
 
-import { BulkActions, type BankView } from "./BulkActions";
+import { reviewRoutePath } from "../review";
+import { SelectionBar, type BankView } from "./SelectionBar";
 import { FolderTree } from "./FolderTree";
 import { QuestionGrid } from "./QuestionGrid";
 import { SearchBar, type BankAnswerStatusFilter } from "./SearchBar";
@@ -60,6 +72,7 @@ import { describeBankError } from "./bankErrors";
 import {
   UNFILED,
   UNSET,
+  activeFilterCount as countActiveFilters,
   parseBankUrl,
   patchBankUrl,
   toBankFilters,
@@ -77,15 +90,12 @@ const SEARCH_DEBOUNCE_MS = 220;
 const PROFILE_SAVED_NOTICE = "教学画像已保存，后续识题会自动使用对应地区与教材标签";
 
 const SMART_LABELS: Readonly<Record<SmartDimension, { label: string; unset: string }>> = {
-  grade: { label: "按年级", unset: "未设置年级" },
   region: { label: "按地区", unset: "未设置地区" },
   textbook: { label: "按教材", unset: "未设置教材" },
 };
 
-interface PageNotice {
-  kind: "success" | "error";
-  text: string;
-}
+/** 页面级提示只剩错误（成功提示走 Toast）。 */
+type PageNotice = { text: string } | null;
 
 /** 当前文件夹到根的路径（含自己），给地址栏用；防环 + 最多 8 层（与文件夹深度上限一致）。 */
 function folderTrail(folders: readonly QuestionFolder[], folderId: string): QuestionFolder[] {
@@ -101,29 +111,55 @@ function folderTrail(folders: readonly QuestionFolder[], folderId: string): Ques
   return trail;
 }
 
-function PageHeader({ stats }: { stats?: BankStats }) {
+const VIEW_OPTIONS = [
+  { value: "list", label: <List size={15} aria-hidden="true" />, title: "列表" },
+  { value: "tiles", label: <Grid2X2 size={14} aria-hidden="true" />, title: "平铺" },
+] as const satisfies readonly { value: BankView; label: ReactNode; title: string }[];
+
+function BankHeader({ stats, view, onViewChange }: { stats?: BankStats; view: BankView; onViewChange: (view: BankView) => void }) {
   return (
-    <header className="bank-page-header">
-      <div className="bank-title-row">
-        <h1>我的题库</h1>
-        {stats ? (
-          <div className="bank-summary" aria-label="题库概况">
+    <PageHeader
+      className="bank-page-header"
+      title="题库"
+      icon={<Library size={20} strokeWidth={1.75} />}
+      summary={
+        stats ? (
+          <span className="bank-summary" aria-label="题库概况">
             <span>
-              <b>{stats.approved}</b> 道已入库
+              <b>
+                <CountUp value={stats.approved} />
+              </b>{" "}
+              道已入库
             </span>
-            <i />
-            <span>{stats.withAssets} 道含图</span>
-            <i />
-            <span>{stats.papers} 份试卷</span>
-          </div>
-        ) : null}
-      </div>
-    </header>
+            <i className="sep" aria-hidden="true" />
+            <span>
+              <CountUp value={stats.withAssets} /> 道含图
+            </span>
+            <i className="sep" aria-hidden="true" />
+            <span>
+              <CountUp value={stats.papers} /> 份试卷
+            </span>
+          </span>
+        ) : null
+      }
+      actions={
+        <SegmentedControl<BankView>
+          id="bank-view"
+          ariaLabel="题库视图"
+          size="sm"
+          value={view}
+          onChange={onViewChange}
+          options={VIEW_OPTIONS}
+        />
+      }
+    />
   );
 }
 
 export function BankPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const toast = useToast();
   const urlState = useMemo(() => parseBankUrl(searchParams), [searchParams]);
   const { subject, stage } = useEducationScope();
   const overview = useBankOverview(toBankFilters(urlState, { subject, stage }));
@@ -189,8 +225,11 @@ export function BankPage() {
   const [selected, setSelected] = useState<BankQuestion[]>([]);
   const selectedIds = useMemo(() => new Set(selected.map((question) => question.id)), [selected]);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [notice, setNotice] = useState<PageNotice | null>(null);
+  const [notice, setNotice] = useState<PageNotice>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [basketOpen, setBasketOpen] = useState(false);
+  // 抽屉开关在页面：选择清空时一并关上（下次选题不会直接弹开抽屉）。
+  if (selected.length === 0 && basketOpen) setBasketOpen(false);
   /**
    * 「生成变式」的原题（点击时的卡片快照）；非空时挂 `VariationDialog`。`active`：对话框已经发出过请求（阶段离开了
    * editing），这之后不再因为数据里暂时找不到这张卡片而卸载它。
@@ -222,7 +261,7 @@ export function BankPage() {
   const currentFolderId = activeFolderId && activeFolderId !== UNFILED ? activeFolderId : null;
 
   function showError(error: unknown) {
-    setNotice({ kind: "error", text: describeBankError(error) });
+    setNotice({ text: describeBankError(error) });
   }
 
   // 文件夹
@@ -233,17 +272,11 @@ export function BankPage() {
       {
         onSuccess: (folder) => {
           patchUrl({ folderId: folder.id });
-          setNotice({ kind: "success", text: `已创建“${folder.name}”` });
+          toast({ text: `已创建“${folder.name}”` });
         },
         onError: showError,
       },
     );
-  }
-
-  function promptCreateFolder() {
-    const name = window.prompt("新建文件夹名称");
-    if (!name || !name.trim()) return;
-    handleCreateFolder(currentFolderId, name);
   }
 
   function handleRenameFolder(folderId: string, name: string) {
@@ -334,7 +367,7 @@ export function BankPage() {
     });
   }
 
-  // 批量移动 / 删除（确认已在 BulkActions / SelectionBasket 里做过）
+  // 批量移动 / 删除（确认已在 SelectionBar / SelectionBasket 里做过）
   function dropFromSelection(ids: readonly string[]) {
     const done = new Set(ids);
     setSelected((current) => current.filter((item) => !done.has(item.id)));
@@ -350,7 +383,7 @@ export function BankPage() {
       {
         onSuccess: (result) => {
           dropFromSelection(ids);
-          setNotice({ kind: "success", text: `已移动 ${result.moved} 道题` });
+          toast({ text: `已移动 ${result.moved} 道题` });
         },
       },
     );
@@ -368,7 +401,7 @@ export function BankPage() {
           dropFromSelection(ids);
           // 删掉的就是变式来源：无论对话框在哪个阶段都清掉（原题已经不在了）。
           setVariation((current) => (current && ids.includes(current.source.id) ? null : current));
-          setNotice({ kind: "success", text: `已永久删除 ${result.deleted} 道题` });
+          toast({ text: `已永久删除 ${result.deleted} 道题` });
         },
       },
     );
@@ -401,7 +434,7 @@ export function BankPage() {
     updateProfile.mutate(draft, {
       onSuccess: () => {
         setProfileOpen(false);
-        setNotice({ kind: "success", text: PROFILE_SAVED_NOTICE });
+        toast({ text: PROFILE_SAVED_NOTICE });
       },
     });
   }
@@ -409,15 +442,28 @@ export function BankPage() {
   // 检索栏
   function clearFilters() {
     setQueryInput("");
-    patchUrl({ q: "", type: undefined, tag: undefined, documentId: undefined, answerStatus: undefined });
+    patchUrl({ q: "", type: undefined, tag: undefined, documentId: undefined, answerStatus: undefined, grade: undefined });
   }
 
-  const activeFilterCount =
-    Number(Boolean(queryInput.trim())) +
-    Number(Boolean(urlState.type)) +
-    Number(Boolean(urlState.tag)) +
-    Number(Boolean(urlState.documentId)) +
-    Number(Boolean(urlState.answerStatus));
+  // 防抖期间输入框与 URL 的 q 可能不同——计数跟输入框走（原行为）。
+  const activeFilterCount = countActiveFilters({ ...urlState, q: queryInput });
+
+  // 编辑 / 来源：T11 换成编辑面板 + 原卷对照。在那之前兜底为站内打开审核台（与原来的链接行为一致）；变式题的「编辑」暂时不做事。
+  function handleEdit(questionId: string) {
+    const card = items.find((item) => item.id === questionId);
+    if (!card || card.document.origin === "generated") return;
+    navigate(`${reviewRoutePath(card.documentId)}?question=${encodeURIComponent(card.id)}`);
+  }
+
+  function handleOpenSource(questionId: string, sourceQuestionId: string) {
+    const card = items.find((item) => item.id === questionId);
+    const source = card?.sources?.find((item) => item.questionId === sourceQuestionId);
+    if (!source) return;
+    navigate(`${reviewRoutePath(source.documentId)}?question=${encodeURIComponent(source.questionId)}`);
+  }
+
+  /** 换文件夹 / 目录视为新的一页（卡片错峰进入）；筛选与翻页不算。 */
+  const staggerKey = `${scopeKey}|${urlState.folderId ?? ""}|${urlState.smart?.value ?? ""}`;
 
   /** 检索失败的错误条：「重试」同一个筛选；地址栏带着参数时再给「回到全部题目」（回到不带参数的 `/bank`）。 */
   const queryErrorNotice = overview.isError ? (
@@ -447,48 +493,79 @@ export function BankPage() {
       onClose={() => setVariation(null)}
       onAccepted={(accepted, qualityMode) => {
         setVariation(null);
-        setNotice({ kind: "success", text: variationAcceptedNotice(accepted, qualityMode) });
+        toast({ text: variationAcceptedNotice(accepted, qualityMode) });
       }}
       onDiscarded={() => {
         setVariation(null);
-        setNotice({ kind: "success", text: VARIATION_DISCARDED_NOTICE });
+        toast({ text: VARIATION_DISCARDED_NOTICE });
       }}
     />
   ) : null;
 
+  const changeView = (view: BankView) => patchUrl({ view }, true);
+
   if (!data) {
     return (
       <div className="page-shell bank-page bank-explorer-page">
-        <PageHeader />
-        {queryErrorNotice ?? (
-          <div className="empty-state explorer-empty" aria-live="polite">
-            <LoaderCircle size={28} className="spin" />
-            <h2>正在加载题库…</h2>
-          </div>
-        )}
+        <BankHeader view={urlState.view} onViewChange={changeView} />
+        {queryErrorNotice ?? <SkeletonRows rows={6} variant="question" label="正在加载题库…" />}
         {variationDialogNode}
       </div>
     );
   }
 
   const trail = currentFolderId ? folderTrail(data.folders, currentFolderId) : [];
+  // 年级筛选不进地址栏（它是筛选，不是位置）。
+  const crumbs = (
+    <nav className="explorer-addressbar" aria-label="当前位置">
+      <button type="button" onClick={() => patchUrl({ folderId: undefined })}>
+        <House size={13} /> 题库
+      </button>
+      {trail.map((folder) => (
+        <span key={folder.id}>
+          <ChevronRight size={12} />
+          <button type="button" onClick={() => patchUrl({ folderId: folder.id })}>
+            {folder.name}
+          </button>
+        </span>
+      ))}
+      {activeFolderId === UNFILED ? (
+        <span>
+          <ChevronRight size={12} />
+          <b>未分类</b>
+        </span>
+      ) : null}
+      {activeSmart ? (
+        <>
+          <span>
+            <ChevronRight size={12} />
+            <b>{SMART_LABELS[activeSmart.dimension].label}</b>
+          </span>
+          <span>
+            <ChevronRight size={12} />
+            <b>{activeSmart.value === UNSET ? SMART_LABELS[activeSmart.dimension].unset : activeSmart.value}</b>
+          </span>
+        </>
+      ) : null}
+    </nav>
+  );
 
   return (
     <div className="page-shell bank-page bank-explorer-page">
-      <PageHeader stats={data.stats} />
+      <BankHeader stats={data.stats} view={urlState.view} onViewChange={changeView} />
 
       {queryErrorNotice}
 
       {notice ? (
-        <div className={`bank-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>
+        <div className="bank-notice error" role="alert">
           <span>{notice.text}</span>
-          <button type="button" aria-label="关闭提示" onClick={() => setNotice(null)}>
+          <button type="button" className="ui-icon-btn" aria-label="关闭提示" onClick={() => setNotice(null)}>
             <X size={13} />
           </button>
         </div>
       ) : null}
 
-      <div className="bank-explorer card">
+      <div className="bank-explorer">
         <FolderTree
           folders={data.folders}
           facets={data.facets}
@@ -506,50 +583,6 @@ export function BankPage() {
         />
 
         <main className="bank-explorer-main">
-          <BulkActions
-            folders={data.folders}
-            selected={selected}
-            view={urlState.view}
-            pending={bulkPending}
-            error={bulkError ? describeBankError(bulkError) : null}
-            onCreateFolder={promptCreateFolder}
-            onMove={handleMoveQuestions}
-            onDelete={handleDeleteQuestions}
-            onViewChange={(view: BankView) => patchUrl({ view }, true)}
-          />
-
-          <nav className="explorer-addressbar" aria-label="当前位置">
-            <button type="button" onClick={() => patchUrl({ folderId: undefined })}>
-              <House size={13} /> 题库
-            </button>
-            {trail.map((folder) => (
-              <span key={folder.id}>
-                <ChevronRight size={12} />
-                <button type="button" onClick={() => patchUrl({ folderId: folder.id })}>
-                  {folder.name}
-                </button>
-              </span>
-            ))}
-            {activeFolderId === UNFILED ? (
-              <span>
-                <ChevronRight size={12} />
-                <b>未分类</b>
-              </span>
-            ) : null}
-            {activeSmart ? (
-              <>
-                <span>
-                  <ChevronRight size={12} />
-                  <b>{SMART_LABELS[activeSmart.dimension].label}</b>
-                </span>
-                <span>
-                  <ChevronRight size={12} />
-                  <b>{activeSmart.value === UNSET ? SMART_LABELS[activeSmart.dimension].unset : activeSmart.value}</b>
-                </span>
-              </>
-            ) : null}
-          </nav>
-
           <SearchBar
             className="explorer-toolbar"
             query={queryInput}
@@ -561,6 +594,9 @@ export function BankPage() {
             onSourceChange={(documentId) => patchUrl({ documentId })}
             answerStatus={urlState.answerStatus}
             onAnswerStatusChange={(answerStatus: BankAnswerStatusFilter | undefined) => patchUrl({ answerStatus })}
+            grade={urlState.grade}
+            grades={data.facets.grades}
+            onGradeChange={(grade) => patchUrl({ grade })}
             tags={data.tags}
             activeTag={urlState.tag || undefined}
             onTagChange={(tag) => patchUrl({ tag })}
@@ -587,6 +623,26 @@ export function BankPage() {
             onSelectGroup={(memberQuestionIds) => void selectGroup(memberQuestionIds)}
             onSetMain={handleSetMain}
             onOptOut={handleOptOut}
+            onEdit={handleEdit}
+            onOpenSource={handleOpenSource}
+            staggerKey={staggerKey}
+            isFirstLoad={false}
+            crumbs={crumbs}
+            emptyState={
+              activeFilterCount > 0 ? (
+                <EmptyState
+                  title="没有符合条件的题目"
+                  className="explorer-empty"
+                  action={
+                    <button type="button" className="btn btn-sm" onClick={clearFilters}>
+                      清除筛选
+                    </button>
+                  }
+                />
+              ) : (
+                <EmptyState title="这个文件夹还是空的" className="explorer-empty" />
+              )
+            }
             isFetching={overview.isFetching}
             pagination={data.pagination}
             onPageChange={(page) => patchUrl({ page })}
@@ -594,16 +650,28 @@ export function BankPage() {
         </main>
       </div>
 
-      {/* 选择清空就卸载：抽屉的开关是 SelectionBasket 自己的状态，只 `return null` 的话下次选题会直接弹开抽屉。 */}
-      {selected.length > 0 ? (
-        <SelectionBasket
-          items={selected}
-          onMove={(index, offset) => setSelected((current) => moveOrderedItem(current, index, offset))}
-          onRemove={(questionId) => setSelected((current) => current.filter((item) => item.id !== questionId))}
-          onClear={() => setSelected([])}
-          onDelete={handleDeleteQuestions}
-        />
-      ) : null}
+      <SelectionBar
+        folders={data.folders}
+        selected={selected}
+        pending={bulkPending}
+        error={bulkError ? describeBankError(bulkError) : null}
+        basketOpen={basketOpen}
+        onOpenBasket={() => setBasketOpen(true)}
+        onMove={handleMoveQuestions}
+        onDelete={handleDeleteQuestions}
+        onClear={() => setSelected([])}
+      />
+
+      {/* 抽屉开关在页面：选择清空时一并关上（见 basketOpen 的声明处）。 */}
+      <SelectionBasket
+        open={basketOpen}
+        onClose={() => setBasketOpen(false)}
+        items={selected}
+        onMove={(index, offset) => setSelected((current) => moveOrderedItem(current, index, offset))}
+        onRemove={(questionId) => setSelected((current) => current.filter((item) => item.id !== questionId))}
+        onClear={() => setSelected([])}
+        onDelete={handleDeleteQuestions}
+      />
 
       {variationDialogNode}
 

@@ -1,6 +1,7 @@
 /**
- * 题库左栏：快速入口（全部题目/未分类）+ 自建文件夹树（增删改移）+ 智能目录（年级/地区/教材）+
- * 教学画像摘要（docs/rebuild/11 §1.2、Task 13 brief）。
+ * 题库左栏：快速入口（全部题目/未分类）+ 自建文件夹树（增删改移）+ 智能目录（地区/教材）+
+ * 教学画像摘要（docs/rebuild/11 §1.2、Task 13 brief）。09c §7.3：平铺在页面底上（无外框卡片），当前项是一块
+ * 浮起的指示块（同一个 `layoutId`，在各项之间滑动）；「按年级」挪进筛选条（§7.5）。
  *
  * 纯展示 + 回调，不取数、不持有查询状态——所有数据与写操作都由页面（12 阶段的 `BankPage`）注入，
  * 这样 12 阶段可以直接复用整份组件。DOM 结构与 class 名照抄旧 `components/QuestionBank.tsx` 的
@@ -8,7 +9,7 @@
  * 移植进 `packages/ui/src/styles/globals.css`），教学画像这里只渲染摘要卡片，点击后交给页面弹出
  * `TeacherProfileDialog`（旧版是内联展开表单，新版拆成弹窗，由 `onEditProfile` 桥接）。
  *
- * 新建/重命名沿用 `window.prompt`、删除沿用 `window.confirm`（旧交互，文案原样保留，包括
+ * 09c：新建/重命名改用 PromptDialog、删除改用 ConfirmDialog（`usePrompt` / `useConfirm`），文案原样保留（包括
  * 全角引号）；这三者提交的名称都**不**做 trim（服务端自己 trim + 折叠连续空白），只在本地判断
  * 是否要跳过一次空提交/无变化的重命名。
  *
@@ -16,23 +17,25 @@
  * 与后端 `folder_depth_exceeded` 同一条规则、服务端仍会兜底校验一遍。
  */
 import { useState, type ReactNode } from "react";
+import { m } from "motion/react";
 import {
   ChevronRight,
   FolderOpen,
   Folder,
   FolderPlus,
-  GraduationCap,
   House,
+  Inbox,
   MapPin,
   Move,
   Pencil,
-  UserRound,
+  Plus,
   Tags,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
 
 import type { components } from "@jianti/api-client";
+import { Collapse, spring, useConfirm, usePrompt } from "@jianti/ui";
 
 import { UNFILED, UNSET, type SmartDimension } from "./bankFilters";
 
@@ -188,10 +191,14 @@ interface SmartSection {
 }
 
 const SMART_SECTIONS: SmartSection[] = [
-  { dimension: "grade", label: "按年级", unsetLabel: "未设置年级", icon: GraduationCap, facets: (value) => value.grades },
   { dimension: "region", label: "按地区", unsetLabel: "未设置地区", icon: MapPin, facets: (value) => value.regions },
   { dimension: "textbook", label: "按教材", unsetLabel: "未设置教材", icon: Tags, facets: (value) => value.textbooks },
 ];
+
+/** 当前项的浮起指示块：各项共用一个 layoutId，换当前项时从旧位置滑到新位置。 */
+function DirIndicator() {
+  return <m.span className="dir-ind" layoutId="bank-dir-ind" transition={spring.snappy} aria-hidden="true" />;
+}
 
 export function FolderTree({
   folders,
@@ -208,25 +215,29 @@ export function FolderTree({
   onDelete,
   onEditProfile,
 }: FolderTreeProps) {
+  const confirm = useConfirm();
+  const prompt = usePrompt();
   const [openMoveFolderId, setOpenMoveFolderId] = useState<string | null>(null);
+  /** 智能目录两段默认都收起（原来默认展开的「按年级」挪进了筛选条）。 */
+  const [openSmart, setOpenSmart] = useState<Partial<Record<SmartDimension, boolean>>>({});
 
   /** 从当前所在位置新建文件夹：正浏览某个自建文件夹时新建其子文件夹，否则新建到根目录。 */
   const currentFolderId = activeFolderId && activeFolderId !== UNFILED ? activeFolderId : null;
 
-  function handleCreate(parentId: string | null) {
-    const name = window.prompt("新建文件夹名称");
+  async function handleCreate(parentId: string | null) {
+    const name = await prompt({ title: "新建文件夹名称", label: "名称", confirmLabel: "创建" });
     if (!name || !name.trim()) return;
     onCreate(parentId, name);
   }
 
-  function handleRename(folder: QuestionFolderOut) {
-    const name = window.prompt("重命名文件夹", folder.name);
+  async function handleRename(folder: QuestionFolderOut) {
+    const name = await prompt({ title: "重命名文件夹", label: "名称", defaultValue: folder.name, confirmLabel: "保存" });
     if (!name || !name.trim() || name.trim() === folder.name) return;
     onRename(folder.id, name);
   }
 
-  function handleDelete(folder: QuestionFolderOut) {
-    if (!window.confirm(`删除空文件夹“${folder.name}”？`)) return;
+  async function handleDelete(folder: QuestionFolderOut) {
+    if (!(await confirm({ title: `删除空文件夹“${folder.name}”？`, confirmLabel: "删除", tone: "danger" }))) return;
     onDelete(folder.id);
   }
 
@@ -249,23 +260,37 @@ export function FolderTree({
         return (
           <div key={folder.id} className="bank-folder-node">
             <div className={`bank-folder-row${active ? " active" : ""}`} style={{ paddingLeft: `${8 + depth * 14}px` }}>
-              <button type="button" onClick={() => onSelectFolder(folder.id)}>
-                {active ? <FolderOpen size={15} /> : <Folder size={15} />}
-                <span title={folder.name}>{folder.name}</span>
-                <small>{folder.questionCount}</small>
+              <button
+                type="button"
+                className="dir-item"
+                aria-current={active ? "true" : undefined}
+                onClick={() => onSelectFolder(folder.id)}
+              >
+                {active ? <DirIndicator /> : null}
+                {active ? <FolderOpen size={15} className="fold" /> : <Folder size={15} className="fold" />}
+                <span className="lbl2" title={folder.name}>
+                  {folder.name}
+                </span>
+                <small className="n">{folder.questionCount}</small>
               </button>
               <span className="bank-folder-actions">
-                <button type="button" title="新建子文件夹" onClick={() => handleCreate(folder.id)}>
-                  <FolderPlus size={11} />
+                <button type="button" className="ui-icon-btn" title="新建子文件夹" onClick={() => void handleCreate(folder.id)}>
+                  <FolderPlus size={13} />
                 </button>
-                <button type="button" title="重命名" onClick={() => handleRename(folder)}>
-                  <Pencil size={11} />
+                <button type="button" className="ui-icon-btn" title="重命名" onClick={() => void handleRename(folder)}>
+                  <Pencil size={13} />
                 </button>
-                <button type="button" title="移动到…" aria-expanded={moveOpen} onClick={() => toggleMovePopover(folder.id)}>
-                  <Move size={11} />
+                <button
+                  type="button"
+                  className="ui-icon-btn"
+                  title="移动到…"
+                  aria-expanded={moveOpen}
+                  onClick={() => toggleMovePopover(folder.id)}
+                >
+                  <Move size={13} />
                 </button>
-                <button type="button" title="删除空文件夹" onClick={() => handleDelete(folder)}>
-                  <Trash2 size={11} />
+                <button type="button" className="ui-icon-btn" title="删除空文件夹" onClick={() => void handleDelete(folder)}>
+                  <Trash2 size={13} />
                 </button>
               </span>
             </div>
@@ -298,79 +323,115 @@ export function FolderTree({
 
   return (
     <aside className="bank-folder-pane" aria-label="题库文件夹">
-      <div className="folder-pane-heading">
-        <strong>题库目录</strong>
-        <button type="button" title="新建文件夹" onClick={() => handleCreate(currentFolderId)}>
-          <FolderPlus size={15} />
-        </button>
-      </div>
-
       <nav className="bank-quick-links">
-        <button type="button" className={allActive ? "active" : ""} onClick={() => onSelectFolder(null)}>
+        <button
+          type="button"
+          className={`dir-item${allActive ? " active" : ""}`}
+          aria-current={allActive ? "true" : undefined}
+          onClick={() => onSelectFolder(null)}
+        >
+          {allActive ? <DirIndicator /> : null}
           <House size={15} />
-          <span>全部题目</span>
-          <small>{approvedTotal}</small>
+          <span className="lbl2">全部题目</span>
+          <small className="n">{approvedTotal}</small>
         </button>
-        <button type="button" className={unfiledActive ? "active" : ""} onClick={() => onSelectFolder(UNFILED)}>
-          <Folder size={15} />
-          <span>未分类</span>
+        <button
+          type="button"
+          className={`dir-item${unfiledActive ? " active" : ""}`}
+          aria-current={unfiledActive ? "true" : undefined}
+          onClick={() => onSelectFolder(UNFILED)}
+        >
+          {unfiledActive ? <DirIndicator /> : null}
+          <Inbox size={15} />
+          <span className="lbl2">未分类</span>
         </button>
       </nav>
 
+      <div className="dir-hr" />
+
       <div className="folder-pane-scroll">
         <section className="folder-section">
-          <div>
+          {/* 类名沿用 folder-pane-heading：页面测试按它找「新建文件夹」。 */}
+          <div className="folder-pane-heading folder-section-head">
             <span>我的文件夹</span>
-            <button type="button" onClick={() => handleCreate(currentFolderId)}>
-              <FolderPlus size={12} /> 新建
+            <button
+              type="button"
+              className="ui-icon-btn"
+              title="新建文件夹"
+              aria-label="新建文件夹"
+              onClick={() => void handleCreate(currentFolderId)}
+            >
+              <Plus size={14} />
             </button>
           </div>
-          {folders.length > 0 ? renderFolders(null, 0) : <p>新建文件夹，把常用题目按备课习惯归档。</p>}
+          <div className="folder-list">
+            {folders.length > 0 ? (
+              renderFolders(null, 0)
+            ) : (
+              <p className="dir-empty">新建文件夹，把常用题目按备课习惯归档。</p>
+            )}
+          </div>
         </section>
 
+        <div className="dir-hr" />
+
+        <div className="folder-section-head">
+          <span>智能目录</span>
+        </div>
         {SMART_SECTIONS.map((section) => {
           const Icon = section.icon;
+          const open = openSmart[section.dimension] ?? false;
+          const bodyId = `bank-smart-${section.dimension}`;
           return (
-            <details key={section.dimension} className="smart-folder-section" open={section.dimension === "grade"}>
-              <summary>
-                <Icon size={14} /> {section.label}
-              </summary>
-              <div>
-                {section.facets(facets).map((facet) => {
-                  const value = facet.value ?? UNSET;
-                  const label = facet.value ?? section.unsetLabel;
-                  const active = activeSmart?.dimension === section.dimension && activeSmart.value === value;
-                  return (
-                    <button
-                      type="button"
-                      key={value}
-                      className={active ? "active" : ""}
-                      onClick={() => onSelectSmart(section.dimension, value)}
-                    >
-                      <span>{label}</span>
-                      <small>{facet.count}</small>
-                    </button>
-                  );
-                })}
-              </div>
-            </details>
+            <div key={section.dimension} className={`smart-folder-section${open ? " open" : ""}`}>
+              <button
+                type="button"
+                className="dir-item smart-folder-toggle"
+                aria-expanded={open}
+                aria-controls={bodyId}
+                onClick={() => setOpenSmart((current) => ({ ...current, [section.dimension]: !open }))}
+              >
+                <ChevronRight size={14} className="chev" />
+                <Icon size={14} />
+                <span className="lbl2">{section.label}</span>
+              </button>
+              <Collapse open={open} id={bodyId}>
+                <div className="smart-folder-items">
+                  {section.facets(facets).map((facet) => {
+                    const value = facet.value ?? UNSET;
+                    const label = facet.value ?? section.unsetLabel;
+                    const active = activeSmart?.dimension === section.dimension && activeSmart.value === value;
+                    return (
+                      <button
+                        type="button"
+                        key={value}
+                        className={`dir-item${active ? " active" : ""}`}
+                        aria-current={active ? "true" : undefined}
+                        onClick={() => onSelectSmart(section.dimension, value)}
+                      >
+                        {active ? <DirIndicator /> : null}
+                        <span className="lbl2">{label}</span>
+                        <small className="n">{facet.count}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Collapse>
+            </div>
           );
         })}
       </div>
 
       <section className="teacher-profile-card">
         <button type="button" className="teacher-profile-summary" onClick={onEditProfile}>
-          <span>
-            <UserRound size={14} />
-          </span>
-          <div>
-            <strong>我的教学画像</strong>
-            <small>
-              {profile.region} · {profile.textbook}
-              {profile.grades.length > 0 ? ` · ${profile.grades.join("、")}` : ""}
-            </small>
-          </div>
-          <ChevronRight size={13} />
+          <b>
+            <span>我的教学画像</span>
+            <Pencil size={13} aria-hidden="true" />
+          </b>
+          <small>
+            {profile.region} · {profile.textbook}
+            {profile.grades.length > 0 ? ` · ${profile.grades.join("、")}` : ""}
+          </small>
         </button>
       </section>
     </aside>

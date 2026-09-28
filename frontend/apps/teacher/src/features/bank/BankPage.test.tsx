@@ -2,7 +2,7 @@
 /**
  * 题库页容器（Task 12）的集成契约——Approach B：真 `createQueryClient()` + 全局打桩的 `fetch` +
  * `MemoryRouter initialEntries={["/bank?q=函数&page=2"]}`，整页挂载真子组件（`FolderTree`/`SearchBar`/
- * `QuestionGrid`/`QuestionCard`/`BulkActions`/`SelectionBasket`/`TeacherProfileDialog`），断言的都是
+ * `QuestionGrid`/`QuestionCard`/`SelectionBar`/`SelectionBasket`/`TeacherProfileDialog`），断言的都是
  * 请求形状、地址栏与用户看得到的东西：
  *
  * 1. 首屏请求带上 URL 里的 `q=函数&page=2`（外加教学范围与默认 pageSize），挂载本身不多发请求；
@@ -18,6 +18,11 @@
  *    生成中 / 审阅中重新拉取丢了这张卡片，对话框留着、同一个键继续；删除了这道题则无论阶段都清掉；教学画像保存后关弹窗、给提示；
  * 9. 选择清空后选题篮抽屉收起（下次选题只出现右下角触发器）；换筛选后请求失败时保留上次的结果、给出
  *    「重试」「回到全部题目」，后者回到不带参数的 `/bank`；**换教学范围后失败不拿旧范围的结果顶上**（整页错误态）。
+ *
+ * 09c 迁移：挂载改 `createUiMount`（带 UiProviders）；`query` 查整个 document（Sheet / Dialog / Toast 挂在 body）；
+ * 原生下拉 → `pickOption`；`window.prompt / confirm` 桩 → `submitPrompt / confirmIn`；成功提示从 `.bank-notice[role=status]`
+ * 挪到 Toast（`.ui-toasts`）；选题篮遮罩 `.question-basket-backdrop` → `.ui-sheet-scrim`；列表 / 平铺切换从 `BulkActions`
+ * 搬到这里（页头 `SegmentedControl`）；新增年级筛选与页头标题。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement } from "react";
@@ -27,9 +32,24 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createQueryClient, type BankOverview, type components } from "@jianti/api-client";
 import { EducationScopeProvider, useEducationScope } from "@jianti/ui";
 
-import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
+import {
+  $body,
+  confirmIn,
+  createUiMount,
+  expectSelectValue,
+  flushMotion,
+  pickOption,
+  queryDialog,
+  readOptions,
+  submitPrompt,
+  type UiMounted,
+} from "@jianti/ui/test-utils";
+
+import { buttonByText, click, typeInto } from "../settings/shared/domTestUtils";
 import { makeFolder, makeQuestion } from "./bankFixtures";
 import { BankPage } from "./BankPage";
+import { OPT_OUT_CONFIRM_TITLE } from "./QuestionCard";
+import { DELETE_CONFIRM_TITLE } from "./SelectionBar";
 
 type QuestionSourceOut = components["schemas"]["QuestionSourceOut"];
 
@@ -145,7 +165,7 @@ function source(questionId: string, documentName: string): QuestionSourceOut {
 // 挂载
 // ---------------------------------------------------------------------------
 
-let mounted: Mounted;
+let mounted: UiMounted;
 let client: QueryClient;
 let currentSearch = "";
 let navigateTo: NavigateFunction | null = null;
@@ -185,19 +205,21 @@ function Harness({ entry, withScope = false }: { entry: string | string[]; withS
   return withScope ? <EducationScopeProvider>{page}</EducationScopeProvider> : page;
 }
 
+/** 查整个 document：选题篮（Sheet）、对话框、Toast 都挂在 body 上。 */
 function query<T extends Element = HTMLElement>(selector: string): T | null {
-  return mounted.container.querySelector<T>(selector);
+  return document.querySelector<T>(selector);
+}
+
+function toastText(): string {
+  return $body(".ui-toasts")?.textContent ?? "";
 }
 
 function currentParams(): URLSearchParams {
   return new URLSearchParams(currentSearch);
 }
 
-function selectInToolbar(label: string): HTMLSelectElement | null {
-  const box = [...mounted.container.querySelectorAll(".bank-toolbar label.select-box")].find(
-    (element) => element.querySelector("span")?.textContent === label,
-  );
-  return box?.querySelector("select") ?? null;
+function toolbar(): HTMLElement {
+  return query(".bank-toolbar")!;
 }
 
 function searchInput(): HTMLInputElement | null {
@@ -231,7 +253,7 @@ async function renderPage(entry = "/bank?q=函数&page=2"): Promise<void> {
 }
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount();
   client = createQueryClient();
   currentSearch = "";
   navigateTo = null;
@@ -314,7 +336,7 @@ describe("BankPage——检索状态进 URL", () => {
   it("改题型后 URL 的 page 消失、q 保留；筛选用 push，「后退」回到上一个筛选并同步回下拉框", async () => {
     await renderPage();
 
-    await chooseOption(selectInToolbar("题型"), "single");
+    await pickOption("题型", "单选题", toolbar());
     await waitFor(() => overviewCalls().length === 2, "改题型后的请求");
 
     expect(currentParams().get("type")).toBe("single");
@@ -329,7 +351,7 @@ describe("BankPage——检索状态进 URL", () => {
     });
     await waitFor(() => currentParams().get("page") === "2", "后退到上一个筛选");
     expect(currentParams().has("type")).toBe(false);
-    expect(selectInToolbar("题型")?.value).toBe("__all__");
+    expectSelectValue("题型", "全部", toolbar());
     expect(searchInput()?.value).toBe("函数");
   });
 
@@ -361,7 +383,7 @@ describe("BankPage——检索状态进 URL", () => {
     );
     await renderPage();
 
-    await chooseOption(selectInToolbar("题型"), "single");
+    await pickOption("题型", "单选题", toolbar());
     await waitFor(() => query(".bank-notice.error") !== null, "检索失败提示");
 
     expect(query(".bank-explorer")).not.toBeNull();
@@ -461,12 +483,12 @@ describe("BankPage——检索状态进 URL", () => {
       call.url.searchParams.get("type") === "single" ? pendingUntilAbort(call) : jsonResponse(overview()),
     );
 
-    await chooseOption(selectInToolbar("题型"), "single");
+    await pickOption("题型", "单选题", toolbar());
     await waitFor(() => overviewCalls().length === 2, "第 2 次请求发出");
     const superseded = overviewCalls()[1]!;
     expect(superseded.signal?.aborted).toBe(false);
 
-    await chooseOption(selectInToolbar("题型"), "fill");
+    await pickOption("题型", "填空题", toolbar());
     await waitFor(() => overviewCalls().length === 3, "第 3 次请求发出");
 
     expect(superseded.signal?.aborted).toBe(true);
@@ -499,14 +521,52 @@ describe("BankPage——检索状态进 URL", () => {
     expect(currentParams().has("page")).toBe(false);
   });
 
-  it("「清除 N 项」清掉 q/题型/标签/来源/答案筛选（保留文件夹位置），输入框同步清空", async () => {
+  it("「清除 N 项」清掉 q/题型/标签/来源/答案/年级筛选（保留文件夹位置），输入框同步清空", async () => {
     on("GET", "/api/bank/overview", () => jsonResponse(overview({ folders: [makeFolder({ id: "f-1", name: "期中卷" })] })));
-    await renderPage("/bank?q=函数&type=single&tag=期中&folderId=f-1");
+    await renderPage("/bank?q=函数&type=single&tag=期中&folderId=f-1&grade=七年级");
 
-    await click(buttonByText(mounted.container, "清除 3 项"));
+    await click(buttonByText(mounted.container, "清除 4 项"));
 
     expect(currentParams().toString()).toBe("folderId=f-1");
     expect(searchInput()?.value).toBe("");
+  });
+
+  it("年级筛选（09c §7.5）：选项来自 facets.grades，选中后与文件夹一起进请求；年级不进地址栏的位置", async () => {
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(
+        overview({
+          folders: [makeFolder({ id: "f-1", name: "期中卷" })],
+          facets: { grades: [{ value: "七年级", count: 5 }, { value: null, count: 1 }], regions: [], textbooks: [] },
+        }),
+      ),
+    );
+    await renderPage("/bank?folderId=f-1");
+
+    expect(await readOptions("年级", toolbar())).toEqual(["全部", "七年级", "未设置年级"]);
+    await pickOption("年级", "七年级", toolbar());
+    await waitFor(() => overviewCalls().length === 2, "选年级后的请求");
+
+    expect(currentParams().get("grade")).toBe("七年级");
+    expect(currentParams().get("folderId")).toBe("f-1");
+    const params = overviewCalls()[1]!.url.searchParams;
+    expect(params.get("grade")).toBe("七年级");
+    expect(params.get("folderId")).toBe("f-1");
+    expect(query('nav[aria-label="当前位置"]')!.textContent).not.toContain("七年级");
+    expect(buttonByText(mounted.container, "清除 1 项")).toBeDefined();
+
+    await pickOption("年级", "未设置年级", toolbar());
+    await waitFor(() => currentParams().get("grade") === "__unset__", "未设置年级进 URL");
+  });
+
+  it("筛选没有结果：空状态「没有符合条件的题目」+「清除筛选」；没筛选时是「这个文件夹还是空的」", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items: [], pagination: { page: 1, pageCount: 0, pageSize: 30, total: 0 } })));
+    await renderPage("/bank?type=single");
+    await waitFor(() => query(".ui-empty") !== null, "空状态");
+    expect(query(".ui-empty")!.textContent).toContain("没有符合条件的题目");
+
+    await click(buttonByText(query(".ui-empty")!, "清除筛选"));
+    await waitFor(() => !currentParams().has("type"), "清除筛选");
+    await waitFor(() => query(".ui-empty")?.textContent?.includes("这个文件夹还是空的") === true, "空文件夹");
   });
 });
 
@@ -529,15 +589,16 @@ describe("BankPage——文件夹写操作都以重新请求的总览为准", ()
         overview({ folders: [makeFolder({ id: "f-new", name: "新文件夹", questionCount: 2 })] }),
       );
     });
-    vi.spyOn(window, "prompt").mockReturnValue("新文件夹");
     const before = overviewCalls().length;
 
     await click(query('.folder-pane-heading button[title="新建文件夹"]'));
+    await submitPrompt("新建文件夹名称", "新文件夹");
     await waitFor(() => callsTo("POST", "/api/question-folders").length === 1, "POST /question-folders");
     await waitFor(() => overviewCalls().length > before, "失效后重新请求总览");
 
     expect(callsTo("POST", "/api/question-folders")[0]!.body).toEqual({ name: "新文件夹", parentId: null });
-    expect(query(".bank-notice")?.textContent).toContain("已创建“新文件夹”");
+    expect(toastText()).toContain("已创建“新文件夹”");
+    expect(query(".bank-notice")).toBeNull();
     expect(currentParams().get("folderId")).toBe("f-new");
     // 重新请求还没回来：树上没有凭 POST 回执插进去的行。
     expect(query(".bank-folder-row")).toBeNull();
@@ -557,9 +618,9 @@ describe("BankPage——文件夹写操作都以重新请求的总览为准", ()
     on("GET", "/api/bank/overview", () => jsonResponse(overview({ folders: [makeFolder({ id: "f-1", name: "期中卷" })] })));
     await renderPage("/bank");
     on("DELETE", "/api/question-folders/f-1", () => problem(409, "folder_not_empty"));
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     await click(query('.bank-folder-row button[title="删除空文件夹"]'));
+    await confirmIn("删除空文件夹“期中卷”？");
     await waitFor(() => query(".bank-notice.error") !== null, "错误提示");
 
     expect(query(".bank-notice.error")?.textContent).toBe(
@@ -584,15 +645,17 @@ describe("BankPage——选择篮与批量操作", () => {
       await gate.promise;
       return jsonResponse(overview({ items: [], stats: { approved: 10, papers: 3, total: 10, withAssets: 3 } }));
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     await click(query(".bank-delete-selected"));
+    await confirmIn(DELETE_CONFIRM_TITLE);
     await waitFor(() => callsTo("POST", "/api/questions/batch-delete").length === 1, "POST batch-delete");
-    await waitFor(() => query(".bank-notice") !== null, "成功提示");
+    await waitFor(() => toastText().includes("已永久删除 2 道题"), "成功提示");
 
-    expect(confirm).toHaveBeenCalledTimes(1); // 只在 BulkActions 里确认一次，页面不再重复确认
+    // 只在浮动操作条里确认一次，页面不再重复确认
+    expect(queryDialog(DELETE_CONFIRM_TITLE)).toBeNull();
+    expect(document.querySelectorAll('[role="alertdialog"],[role="dialog"]')).toHaveLength(0);
     expect(callsTo("POST", "/api/questions/batch-delete")[0]!.body).toEqual({ ids: ["q-1"] });
-    expect(query(".bank-notice")?.textContent).toContain("已永久删除 2 道题");
+    await flushMotion();
     expect(query(".question-basket-trigger")).toBeNull();
     expect(query(".bank-summary")?.textContent).toBe("12 道已入库4 道含图3 份试卷");
 
@@ -606,10 +669,10 @@ describe("BankPage——选择篮与批量操作", () => {
     await renderPage("/bank");
     await click(query('[data-question-card="q-1"] .question-check'));
     on("POST", "/api/questions/batch-delete", () => problem(409, "question_referenced"));
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const before = overviewCalls().length;
 
     await click(query(".bank-delete-selected"));
+    await confirmIn(DELETE_CONFIRM_TITLE);
     await waitFor(() => query("[data-bulk-actions-error]") !== null, "命令条错误");
 
     expect(query("[data-bulk-actions-error]")?.textContent).toBe("有题目已被组卷或作业引用，不能删除");
@@ -632,11 +695,12 @@ describe("BankPage——选择篮与批量操作", () => {
     on("POST", "/api/questions/batch-move", () => jsonResponse({ moved: 3, folderId: "f-1" }));
     const before = overviewCalls().length;
 
-    await chooseOption(query(".move-selected select"), "f-1");
+    await pickOption("移动 2 题到", "期中卷");
     await waitFor(() => overviewCalls().length > before, "移动后重新请求");
 
     expect(callsTo("POST", "/api/questions/batch-move")[0]!.body).toEqual({ ids: ["q-2", "q-1"], folderId: "f-1" });
-    expect(query(".bank-notice")?.textContent).toContain("已移动 3 道题");
+    await waitFor(() => toastText().includes("已移动 3 道题"), "成功提示");
+    await flushMotion();
     expect(query(".question-basket-trigger")).toBeNull();
   });
 
@@ -658,7 +722,7 @@ describe("BankPage——选择篮与批量操作", () => {
     expect(approved[0]!.url.searchParams.getAll("ids")).toEqual(["q-b", "q-c"]);
 
     await click(query(".question-basket-trigger"));
-    const stems = [...mounted.container.querySelectorAll(".question-basket ol li p")].map((p) => p.textContent);
+    const stems = [...document.querySelectorAll(".question-basket ol li p")].map((p) => p.textContent);
     expect(stems).toEqual(["材料第一问", "材料第二问", "材料第三问"]);
   });
 
@@ -690,14 +754,17 @@ describe("BankPage——选择篮与批量操作", () => {
     expect(query(".question-basket")).not.toBeNull();
 
     await click(buttonByText(query(".question-basket")!, "取消选择"));
+    await flushMotion();
     expect(query(".question-basket")).toBeNull();
     expect(query(".question-basket-trigger")).toBeNull();
 
     await click(query('[data-question-card="q-1"] .question-check'));
+    await flushMotion();
 
     expect(query(".question-basket-trigger")?.textContent).toContain("已选 1 道");
+    expect(query(".question-basket-trigger")?.getAttribute("aria-expanded")).toBe("false");
     expect(query(".question-basket")).toBeNull();
-    expect(query(".question-basket-backdrop")).toBeNull();
+    expect(query(".ui-sheet-scrim")).toBeNull();
   });
 });
 
@@ -823,7 +890,7 @@ describe("BankPage——变式对话框", () => {
     await waitFor(() => overviewCalls().length > before, "采用后重新请求总览");
 
     expect(callsTo("POST", "/api/variation-runs/run-1/accept")[0]!.body).toEqual({ candidateIds: ["cand-1", "cand-2"] });
-    expect(query(".bank-notice")?.textContent).toContain("已采用 2 道变式题并加入原题文件夹，审校记录已随题保存");
+    await waitFor(() => toastText().includes("已采用 2 道变式题并加入原题文件夹，审校记录已随题保存"), "采用提示");
   });
 
   it("有候选时关闭 = 放弃本批：打 discard，成功后关闭并提示「本批候选题已放弃…」", async () => {
@@ -840,7 +907,7 @@ describe("BankPage——变式对话框", () => {
     await waitFor(() => variationDialog() === null, "放弃后关闭对话框");
 
     expect(callsTo("POST", "/api/variation-runs/run-1/discard")).toHaveLength(1);
-    expect(query(".bank-notice")?.textContent).toContain("本批候选题已放弃，正式题库没有发生变化");
+    await waitFor(() => toastText().includes("本批候选题已放弃，正式题库没有发生变化"), "放弃提示");
   });
 
   it("还没发出请求时来源题从数据里消失 → 对话框随之卸载、来源清空；它再回来也不会自己弹回", async () => {
@@ -919,7 +986,7 @@ describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
     await click(buttonByText(query(".variation-dialog > footer")!, "采用已选 (2)"));
     await waitFor(() => variationDialog() === null, "采用后关闭对话框");
     expect(callsTo("POST", "/api/variation-runs/run-1/accept")).toHaveLength(1);
-    expect(query(".bank-notice")?.textContent).toContain("已采用 2 道变式题");
+    await waitFor(() => toastText().includes("已采用 2 道变式题"), "采用提示");
   });
 
   it("删除了这道题（批量删除成功、ids 里有它）→ 生成中也清掉来源、卸载对话框", async () => {
@@ -931,7 +998,6 @@ describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
       items = items.filter((item) => item.id !== "q-1");
       return jsonResponse({ deleted: 1, fileCleanupFailures: 0 });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     await renderPage("/bank");
     await click(query('[data-question-card="q-1"] .question-check'));
     await openVariationFor("q-1");
@@ -939,6 +1005,7 @@ describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
     await waitFor(() => query(".variation-workflow-loading") !== null, "进入生成中");
 
     await click(query(".bank-delete-selected"));
+    await confirmIn(DELETE_CONFIRM_TITLE);
     await waitFor(() => callsTo("POST", "/api/questions/batch-delete").length === 1, "POST batch-delete");
     await waitFor(() => variationDialog() === null, "删除后卸载对话框");
     expect(callsTo("POST", "/api/questions/batch-delete")[0]!.body).toEqual({ ids: ["q-1"] });
@@ -982,7 +1049,6 @@ describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
       items = items.filter((item) => item.id !== "q-2");
       return jsonResponse({ deleted: 1, fileCleanupFailures: 0 });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     await renderPage("/bank");
     await click(query('[data-question-card="q-2"] .question-check'));
     await openVariationFor("q-1");
@@ -991,6 +1057,7 @@ describe("BankPage——变式对话框在重新拉取时不被卸载", () => {
     const dialogNode = variationDialog();
 
     await click(query(".bank-delete-selected"));
+    await confirmIn(DELETE_CONFIRM_TITLE);
     await waitFor(() => query('[data-question-card="q-2"]') === null, "q-2 删掉了");
     expect(variationDialog()).toBe(dialogNode);
   });
@@ -1017,10 +1084,10 @@ describe("BankPage——合并卡片与教学画像", () => {
     );
     await renderPage("/bank");
     on("POST", "/api/questions/q-a/merge/opt-out", () => jsonResponse({}));
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const before = overviewCalls().length;
 
     await click(query('[data-source-optout="q-a"]'));
+    await confirmIn(OPT_OUT_CONFIRM_TITLE);
     await waitFor(() => overviewCalls().length > before, "拆开后重新请求");
 
     expect(callsTo("POST", "/api/questions/q-a/merge/opt-out")).toHaveLength(1);
@@ -1032,12 +1099,64 @@ describe("BankPage——合并卡片与教学画像", () => {
     const before = overviewCalls().length;
 
     await click(query(".teacher-profile-summary"));
-    expect(query('[role="dialog"]')).not.toBeNull();
+    expect(queryDialog("我的教学画像")).not.toBeNull();
     await click(query(".profile-save"));
-    await waitFor(() => query('[role="dialog"]') === null, "弹窗关闭");
+    await waitFor(() => queryDialog("我的教学画像") === null, "弹窗关闭");
     await waitFor(() => overviewCalls().length > before, "保存后重新请求");
 
     expect(callsTo("PUT", "/api/bank/profile")[0]!.body).toEqual({ region: "全国", textbook: "人教版", grades: [] });
-    expect(query(".bank-notice")?.textContent).toContain("教学画像已保存，后续识题会自动使用对应地区与教材标签");
+    expect(toastText()).toContain("教学画像已保存，后续识题会自动使用对应地区与教材标签");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 页头（09c §7.2）：标题、概况、列表 / 平铺切换（原 BulkActions 的两条视图用例搬到这里）
+// ---------------------------------------------------------------------------
+
+describe("BankPage——页头", () => {
+  function viewTab(title: string): HTMLButtonElement {
+    return query<HTMLButtonElement>(`[role="tablist"][aria-label="题库视图"] button[title="${title}"]`)!;
+  }
+
+  it("标题是「题库」（原「我的题库」）；视图切换：选中态跟随 URL 的 view，点「平铺」→ URL view=tiles（replace）", async () => {
+    await renderPage("/bank");
+    expect(query("h1")!.textContent).toBe("题库");
+    expect(viewTab("列表").getAttribute("aria-selected")).toBe("true");
+    expect(viewTab("平铺").getAttribute("aria-selected")).toBe("false");
+
+    await click(viewTab("平铺"));
+    await waitFor(() => currentParams().get("view") === "tiles", "view=tiles");
+    expect(viewTab("平铺").getAttribute("aria-selected")).toBe("true");
+    expect(query(".question-cards")!.className).toContain("tiles");
+    expect(overviewCalls()).toHaveLength(1); // view 是纯展示，不进请求
+  });
+
+  it("从 view=tiles 进来时「平铺」选中；点「列表」回到默认（URL 里不写 view），页码不变", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ pagination: { page: 2, pageCount: 3, pageSize: 30, total: 90 } })));
+    await renderPage("/bank?view=tiles&page=2");
+    expect(viewTab("平铺").getAttribute("aria-selected")).toBe("true");
+    expect(viewTab("列表").getAttribute("aria-selected")).toBe("false");
+
+    await click(viewTab("列表"));
+    await waitFor(() => !currentParams().has("view"), "回到列表");
+    expect(currentParams().get("page")).toBe("2");
+    expect(viewTab("列表").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("首次加载（还没有数据）：骨架行 + 「正在加载题库…」，页头已在", async () => {
+    const gate = deferred();
+    on("GET", "/api/bank/overview", async () => {
+      await gate.promise;
+      return jsonResponse(overview());
+    });
+    await mounted.render(<Harness entry="/bank" />);
+    expect(query("h1")!.textContent).toBe("题库");
+    expect(document.querySelectorAll(".ui-skel-row.question")).toHaveLength(6);
+    expect(query('.ui-skel-rows [role="status"]')!.textContent).toBe("正在加载题库…");
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() => query(".bank-explorer") !== null, "加载完成");
+    expect(query(".ui-skel-rows")).toBeNull();
   });
 });

@@ -7,8 +7,14 @@
  * 「设为主版本」「拆开」两个合并动作原样透传给它（本组件不直接用 `useSetQuestionMergeMain`/
  * `useOptOutQuestionMerge`，12 阶段的 `QuestionPicker` 复用同一套组件时不需要这两个能力，
  * 容器可以传空实现）。
+ *
+ * 09c §7.6 / §7.11 / §7.12：列表头（勾选当前页 `Checkbox` · 位置 · 「N 道题」`CountUp`）；首次加载是骨架行；
+ * 卡片由 `AnimatedList` / `AnimatedItem` 负责离场淡出、留下的滑到新位置、新来的错峰进入（只在 `staggerKey`
+ * 变化后的第一批数据错峰）；列表 ↔ 平铺时同一批卡片滑到新位置（`key` 不随视图变）；空状态由页面传入。
  */
-import { ChevronLeft, ChevronRight, Check, FolderOpen, LoaderCircle } from "lucide-react";
+import type { ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { AnimatedList, Checkbox, CountUp, EmptyState, LoopMark, SkeletonRows } from "@jianti/ui";
 
 import type { components } from "@jianti/api-client";
 import { QuestionCard } from "./QuestionCard";
@@ -30,6 +36,18 @@ export interface QuestionGridProps {
   onSetMain: (questionId: string) => void;
   /** 「拆开」，同上。 */
   onOptOut: (questionId: string) => void;
+  /** 「编辑」（T11 接到编辑面板）。 */
+  onEdit: (questionId: string) => void;
+  /** 点来源链接（T11 接到编辑面板 + 原卷对照）。 */
+  onOpenSource: (questionId: string, sourceQuestionId: string) => void;
+  /** 换了它才算「新的一页」、卡片错峰进入；筛选与翻页不换。 */
+  staggerKey: string;
+  /** 列表头左侧的位置（页面传 `nav.explorer-addressbar`）。 */
+  crumbs?: ReactNode;
+  /** 首次加载（还没有任何数据）：显示骨架行。 */
+  isFirstLoad?: boolean;
+  /** 没有题目时的空状态；缺省是「这个文件夹还是空的」。 */
+  emptyState?: ReactNode;
   isFetching: boolean;
   pagination: Pagination;
   onPageChange: (page: number) => void;
@@ -49,71 +67,84 @@ export function QuestionGrid({
   onSelectGroup,
   onSetMain,
   onOptOut,
+  onEdit,
+  onOpenSource,
+  staggerKey,
+  crumbs,
+  isFirstLoad = false,
+  emptyState,
   isFetching,
   pagination,
   onPageChange,
   className,
 }: QuestionGridProps) {
   const allPageSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id));
+  const somePageSelected = !allPageSelected && items.some((item) => selectedIds.has(item.id));
 
   return (
     <div className={className ? `bank-content ${className}` : "bank-content"}>
-      <div className="bank-list-head">
-        <div>
-          <button
-            type="button"
-            className={allPageSelected ? "active" : ""}
-            onClick={onToggleSelectPage}
-            disabled={!items.length}
-            aria-label={allPageSelected ? "取消选择当前页" : "选择当前页"}
-          >
-            {allPageSelected ? <Check size={12} /> : null}
-          </button>
-          <span>
-            {isFetching ? (
-              <>
-                <LoaderCircle size={12} className="spin" /> 查询中…
-              </>
-            ) : (
-              `${pagination.total} 道题`
-            )}
-          </span>
-          {!isFetching && pagination.pageCount > 1 ? (
-            <small>
-              第 {pagination.page} / {pagination.pageCount} 页
-            </small>
-          ) : null}
-        </div>
+      <div className="bank-list-head list-head">
+        <Checkbox
+          checked={allPageSelected ? true : somePageSelected ? "mixed" : false}
+          disabled={!items.length}
+          onChange={onToggleSelectPage}
+          ariaLabel={allPageSelected ? "取消选择当前页" : "选择当前页"}
+        />
+        {crumbs ? <span className="crumbs">{crumbs}</span> : null}
+        <span className="list-head-count">
+          {isFetching ? (
+            <>
+              <LoopMark size={14} animated tone="current" /> 查询中…
+            </>
+          ) : (
+            <>
+              <b>
+                <CountUp value={pagination.total} />
+              </b>{" "}
+              道题
+            </>
+          )}
+        </span>
+        {!isFetching && pagination.pageCount > 1 ? (
+          <small className="list-head-page">
+            第 {pagination.page} / {pagination.pageCount} 页
+          </small>
+        ) : null}
       </div>
 
-      <div className={`question-cards ${view}${isFetching ? " loading" : ""}`}>
-        {items.map((item) => (
-          <QuestionCard
-            key={item.id}
-            question={item}
-            selected={selectedIds.has(item.id)}
-            expanded={expandedIds.has(item.id)}
-            onToggleSelect={() => onToggleSelect(item.id)}
-            onToggleExpand={() => onToggleExpand(item.id)}
-            onGenerateVariation={() => onGenerateVariation(item.id)}
-            onSelectGroup={onSelectGroup}
-            onSetMain={onSetMain}
-            onOptOut={onOptOut}
-          />
-        ))}
-      </div>
+      {isFirstLoad ? (
+        <SkeletonRows rows={6} variant="question" label="正在加载题库…" />
+      ) : (
+        <AnimatedList staggerKey={staggerKey} hasData className={`question-cards ${view}${isFetching ? " loading" : ""}`}>
+          {items.map((item, index) => (
+            <QuestionCard
+              key={item.id}
+              index={index}
+              question={item}
+              selected={selectedIds.has(item.id)}
+              expanded={expandedIds.has(item.id)}
+              onToggleSelect={() => onToggleSelect(item.id)}
+              onToggleExpand={() => onToggleExpand(item.id)}
+              onGenerateVariation={() => onGenerateVariation(item.id)}
+              onSelectGroup={onSelectGroup}
+              onSetMain={onSetMain}
+              onOptOut={onOptOut}
+              onEdit={onEdit}
+              onOpenSource={onOpenSource}
+            />
+          ))}
+        </AnimatedList>
+      )}
 
-      {!items.length && !isFetching ? (
-        <div className="empty-state explorer-empty">
-          <FolderOpen size={42} />
-          <h2>这个文件夹还是空的</h2>
-        </div>
-      ) : null}
+      {!items.length && !isFetching && !isFirstLoad
+        ? (emptyState ?? <EmptyState title="这个文件夹还是空的" className="explorer-empty" />)
+        : null}
 
       {pagination.pageCount > 1 ? (
         <nav className="bank-pagination" aria-label="题库分页">
           <button
             type="button"
+            className="btn btn-sm"
             disabled={pagination.page <= 1 || isFetching}
             onClick={() => onPageChange(Math.max(1, pagination.page - 1))}
           >
@@ -124,6 +155,7 @@ export function QuestionGrid({
           </span>
           <button
             type="button"
+            className="btn btn-sm"
             disabled={pagination.page >= pagination.pageCount || isFetching}
             onClick={() => onPageChange(Math.min(pagination.pageCount, pagination.page + 1))}
           >

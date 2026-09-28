@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   formatQuestionSource,
+  formatVariationSource,
   questionSourceDocumentTitle,
   questionSourceLocation,
   type QuestionSourceFields,
@@ -81,5 +82,17 @@ describe("questionSourceDocumentTitle / questionSourceLocation", () => {
     expect(questionSourceLocation({ sectionLabel: "数学部分", number: " 11 " })).toBe("数学部分 · 第 11 题");
     expect(questionSourceLocation({ sectionLabel: "", number: "3" })).toBe("第 3 题");
     expect(questionSourceLocation({ sectionLabel: "英语部分", number: "" })).toBe("英语部分");
+  });
+});
+
+describe("formatVariationSource（09c §7.7）", () => {
+  it.each([
+    ["AI 变式 · 2021答案.pdf", "变式 · 源自《2021答案》"],
+    ["AI 变式 · AI 变式 · 2021答案", "变式 · 源自《2021答案》"],
+    ["2021答案.PDF", "变式 · 源自《2021答案》"],
+    ["  期中卷 ", "变式 · 源自《期中卷》"],
+    ["AI 变式 · ", "变式题"],
+  ])("%s → %s", (name, expected) => {
+    expect(formatVariationSource(name)).toBe(expected);
   });
 });

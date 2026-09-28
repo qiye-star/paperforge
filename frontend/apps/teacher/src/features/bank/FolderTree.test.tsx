@@ -2,23 +2,28 @@
 /**
  * `FolderTree`：层级缩进与计数、选中高亮、快速入口、增删改移四个回调、「移动到…」目标过滤、
  * 智能目录点选与 `null` 分面值（Task 13 brief §测试）。
+ *
+ * 09c：新建 / 重命名 / 删除从 window.prompt / confirm 换成应用内对话框（submitPrompt / confirmIn / cancelIn）；
+ * 智能目录只剩「按地区」「按教材」，默认都收起，点标题按钮展开（原生 details 换成 Collapse）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 
 import type { components } from "@jianti/api-client";
 
-import { buttonByText, click, createMount, type Mounted } from "../settings/shared/domTestUtils";
+import { cancelIn, createUiMount, dialogByTitle, flushMotion, queryDialog, submitPrompt, type UiMounted } from "@jianti/ui/test-utils";
+
+import { buttonByText, click } from "../settings/shared/domTestUtils";
 import { UNFILED, UNSET } from "./bankFilters";
 import { FolderTree, validMoveTargets, type BankFacets, type FolderTreeProps } from "./FolderTree";
 
 type WireFolder = components["schemas"]["QuestionFolderOut"];
 type WireProfile = components["schemas"]["BankProfileOut"];
 
-let mounted: Mounted;
+let mounted: UiMounted;
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount();
 });
 
 afterEach(async () => {
@@ -125,79 +130,99 @@ describe("树渲染层级与计数、选中高亮", () => {
   });
 });
 
+function newFolderButton(): Element | null {
+  return mounted.container.querySelector('.folder-pane-heading button[title="新建文件夹"]');
+}
+
 describe("新建 / 重命名 / 删除", () => {
+  it("「我的文件夹」标题行的 ＋ 始终可点：没有文件夹、没有选择时也能新建（原 BulkActions「新建文件夹始终可点」）", async () => {
+    const props = await render({ folders: [] });
+    const plus = newFolderButton() as HTMLButtonElement;
+    expect(plus.disabled).toBe(false);
+    expect(plus.closest(".folder-pane-heading")?.textContent).toContain("我的文件夹");
+    await click(plus);
+    await submitPrompt("新建文件夹名称", "备课");
+    expect(props.onCreate).toHaveBeenCalledOnce();
+    expect(props.onCreate).toHaveBeenCalledWith(null, "备课");
+  });
+
   it("顶部「新建文件夹」在根位置调用 onCreate(null, 名称)", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("新文件夹");
     const props = await render({ activeFolderId: null });
-    await click(mounted.container.querySelector('button[title="新建文件夹"]'));
+    await click(newFolderButton());
+    await submitPrompt("新建文件夹名称", "新文件夹");
     expect(props.onCreate).toHaveBeenCalledWith(null, "新文件夹");
   });
 
   it("在自建文件夹内新建时调用 onCreate(当前文件夹, 名称)", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("子文件夹");
     const folders = [folder({ id: "a", name: "期中卷" })];
     const props = await render({ folders, activeFolderId: "a" });
-    await click(mounted.container.querySelector('button[title="新建文件夹"]'));
+    await click(newFolderButton());
+    await submitPrompt("新建文件夹名称", "子文件夹");
     expect(props.onCreate).toHaveBeenCalledWith("a", "子文件夹");
   });
 
   it("在未分类里新建仍然落到根（未分类不是真实文件夹）", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("新文件夹");
     const props = await render({ activeFolderId: UNFILED });
-    await click(buttonByText(mounted.container, "新建") ?? mounted.container.querySelector('button[title="新建文件夹"]'));
+    await click(newFolderButton());
+    await submitPrompt("新建文件夹名称", "新文件夹");
     expect(props.onCreate).toHaveBeenCalledWith(null, "新文件夹");
   });
 
-  it("prompt 返回空白/取消时不调用 onCreate", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("   ");
+  it("输入空白（确认键禁用）/ 取消时不调用 onCreate", async () => {
     const props = await render();
-    await click(mounted.container.querySelector('button[title="新建文件夹"]'));
+    await click(newFolderButton());
+    await submitPrompt("新建文件夹名称", "   ");
     expect(props.onCreate).not.toHaveBeenCalled();
+    expect((dialogByTitle("新建文件夹名称").querySelector("[data-dialog-confirm]") as HTMLButtonElement).disabled).toBe(true);
+    await cancelIn("新建文件夹名称");
+    expect(queryDialog("新建文件夹名称")).toBeNull();
 
-    vi.spyOn(window, "prompt").mockReturnValue(null);
-    await click(mounted.container.querySelector('button[title="新建文件夹"]'));
+    await click(newFolderButton());
+    await cancelIn("新建文件夹名称");
     expect(props.onCreate).not.toHaveBeenCalled();
   });
 
   it("新建子文件夹按钮总是把该行文件夹 id 当 parentId，不看 activeFolderId", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("子级");
     const folders = [folder({ id: "a", name: "期中卷" }), folder({ id: "b", name: "期末卷" })];
     const props = await render({ folders, activeFolderId: "b" });
     await click(mounted.container.querySelector('button[title="新建子文件夹"]'));
+    await submitPrompt("新建文件夹名称", "子级");
     expect(props.onCreate).toHaveBeenCalledWith("a", "子级");
   });
 
-  it("重命名：prompt 预填旧名，返回新名调用 onRename", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("新名字");
+  it("重命名：对话框预填旧名，提交新名调用 onRename", async () => {
     const folders = [folder({ id: "a", name: "旧名字" })];
     const props = await render({ folders });
     await click(mounted.container.querySelector('button[title="重命名"]'));
-    expect(window.prompt).toHaveBeenCalledWith("重命名文件夹", "旧名字");
+    const input = dialogByTitle("重命名文件夹").querySelector("[data-dialog-input]") as HTMLInputElement;
+    expect(input.value).toBe("旧名字");
+    await submitPrompt("重命名文件夹", "新名字");
     expect(props.onRename).toHaveBeenCalledWith("a", "新名字");
   });
 
   it("重命名：名称去空白后与原名相同时不调用 onRename", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("  旧名字  ");
     const folders = [folder({ id: "a", name: "旧名字" })];
     const props = await render({ folders });
     await click(mounted.container.querySelector('button[title="重命名"]'));
+    await submitPrompt("重命名文件夹", "  旧名字  ");
     expect(props.onRename).not.toHaveBeenCalled();
   });
 
-  it("删除：confirm 文案精确匹配，确认后调用 onDelete", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  it("删除：确认框标题精确匹配，确认后调用 onDelete", async () => {
     const folders = [folder({ id: "a", name: "期中卷" })];
     const props = await render({ folders });
     await click(mounted.container.querySelector('button[title="删除空文件夹"]'));
-    expect(confirmSpy).toHaveBeenCalledWith("删除空文件夹“期中卷”？");
+    const dialog = dialogByTitle("删除空文件夹“期中卷”？");
+    await click(dialog.querySelector("[data-dialog-confirm]"));
+    await flushMotion();
     expect(props.onDelete).toHaveBeenCalledWith("a");
   });
 
   it("删除：取消确认时不调用 onDelete", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     const folders = [folder({ id: "a", name: "期中卷" })];
     const props = await render({ folders });
     await click(mounted.container.querySelector('button[title="删除空文件夹"]'));
+    await cancelIn("删除空文件夹“期中卷”？");
     expect(props.onDelete).not.toHaveBeenCalled();
   });
 });
@@ -303,27 +328,37 @@ describe("validMoveTargets（纯函数）", () => {
   });
 });
 
+function smartToggle(label: string): HTMLButtonElement {
+  return [...mounted.container.querySelectorAll<HTMLButtonElement>(".smart-folder-section button[aria-expanded]")].find(
+    (button) => button.textContent?.includes(label),
+  )!;
+}
+
 describe("智能目录", () => {
-  it("按年级默认展开，其余两节默认折叠", async () => {
-    await render();
+  it("只有「按地区」「按教材」两段（年级挪进筛选条），默认都收起", async () => {
+    await render({ facets: facets({ grades: [{ value: "七年级", count: 5 }] }) });
     const sections = mounted.container.querySelectorAll(".smart-folder-section");
-    expect((sections[0] as HTMLDetailsElement).open).toBe(true);
-    expect((sections[1] as HTMLDetailsElement).open).toBe(false);
-    expect((sections[2] as HTMLDetailsElement).open).toBe(false);
+    expect(sections).toHaveLength(2);
+    expect(smartToggle("按地区").getAttribute("aria-expanded")).toBe("false");
+    expect(smartToggle("按教材").getAttribute("aria-expanded")).toBe("false");
+    expect(mounted.container.textContent).not.toContain("按年级");
+    expect(mounted.container.textContent).not.toContain("七年级");
   });
 
-  it("点选具体年级调用 onSelectSmart(\"grade\", value)，命中 activeSmart 时高亮", async () => {
+  it("点开「按地区」后点选具体地区调用 onSelectSmart(\"region\", value)，命中 activeSmart 时高亮", async () => {
     const props = await render({
-      facets: facets({ grades: [{ value: "七年级", count: 5 }] }),
-      activeSmart: { dimension: "grade", value: "七年级" },
+      facets: facets({ regions: [{ value: "浙江", count: 5 }] }),
+      activeSmart: { dimension: "region", value: "浙江" },
     });
-    const button = buttonByText(mounted.container, "七年级");
+    await click(smartToggle("按地区"));
+    expect(smartToggle("按地区").getAttribute("aria-expanded")).toBe("true");
+    const button = buttonByText(mounted.container, "浙江");
     expect(button?.className).toContain("active");
     await click(button);
-    expect(props.onSelectSmart).toHaveBeenCalledWith("grade", "七年级");
+    expect(props.onSelectSmart).toHaveBeenCalledWith("region", "浙江");
   });
 
-  it("value 为 null 的分面显示「未设置年级/地区/教材」，点击回调 UNSET", async () => {
+  it("value 为 null 的分面显示「未设置地区/教材」，点击回调 UNSET", async () => {
     const props = await render({
       facets: facets({
         grades: [{ value: null, count: 1 }],
@@ -331,14 +366,18 @@ describe("智能目录", () => {
         textbooks: [{ value: null, count: 3 }],
       }),
     });
-    expect(buttonByText(mounted.container, "未设置年级")).toBeDefined();
-    // 打开另外两个 details 才能看到里面的按钮
-    mounted.container.querySelectorAll(".smart-folder-section").forEach((el) => el.setAttribute("open", ""));
+    expect(mounted.container.textContent).not.toContain("未设置地区");
+    // 点标题按钮展开两段
+    await click(smartToggle("按地区"));
+    await click(smartToggle("按教材"));
     expect(mounted.container.textContent).toContain("未设置地区");
     expect(mounted.container.textContent).toContain("未设置教材");
+    expect(mounted.container.textContent).not.toContain("未设置年级");
 
-    await click(buttonByText(mounted.container, "未设置年级"));
-    expect(props.onSelectSmart).toHaveBeenCalledWith("grade", UNSET);
+    await click(buttonByText(mounted.container, "未设置地区"));
+    expect(props.onSelectSmart).toHaveBeenCalledWith("region", UNSET);
+    await click(buttonByText(mounted.container, "未设置教材"));
+    expect(props.onSelectSmart).toHaveBeenCalledWith("textbook", UNSET);
   });
 });
 
