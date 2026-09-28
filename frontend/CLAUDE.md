@@ -56,6 +56,17 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > 的 `large_client_header_buffers 4 32k;` 兜住 500 个 uuid 的地址栏直接刷新）。`@jianti/ui` 新增
 > `styles/paper-sheet.css`（从 `legacy.css` 逐字节迁出的卷面打印规则，紧跟在 `legacy.css` 之后 `@import`，**不受
 > 09b 令牌/字号/字重约束**，R15，见 `packages/ui/CLAUDE.md`）。执行记录见 `docs/rebuild/12` 文末。
+>
+> **13 Phase A（2026-09-28，`docs/rebuild/13`，只做无界面的纯逻辑与查询层；页面等 09c 合入 `main` 后的 Phase B）**：
+> `@jianti/domain` 新子目录 `src/answer/`：`imageResize.ts`（`planResize`）、`autosave.ts`（`AutosaveScheduler`，
+> `flush()` 在最终保存失败时 reject，调用方必须 `try/catch` 后再交卷）、`mathSymbols.ts`（公式符号面板
+> `insertSymbol`）、`answerDraft.ts`（`diffDrafts`/`toggleChoice`）。`@jianti/api-client` 新增六个查询模块
+> `queries/{classes,assignments,grading,studentAssignments,mistakes,practice}.ts` + 批改队列 mutation（`setScore`/
+> `adoptAiScore`/`adoptAllAiScores`/`rejectAiScores`/`updateComment`/`retrySubmissionGrading`/`publishAssignment`，
+> URL 只带 `submissionId`，调用方需自己带 `assignmentId` 才能对上失效逻辑）；上传相关调用的网络错误统一包成
+> `ApiError("upload_failed")`（带 `extra.step`/`uploaded`/`key`，供重试只重做未完成的一步）。`apps/student` 新增
+> `vitest.config.ts` 与 `features/answering/compressImage.ts`（拍照压缩，透明 PNG 背景变黑、缺 10MB 二次预检等
+> 已知问题见 `docs/rebuild/13` 文末）。页面（`/classes`、`/assignments`、学生端作答/结果/错题本/练习）待 09c。
 
 ## 结构与端口
 

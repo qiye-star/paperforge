@@ -115,6 +115,25 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > （`smartFillPaper`/`createPaper`/`savePaper`/`updatePaperMeta`/`deletePaper`/`copyPaper`/`getPaperPrintData`）、
 > 新 `routers/{paper_folders,paper_templates}.py`。`storage_keys.PRINT_PRESIGN_TTL_SECONDS = 600`（打印题图预签名，
 > 其余端点仍是 300 秒）。前端组卷/试卷库/打印落地见 `frontend/apps/teacher/CLAUDE.md`。
+>
+> 13 Phase A（学生端·作业闭环，`docs/rebuild/13`，执行记录见该文档文末；Phase B 等 09c 合入 `main` 后再做前端页面）：
+> 迁移 `0017`（`down_revision = "0016"`）；五个新错误类——`assignment_closed`/`assignment_past_due`/`student_account_linked`
+> 409、`student_not_linked` 404、`GradingOutputInvalidError`（可重试）；两个共享件上提为顶层（R4）：`jianti_domains/
+> task_retry.py`（原 `ingestion/retry.py`，回导出）、`jianti_domains/json_output.py`（原 `bank/variation_rules.py` 的
+> `strip_fence`/`parse_json_object`/`bounded_text`，回导出）；新子包 `jianti_domains/teaching/`（零 IO）：`scoring.py`/
+> `submission_state.py`/`mistakes.py`/`analytics.py`/`codes.py`/`access.py`/`grading_prompts.py`/`grading_rules.py`/
+> `grading.py`（判分、7 态状态机、错题入本、报表、作业码、权限判断、批改提示词与输出校验、单题批改编排）；
+> `jianti_adapters/teaching/`（students/snapshots/mistakes_repository/grading_repository/submission_service/
+> classes_repository/practice_repository/review_repository）；批改队列**另起一套**表专属 SQL（R5/R6），不改 08 的
+> 识题队列模块——新 `jianti_adapters/queue/grading_lease.py`/`grading_maintenance.py`，`circuit.py` 抽出
+> `CircuitColumns` 参数、`pool.py` 抽出通用 `enqueue_signal`；独立 arq 队列 `jianti:grade` 与独立 worker 服务
+> `grading-worker`（`jianti_worker/grading_settings.py::GradingWorkerSettings`，`tasks/grading.py::grade_submission`，
+> compose 里同镜像 target、独立 `command`/`healthcheck`）；`jianti_api` 新增 `teaching_schemas.py`/
+> `student_schemas.py`/`student_learning_schemas.py`（R36：错题本/练习端点落独立模块 `routers/student_learning.py`，
+> 不追加进 `routers/student.py`，避免与 T5 的并行分支二次冲突）、`routers/{classes,assignments,submissions,grading,
+> student,student_learning}.py`。**并行测试库注意事项**：宿主 `jianti_test`/`jianti_test_ddl` 已升级到 `0017`，仍在
+> `0016` 的并行分支需要先 `uv run alembic downgrade 0016` 才能跑集成测试（R37，13 合入 `main` 后失效）。
+> 前端纯逻辑与查询层（无界面）落地见 `frontend/CLAUDE.md`。
 
 ## 依赖方向（由工具强制，不靠自觉）
 
