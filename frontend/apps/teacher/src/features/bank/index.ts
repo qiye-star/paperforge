@@ -26,7 +26,7 @@ export { SearchBar, type SearchBarProps, type BankSourceDocumentOut, type BankAn
 export { QuestionGrid, type QuestionGridProps, type BankQuestionOut, type Pagination } from "./QuestionGrid";
 export { QuestionCard, type QuestionCardProps } from "./QuestionCard";
 export * from "./SelectionBasket";
-export * from "./BulkActions";
+export * from "./SelectionBar";
 export { VariationDialog, type VariationDialogProps } from "./variations/VariationDialog";
 export { CandidateReview, type CandidateReviewProps } from "./variations/CandidateReview";
 export { useVariationRun, type VariationParams, type VariationRunController } from "./variations/useVariationRun";

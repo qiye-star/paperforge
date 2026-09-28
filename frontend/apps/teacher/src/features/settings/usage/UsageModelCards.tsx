@@ -2,8 +2,9 @@ import { Link } from "react-router";
 
 import type { UsageProfileSummary } from "@jianti/api-client";
 
+import { useChartPalette } from "./chartPalette";
 import { compactNumber, exactNumber, money } from "./format";
-import { CHART_COLORS, profileName } from "./usageSeries";
+import { profileName } from "./usageSeries";
 
 export interface UsageModelCardsProps {
   items: readonly UsageProfileSummary[];
@@ -16,12 +17,13 @@ function averageText(item: UsageProfileSummary): string {
 }
 
 export function UsageModelCards({ items, colors }: UsageModelCardsProps) {
+  const palette = useChartPalette();
   return (
     <div className="usage-model-grid">
       {items.map((item) => (
         <article className="usage-model-card" key={item.profileKey} data-profile-key={item.profileKey}>
           <div className="usage-model-title">
-            <i style={{ background: colors.get(item.profileKey) ?? CHART_COLORS[0] }} />
+            <i style={{ background: colors.get(item.profileKey) ?? palette[0] }} />
             <div>
               <strong>{profileName(item)}</strong>
               <small>{item.model}</small>

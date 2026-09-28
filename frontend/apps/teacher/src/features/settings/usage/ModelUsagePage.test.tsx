@@ -10,6 +10,7 @@ import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type * as Recharts from "recharts";
 
+import { pickOption } from "@jianti/ui/test-utils";
 import {
   ApiError,
   useActiveTenantRole,
@@ -179,13 +180,8 @@ function metric(label: string): { value: string; detail: string } {
   };
 }
 
-async function selectModel(value: string) {
-  const select = container.querySelector<HTMLSelectElement>('select[aria-label="筛选模型"]');
-  if (!select) throw new Error("缺少模型筛选");
-  await act(async () => {
-    select.value = value;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+async function selectModel(label: string) {
+  await pickOption("筛选模型", label, container);
 }
 
 describe("月份步进器", () => {
@@ -251,7 +247,7 @@ describe("指标与筛选", () => {
 
   it("筛到某个模型后指标、卡片、明细一起变", async () => {
     await render();
-    await selectModel("p-beta");
+    await selectModel("轻量模型");
     expect(metric("本月 Token").value).toBe("20,000");
     expect(metric("本月估算费用").value).toBe("未定价");
     expect(metric("平均每页成本").value).toBe("未定价");

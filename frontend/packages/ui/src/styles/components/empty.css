@@ -1,0 +1,18 @@
+/* 09c §4.13 EmptyState / Skeleton */
+.ui-empty { display: grid; justify-items: center; gap: 8px; padding: 44px 16px; color: var(--text-3); font-size: 13px; text-align: center; }
+.ui-empty strong { color: var(--text-2); font-size: 14px; font-weight: 500; }
+.ui-empty p { margin: 0; max-width: 420px; line-height: 1.6; }
+.ui-empty-action { margin-top: 6px; }
+.ui-skel-rows { display: grid; }
+.ui-skel-row { display: grid; align-items: center; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--line-2); background: var(--surface); }
+.ui-skel-row:last-child { border-bottom: 0; }
+.ui-skel-row.doc { grid-template-columns: 20px minmax(0, 1fr) 200px; }
+.ui-skel-row.question { grid-template-columns: 18px minmax(0, 1fr); align-items: start; }
+.ui-skel-lines { display: grid; gap: 8px; }
+.ui-skel { display: block; height: 12px; border-radius: 4px; background: var(--surface-3); animation: ui-skel 1.3s var(--ease-in-out) infinite alternate; }
+.ui-skel.sm { height: 10px; }
+.ui-skel.circle { width: 20px; height: 20px; border-radius: 50%; }
+.ui-skel.box { width: 16px; height: 16px; }
+.ui-skel.w30 { width: 30%; } .ui-skel.w40 { width: 40%; } .ui-skel.w60 { width: 60%; } .ui-skel.w70 { width: 70%; } .ui-skel.w90 { width: 90%; }
+@keyframes ui-skel { from { opacity: 1; } to { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .ui-skel { animation: none; } }

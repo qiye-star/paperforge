@@ -17,6 +17,9 @@ export default tseslint.config(
       "**/coverage/**",
       "**/*.tsbuildinfo",
       "packages/api-client/src/generated/**",
+      // run.mjs 自己起浏览器时的独立 profile（里面是 Edge 自带扩展的 JS）与默认输出目录，都不是仓库代码
+      "tools/ui-audit/.profile/**",
+      "tools/ui-audit/out/**",
     ],
   },
 
@@ -44,6 +47,31 @@ export default tseslint.config(
     rules: {
       ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
+    },
+  },
+
+  {
+    // 09c §8.4（决策 51）：不用原生下拉与原生弹窗。
+    files: ["apps/*/src/**/*.{ts,tsx}", "packages/ui/src/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}", "packages/ui/src/test-utils/**"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { name: "confirm", message: "用 @jianti/ui 的 useConfirm()" },
+        { name: "prompt", message: "用 @jianti/ui 的 usePrompt()" },
+        { name: "alert", message: "结果反馈用 useToast()，错误写在出错的位置" },
+      ],
+      "no-restricted-properties": [
+        "error",
+        { object: "window", property: "confirm", message: "用 @jianti/ui 的 useConfirm()" },
+        { object: "window", property: "prompt", message: "用 @jianti/ui 的 usePrompt()" },
+        { object: "window", property: "alert", message: "结果反馈用 useToast()" },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "JSXOpeningElement[name.name='select']", message: "用 @jianti/ui 的 Select" },
+        { selector: "JSXMemberExpression[object.name='motion']", message: "LazyMotion strict：用 m.*，不用 motion.*" },
+      ],
     },
   },
 
@@ -109,7 +137,7 @@ export default tseslint.config(
     // "**/*.mjs" 而不是 "*.mjs"：Task 7 的一次性黄金数据脚本
     // `packages/domain/src/paper/__golden__/make-paper-preset-golden.mjs` 在子目录里，
     // 不带 `**/` 的旧 pattern 只匹配仓库根。
-    files: ["**/vite.config.ts", "**/*.mjs", "*.config.{js,mjs,ts}"],
+    files: ["**/vite.config.ts", "**/*.mjs", "*.config.{js,mjs,ts}", "tools/**/*.mjs"],
     languageOptions: { globals: { ...globals.node } },
   },
 );

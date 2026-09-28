@@ -1,0 +1,13 @@
+/* 09c §4.7 Checkbox（样张「勾选」一节） */
+.ui-check { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 18px; padding: 0; border: 0; background: transparent; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.ui-check-box { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border: 1.5px solid var(--line-strong); border-radius: 4px; background: var(--surface); transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out); }
+.ui-check-box svg { width: 12px; height: 12px; fill: none; stroke: var(--on-primary); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ui-check-box path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--dur-2) var(--ease-out) 40ms; }
+.ui-check:hover .ui-check-box { border-color: var(--primary); }
+.ui-check.checked .ui-check-box, .ui-check.mixed .ui-check-box { background: var(--primary-fill); border-color: var(--primary-fill); }
+.ui-check.checked .ui-check-box path { stroke-dashoffset: 0; }
+.ui-check.mixed .ui-check-box svg { display: none; }
+.ui-check.mixed .ui-check-box::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--on-primary); }
+.ui-check:focus-visible { outline: none; }
+.ui-check:focus-visible .ui-check-box { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ui-check[disabled] { opacity: .45; cursor: not-allowed; }

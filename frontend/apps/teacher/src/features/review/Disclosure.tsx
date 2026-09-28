@@ -16,7 +16,8 @@
  * `scrollIntoView` 就滚到一个还没展开、高度为 0 的位置上。
  */
 
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
+import { Collapse } from "@jianti/ui";
 
 export interface DisclosureProps {
   className?: string;
@@ -30,6 +31,11 @@ export interface DisclosureProps {
   dataKey?: string;
 }
 
+/**
+ * 09c §9.1：展开收起走 `Collapse`（`keepMounted`——`revealKey` 要求内容一直挂着，列表的 `scrollIntoView`
+ * 才找得到折叠组里的题）。`<details>` 外壳保留（测试与样式按它找元素）：点 summary 时自己接管开合，
+ * 收起动画播完之前 `<details>` 保持打开，`Collapse` 收完再真正合上。
+ */
 export function Disclosure({
   className,
   summary,
@@ -39,24 +45,46 @@ export function Disclosure({
   dataKey,
 }: DisclosureProps) {
   const [open, setOpen] = useState(initialOpen);
+  const [closing, setClosing] = useState(false);
   const [lastRevealKey, setLastRevealKey] = useState(revealKey);
   if (revealKey !== lastRevealKey) {
     setLastRevealKey(revealKey);
-    if (revealKey !== null && !open) setOpen(true);
+    if (revealKey !== null && !open) {
+      setOpen(true);
+      setClosing(false);
+    }
   }
+  const onSummaryClick = (event: MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    if (open) {
+      setOpen(false);
+      setClosing(true);
+    } else {
+      setOpen(true);
+      setClosing(false);
+    }
+  };
   return (
     <details
       className={className}
-      open={open}
+      open={open || closing}
       data-disclosure={dataKey}
       onToggle={(event) => {
-        // 教师点 summary 手动开合 → 同步回 state（否则下一次渲染会把 DOM 的开合状态改回去）。
+        // 外部直接改了 DOM 的开合（键盘、脚本）→ 同步回 state（否则下一次渲染会把 DOM 的开合状态改回去）。
         const next = event.currentTarget.open;
-        if (next !== open) setOpen(next);
+        if (next && !open) {
+          setOpen(true);
+          setClosing(false);
+        } else if (!next && (open || closing)) {
+          setOpen(false);
+          setClosing(false);
+        }
       }}
     >
-      <summary>{summary}</summary>
-      {children}
+      <summary onClick={onSummaryClick}>{summary}</summary>
+      <Collapse open={open} keepMounted onExited={() => setClosing(false)}>
+        {children}
+      </Collapse>
     </details>
   );
 }

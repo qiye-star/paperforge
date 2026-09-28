@@ -8,7 +8,7 @@
  *   用 fontTools 的 SVGPathPen 导出、翻转 y 轴、坐标取整。仓库不放字体文件，也不在运行时请求字体（决策 47）。
  */
 
-const LOOP = "M74 20C56 10 24 14 15 38C8 60 26 86 52 86C78 86 93 66 88 44C85 30 76 20 60 17";
+export const BRAND_LOOP_PATH = "M74 20C56 10 24 14 15 38C8 60 26 86 52 86C78 86 93 66 88 44C85 30 76 20 60 17";
 
 const WORDMARK_VIEWBOX = "0 0 2064 943";
 const WORDMARK_PATH =
@@ -16,12 +16,7 @@ const WORDMARK_PATH =
 
 const WORDMARK_RATIO = 2064 / 943;
 
-const TONES = {
-  light: { loop: "#B03A24", bar: "#1E4F91" },
-  dark: { loop: "#E8735B", bar: "#FFFFFF" },
-} as const;
-
-export type BrandTone = keyof typeof TONES;
+export type BrandTone = "auto" | "light" | "dark";
 
 export interface BrandMarkProps {
   /** 边长（px）。≤ 32 用两道横条的简化版。 */
@@ -32,12 +27,11 @@ export interface BrandMarkProps {
   className?: string;
 }
 
-export function BrandMark({ size = 28, tone = "light", title, className }: BrandMarkProps) {
-  const color = TONES[tone];
+export function BrandMark({ size = 28, tone = "auto", title, className }: BrandMarkProps) {
   const compact = size < 40;
   return (
     <svg
-      className={["brand-mark", className].filter(Boolean).join(" ")}
+      className={["brand-mark", tone === "auto" ? "" : `brand-tone-${tone}`, className].filter(Boolean).join(" ")}
       width={size}
       height={size}
       viewBox="0 0 100 100"
@@ -46,17 +40,17 @@ export function BrandMark({ size = 28, tone = "light", title, className }: Brand
       aria-hidden={title ? undefined : true}
       focusable="false"
     >
-      <path d={LOOP} fill="none" stroke={color.loop} strokeWidth={compact ? 9 : 6.5} strokeLinecap="round" strokeLinejoin="round" />
+      <path className="brand-loop" d={BRAND_LOOP_PATH} strokeWidth={compact ? 9 : 6.5} strokeLinecap="round" strokeLinejoin="round" />
       {compact ? (
         <>
-          <rect x="30" y="36" width="42" height="10" rx="5" fill={color.bar} />
-          <rect x="30" y="54" width="28" height="10" rx="5" fill={color.bar} />
+          <rect className="brand-bar" x="30" y="36" width="42" height="10" rx="5" />
+          <rect className="brand-bar" x="30" y="54" width="28" height="10" rx="5" />
         </>
       ) : (
         <>
-          <rect x="32" y="35" width="39" height="6.5" rx="3.25" fill={color.bar} />
-          <rect x="32" y="48" width="39" height="6.5" rx="3.25" fill={color.bar} />
-          <rect x="32" y="61" width="26" height="6.5" rx="3.25" fill={color.bar} />
+          <rect className="brand-bar" x="32" y="35" width="39" height="6.5" rx="3.25" />
+          <rect className="brand-bar" x="32" y="48" width="39" height="6.5" rx="3.25" />
+          <rect className="brand-bar" x="32" y="61" width="26" height="6.5" rx="3.25" />
         </>
       )}
     </svg>
@@ -71,7 +65,7 @@ export interface BrandLockupProps {
 }
 
 /** 标志 + 字标。字标颜色跟随 `currentColor`；整体朗读为「卷匠」。 */
-export function BrandLockup({ markSize = 28, tone = "light", className }: BrandLockupProps) {
+export function BrandLockup({ markSize = 28, tone = "auto", className }: BrandLockupProps) {
   const wordHeight = Math.round(markSize * 0.64);
   return (
     <span className={["brand-lockup", className].filter(Boolean).join(" ")} role="img" aria-label="卷匠">

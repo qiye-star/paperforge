@@ -2,28 +2,31 @@
 /**
  * 选题篮（`SelectionBasket`，docs/rebuild/11 Task 15 brief）的展示契约：
  *
- * 1. 空选择时什么都不渲染；有选择时默认收起为右下角触发器，点开是抽屉；
- * 2. 抽屉内按选入顺序列出题目（类型/原题号/题干/来源文档名；变式题不写原题号与合成文档名，改写出处），上移/下移在边界处禁用，
+ * 1. 空选择时什么都不渲染；有选择时由页面的 `open` 决定是否展开（09c：触发按钮挪进浮动操作条 `SelectionBar`）；
+ * 2. 面板内按选入顺序列出题目（类型/原题号/题干/来源文档名；变式题不写原题号与合成文档名，改写出处），上移/下移在边界处禁用，
  *    点击时把 `(index, offset)` 原样交给 `onMove`（调用方用 `moveOrderedItem` 应用）；
  * 3. 「移除」「取消选择」直接调用对应回调；
- * 4. 「永久删除」需要 `window.confirm`（与 `BulkActions` 共用同一份确认文案，含合并卡片的 M/K 那一句），
- *    取消则不调用 `onDelete`；
+ * 4. 「永久删除」先确认（09c：应用内确认框「永久删除已选题目」，与 `SelectionBar` 共用同一份确认文案，
+ *    含合并卡片的 M/K 那一句），取消则不调用 `onDelete`；
  * 5. 「去组卷」链接的 `ids` 按当前顺序逗号拼接。
  *
- * DOM 挂载/点击走全局约束里的 `createRoot + act + domTestUtils`（settings 页测试已建立的写法），
- * 不再本地重实现——`window.confirm` 打桩是 `domTestUtils` 没有覆盖的那一小块，单独 `vi.spyOn`。
+ * 09c：面板是 `Sheet`，挂在 `document.body`（`$body(".question-basket")`）；遮罩是 `.ui-sheet-scrim`；
+ * `window.confirm` 桩 → `confirmIn / cancelIn`；关闭后的「不存在」断言前 `flushMotion()`。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 
-import { click, createMount, type Mounted } from "../settings/shared/domTestUtils";
+import { $body, cancelIn, confirmIn, createUiMount, dialogByTitle, flushMotion, type UiMounted } from "@jianti/ui/test-utils";
+
+import { click } from "../settings/shared/domTestUtils";
 import { SelectionBasket, type SelectionBasketProps } from "./SelectionBasket";
+import { DELETE_CONFIRM_TITLE } from "./SelectionBar";
 import { makeQuestion } from "./bankFixtures";
 
-let mounted: Mounted;
+let mounted: UiMounted;
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount();
 });
 
 afterEach(async () => {
@@ -32,55 +35,51 @@ afterEach(async () => {
 });
 
 function handlers() {
-  return { onMove: vi.fn(), onRemove: vi.fn(), onClear: vi.fn(), onDelete: vi.fn() };
+  return { onMove: vi.fn(), onRemove: vi.fn(), onClear: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
 }
 
-async function render(props: SelectionBasketProps): Promise<void> {
+async function render(props: Omit<SelectionBasketProps, "open"> & { open?: boolean }): Promise<void> {
   await mounted.render(
     <MemoryRouter>
-      <SelectionBasket {...props} />
+      <SelectionBasket open {...props} />
     </MemoryRouter>,
   );
 }
 
-function trigger(): HTMLButtonElement | null {
-  return mounted.container.querySelector(".question-basket-trigger");
-}
-
 function drawer(): HTMLElement | null {
-  return mounted.container.querySelector(".question-basket");
+  return $body(".question-basket");
 }
 
 describe("SelectionBasket", () => {
-  it("没有已选题目时什么都不渲染", async () => {
+  it("没有已选题目时什么都不渲染（即使 open）", async () => {
     await render({ items: [], ...handlers() });
     expect(mounted.container.innerHTML).toBe("");
+    expect(drawer()).toBeNull();
   });
 
-  it("默认收起为触发器：显示数量、aria-expanded=false；点击展开抽屉", async () => {
+  it("open=false 时不显示；open=true 时面板滑出，标题「选题篮」与「共 N 道」", async () => {
     const items = [makeQuestion({ id: "q-1" }), makeQuestion({ id: "q-2" })];
-    await render({ items, ...handlers() });
-
-    const btn = trigger()!;
-    expect(btn.getAttribute("aria-expanded")).toBe("false");
-    expect(btn.textContent).toContain("2");
+    const props = { items, ...handlers() };
+    await render({ ...props, open: false });
     expect(drawer()).toBeNull();
 
-    await click(btn);
+    await render({ ...props, open: true });
     expect(drawer()).not.toBeNull();
-    expect(trigger()).toBeNull();
+    expect(drawer()!.getAttribute("aria-label")).toBe("已选题目");
+    expect(drawer()!.textContent).toContain("选题篮");
+    expect(drawer()!.textContent).toContain("共 2 道，使用箭头调整组卷顺序");
   });
 
-  it("抽屉按顺序列出题目：类型、原题号、题干、来源文档名", async () => {
+  it("面板按顺序列出题目：类型、原题号、题干、来源文档名", async () => {
     const items = [
       makeQuestion({ id: "q-1", type: "single", number: "3", stem: "第一题题干", document: { ...makeQuestion().document, documentName: "2021答案.pdf" } }),
       makeQuestion({ id: "q-2", type: "fill", number: "7", stem: "第二题题干", document: { ...makeQuestion().document, documentName: "2022试卷.pdf" } }),
     ];
     await render({ items, ...handlers() });
-    await click(trigger());
 
     const rows = Array.from(drawer()!.querySelectorAll("ol > li"));
     expect(rows).toHaveLength(2);
+    expect(rows[0]!.querySelector(".q-no")!.textContent).toBe("1");
     expect(rows[0]!.textContent).toContain("单选题");
     expect(rows[0]!.textContent).toContain("原题号 3");
     expect(rows[0]!.textContent).toContain("第一题题干");
@@ -112,7 +111,6 @@ describe("SelectionBasket", () => {
       ],
     });
     await render({ items: [variation], ...handlers() });
-    await click(trigger());
 
     const row = drawer()!.querySelector("ol > li")!;
     expect(row.textContent).toContain("单选题");
@@ -126,7 +124,6 @@ describe("SelectionBasket", () => {
     const items = [makeQuestion({ id: "q-1" }), makeQuestion({ id: "q-2" }), makeQuestion({ id: "q-3" })];
     const props = { items, ...handlers() };
     await render(props);
-    await click(trigger());
 
     const rows = Array.from(drawer()!.querySelectorAll("ol > li"));
     const upOf = (row: Element) => row.querySelector<HTMLButtonElement>('button[aria-label^="上移"]')!;
@@ -147,69 +144,65 @@ describe("SelectionBasket", () => {
     const items = [makeQuestion({ id: "q-1" }), makeQuestion({ id: "q-2" })];
     const props = { items, ...handlers() };
     await render(props);
-    await click(trigger());
 
     const rows = Array.from(drawer()!.querySelectorAll("ol > li"));
     await click(rows[0]!.querySelector('button[aria-label^="移除"]'));
     expect(props.onRemove).toHaveBeenCalledWith("q-1");
 
-    await click(drawer()!.querySelector(".basket-destructive-actions button:not(.permanent-delete)"));
+    await click(drawer()!.querySelector(".basket-clear"));
     expect(props.onClear).toHaveBeenCalledOnce();
   });
 
-  it("「永久删除」先 window.confirm；取消则不调用 onDelete，确认则调用", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("「永久删除」先确认；取消则不调用 onDelete，确认则调用", async () => {
     const items = [makeQuestion({ id: "q-1" })];
     const props = { items, ...handlers() };
     await render(props);
-    await click(trigger());
     await click(drawer()!.querySelector(".permanent-delete"));
 
-    expect(confirm).toHaveBeenCalledOnce();
-    expect(confirm.mock.calls[0]![0]).toContain("确定永久删除已选的 1 道题吗？");
+    expect(dialogByTitle(DELETE_CONFIRM_TITLE).textContent).toContain("确定永久删除已选的 1 道题吗？");
+    await cancelIn(DELETE_CONFIRM_TITLE);
     expect(props.onDelete).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
     await click(drawer()!.querySelector(".permanent-delete"));
+    await confirmIn(DELETE_CONFIRM_TITLE);
     expect(props.onDelete).toHaveBeenCalledOnce();
   });
 
   it("含合并卡片（sources.length > 1）时确认文案里带 M / K", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const items = [
       makeQuestion({ id: "q-1", sources: [{ documentId: "d-1", documentName: "a", hasAnswer: true, number: "1", questionId: "q-1", sectionLabel: "", sourceRemoved: false, origin: "original", generatedFrom: null, uploadedAt: "2026-01-01T00:00:00Z" }, { documentId: "d-2", documentName: "b", hasAnswer: true, number: "1", questionId: "q-1b", sectionLabel: "", sourceRemoved: false, origin: "original", generatedFrom: null, uploadedAt: "2026-01-01T00:00:00Z" }] }),
       makeQuestion({ id: "q-2", sources: [] }),
     ];
     await render({ items, ...handlers() });
-    await click(trigger());
     await click(drawer()!.querySelector(".permanent-delete"));
 
-    expect(confirm.mock.calls[0]![0]).toBe(
-      "确定永久删除已选的 2 道题吗？其中 1 道在题库里合并了多份来源，会一并删除，共 2 份。\n\n此操作无法撤销；原试卷仍会保留。",
-    );
+    const text = dialogByTitle(DELETE_CONFIRM_TITLE).textContent ?? "";
+    expect(text).toContain("确定永久删除已选的 2 道题吗？其中 1 道在题库里合并了多份来源，会一并删除，共 2 份。");
+    expect(text).toContain("此操作无法撤销；原试卷仍会保留。");
+    await cancelIn(DELETE_CONFIRM_TITLE);
   });
 
   it("去组卷链接按当前顺序把 id 逗号拼接", async () => {
     const items = [makeQuestion({ id: "q-1" }), makeQuestion({ id: "q-2" }), makeQuestion({ id: "q-3" })];
     await render({ items, ...handlers() });
-    await click(trigger());
 
     const link = drawer()!.querySelector<HTMLAnchorElement>("a.btn-primary")!;
     expect(link.getAttribute("href")).toBe("/papers/new?ids=q-1,q-2,q-3");
   });
 
-  it("展开状态下点关闭按钮或背景遮罩会收起回触发器", async () => {
+  it("点关闭按钮或遮罩调用 onClose；页面把 open 置 false 后面板退场", async () => {
     const items = [makeQuestion({ id: "q-1" })];
-    await render({ items, ...handlers() });
-    await click(trigger());
+    const props = { items, ...handlers() };
+    await render(props);
     expect(drawer()).not.toBeNull();
 
     await click(drawer()!.querySelector('button[aria-label="收起选题篮"]'));
-    expect(drawer()).toBeNull();
-    expect(trigger()).not.toBeNull();
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    await click($body(".ui-sheet-scrim"));
+    expect(props.onClose).toHaveBeenCalledTimes(2);
 
-    await click(trigger());
-    await click(mounted.container.querySelector(".question-basket-backdrop"));
+    await render({ ...props, open: false });
+    await flushMotion();
     expect(drawer()).toBeNull();
   });
 });

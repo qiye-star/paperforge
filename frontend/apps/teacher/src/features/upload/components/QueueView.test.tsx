@@ -8,7 +8,8 @@
  *    错误文案/样式（docs/rebuild/10 §1.5）。
  * 3. `page_locked` 用 §三 那条逐字文案，并保留重试入口（重试安全，但覆盖仍需新建试卷）。
  * 4. `?resume=:documentId` 命中的行加高亮（`aria-current` + `.is-resumed`），别的行不受影响。
- * 5. **队列暂停 / 继续**控件与队列同屏：`paused` 只读权威值（决定哪个按钮可点），失败行内呈现。
+ * 5. **队列暂停 / 继续**：09c §6.3 起挪到页头的 `QueuePopover`（那组用例搬到 `QueuePopover.test.tsx`），这里只断言
+ *    `QueueView` 不再渲染它。
  * 6. **导入查重三态**（docs/rebuild/10f §2.3）：标题/说明/按钮逐条对表；都不是失败，不给通用「重试」
  *    与「查看审核」；按钮只回调（重跑 / 删除 + 跳转由页面做）。
  *
@@ -17,8 +18,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
+
+import { createUiMount, type UiMounted } from "@jianti/ui/test-utils";
 
 import type { components, DocumentListItem, DocumentListStatus } from "@jianti/api-client";
 
@@ -94,30 +96,22 @@ function serverDoc(over: {
   };
 }
 
+// 09c：行里用了 StatusMark / AnimatedItem / SegmentedControl（motion），挂载改用 @jianti/ui 的 createUiMount。
 let container: HTMLDivElement;
-let root: Root;
+let mounted: UiMounted;
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  mounted = createUiMount();
+  container = mounted.container;
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  container.remove();
+  await mounted.unmount();
   vi.clearAllMocks();
 });
 
 async function renderQueue(props: Parameters<typeof QueueView>[0]): Promise<void> {
-  await act(async () => {
-    root.render(
-      createElement(MemoryRouter, null, createElement(QueueView, props)),
-    );
-  });
+  await mounted.render(createElement(MemoryRouter, null, createElement(QueueView, props)));
 }
 
 const COMPLETED = task({
@@ -508,73 +502,12 @@ describe("?resume=:documentId 的高亮", () => {
   });
 });
 
-describe("队列暂停 / 继续", () => {
-  it("运行中：暂停可点、继续置灰，点了只回调", async () => {
-    const onPause = vi.fn();
-    const onResume = vi.fn();
-    await renderQueue({ tasks: [], serverDocuments: [], paused: false, onPause, onResume });
-
-    expect(container.querySelector("[data-queue-controls]")).not.toBeNull();
-    expect(container.textContent).toContain("队列运行中");
-    const pause = container.querySelector<HTMLButtonElement>("[data-queue-pause]")!;
-    const resume = container.querySelector<HTMLButtonElement>("[data-queue-resume]")!;
-    expect(pause.disabled).toBe(false);
-    expect(resume.disabled).toBe(true);
-
-    await act(async () => {
-      pause.click();
-    });
-    expect(onPause).toHaveBeenCalledTimes(1);
-    expect(onResume).not.toHaveBeenCalled();
-  });
-
-  it("已暂停：继续可点、暂停置灰，并显示暂停原因", async () => {
-    const onPause = vi.fn();
-    const onResume = vi.fn();
-    await renderQueue({
-      tasks: [],
-      serverDocuments: [],
-      paused: true,
-      pauseReason: "教师手动暂停",
-      onPause,
-      onResume,
-    });
-
-    expect(container.textContent).toContain("队列已暂停");
-    expect(container.textContent).toContain("暂停原因：教师手动暂停");
-    const pause = container.querySelector<HTMLButtonElement>("[data-queue-pause]")!;
-    const resume = container.querySelector<HTMLButtonElement>("[data-queue-resume]")!;
-    expect(pause.disabled).toBe(true);
-    expect(resume.disabled).toBe(false);
-
-    await act(async () => {
-      resume.click();
-    });
-    expect(onResume).toHaveBeenCalledTimes(1);
-    expect(onPause).not.toHaveBeenCalled();
-  });
-
-  it("请求进行中时两个按钮都禁用，失败时行内呈现错误", async () => {
-    await renderQueue({
-      tasks: [],
-      serverDocuments: [],
-      paused: false,
-      pausePending: true,
-      resumePending: false,
-      error: "暂停失败：服务端 500",
-      onPause: () => {},
-      onResume: () => {},
-    });
-
-    expect(container.querySelector<HTMLButtonElement>("[data-queue-pause]")!.disabled).toBe(true);
-    expect(container.querySelector<HTMLButtonElement>("[data-queue-resume]")!.disabled).toBe(true);
-    const alert = container.querySelector('[role="alert"]')!;
-    expect(alert.textContent).toContain("暂停失败：服务端 500");
-  });
-
-  it("不传回调就完全不渲染这块（旧调用点不受影响）", async () => {
+describe("队列暂停 / 继续（09c §6.3：挪到页头的 QueuePopover）", () => {
+  it("QueueView 不再渲染队列控件（旧的顶部控件块已删除）", async () => {
     await renderQueue({ tasks: [], serverDocuments: [] });
     expect(container.querySelector("[data-queue-controls]")).toBeNull();
+    expect(container.querySelector("[data-queue-pause]")).toBeNull();
+    expect(container.querySelector("[data-queue-resume]")).toBeNull();
   });
 });
 
@@ -591,7 +524,8 @@ describe("已保存的文档 · 状态页签（docs/rebuild/09b 第七节）", (
   it("默认「全部」，页签带计数；没有失败文档时不出「失败」", async () => {
     await renderQueue({ tasks: [], serverDocuments: DOCS });
     expect(names()).toHaveLength(4);
-    expect(tab("all")!.getAttribute("aria-pressed")).toBe("true");
+    // 09c：页签换成 SegmentedControl（role=tab），选中态从 aria-pressed 改为 aria-selected。
+    expect(tab("all")!.getAttribute("aria-selected")).toBe("true");
     expect(tab("reviewing")!.textContent).toBe("待审核2");
     expect(tab("working")!.textContent).toBe("识题中1");
     expect(tab("complete")!.textContent).toBe("已入库1");
@@ -613,5 +547,46 @@ describe("已保存的文档 · 状态页签（docs/rebuild/09b 第七节）", (
   it("有失败文档时出现「失败」页签", async () => {
     await renderQueue({ tasks: [], serverDocuments: [...DOCS, serverDoc({ id: "d-5", name: "坏卷.pdf", status: "failed" })] });
     expect(tab("failed")!.textContent).toBe("失败1");
+  });
+});
+
+describe("09c §6.6 行的外观", () => {
+  it("识题中的服务端行：有进度快照时显示「已识别 x / y 题」与确定进度，没有时是不定进度条", async () => {
+    await renderQueue({
+      tasks: [],
+      serverDocuments: [
+        serverDoc({ id: "d-1", name: "有快照.pdf", status: "extracting" }),
+        serverDoc({ id: "d-2", name: "没快照.pdf", status: "extracting" }),
+      ],
+      serverProgress: new Map([["d-1", { done: 3, total: 10 }]]),
+    });
+    const [withSnapshot, without] = [...container.querySelectorAll(".upload-task")];
+    expect(withSnapshot!.textContent).toContain("已识别 3 / 10 题");
+    const bar = withSnapshot!.querySelector('[role="progressbar"]')!;
+    expect(bar.getAttribute("aria-valuenow")).toBe("3");
+    expect(bar.getAttribute("aria-valuemax")).toBe("10");
+    expect(without!.textContent).toContain("模型正在识别题目");
+    const indet = without!.querySelector('[role="progressbar"]')!;
+    expect(indet.className).toContain("indet");
+    expect(indet.getAttribute("aria-valuenow")).toBeNull();
+  });
+
+  it("状态标记朗读状态词；待审核行的「查看审核」是描边按钮，其余是文字按钮；下行有类型、页数与上传时间", async () => {
+    await renderQueue({
+      tasks: [],
+      serverDocuments: [
+        serverDoc({ id: "d-1", name: "待审.pdf", status: "reviewing", contentKind: "questions_only", pageCount: 8 }),
+        serverDoc({ id: "d-2", name: "已入库.pdf", status: "complete" }),
+      ],
+    });
+    const [reviewing, complete] = [...container.querySelectorAll(".upload-task")];
+    expect(reviewing!.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("待审核");
+    expect(reviewing!.querySelector(".upload-task-state")?.className).toContain("tone-attention");
+    expect(reviewing!.querySelector(".upload-task-review")?.className).toContain("btn");
+    expect(complete!.querySelector(".upload-task-review")?.className).toContain("linkish");
+    const sub = reviewing!.querySelector(".upload-task-sub")!.textContent ?? "";
+    expect(sub).toContain("只有试题");
+    expect(sub).toContain("8 页");
+    expect(sub).toContain("上传");
   });
 });

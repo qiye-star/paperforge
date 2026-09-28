@@ -1,8 +1,9 @@
-/* 入口：09b §2 的引入顺序。三个应用照旧 import "@jianti/ui/styles/globals.css"。 */
+/* 入口：09b §2 + 09c §四 的引入顺序。三个应用照旧 import "@jianti/ui/styles/globals.css"。 */
 @import "./tokens.css";
 @import "./legacy.css";
 @import "./paper-sheet.css";
 @import "./base.css";
+@import "./components.css";
 @import "./shell.css";
 @import "./settings.css";
 @import "./bank.css";

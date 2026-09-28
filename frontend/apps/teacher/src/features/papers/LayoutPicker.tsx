@@ -8,11 +8,11 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { ConfirmDialog } from "@jianti/ui";
 import { PAPER_PRESETS, presetByKey, type EducationStage, type PaperPresetKey } from "@jianti/domain";
 
 import { useDeletePaperTemplate, usePaperTemplates, type PaperTemplate } from "@jianti/api-client";
 
-import { ConfirmDialog } from "../settings/shared/ConfirmDialog";
 import { describePaperError } from "./paperErrors";
 
 export interface LayoutPickerProps {
@@ -117,7 +117,7 @@ export function LayoutPicker({ subject, stage, presetKey, templateName, onPickPr
       <ConfirmDialog
         open={deleting !== null}
         title="删除模板"
-        description={deleting ? `删除模板「${deleting.name}」？已组好的试卷不受影响。` : null}
+        message={deleting ? `删除模板「${deleting.name}」？已组好的试卷不受影响。` : undefined}
         confirmLabel="删除"
         tone="danger"
         pending={deleteTemplate.isPending}

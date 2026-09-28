@@ -1,0 +1,7 @@
+/* 09c §4.12 DropOverlay（样张「拖放遮罩（整页）」一节） */
+.ui-drop { position: fixed; inset: var(--topbar-h) 0 0 var(--side-w, 0px); z-index: 35; display: grid; place-items: center; background: var(--drop-scrim); }
+.ui-drop-target { position: absolute; inset: 20px; border: 2px dashed var(--primary); border-radius: var(--radius-lg); }
+.ui-drop-card { position: relative; display: grid; justify-items: center; gap: 10px; text-align: center; }
+.ui-drop-card .ui-loop-stroke { stroke-width: 5; }
+.ui-drop-card b { font-size: 18px; font-weight: 600; }
+.ui-drop-card span { color: var(--text-3); font-size: 13px; }

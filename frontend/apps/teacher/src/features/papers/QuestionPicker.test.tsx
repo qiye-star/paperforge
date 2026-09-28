@@ -4,11 +4,12 @@
  * 学科 / 学段（不是外壳教学范围）、220ms 防抖、筛选变化回到第 1 页；紧凑行的「加入试卷」「已在试卷中」「阅读材料」。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pickOption } from "@jianti/ui/test-utils";
 import { act } from "react";
 
 import type { BankFilters, BankOverview } from "@jianti/api-client";
 
-import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
+import { buttonByText, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
 import { makeBankMaterial, makeBankQuestion } from "./paperFixtures";
 import { QuestionPicker } from "./QuestionPicker";
 
@@ -104,10 +105,10 @@ describe("QuestionPicker", () => {
     expect(lastFilters()).toMatchObject({ q: "函数", page: 1, subject: "英语", stage: "high" });
 
     await click(buttonByText(mounted.container, "下一页"));
-    const typeSelect = [...mounted.container.querySelectorAll("label.select-box")]
-      .find((label) => label.querySelector("span")?.textContent === "题型")!
-      .querySelector("select");
-    await chooseOption(typeSelect, "fill");
+    // 09c：检索栏的题型筛选换成 `@jianti/ui` 的 Select（pill），按选项文字选。
+    // 下拉的开合动画走 requestAnimationFrame，假时钟下不会前进：防抖已经验完，这里换回真时钟。
+    vi.useRealTimers();
+    await pickOption("题型", "填空题", mounted.container);
     expect(lastFilters()).toMatchObject({ type: "fill", page: 1 });
   });
 

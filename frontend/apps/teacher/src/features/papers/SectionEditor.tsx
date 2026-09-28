@@ -8,6 +8,7 @@
  *   「保存为我的模板」（容器打开 `TemplateDialog`）。
  */
 import { useState } from "react";
+import { ConfirmDialog } from "@jianti/ui";
 import {
   formatScore,
   sectionHeading,
@@ -17,7 +18,6 @@ import {
   type QuestionType,
 } from "@jianti/domain";
 
-import { ConfirmDialog } from "../settings/shared/ConfirmDialog";
 import type { PaperAction } from "./paperReducer";
 import { parseScore } from "./builderModel";
 
@@ -170,7 +170,7 @@ export function SectionEditor({ sections, items, dispatch, onSaveAsTemplate }: S
       <ConfirmDialog
         open={confirmReset}
         title="按预设重排板块"
-        description="板块恢复成当前版式预设的默认结构，已选题目按题型重新分配，分值重置为各板块的初始分。"
+        message="板块恢复成当前版式预设的默认结构，已选题目按题型重新分配，分值重置为各板块的初始分。"
         confirmLabel="重排"
         onConfirm={() => {
           setConfirmReset(false);

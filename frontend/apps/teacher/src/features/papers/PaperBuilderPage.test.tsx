@@ -12,6 +12,7 @@
  * 7. 预览里点题出浮动工具条，「上移」改变顺序。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushMotion } from "@jianti/ui/test-utils";
 import { act } from "react";
 import { createMemoryRouter, RouterProvider, useLocation } from "react-router";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
@@ -241,7 +242,7 @@ describe("PaperBuilderPage：新卷", () => {
     expect(posts).toHaveLength(1);
     expect(posts[0]!.body).toEqual({ ...toWriteBody(expected), folderId: null });
     expect(currentPath).toBe("/papers?paper=p-new");
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"],[role="alertdialog"]')).toBeNull();
   });
 
   it("保存失败 paper_question_unavailable：状态「保存失败」+ 文案，点名的题标「已不在题库」", async () => {
@@ -411,12 +412,13 @@ describe("PaperBuilderPage：已保存的卷", () => {
 
     await click(query(".pb-back"));
     await flush();
-    const dialog = () => document.querySelector('[role="dialog"]');
+    const dialog = () => document.querySelector('[role="dialog"],[role="alertdialog"]');
     expect(dialog()?.textContent).toContain("有未保存的修改，确定离开？");
     expect(currentPath).toBe("/papers/p-1");
 
     await click(buttonByText(dialog()!, "留下"));
     await flush();
+    await flushMotion();
     expect(dialog()).toBeNull();
     expect(currentPath).toBe("/papers/p-1");
 
@@ -439,7 +441,7 @@ describe("PaperBuilderPage：已保存的卷", () => {
 
     await click(query(".pb-back"));
     await flush();
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("有未保存的修改，确定离开？");
+    expect(document.querySelector('[role="dialog"],[role="alertdialog"]')?.textContent).toContain("有未保存的修改，确定离开？");
     await act(async () => {
       await Promise.resolve();
     });

@@ -1,0 +1,12 @@
+/* 09c §4.10 Sheet（样张「对话框、侧拉面板」「题目编辑面板 + 原卷对照面板」两节） */
+.ui-sheet-scrim { position: fixed; inset: var(--topbar-h) 0 0 0; background: var(--scrim-soft); }
+.ui-sheet { position: fixed; top: var(--topbar-h); bottom: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-width: 100vw; border-left: 1px solid var(--line); background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); outline: none; }
+.ui-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 12px; border-bottom: 1px solid var(--line-2); }
+.ui-sheet-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.ui-sheet-body { position: relative; min-height: 0; overflow: auto; }
+.ui-sheet-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line-2); background: var(--surface); }
+.ui-sheet-resize { position: absolute; left: -4px; top: 0; bottom: 0; z-index: 3; width: 8px; cursor: col-resize; touch-action: none; }
+.ui-sheet-resize::after { content: ""; position: absolute; left: 3px; top: 50%; width: 2px; height: 40px; margin-top: -20px; border-radius: 1px; background: var(--line-strong); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.ui-sheet-resize:hover::after, .ui-sheet-resize:focus-visible::after, html.ui-resizing .ui-sheet-resize::after { opacity: 1; }
+.ui-sheet-resize:focus-visible { outline: none; }
+html.ui-resizing, html.ui-resizing * { cursor: col-resize !important; user-select: none; }

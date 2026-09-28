@@ -1,5 +1,5 @@
-/** `SelectionBasket`/`BulkActions` 测试共用的契约夹具（字段齐全，类型直接来自生成的 OpenAPI）。 */
-import type { BankQuestionOut, QuestionFolderOut } from "./BulkActions";
+/** `SelectionBasket`/`SelectionBar` 测试共用的契约夹具（字段齐全，类型直接来自生成的 OpenAPI）。 */
+import type { BankQuestionOut, QuestionFolderOut } from "./SelectionBar";
 
 export function makeQuestion(over: Partial<BankQuestionOut> = {}): BankQuestionOut {
   return {

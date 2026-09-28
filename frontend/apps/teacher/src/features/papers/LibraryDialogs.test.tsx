@@ -6,7 +6,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, useState } from "react";
 
-import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
+import { expectSelectValue, findSelect, pickOption, readOptions } from "@jianti/ui/test-utils";
+
+import { buttonByText, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
 import { MoveDialog } from "./MoveDialog";
 import { NameDialog } from "./NameDialog";
 
@@ -105,10 +107,11 @@ describe("MoveDialog", () => {
     await mounted.render(
       <MoveDialog title="移动试卷" options={options} currentId="f-1" onSubmit={() => undefined} onCancel={() => undefined} />,
     );
-    const select = mounted.container.querySelector<HTMLSelectElement>('[role="dialog"] select')!;
+    // 09c：原生 <select> 换成 `@jianti/ui` 的 Select（按钮 + 列表框），按选项文字读 / 选。
+    const select = findSelect("移动到", mounted.container.querySelector('[role="dialog"]')!);
     expect(document.activeElement).toBe(select);
-    expect(select.value).toBe("f-1");
-    expect([...select.options].map((option) => option.textContent)).toEqual(["未归档", "九年级上", "九年级上 / 单元测试"]);
+    expectSelectValue(select, "九年级上");
+    expect(await readOptions(select)).toEqual(["未归档", "九年级上", "九年级上 / 单元测试"]);
     expect(buttonByText(mounted.container, "移动")?.disabled).toBe(true);
   });
 
@@ -117,12 +120,12 @@ describe("MoveDialog", () => {
     await mounted.render(
       <MoveDialog title="移动试卷" options={options} currentId="f-1" onSubmit={onSubmit} onCancel={() => undefined} />,
     );
-    const select = mounted.container.querySelector<HTMLSelectElement>('[role="dialog"] select')!;
-    await chooseOption(select, "");
+    const select = findSelect("移动到", mounted.container.querySelector('[role="dialog"]')!);
+    await pickOption(select, "未归档");
     await click(buttonByText(mounted.container, "移动"));
     expect(onSubmit).toHaveBeenLastCalledWith(null);
 
-    await chooseOption(select, "f-2");
+    await pickOption(select, "九年级上 / 单元测试");
     await click(buttonByText(mounted.container, "移动"));
     expect(onSubmit).toHaveBeenLastCalledWith("f-2");
   });

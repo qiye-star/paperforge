@@ -7,6 +7,7 @@
  * - 上移 / 下移以单元（一道题或一整组材料题）在板块内移动，到边界禁用（R7）；
  * - 材料组缩进成组、带「阅读材料」标签；点行 = `selectQuestion`（预览滚到该题并出浮动工具条）。
  */
+import { Select } from "@jianti/ui";
 import { formatQuestionSource, type DraftItem, type PaperSectionSettings } from "@jianti/domain";
 
 import type { BankQuestion } from "@jianti/api-client";
@@ -74,18 +75,14 @@ export function ItemList({ items, questions, sections, selectedQuestionId, unava
             <ScoreInput value={item.score} onCommit={(score) => dispatch({ type: "setItemScore", id, score })} />
             <span>分</span>
           </label>
-          <select
-            aria-label="所属板块"
+          <Select
+            variant="sm"
+            ariaLabel="所属板块"
             className="pb-select"
             value={item.sectionId}
-            onChange={(event) => dispatch({ type: "setItemSection", id, sectionId: event.target.value })}
-          >
-            {sections.map((section) => (
-              <option key={section.id} value={section.id}>
-                {section.title}
-              </option>
-            ))}
-          </select>
+            onChange={(sectionId) => dispatch({ type: "setItemSection", id, sectionId })}
+            options={sections.map((section) => ({ value: section.id, label: section.title }))}
+          />
           <button
             type="button"
             className="btn pb-btn-xs"

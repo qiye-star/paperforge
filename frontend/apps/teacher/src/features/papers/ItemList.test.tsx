@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { components } from "@jianti/api-client";
 
-import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
+import { pickOption } from "@jianti/ui/test-utils";
+
+import { buttonByText, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
 import { ItemList } from "./ItemList";
 import { makeBankMaterial, makeBankQuestion, makeSettings } from "./paperFixtures";
 import type { PaperAction } from "./paperReducer";
@@ -134,7 +136,7 @@ describe("ItemList", () => {
 
   it("板块下拉、移除、点行选中", async () => {
     await renderList();
-    await chooseOption(row("a").querySelector('select[aria-label="所属板块"]'), "subjective");
+    await pickOption("所属板块", "解答题", row("a"));
     expect(dispatch).toHaveBeenCalledWith({ type: "setItemSection", id: "a", sectionId: "subjective" });
     await click(buttonByText(row("c"), "移除"));
     expect(dispatch).toHaveBeenCalledWith({ type: "removeItem", id: "c" });

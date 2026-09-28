@@ -20,6 +20,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { domMax } from "motion/react";
+import { UiProviders } from "@jianti/ui";
+import { flushMotion, keyOn, openSelect, pickOption } from "@jianti/ui/test-utils";
 
 import { AssetGallery } from "./AssetGallery";
 import {
@@ -133,7 +136,6 @@ function reduceAssets(question: ReviewQuestion, action: ReviewAction): Map<strin
   return new Map(assets.map((item) => [item.id, item]));
 }
 
-const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
 
 let container: HTMLDivElement;
 let root: Root;
@@ -155,7 +157,12 @@ afterEach(async () => {
 
 async function mount(question: ReviewQuestion, dispatch: (action: ReviewAction) => void = vi.fn()) {
   await act(async () => {
-    root.render(createElement(AssetGallery, { question, selectedAssetId: null, dispatch }));
+    root.render(
+      createElement(UiProviders, {
+        motionFeatures: domMax,
+        children: createElement(AssetGallery, { question, selectedAssetId: null, dispatch }),
+      }),
+    );
   });
 }
 
@@ -169,15 +176,18 @@ async function pick(assetId: string) {
   });
 }
 
-/** 改某张卡的角色下拉；用原型 setter 绕开 React 的值追踪，change 才能被接住。 */
+/** 某张卡上的下拉（09c：共用 Select；`data-asset-*-select` 钩子挂在它的按钮上）。 */
+function cardSelect(assetId: string, name: "图片用途" | "绑定选项字母"): HTMLButtonElement {
+  const hook = name === "图片用途" ? "data-asset-role-select" : "data-asset-option-select";
+  return container.querySelector<HTMLButtonElement>(`[data-asset-id="${assetId}"] [${hook}]`)!;
+}
+
+/** 用途的选项文字（原来按值 `role` 选，现在按选项文字选）。 */
+const ROLE_TEXT: Record<string, string> = { question: "题干图", option: "选项图", answer: "解析图（不进学生卷）" };
+
+/** 改某张卡的角色下拉。 */
 async function changeRole(assetId: string, role: string) {
-  const select = container.querySelector<HTMLSelectElement>(
-    `[data-asset-id="${assetId}"] [data-asset-role-select]`,
-  )!;
-  await act(async () => {
-    setSelectValue.call(select, role);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await pickOption(cardSelect(assetId, "图片用途"), ROLE_TEXT[role] ?? role);
 }
 
 describe("AssetGallery", () => {
@@ -224,13 +234,7 @@ describe("AssetGallery", () => {
     const dispatch = vi.fn();
     await mount(question, dispatch);
 
-    const select = container.querySelector<HTMLSelectElement>(
-      '[data-asset-id="a-optA"] [data-asset-option-select]',
-    )!;
-    await act(async () => {
-      setSelectValue.call(select, "C");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await pickOption(cardSelect("a-optA", "绑定选项字母"), "C");
 
     expect(actionAt(dispatch)).toEqual({
       type: "PATCH_ASSET_ROLE",
@@ -369,15 +373,16 @@ describe("AssetGallery", () => {
     );
 
     // a-y 绑字母的下拉：A 已被 a-x 占用 → 禁用；B 是它自己 → 可选。
-    const options = Array.from(
-      container.querySelectorAll<HTMLOptionElement>(
-        '[data-asset-id="a-y"] [data-asset-option-select] option',
-      ),
+    const list = await openSelect(cardSelect("a-y", "绑定选项字母"));
+    const options = Array.from(list.querySelectorAll<HTMLElement>('[role="option"]'));
+    const byLetter = new Map(
+      options.map((option) => [(option.querySelector(".ui-select-label")!.textContent ?? "").slice(0, 1), option]),
     );
-    const byValue = new Map(options.map((option) => [option.value, option]));
-    expect(byValue.get("A")!.disabled).toBe(true);
-    expect(byValue.get("A")!.textContent).toContain("已占用");
-    expect(byValue.get("B")!.disabled).toBe(false);
+    expect(byLetter.get("A")!.getAttribute("aria-disabled")).toBe("true");
+    expect(byLetter.get("A")!.textContent).toContain("已占用");
+    expect(byLetter.get("B")!.hasAttribute("aria-disabled")).toBe(false);
+    await keyOn(document.activeElement ?? list, "Escape");
+    await flushMotion();
   });
 
   it("重建按钮的禁用矩阵：0/1 张（不足 2）与 9 张（超过 8）禁用，2 张放行", async () => {

@@ -1,240 +1,242 @@
-/* 09b §2：上传工作台（apps/teacher/src/features/upload）。 */
-.upload-card { padding: 18px; box-shadow: none; }.upload-title { margin-bottom: 12px; }
-.upload-source-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }.upload-source-grid { margin-bottom: 8px; }.upload-source-grid label { display: grid; gap: 4px; }.upload-source-grid span { color: var(--muted); font-size: 12px; }.upload-source-grid input { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 9px; background: var(--surface); outline: 0; font-size: 12px; }.upload-source-grid input:focus { border-color: var(--green); box-shadow: 0 0 0 3px var(--primary-ring); }
-.drop-zone { min-height: 189px; border: 1px dashed var(--line-strong); border-radius: var(--radius-card); background: var(--surface-2); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; cursor: pointer; transition: .15s ease; text-align: center; }
-.drop-zone:hover, .drop-zone:focus-visible { border-color: var(--green); background: var(--surface-2); outline: 0; box-shadow: 0 0 0 3px var(--primary-ring); }.drop-zone.working { cursor: wait; }
-.upload-symbol { width: 43px; height: 43px; border-radius: var(--radius-card); background: var(--green); color: var(--on-primary); display: grid; place-items: center; margin-bottom: 12px; }
-.drop-zone strong { font-size: 14px; }.drop-zone p { margin: 6px 0 12px; font-size: 12px; color: var(--muted); }.upload-reliability { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 12px; }
-.upload-task-list { display: grid; gap: 7px; margin: 12px 0 0; padding: 0; list-style: none; max-height: 560px; overflow-y: auto; }.upload-task { display: grid; grid-template-columns: 25px minmax(0,1fr) auto auto; gap: 8px; align-items: center; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }.upload-task.done { border-color: var(--line); background: var(--surface); }.upload-task.error { border-color: var(--notice-line); background: var(--notice-soft); }.upload-task-icon { color: var(--green); }.upload-task.error .upload-task-icon { color: var(--notice); }.upload-task strong, .upload-task small, .upload-task em { display: block; }.upload-task strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }.upload-task small { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.35; }.upload-task em { margin-top: 2px; color: var(--text-3); font-size: 12px; font-style: normal; }.upload-task > b { color: var(--text-3); font-size: 12px; white-space: nowrap; }.upload-task > a { color: var(--green); font-size: 12px; font-weight: 600; text-decoration: none; }
-.delete-dialog-backdrop { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--primary) 46%, transparent); }.delete-dialog { position: relative; width: min(520px, 100%); padding: 24px; box-shadow: var(--shadow-pop); }.dialog-close { position: absolute; right: 14px; top: 14px; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--radius); background: var(--surface-2); color: var(--muted); cursor: pointer; }.dialog-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: var(--radius-card); background: var(--notice-soft); color: var(--attention-text); }.delete-dialog h2 { margin: 13px 0 4px; font-size: 20px; }.delete-warning { display: flex; align-items: flex-start; gap: 6px; margin: 13px 0 0; padding: 9px 10px; border-radius: var(--radius); background: var(--notice-soft); color: var(--notice); font-size: 12px; line-height: 1.45; }.delete-warning svg { flex: 0 0 auto; margin-top: 1px; }
-@media (max-width: 700px) {.upload-card { padding: 14px; }.upload-source-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }.drop-zone { min-height: 170px; }
-}
-.upload-scope-note { display: flex; align-items: center; gap: 10px; margin-bottom: 13px; padding: 9px 11px; border: 1px solid var(--primary-line); border-radius: var(--radius); background: var(--surface-2); }
-.upload-scope-note b { color: var(--green); font-size: 12px; white-space: nowrap; }.upload-scope-note span { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.upload-concurrency { display: grid; grid-template-columns: minmax(190px,1fr) auto; gap: 8px 14px; align-items: center; margin-bottom: 11px; padding: 11px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-2); }.upload-concurrency-copy { min-width: 0; display: flex; align-items: center; gap: 9px; }.upload-concurrency-copy > span { width: 30px; height: 30px; flex: 0 0 auto; display: grid; place-items: center; border-radius: var(--radius); background: var(--surface-3); color: var(--green); }.upload-concurrency-copy strong, .upload-concurrency-copy small { display: block; }.upload-concurrency-copy strong { font-size: 12px; }.upload-concurrency-copy small { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.4; }.upload-concurrency-inputs { min-width: 0; display: grid; grid-template-columns: 78px 70px; gap: 8px; align-items: center; }.upload-concurrency-inputs label { height: 33px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); overflow: hidden; }.upload-concurrency-inputs label:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px var(--primary-ring); }.upload-concurrency-inputs label input { width: 100%; min-width: 0; border: 0; padding: 6px 2px 6px 10px; background: transparent; color: var(--primary-hover); font-size: 12px; font-weight: 600; outline: 0; }.upload-concurrency-inputs label span { padding-right: 8px; color: var(--text-3); font-size: 12px; }.upload-concurrency-inputs .btn { height: 33px; justify-content: center; }.upload-concurrency input:disabled, .upload-concurrency button:disabled { cursor: not-allowed; opacity: .55; }.upload-concurrency > p { grid-column: 1 / -1; margin: -1px 0 0 39px; color: var(--text-3); font-size: 12px; }.upload-concurrency > p.success { color: var(--primary-hover); }.upload-concurrency > p.error { color: var(--attention-text); }
-@media (max-width: 700px) { .upload-concurrency { grid-template-columns: 1fr; }.upload-concurrency > p { margin-left: 0; } }
-.paper-checkbox { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-2); font-size: 12px; }
-.section-title { margin-bottom: 18px; }
-.upload-card { padding: 25px; box-shadow: var(--shadow); }
-.upload-title { margin-bottom: 17px; }
-.upload-scope-note { gap: 12px; margin-bottom: 14px; padding: 11px 13px; border: 0; border-radius: var(--radius-card); background: var(--bg); }
-.upload-scope-note b { font-size: 12px; }
-.upload-scope-note span { font-size: 12px; }
-.upload-model-setting { display: grid; grid-template-columns: minmax(250px,1fr) auto; gap: 9px 18px; align-items: center; margin-bottom: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
-.upload-model-copy { min-width: 0; display: flex; align-items: center; gap: 11px; }
-.upload-model-copy > span { width: 38px; height: 38px; flex: 0 0 auto; display: grid; place-items: center; border-radius: var(--radius-card); background: var(--surface-3); color: var(--green); }
-.upload-model-copy strong, .upload-model-copy small { display: block; }
-.upload-model-copy strong { font-size: 12px; }
-.upload-model-copy small { margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.4; }
-.upload-model-controls { min-width: 0; display: grid; grid-template-columns: minmax(210px,280px) auto; gap: 8px; }
-.upload-model-controls select { min-width: 0; height: 39px; border: 1px solid var(--line-strong); border-radius: var(--radius-card); padding: 0 34px 0 11px; background: var(--surface); color: var(--primary-hover); font-size: 12px; font-weight: 600; outline: 0; }
-.upload-model-controls select:focus { border-color: var(--green); box-shadow: 0 0 0 3px var(--primary-ring); }
-.upload-model-controls select:disabled { color: var(--text-3); cursor: wait; }
-.upload-model-controls .btn { min-height: 39px; justify-content: center; white-space: nowrap; }
-.upload-model-setting > p { grid-column: 1 / -1; margin: 0 0 0 49px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
-.upload-model-setting > p.success { color: var(--primary-hover); }
-.upload-model-setting > p.error { color: var(--attention-text); }
-.upload-concurrency { grid-template-columns: minmax(250px,1fr) auto; gap: 9px 18px; margin-bottom: 15px; padding: 14px; border-radius: var(--radius-card); background: var(--surface); }
-.upload-concurrency-copy { gap: 11px; }
-.upload-concurrency-copy > span { width: 38px; height: 38px; border-radius: var(--radius-card); }
-.upload-concurrency-copy strong { font-size: 12px; }
-.upload-concurrency-copy small { margin-top: 3px; font-size: 12px; }
-.upload-concurrency-inputs { grid-template-columns: 92px 72px; }
-.upload-concurrency-inputs label, .upload-concurrency-inputs .btn { height: 39px; }
-.upload-concurrency-inputs label { border-radius: var(--radius-card); }
-.upload-concurrency-inputs label input { font-size: 14px; }
-.upload-concurrency-inputs label span { font-size: 12px; }
-.upload-concurrency > p { margin: 0 0 0 49px; font-size: 12px; line-height: 1.5; }
-.drop-zone { min-height: 244px; border-width: 1.5px; border-color: var(--primary); border-radius: var(--radius-card); padding: 30px; background: var(--surface-2); }
-.drop-zone:hover, .drop-zone:focus-visible { border-color: var(--primary); background: var(--bg); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-pop); }
-.upload-symbol { width: 52px; height: 52px; margin-bottom: 15px; border-radius: var(--radius-card); box-shadow: var(--shadow-pop); }
-.drop-zone strong { font-size: 16px; }
-.drop-zone p { margin: 7px 0 14px; font-size: 12px; }
-.upload-reliability { font-size: 12px; }
-.upload-task-list { gap: 9px; margin-top: 15px; }
-.upload-task { padding: 11px 12px; border-radius: var(--radius-card); }
-.upload-task strong { font-size: 12px; }
-.upload-task small, .upload-task > b, .upload-task > a { font-size: 12px; }
-.upload-concurrency > p.paused { color: var(--notice); }
-
-@media (max-width: 760px) {
-  .upload-card { padding: 18px; }
-  .upload-model-setting { grid-template-columns: 1fr; }
-  .upload-model-controls { grid-template-columns: minmax(0,1fr) auto; }
-  .upload-model-setting > p { margin-left: 0; }
-  .upload-concurrency { grid-template-columns: 1fr; }
-  .upload-concurrency-inputs { grid-template-columns: minmax(90px,1fr) 80px; }
-  .upload-concurrency > p { margin-left: 0; }
-  .drop-zone { min-height: 205px; padding: 22px 14px; }
-}
-.drop-zone { min-height: 218px; }
+/* 09b §2 / 09c §六：上传工作台（apps/teacher/src/features/upload）。数值取自 docs/rebuild/09c-样张.html「工作台」一节。
+   只引用令牌，不写死颜色。 */
 
 /* ============================================================
-   上传工作台（docs/rebuild/10，T13 追加）
+   别处还在用、历史上落在这个文件里的共用规则（原样保留）
    ------------------------------------------------------------
-   只新增类，不改任何既有规则。多数容器复用旧系统的
-   .upload-card / .drop-zone / .upload-task / .upload-concurrency /
-   .upload-model-setting / .delete-dialog，这里补的是旧系统没有的
-   概念：配对提示、任务状态标签、?resume= 高亮、答案导入弹窗内部。
+   .paper-checkbox、.section-title 的外边距——工作台自己已不再用它们，
+   但删掉会改到别的页，各页的替换在各自任务里做。
+   .delete-dialog* / .dialog-close / .dialog-icon / .delete-warning 的旧弹窗骨架已随
+   09c §8.3 的 Dialog 迁移清空（题库教师档案、审核台、设置页都已换成共用 Dialog），
+   删掉——`.delete-dialog { width/padding/box-shadow }` 与 `.ui-dialog`/`.ui-dialog-md`
+   同优先级但排在其后，会覆盖新 Dialog 的尺寸与阴影；`.delete-dialog` 类名本身仍挂在
+   审核台「试卷详情」的 Dialog 上（见 review.css 的 `.ui-dialog.delete-dialog` 头部样式，
+   specificity 更高，不受这次删除影响）。
    ============================================================ */
+.paper-checkbox { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-2); font-size: 12px; }
+.section-title { margin-bottom: 18px; }
 
-/* ---- 布局 ---- */
-.upload-workbench-grid {
-  display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, .85fr);
-  gap: 16px; align-items: start; margin-bottom: 20px;
-}
-.upload-workbench-main, .upload-workbench-side { min-width: 0; display: grid; gap: 14px; }
-.upload-dropzone-wrap { min-width: 0; }
-.upload-dropzone-rejected { margin: 8px 2px 0; color: var(--attention-text); font-size: 12px; }
-.upload-selection-actions {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-top: 12px; padding: 0 2px;
-}
-.upload-selection-actions > span { color: var(--muted); font-size: 12px; }
-.upload-selection-actions > span b { color: var(--ink); }
-.upload-source-grid select {
-  min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 9px;
-  background: var(--surface); outline: 0; font-size: 12px; color: var(--ink);
-}
-.upload-source-grid select:focus { border-color: var(--green); box-shadow: 0 0 0 3px var(--primary-ring); }
-.upload-model-fallback {
-  margin: -4px 0 0; padding: 0 2px; color: var(--text-3); font-size: 12px; line-height: 1.5;
-}
-/* 右栏最窄 280px，旧系统的 .upload-model-setting / .upload-concurrency 是按整行宽度设计的
-   两列网格（左列 minmax(250px,…) + 右侧控件），塞进右栏会撑出横向滚动条（10 阶段验收，
-   800px 宽视口实测）。右栏里一律改成上下堆叠。 */
-.upload-workbench-side .upload-model-setting,
-.upload-workbench-side .upload-concurrency { grid-template-columns: minmax(0, 1fr); }
-.upload-workbench-side .upload-model-controls { grid-template-columns: minmax(0, 1fr) auto; }
-.upload-workbench-side .upload-model-setting > p,
-.upload-workbench-side .upload-concurrency > p { margin-left: 0; }
-/* 并发持久化失败提示（findings fix round 1）——与 `.upload-model-setting > p.error` 对称，
-   工作台布局下 `.upload-concurrency > p` 只有基础排版，缺一条 `.error` 着色。 */
+/* ============================================================
+   页头：队列按钮与弹出层（09c §6.3）
+   ============================================================ */
+.queue-popover { position: relative; }
+.queue-chip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; transition: border-color var(--dur-1) var(--ease-out); }
+.queue-chip:hover { border-color: var(--line-hover); }
+.queue-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.queue-chip small { color: var(--text-3); font-size: 13px; font-weight: 400; }
+.queue-chip svg { color: var(--text-3); transition: transform var(--dur-2) var(--ease-out); }
+.queue-chip[aria-expanded="true"] svg { transform: rotate(180deg); }
+.queue-chip-dot { position: relative; width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--primary); }
+/* 呼吸圈：只动 transform / opacity；循环只给「正在进行」，所以暂停时不画。 */
+.queue-chip-dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid var(--primary); opacity: 0; animation: queue-pulse 2.4s var(--ease-out) infinite; }
+.queue-chip.paused .queue-chip-dot { background: var(--notice); }
+.queue-chip.paused .queue-chip-dot::after { display: none; }
+@keyframes queue-pulse { 0% { transform: scale(.6); opacity: .55; } 70%, 100% { transform: scale(1.5); opacity: 0; } }
+
+.queue-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 340px; max-width: calc(100vw - 32px); padding: 16px; transform-origin: top right; }
+.queue-pop-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.queue-pop-row strong { font-size: 14px; font-weight: 600; }
+.queue-pop .queue-controls-copy { margin: 4px 0 0; color: var(--text-3); font-size: 12px; line-height: 1.6; }
+.queue-pop p.error { margin: 8px 0 0; color: var(--attention-text); font-size: 12px; line-height: 1.5; }
+.queue-pop hr { border: 0; border-top: 1px solid var(--line-2); margin: 14px 0; }
+
+/* 并发面板（结构原样，排版改成「输入框 + 份 + 应用 + 状态文字」一行） */
+.upload-concurrency { display: grid; gap: 6px; }
+.upload-concurrency-copy { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.upload-concurrency-copy > span { display: none; }
+.upload-concurrency-copy strong { display: block; font-size: 13px; font-weight: 500; }
+.upload-concurrency-copy small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.upload-concurrency-inputs { display: flex; align-items: center; gap: 8px; }
+.upload-concurrency-inputs label { display: inline-flex; align-items: center; gap: 8px; }
+.upload-concurrency-inputs label input { width: 72px; height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; text-align: center; transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out); }
+.upload-concurrency-inputs label input:hover { border-color: var(--line-hover); }
+.upload-concurrency-inputs label input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+.upload-concurrency-inputs label span { color: var(--text-3); font-size: 13px; }
+.upload-concurrency-inputs .btn { height: 28px; padding: 0 10px; font-size: 13px; }
+.upload-concurrency input:disabled, .upload-concurrency button:disabled { cursor: not-allowed; opacity: .55; }
+.upload-concurrency > p { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.upload-concurrency > p.success { color: var(--success); }
+.upload-concurrency > p.paused { color: var(--notice); }
 .upload-concurrency > p.error { color: var(--attention-text); }
 
-/* ---- ?resume=:documentId 提示条（docs/plan/10 契约裁定 #10） ---- */
-.upload-resume-note {
-  margin: 0 0 15px; padding: 10px 13px; border: 1px solid var(--notice-line); border-radius: var(--radius-card);
-  background: var(--surface-2); color: var(--notice); font-size: 12px; line-height: 1.6;
-}
-.upload-resume-note.found { border-color: var(--primary-line); background: var(--surface-2); color: var(--primary-hover); }
+/* ?resume=:documentId 提示条（docs/plan/10 契约裁定 #10） */
+.upload-resume-note { margin: 0 0 16px; padding: 10px 13px; border: 1px solid var(--notice-line); border-radius: var(--radius-card); background: var(--notice-soft); color: var(--notice); font-size: 13px; line-height: 1.6; }
+.upload-resume-note.found { border-color: var(--primary-line); background: var(--primary-soft); color: var(--primary); }
 
-/* ---- 配对提示（文案逐字照抄 §1.3b，样式新增） ---- */
-.upload-pair-prompt {
-  margin-bottom: 16px; padding: 15px 17px; border: 1px solid var(--line); border-radius: var(--radius-card);
-  background: var(--surface-2);
+/* ============================================================
+   导入面板（09c §6.4，样张 .import）
+   ============================================================ */
+.import-collapse { margin-bottom: 24px; }
+.import { overflow: hidden; }
+.import-inner { display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+.import-left { display: grid; gap: 12px; align-content: start; min-width: 0; padding: 16px; border-right: 1px solid var(--line-2); }
+.import-right { display: grid; gap: 14px; align-content: start; min-width: 0; padding: 16px; }
+.import-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line-2); }
+.import-foot small { color: var(--text-3); font-size: 12px; }
+.import-foot-actions { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 1280px) {
+  .import-inner { grid-template-columns: minmax(0, 1fr); }
+  .import-left { border-right: 0; border-bottom: 1px solid var(--line-2); }
 }
-.upload-pair-prompt-count { margin: 0; color: var(--primary-hover); font-size: 12.5px; font-weight: 600; }
-.upload-pair-prompt-hint { margin: 5px 0 11px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
-.upload-pair-prompt-options { display: grid; gap: 7px; }
-.upload-pair-prompt-option {
-  display: flex; align-items: center; gap: 9px; padding: 9px 11px; cursor: pointer;
-  border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); font-size: 12px; color: var(--text-2);
-}
-.upload-pair-prompt-option:hover { border-color: var(--primary); }
-.upload-pair-prompt-option.selected { border-color: var(--green); background: var(--bg); color: var(--primary-hover); font-weight: 600; }
-.upload-pair-prompt-option input { accent-color: var(--green); }
 
-/* ---- 任务行：状态标签 / 重试 / 高亮 ---- */
-.upload-task-body { min-width: 0; }
-.upload-task-state {
-  display: inline-block; padding: 1px 6px; border-radius: var(--radius-card); font-size: 12px; font-weight: 600;
-  background: var(--green-soft); color: var(--green-dark);
-}
-.upload-task-state.running { background: var(--bg); color: var(--primary); }
-.upload-task-state.waiting { background: var(--notice-soft); color: var(--notice); }
-.upload-task-state.locked { background: var(--notice-soft); color: var(--notice); }
-.upload-task-state.failed { background: var(--notice-soft); color: var(--notice); }
-.upload-task-state.ok, .upload-task-state.deduped { background: var(--surface-3); color: var(--primary-hover); }
-.upload-task-state.server { background: var(--surface-3); color: var(--text-2); }
-.upload-task-detail { margin-left: 7px; }
-.upload-task-note { margin-top: 3px; color: var(--text-3); font-size: 12px; font-style: normal; line-height: 1.4; }
-.upload-task-actions { display: flex; align-items: center; gap: 6px; }
-.upload-task-retry, .upload-task-import {
-  border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 4px 9px; background: var(--surface); color: var(--primary);
-  font-size: 12px; font-weight: 600; cursor: pointer;
-}
-.upload-task-retry:hover, .upload-task-import:hover { border-color: var(--green); background: var(--surface-2); }
-.upload-task-retry:disabled, .upload-task-import:disabled { opacity: .5; cursor: not-allowed; }
-.upload-task.warning { border-color: var(--notice-line); background: var(--notice-soft); }
-.upload-task.warning .upload-task-icon { color: var(--notice); }
-/* 导入查重（docs/rebuild/10f §2.3）：同名 / 同内容是等教师拿主意的静止态，不是失败——与 waiting 同色。
-   「查看已有的」是站内 <Link>，长得和旁边的按钮一样。 */
-.upload-task-state.duplicate { background: var(--notice-soft); color: var(--notice); }
-.upload-task-existing, .upload-task-use-existing, .upload-task-force {
-  border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 4px 9px; background: var(--surface); color: var(--primary);
-  font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap;
-}
-.upload-task-existing:hover, .upload-task-use-existing:hover, .upload-task-force:hover { border-color: var(--green); background: var(--surface-2); }
-.upload-task-use-existing:disabled, .upload-task-force:disabled { opacity: .5; cursor: not-allowed; }
+/* 拖放区（样张 .dz） */
+.upload-dropzone-wrap { min-width: 0; }
+.drop-zone { position: relative; display: grid; justify-items: center; gap: 6px; padding: 24px 16px 20px; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-card); background: var(--surface-2); text-align: center; cursor: pointer; transition: border-color var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out); }
+.drop-zone:hover, .drop-zone.dragging { border-color: var(--primary-line); background: var(--primary-soft); }
+.drop-zone:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.drop-zone.working { cursor: wait; opacity: .7; }
+.drop-zone .upload-symbol { margin-bottom: 4px; }
+.drop-zone strong { font-size: 15px; font-weight: 600; }
+.drop-zone p { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.6; }
+.upload-dropzone-rejected { margin: 8px 2px 0; color: var(--notice); font-size: 12px; }
+.import-left > .upload-dropzone-rejected { margin: 0 2px; }
+
+/* 配对提示：胶囊单选（样张 .pair / .pair-opt；结构与类名原样） */
+.upload-pair-prompt { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--primary-line); border-radius: var(--radius-card); background: var(--primary-soft); }
+.upload-pair-prompt-count { margin: 0; color: var(--primary); font-size: 13px; font-weight: 600; }
+.upload-pair-prompt-hint { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+.upload-pair-prompt-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.upload-pair-prompt-option { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 15px; background: var(--surface); color: var(--text-2); font-size: 13px; cursor: pointer; transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
+.upload-pair-prompt-option input { position: absolute; opacity: 0; pointer-events: none; }
+.upload-pair-prompt-option::before { content: ""; width: 12px; height: 12px; flex: 0 0 12px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--surface); transition: border var(--dur-1) var(--ease-out); }
+.upload-pair-prompt-option:hover { border-color: var(--primary-line); }
+.upload-pair-prompt-option.selected { border-color: var(--primary); color: var(--primary); font-weight: 500; }
+.upload-pair-prompt-option.selected::before { border: 4px solid var(--primary); }
+.upload-pair-prompt-option:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* 选中文件清单（样张 .picked） */
+.picked-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 6px; color: var(--text-3); font-size: 12px; }
+.picked-head b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.picked-head .linkish { font-size: 12px; }
+.picked-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
+.picked-list li { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--line-2); background: var(--surface); font-size: 13px; }
+.picked-list li:last-child { border-bottom: 0; }
+.picked-list li > svg { flex: none; color: var(--text-3); }
+.picked-list li .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picked-list li small { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.picked-list li.skipped { color: var(--text-3); }
+.picked-list li.skipped .fname { text-decoration: line-through; text-decoration-color: var(--line-strong); }
+
+/* 右栏：卷面信息 + 模型 */
+.upload-source { display: grid; gap: 10px; }
+.import-right h4 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.import-right h4 span { color: var(--text-3); font-size: 12px; font-weight: 400; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.upload-source-grid .field { display: grid; gap: 6px; min-width: 0; }
+.upload-source-grid .field > span { color: var(--text-3); font-size: 12px; }
+.upload-source-grid input { width: 100%; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out); }
+.upload-source-grid input::placeholder { color: var(--placeholder); }
+.upload-source-grid input:hover { border-color: var(--line-hover); }
+.upload-source-grid input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+.upload-source-grid input:disabled { opacity: .55; cursor: not-allowed; }
+
+.upload-model-setting { display: grid; gap: 8px; }
+.upload-model-copy { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.upload-model-copy > span { display: none; }
+.upload-model-copy strong { display: block; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.upload-model-copy small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.upload-model-setting.waiting .upload-model-copy strong { color: var(--notice); }
+.upload-model-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.upload-model-controls .ui-select { flex: 1; }
+.upload-model-setting > p { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.6; }
+.upload-model-fallback { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.6; }
+
+/* ============================================================
+   两个列表（09c §6.6，样张 .section / .doc-row）
+   ============================================================ */
+.upload-queue .section { margin-bottom: 24px; }
+.upload-queue .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 34px; margin-bottom: 10px; }
+.upload-queue .section-head h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 16px; font-weight: 600; }
+.upload-queue .section-head h2 small { color: var(--text-3); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.upload-queue .rows { overflow: hidden; }
+.upload-queue-empty .ui-empty { padding: 44px 16px; }
+
+.upload-task-list { list-style: none; margin: 0; padding: 0; }
+.upload-task { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) 300px 204px; align-items: center; gap: 16px; min-height: 62px; padding: 10px 16px; border-bottom: 1px solid var(--line-2); background: var(--surface); transition: background var(--dur-1) var(--ease-out); }
+.upload-task:last-child { border-bottom: 0; }
+.upload-task:hover { background: var(--row-hover); }
+/* 行轻闪：状态标记换形时整行底色从 --primary-soft 淡回（规则 1 的例外：行的底色轻闪）。 */
+.upload-task.flash { animation: upload-row-flash 1.4s var(--ease-out); }
+@keyframes upload-row-flash { 0% { background: var(--primary-soft); } 100% { background: var(--surface); } }
+.upload-task.is-resumed { box-shadow: inset 3px 0 0 var(--primary); background: var(--primary-soft); }
+
+.upload-task-body { display: grid; gap: 2px; min-width: 0; }
+.upload-task-body strong { overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.upload-task-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.upload-task-kind { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+
+.upload-task-status { display: grid; gap: 6px; min-width: 0; font-size: 13px; }
+.upload-task-status > small { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; font-size: 13px; }
+.upload-task-state { flex: 0 0 auto; color: var(--text-2); font-weight: 500; }
+.upload-task-state.tone-attention { color: var(--attention-text); }
+.upload-task-state.tone-success { color: var(--success); }
+.upload-task-state.tone-notice { color: var(--notice); }
+.upload-task-state.tone-muted { color: var(--text-2); }
+.upload-task-detail { min-width: 0; color: var(--text-3); overflow-wrap: anywhere; }
+.upload-task-note { color: var(--text-3); font-size: 12px; font-style: normal; line-height: 1.5; }
 .upload-task-action-error { color: var(--attention-text); }
-.upload-task.is-resumed { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
-.upload-queue > section + section { margin-top: 14px; }
-.upload-queue-empty { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 
-/* ---- 答案卷导入弹窗（复用 .delete-dialog 骨架，内部布局新增） ---- */
-.answer-import-dialog { width: min(600px, 100%); max-height: min(86vh, 760px); overflow-y: auto; }
-.answer-import-target { margin: 4px 0 6px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
-.answer-import-note { margin: 0 0 14px; padding: 9px 11px; border-radius: var(--radius); background: var(--surface-2); color: var(--primary-hover); font-size: 12px; line-height: 1.5; }
+/* 进度条：宽度用 scaleX（规则 1：只动 transform），不定进度只有循环的 translateX。 */
+.upload-task-bar { position: relative; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.upload-task-bar > i { position: absolute; inset: 0; border-radius: inherit; background: var(--primary); transform-origin: left; transition: transform .6s var(--ease-out); }
+.upload-task-bar.indet > i { right: auto; width: 30%; animation: upload-bar-indet 1.4s var(--ease-in-out) infinite; }
+@keyframes upload-bar-indet { from { transform: translateX(-110%); } to { transform: translateX(340%); } }
+
+.upload-task-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.upload-task-actions .btn { text-decoration: none; }
+.upload-task-actions .linkish { font-size: 13px; text-decoration: none; }
+.upload-task-actions .linkish:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 1366px) {
+  .upload-task { grid-template-columns: 20px minmax(0, 1fr) 240px 204px; }
+}
+@media (max-width: 1280px) {
+  .upload-task { grid-template-columns: 20px minmax(0, 1fr) 240px; }
+  .upload-task-actions { grid-column: 2 / -1; justify-content: flex-start; }
+}
+@media (max-width: 760px) {
+  .upload-task { grid-template-columns: 20px minmax(0, 1fr); gap: 8px 12px; }
+  .upload-task-status, .upload-task-actions { grid-column: 2 / -1; }
+  .grid3 { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-chip-dot::after, .upload-task-bar.indet > i, .upload-task.flash { animation: none; }
+  .upload-task-bar > i { transition: none; }
+}
+
+/* ============================================================
+   答案卷导入弹窗（09c 起外层是 @jianti/ui 的 Dialog；内部布局原样）
+   ============================================================ */
+.answer-import-target { margin: 0 0 6px; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
+.answer-import-note { margin: 0 0 14px; padding: 9px 11px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .answer-import-file { display: grid; gap: 5px; margin-bottom: 12px; }
 .answer-import-file > span { color: var(--text-2); font-size: 12px; font-weight: 600; }
-.answer-import-file > small { color: var(--muted); font-size: 12px; }
+.answer-import-file > small { color: var(--text-3); font-size: 12px; }
 .answer-import-overwrite { margin: 0; font-size: 12px; }
-.answer-import-warning { margin: 5px 0 12px; color: var(--attention-text); font-size: 12px; line-height: 1.45; }
-.answer-import-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
-.answer-import-progress { margin: 0 0 8px; color: var(--green-dark); font-size: 12px; }
-.answer-import-error { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); color: var(--attention-text); font-size: 12px; line-height: 1.5; }
+/* 覆盖提醒是中性说明，不是「需要老师处理」——用琥珀，不用朱红（决策 46）。 */
+.answer-import-warning { margin: 5px 0 12px; color: var(--notice); font-size: 12px; line-height: 1.5; }
+.answer-import-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.answer-import-progress { margin: 0 0 8px; color: var(--primary); font-size: 12px; }
+.answer-import-error { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--radius); background: var(--attention-soft); color: var(--attention-text); font-size: 12px; line-height: 1.5; }
 .answer-import-stats { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
-.answer-import-duplicate { margin: 0 0 10px; padding: 9px 11px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--surface-2); }
+.answer-import-stat { padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text-3); font-size: 12px; }
+.answer-import-stat b { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.answer-import-duplicate { margin: 0 0 10px; padding: 9px 11px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); }
 .answer-import-duplicate p { margin: 0 0 8px; color: var(--notice); font-size: 12px; line-height: 1.5; }
 .answer-import-duplicate p strong { margin-right: 7px; }
 .answer-import-duplicate-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.answer-import-stat { padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 12px; }
-.answer-import-stat b { color: var(--ink); font-size: 12px; }
-.answer-import-low, .answer-import-missing { margin: 0 0 6px; color: var(--notice); font-size: 12px; line-height: 1.45; }
-.answer-import-missing { color: var(--notice); }
-.answer-import-unknown { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
-.answer-import-unknown h3 { margin: 0 0 5px; font-size: 12px; }
-.answer-import-unknown-hint { margin: 0 0 9px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.answer-import-low, .answer-import-missing { margin: 0 0 6px; color: var(--notice); font-size: 12px; line-height: 1.5; }
+.answer-import-unknown { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.answer-import-unknown h3 { margin: 0 0 5px; font-size: 13px; font-weight: 600; }
+.answer-import-unknown-hint { margin: 0 0 9px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
 .answer-import-unknown-list { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
-.answer-import-unknown-row {
-  display: grid; grid-template-columns: 72px minmax(80px, .7fr) minmax(160px, 1.6fr) auto;
-  gap: 7px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface);
-}
+.answer-import-unknown-row { display: grid; grid-template-columns: 72px minmax(80px, .7fr) minmax(160px, 1.6fr) auto; gap: 7px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
 .answer-import-unknown-number { color: var(--text-2); font-size: 12px; font-weight: 600; }
-.answer-import-search, .answer-import-picker {
-  min-width: 0; height: 32px; border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 0 8px; background: var(--surface); color: var(--ink); font-size: 12px; outline: 0;
-}
-.answer-import-search:focus, .answer-import-picker:focus { border-color: var(--green); box-shadow: 0 0 0 3px var(--primary-ring); }
+.answer-import-search { min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 13px; }
+.answer-import-search:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+.answer-import-picker { min-width: 0; }
 .answer-import-bind { height: 32px; padding: 0 12px; }
 @media (max-width: 880px) {
-  .upload-workbench-grid { grid-template-columns: 1fr; }
   .answer-import-unknown-row { grid-template-columns: 1fr 1fr; }
 }
-
-/* ---- 队列暂停 / 继续条（.queue-controls，挂在 QueueView 顶部） ---- */
-/* 排版照搬 `.upload-concurrency`（同一个「文案 + 操作 + 行内错误」的形态），
-   错误像那边一样行内呈现，不用 toast。 */
-.queue-controls { display: grid; grid-template-columns: minmax(190px,1fr) auto auto; gap: 8px 10px; align-items: center; margin-bottom: 12px; padding: 11px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-2); }
-.queue-controls-copy { min-width: 0; }
-.queue-controls-copy strong, .queue-controls-copy small { display: block; }
-.queue-controls-copy strong { font-size: 12px; }
-.queue-controls-copy small { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.4; }
-.queue-controls .btn { justify-content: center; white-space: nowrap; }
-.queue-controls button:disabled { cursor: not-allowed; opacity: .55; }
-.queue-controls > p.error { grid-column: 1 / -1; margin: 0; color: var(--attention-text); font-size: 12px; line-height: 1.45; }
-@media (max-width: 700px) { .queue-controls { grid-template-columns: 1fr; } }
-
-/* ---- 09b 第七节：已保存文档的状态页签（画布 J-Home） ---- */
-.upload-doc-tabs { display: flex; flex-wrap: wrap; gap: 24px; margin: 4px 0 0; border-bottom: 1px solid var(--line); }
-.upload-doc-tab {
-  height: 40px; display: inline-flex; align-items: center; gap: 6px;
-  padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
-  background: none; color: var(--text-2); font-size: 14px; cursor: pointer;
-}
-.upload-doc-tab:hover { color: var(--text); }
-.upload-doc-tab.active { border-bottom-color: var(--primary); color: var(--primary); font-weight: 600; }
-.upload-doc-tab-count { min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--surface-3); color: var(--text-2); font-size: 12px; line-height: 18px; text-align: center; }
-.upload-doc-tab.active .upload-doc-tab-count { background: var(--primary-soft); color: var(--primary); }
-.upload-doc-tab.attention .upload-doc-tab-count { background: var(--attention-soft); color: var(--attention-text); }

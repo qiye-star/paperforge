@@ -17,11 +17,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { Link, useBlocker, useNavigate, useParams, useSearchParams, type BlockerFunction } from "react-router";
 import { ChevronLeft } from "lucide-react";
 import { resolveInitialPaperQuestions } from "@jianti/domain";
-import { useEducationScope } from "@jianti/ui";
+import { ConfirmDialog, useEducationScope } from "@jianti/ui";
 
 import { ApiError, fetchApprovedQuestions, usePaper, type BankQuestion, type Paper } from "@jianti/api-client";
 
-import { ConfirmDialog } from "../settings/shared/ConfirmDialog";
 import { BuilderSettings } from "./BuilderSettings";
 import { canMoveItem, newPaperDraft, saveStatusLabel } from "./builderModel";
 import { ItemToolbar } from "./ItemToolbar";
@@ -274,7 +273,7 @@ function BuilderWorkspace({ createDraft, openedSaved, initialIds, initialUnavail
       <ConfirmDialog
         open={blocker.state === "blocked"}
         title="有未保存的修改，确定离开？"
-        description="离开后这些修改不会保存。"
+        message="离开后这些修改不会保存。"
         confirmLabel="离开"
         cancelLabel="留下"
         tone="danger"

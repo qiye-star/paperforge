@@ -42,3 +42,7 @@ deploy/**/.env
 !**/.env.example
 **/.git/
 **/.DS_Store
+
+# 09c ui-audit：审计浏览器的配置目录与截图输出，只在本机用，运行中还会被浏览器锁住。
+frontend/tools/ui-audit/.profile/
+frontend/tools/ui-audit/out/

@@ -10,6 +10,8 @@
  *    整卷 `vision_single` → 「未检测到可用文字层，已降级为纯视觉识别，全部题目需人工确认」且
  *    解析模式读作「纯视觉」。
  * 3. **缩放 ±8（55~120）派发 `SET_ZOOM`；批量采纳先确认再派发一条 `ADOPT_ALL`，且不发请求**。
+ *    09c：两路批量采纳收进「采纳全部…」按钮的小菜单——先点开菜单再点 `[data-batch-adopt]`；确认框是
+ *    `useConfirm` 的「采纳全部」对话框。组件拆成 `ReviewStatusMeta` + `ReviewStatusActions`，这里两个一起挂。
  * 4. **「更多」菜单的两处门槛**：`导入答案` **没有**"已入库 > 0"这条客户端门槛（规格里没有）；
  *    `全部标记为已入库` 有待入库题才可点，点了只回调、不发请求（批量落库是 T18 的编排）。
  *
@@ -17,10 +19,13 @@
  * 同源），所以用例直接构造 stats——不需要题目夹具。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement, type Dispatch } from "react";
+import { act, createElement, Fragment, type Dispatch, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { domMax } from "motion/react";
+import { UiProviders } from "@jianti/ui";
+import { cancelIn, confirmIn, dialogByTitle } from "@jianti/ui/test-utils";
 
-import { ReviewStatusBar } from "./ReviewStatusBar";
+import { ReviewStatusActions, ReviewStatusMeta } from "./ReviewStatusBar";
 import type { ReviewAction, ReviewDocument, ReviewStats } from "./reviewMachine";
 
 function doc(contentKind: ReviewDocument["contentKind"]): ReviewDocument {
@@ -75,6 +80,20 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+function withUi(node: ReactNode) {
+  return createElement(UiProviders, { motionFeatures: domMax, children: node });
+}
+
+/** 点开「采纳全部…」菜单，再点其中一项。 */
+async function clickBatchAdopt(source: "text" | "vision") {
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>("[data-batch-adopt-menu]")!.click();
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>(`[role="menu"] [data-batch-adopt="${source}"]`)!.click();
+  });
+}
+
 async function render(
   documentFixture: ReviewDocument,
   statsFixture: ReviewStats,
@@ -89,9 +108,12 @@ async function render(
   const dispatch = extra.dispatch ?? vi.fn();
   await act(async () => {
     root.render(
-      createElement(ReviewStatusBar, {
-        document: documentFixture,
-        stats: statsFixture,
+      withUi(
+        createElement(
+          Fragment,
+          null,
+          createElement(ReviewStatusMeta, { document: documentFixture, stats: statsFixture }),
+          createElement(ReviewStatusActions, {
         zoom: extra.zoom ?? 82,
         dispatch: dispatch as Dispatch<ReviewAction>,
         onImportAnswers: vi.fn(),
@@ -100,7 +122,9 @@ async function render(
         onApproveAll: extra.onApproveAll ?? vi.fn(),
         busy: extra.busy,
         unapprovedCount: extra.unapprovedCount,
-      }),
+          }),
+        ),
+      ),
     );
   });
   return dispatch;
@@ -115,7 +139,7 @@ function menuButton(text: string): HTMLButtonElement {
   return button;
 }
 
-describe("ReviewStatusBar", () => {
+describe("ReviewStatusMeta / ReviewStatusActions", () => {
   it("含答案 + 双路：文案与统计行严格按规格渲染", async () => {
     await render(doc("with_answers"), stats());
 
@@ -172,28 +196,60 @@ describe("ReviewStatusBar", () => {
 
   it("批量采纳：先确认，确认后派发一条 ADOPT_ALL，且不发任何网络请求", async () => {
     const dispatch = vi.fn();
-    const confirmMock = vi.fn((_message?: string) => false);
-    vi.stubGlobal("confirm", confirmMock);
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
     await render(doc("with_answers"), stats(), { dispatch });
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-batch-adopt="text"]')!.click();
-    });
-    expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(String(confirmMock.mock.calls[0]![0])).toContain("文字层");
+    await clickBatchAdopt("text");
+    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异字段统一采纳「文字层」的取值？");
+    await cancelIn("采纳全部");
     expect(dispatch).not.toHaveBeenCalled();
 
-    confirmMock.mockReturnValue(true);
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-batch-adopt="vision"]')!.click();
-    });
+    await clickBatchAdopt("vision");
+    await confirmIn("采纳全部");
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledWith({ type: "ADOPT_ALL", source: "vision" });
     // 批量落库是 T18 的保存编排，这里不逐题发请求。
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("「采纳全部…」菜单：打开时焦点在第一项，↑↓ 在两项间走且不外漏，Esc 收起并还焦点；忙碌时两项禁用", async () => {
+    await render(doc("with_answers"), stats());
+    const trigger = container.querySelector<HTMLButtonElement>("[data-batch-adopt-menu]")!;
+    await act(async () => {
+      trigger.click();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const item = (source: string) => container.querySelector<HTMLButtonElement>(`[role="menu"] [data-batch-adopt="${source}"]`)!;
+    expect(document.activeElement).toBe(item("text"));
+
+    const press = async (key: string) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      await act(async () => {
+        document.activeElement!.dispatchEvent(event);
+      });
+      return event;
+    };
+    const down = await press("ArrowDown");
+    expect(down.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(item("vision"));
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(item("text"));
+    await press("ArrowUp");
+    expect(document.activeElement).toBe(item("vision"));
+
+    await press("Escape");
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // 菜单开着时进入忙碌态：两项都禁用。
+    await act(async () => {
+      trigger.click();
+    });
+    await render(doc("with_answers"), stats(), { busy: true });
+    expect(item("text").disabled).toBe(true);
+    expect(item("vision").disabled).toBe(true);
   });
 
   it("「导入答案」不再以已入库题目数为门槛（0 道入库也能点）", async () => {
@@ -227,9 +283,8 @@ describe("ReviewStatusBar · 10e 视图菜单", () => {
   async function renderWithViewMenu(showConnectors: boolean, onToggleConnectors?: (next: boolean) => void) {
     await act(async () => {
       root.render(
-        createElement(ReviewStatusBar, {
-          document: doc("with_answers"),
-          stats: stats(),
+        withUi(
+          createElement(ReviewStatusActions, {
           zoom: 82,
           dispatch: vi.fn() as Dispatch<ReviewAction>,
           onImportAnswers: vi.fn(),
@@ -238,7 +293,8 @@ describe("ReviewStatusBar · 10e 视图菜单", () => {
           onApproveAll: vi.fn(),
           showConnectors,
           onToggleConnectors,
-        }),
+          }),
+        ),
       );
     });
   }

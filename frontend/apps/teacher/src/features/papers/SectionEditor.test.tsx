@@ -4,6 +4,7 @@
  * 删除（只剩一个时禁用）、添加、按预设重排（确认后）、保存为我的模板。纯 props-in / dispatch-out。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushMotion } from "@jianti/ui/test-utils";
 
 import { buttonByText, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
 import { makeSettings } from "./paperFixtures";
@@ -106,11 +107,12 @@ describe("SectionEditor", () => {
     dispatch.mockClear();
     await click(buttonByText(mounted.container, "按预设重排板块"));
     expect(dispatch).not.toHaveBeenCalled();
-    const dialog = document.querySelector('[role="dialog"]')!;
+    const dialog = document.querySelector('[role="dialog"],[role="alertdialog"]')!;
     expect(dialog.textContent).toContain("按预设重排板块");
     await click(buttonByText(dialog, "重排"));
     expect(dispatch).toHaveBeenCalledWith({ type: "resetSectionsToPreset" });
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await flushMotion();
+    expect(document.querySelector('[role="dialog"],[role="alertdialog"]')).toBeNull();
 
     await click(buttonByText(mounted.container, "保存为我的模板"));
     expect(onSaveAsTemplate).toHaveBeenCalled();

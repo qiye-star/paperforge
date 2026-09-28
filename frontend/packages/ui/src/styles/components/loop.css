@@ -1,0 +1,16 @@
+/* 09c §4.3 LoopMark */
+.ui-loop { display: block; flex: none; overflow: visible; }
+.ui-loop-stroke { fill: none; stroke-width: 6.5; stroke-linecap: round; stroke-linejoin: round; }
+.ui-loop.tone-primary .ui-loop-stroke { stroke: var(--primary); }
+.ui-loop.tone-primary rect { fill: var(--primary); }
+.ui-loop.tone-muted .ui-loop-stroke { stroke: var(--line-strong); }
+.ui-loop.tone-muted rect { fill: var(--line-strong); }
+.ui-loop.tone-current .ui-loop-stroke { stroke: currentColor; stroke-width: 9; }
+.ui-loop.tone-current rect { fill: currentColor; }
+.ui-loop.drawing .ui-loop-stroke { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ui-loopdraw 1.6s var(--ease-in-out) infinite; }
+.ui-loop.draw-once .ui-loop-stroke { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ui-draw .6s var(--ease-out) forwards; }
+@keyframes ui-loopdraw { 0% { stroke-dashoffset: 1; } 55% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1; } }
+@keyframes ui-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ui-loop.drawing .ui-loop-stroke, .ui-loop.draw-once .ui-loop-stroke { animation: none; stroke-dashoffset: 0; }
+}

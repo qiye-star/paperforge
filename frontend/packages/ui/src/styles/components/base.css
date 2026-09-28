@@ -1,0 +1,11 @@
+/* 09c §四：组件共用的小件——弹出层外框、菜单项、图标按钮、滚动锁 */
+html[data-scroll-lock] body, html[data-scroll-lock] .app-main { overflow: hidden; }
+.ui-pop { z-index: 60; min-width: 200px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-pop); transform-origin: top left; }
+.ui-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; }
+.ui-menu-item:hover, .ui-menu-item:focus-visible { background: var(--surface-2); outline: none; }
+.ui-menu-item[aria-checked="true"] { color: var(--primary); font-weight: 500; }
+.ui-menu-sep { height: 1px; margin: 4px 6px; background: var(--line-2); }
+.ui-icon-btn { width: 28px; height: 28px; display: inline-grid; place-items: center; flex: none; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
+.ui-icon-btn:hover { background: var(--surface-3); color: var(--text); }
+.ui-icon-btn[disabled] { opacity: .35; cursor: not-allowed; }
+.ui-icon-btn[disabled]:hover { background: transparent; color: var(--text-3); }

@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import { Search } from "lucide-react";
+import { Select } from "@jianti/ui";
 import { formatScore, presetByKey } from "@jianti/domain";
 import type { components } from "@jianti/api-client";
 
@@ -155,13 +156,7 @@ export function PaperTable({
       <div className="paper-table-toolbar">
         <SearchField value={state.q} onCommit={onSearch} />
         <label className="paper-sort">
-          <select aria-label="排序" value={state.sort} onChange={(event) => onSort(event.target.value as LibrarySort)}>
-            {SORT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          <Select variant="sm" ariaLabel="排序" value={state.sort} onChange={onSort} options={SORT_OPTIONS} />
         </label>
         <span className="paper-table-spacer" />
         <div className="paper-view-switch" role="group" aria-label="视图">

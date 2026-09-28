@@ -13,7 +13,9 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
 import { createQueryClient } from "@jianti/api-client";
 
-import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
+import { expectSelectValue, findSelect, flushMotion, pickOption, readOptions } from "@jianti/ui/test-utils";
+
+import { buttonByText, click, createMount, typeInto, type Mounted } from "../settings/shared/domTestUtils";
 import { makeFolder, makeLibrary, makePaper, makeSummary, type PaperLibrary } from "./libraryFixtures";
 import { PaperLibraryPage } from "./PaperLibraryPage";
 
@@ -147,7 +149,8 @@ const tree = () => q('nav[aria-label="试卷文件夹"]')!;
 const details = () => q('aside[aria-label="试卷详情"]')!;
 const rowTitles = () => qa(".paper-row .paper-row-title").map((element) => element.textContent);
 const row = (id: string) => q(`.paper-row[data-paper-id="${id}"]`);
-const dialog = () => q('[role="dialog"]');
+// 卷库自己的对话框（LibraryDialogFrame）是 role=dialog；09c 起确认框用 `@jianti/ui` 的 ConfirmDialog（role=alertdialog，挂在 body）。
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"],[role="alertdialog"]');
 
 function treeButton(label: string): HTMLButtonElement | undefined {
   return [...tree().querySelectorAll<HTMLButtonElement>(".paper-folder-item")].find((button) =>
@@ -298,7 +301,7 @@ describe("PaperLibraryPage——页眉、文件夹树与列表", () => {
 
   it("排序下拉与列表 / 网格切换写 URL", async () => {
     await renderPage();
-    await chooseOption(q('select[aria-label="排序"]'), "questions");
+    await pickOption("排序", "题数", mounted.container);
     expect(params().get("sort")).toBe("questions");
     expect(rowTitles()).toEqual(["开学摸底 · 英语", "九年级数学期中复习卷", "文言文阅读专项练习", "方程与不等式周测"]);
 
@@ -429,20 +432,20 @@ describe("PaperLibraryPage——选中与详情", () => {
     await renderPage("/papers?paper=p-1");
     on("PATCH", "/api/papers/p-1", () => jsonResponse(makeSummary({ id: "p-1", folderId: "f-mid" })));
     await click(buttonByText(details(), "移动到…"));
-    const select = dialog()!.querySelector("select")!;
-    expect([...select.options].map((option) => option.textContent)).toEqual([
+    const select = findSelect("移动到", dialog()!);
+    expect(await readOptions(select)).toEqual([
       "未归档",
       "九年级上",
       "九年级上 / 单元测试",
       "九年级上 / 期中复习",
       "专项练习",
     ]);
-    expect(select.value).toBe("f-unit");
+    expectSelectValue(select, "九年级上 / 单元测试");
 
     on("GET", "/api/paper-library", () =>
       jsonResponse(library({ papers: PAPERS.map((paper) => (paper.id === "p-1" ? { ...paper, folderId: "f-mid" } : paper)) })),
     );
-    await chooseOption(select, "f-mid");
+    await pickOption(select, "九年级上 / 期中复习");
     await click(buttonByText(dialog()!, "移动"));
     await waitFor(() => libraryCalls().length === 2, "移动后重新请求");
     expect(callsTo("PATCH", "/api/papers/p-1")[0]!.body).toEqual({ folderId: "f-mid" });
@@ -461,6 +464,7 @@ describe("PaperLibraryPage——选中与详情", () => {
     expect(callsTo("DELETE", "/api/papers/p-1")).toHaveLength(1);
     await waitFor(() => row("p-1") === null, "列表里没有了");
     expect(params().has("paper")).toBe(false);
+    await flushMotion();
     expect(dialog()).toBeNull();
   });
 
@@ -545,9 +549,9 @@ describe("PaperLibraryPage——文件夹操作", () => {
     await renderPage();
     on("PATCH", "/api/paper-folders/f-g9", () => jsonResponse(makeFolder({ id: "f-g9", parentId: "f-special" })));
     await click(q('button[aria-label="移动文件夹 九年级上"]'));
-    const select = dialog()!.querySelector("select")!;
-    expect([...select.options].map((option) => option.textContent)).toEqual(["根目录", "专项练习"]);
-    await chooseOption(select, "f-special");
+    const select = findSelect("移动到", dialog()!);
+    expect(await readOptions(select)).toEqual(["根目录", "专项练习"]);
+    await pickOption(select, "专项练习");
     await click(buttonByText(dialog()!, "移动"));
     await waitFor(() => libraryCalls().length === 2, "移动后重新请求");
     expect(callsTo("PATCH", "/api/paper-folders/f-g9")[0]!.body).toEqual({ parentId: "f-special" });
@@ -564,6 +568,7 @@ describe("PaperLibraryPage——文件夹操作", () => {
     expect(libraryCalls()).toHaveLength(1);
 
     await click(buttonByText(dialog()!, "取消"));
+    await flushMotion();
     on("DELETE", "/api/paper-folders/f-special", () => jsonResponse(null, 204));
     await click(treeButton("专项练习"));
     await click(q('button[aria-label="删除文件夹 专项练习"]'));

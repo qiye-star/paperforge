@@ -1,14 +1,15 @@
 /**
- * `/settings/models` 模型配置页（docs/rebuild/10c §3.1）。
+ * `/settings/models` 模型配置页（docs/rebuild/10c §3.1，09c §9.2）。
  *
- * 左边是配置卡片列表，右边是编辑面板（新增向导 / 编辑表单 / 保存成功后的「立即测试连接」）。
+ * 左边是配置卡片列表（两列铺满），「添加模型」「编辑」在右侧 `Sheet` 里打开 `ProfileEditor`。
  * 角色（`useActiveTenantRole`）只决定**显示**：学校管理员多一个「全校默认模型」和「使用范围」；
  * 权限的权威判断在服务端，越权照样按错误码提示。
  */
-import { useCallback, useMemo, useState } from "react";
-import { BarChart3, CheckCircle2, LoaderCircle, Plus, Wifi } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, LoaderCircle, Plus } from "lucide-react";
 import { Link } from "react-router";
 
+import { ConfirmDialog, Sheet, useConfirm, useToast } from "@jianti/ui";
 import {
   useActiveTenantRole,
   useDeleteModelProfile,
@@ -21,7 +22,6 @@ import {
   type ModelProfile,
 } from "@jianti/api-client";
 
-import { ConfirmDialog } from "../shared/ConfirmDialog";
 import { describeApiError, describedErrorText } from "../shared/errorMessages";
 import { DefaultModelSelect } from "./DefaultModelSelect";
 import type { EditorScope } from "./editorState";
@@ -30,11 +30,7 @@ import { ProfileEditor } from "./ProfileEditor";
 
 import "./models.css";
 
-type Panel =
-  | { kind: "idle" }
-  | { kind: "create" }
-  | { kind: "edit"; id: string }
-  | { kind: "saved"; profile: ModelProfile };
+type Panel = { kind: "idle" } | { kind: "create" } | { kind: "edit"; id: string };
 
 interface Notice {
   tone: "success" | "error";
@@ -53,6 +49,8 @@ function testFeedback(ok: boolean, message: string): CardFeedback {
 export function ModelSettingsPage() {
   const role = useActiveTenantRole();
   const isSchoolAdmin = role === "school_admin";
+  const confirm = useConfirm();
+  const toast = useToast();
 
   const profilesQuery = useModelProfiles();
   const presetsQuery = useModelPresets();
@@ -62,6 +60,7 @@ export function ModelSettingsPage() {
   const testProfile = useTestModelProfile();
 
   const [panel, setPanel] = useState<Panel>({ kind: "idle" });
+  const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<{ id: string; action: CardAction } | null>(null);
   const [feedback, setFeedback] = useState<{ id: string; value: CardFeedback } | null>(null);
@@ -74,15 +73,18 @@ export function ModelSettingsPage() {
   const presetById = useMemo(() => new Map<string, ModelPreset>(presets.map((preset) => [preset.id, preset])), [presets]);
 
   const loaded = !profilesQuery.isLoading && !profilesQuery.isError;
-  // 一条配置都没有时直接展开新增向导，不让老师先找按钮。
-  const effectivePanel: Panel = panel.kind === "idle" && loaded && profiles.length === 0 ? { kind: "create" } : panel;
+  // 一条配置都没有时直接展开新增向导，不让老师先找按钮——但只在刚进页面这一次自动展开：老师主动
+  // 关掉（放弃）之后，或者保存成功后配置列表还没刷新回来之前，都不能又把 Sheet 弹回来。
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (!autoOpenedRef.current && loaded && profiles.length === 0) {
+      autoOpenedRef.current = true;
+      setPanel({ kind: "create" });
+    }
+  }, [loaded, profiles.length]);
+  const editorOpen = panel.kind !== "idle";
   const editingProfile =
-    effectivePanel.kind === "edit" ? (profiles.find((profile) => profile.id === effectivePanel.id) ?? null) : null;
-  // 刚建好的配置在列表重取回来之前也要能「立即测试」，所以兜底用创建接口的返回值。
-  const savedProfile =
-    effectivePanel.kind === "saved"
-      ? (profiles.find((profile) => profile.id === effectivePanel.profile.id) ?? effectivePanel.profile)
-      : null;
+    panel.kind === "edit" ? (profiles.find((profile) => profile.id === panel.id) ?? null) : null;
 
   const logoFor = (profile: ModelProfile) =>
     (profile.presetId ? presetById.get(profile.presetId)?.logo : null) ?? null;
@@ -121,12 +123,7 @@ export function ModelSettingsPage() {
       onSuccess: () => {
         setPendingDelete(null);
         setNotice({ tone: "success", text: `已删除「${target.displayName}」，历史用量会保留。` });
-        setPanel((current) =>
-          (current.kind === "edit" && current.id === target.id) ||
-          (current.kind === "saved" && current.profile.id === target.id)
-            ? { kind: "idle" }
-            : current,
-        );
+        setPanel((current) => (current.kind === "edit" && current.id === target.id ? { kind: "idle" } : current));
       },
       onError: (error) => setDeleteError(describedErrorText(describeApiError(error))),
       onSettled: () => setBusy(null),
@@ -149,17 +146,29 @@ export function ModelSettingsPage() {
 
   function startCreate() {
     setNotice(null);
+    setDirty(false);
     setPanel({ kind: "create" });
   }
 
-  function handleSaved(profile: ModelProfile, mode: "create" | "edit") {
-    if (mode === "create") {
-      setFeedback(null);
-      setPanel({ kind: "saved", profile });
-      return;
+  async function guardedClose() {
+    if (dirty) {
+      const ok = await confirm({
+        title: "放弃未保存的修改？",
+        message: "关闭后这次填写的内容不会保存。",
+        confirmLabel: "放弃修改",
+        cancelLabel: "继续编辑",
+        tone: "danger",
+      });
+      if (!ok) return;
     }
-    setNotice({ tone: "success", text: `已保存「${profile.displayName}」的修改。` });
+    setDirty(false);
     setPanel({ kind: "idle" });
+  }
+
+  function handleSaved() {
+    setDirty(false);
+    setPanel({ kind: "idle" });
+    toast({ text: "已保存" });
   }
 
   const presetsProps = {
@@ -213,7 +222,7 @@ export function ModelSettingsPage() {
         />
       )}
 
-      <section className="model-manager model-manager-page" aria-label="模型配置列表和编辑器">
+      <section className="model-manager model-manager-page" aria-label="模型配置列表">
         <div className="model-manager-grid">
           <div className="profile-list model-profile-list">
             {profilesQuery.isLoading && (
@@ -230,7 +239,7 @@ export function ModelSettingsPage() {
               </div>
             )}
             {loaded && profiles.length === 0 && (
-              <div className="usage-empty">还没有模型配置。在右侧选一个服务商开始添加，识题需要至少一条可用的配置。</div>
+              <div className="usage-empty">还没有模型配置。点上方「添加模型」开始添加，识题需要至少一条可用的配置。</div>
             )}
             {profiles.map((profile) => (
               <ProfileCard
@@ -245,6 +254,7 @@ export function ModelSettingsPage() {
                 onTest={() => runTest(profile)}
                 onEdit={() => {
                   setNotice(null);
+                  setDirty(false);
                   setPanel({ kind: "edit", id: profile.id });
                 }}
                 onToggleEnabled={() => toggleEnabled(profile)}
@@ -255,53 +265,44 @@ export function ModelSettingsPage() {
               />
             ))}
           </div>
-
-          <div className="model-editor-column">
-            {effectivePanel.kind === "create" && (
-              <ProfileEditor
-                key="create"
-                profile={null}
-                {...presetsProps}
-                onCancel={profiles.length > 0 ? () => setPanel({ kind: "idle" }) : undefined}
-                onSaved={handleSaved}
-              />
-            )}
-            {editingProfile && (
-              <ProfileEditor
-                key={`edit:${editingProfile.id}`}
-                profile={editingProfile}
-                {...presetsProps}
-                onCancel={() => setPanel({ kind: "idle" })}
-                onSaved={handleSaved}
-              />
-            )}
-            {savedProfile && (
-              <SavedPanel
-                profile={savedProfile}
-                testing={busy !== null && busy.id === savedProfile.id && busy.action === "test"}
-                feedback={feedback?.id === savedProfile.id ? feedback.value : null}
-                onTest={() => runTest(savedProfile)}
-                onAddAnother={startCreate}
-                onDone={() => setPanel({ kind: "idle" })}
-              />
-            )}
-            {(effectivePanel.kind === "idle" || (effectivePanel.kind === "edit" && !editingProfile)) && (
-              <div className="card model-editor model-idle-panel">
-                <h3>添加或编辑模型</h3>
-                <p>点左侧卡片上的「编辑」修改一条配置，或添加一个新的识题模型。</p>
-                <button className="btn btn-primary" type="button" onClick={startCreate}>
-                  <Plus size={15} /> 添加模型
-                </button>
-              </div>
-            )}
-          </div>
         </div>
       </section>
+
+      <Sheet
+        open={editorOpen}
+        onClose={() => void guardedClose()}
+        width={560}
+        minWidth={480}
+        maxWidth={720}
+        title={panel.kind === "create" ? "添加模型" : "编辑模型"}
+        className="model-editor-sheet"
+      >
+        {panel.kind === "create" && (
+          <ProfileEditor
+            key="create"
+            profile={null}
+            {...presetsProps}
+            onCancel={() => void guardedClose()}
+            onSaved={handleSaved}
+            onDirtyChange={setDirty}
+          />
+        )}
+        {editingProfile && (
+          <ProfileEditor
+            key={`edit:${editingProfile.id}`}
+            profile={editingProfile}
+            {...presetsProps}
+            onCancel={() => void guardedClose()}
+            onSaved={handleSaved}
+            onDirtyChange={setDirty}
+          />
+        )}
+      </Sheet>
 
       <ConfirmDialog
         open={pendingDelete !== null}
         title="删除这个模型配置？"
-        description={pendingDelete ? <p>「{pendingDelete.displayName}」删除后不能恢复，已保存的 API Key 也会一并删除。</p> : null}
+        message={pendingDelete ? `「${pendingDelete.displayName}」删除后不能恢复，已保存的 API Key 也会一并删除。` : undefined}
         note="历史用量会保留，仍可在「用量与费用」里查看。"
         confirmLabel="删除"
         tone="danger"
@@ -310,48 +311,6 @@ export function ModelSettingsPage() {
         onConfirm={confirmDelete}
         onCancel={cancelDelete}
       />
-    </div>
-  );
-}
-
-function SavedPanel({
-  profile,
-  testing,
-  feedback,
-  onTest,
-  onAddAnother,
-  onDone,
-}: {
-  profile: ModelProfile;
-  testing: boolean;
-  feedback: CardFeedback | null;
-  onTest: () => void;
-  onAddAnother: () => void;
-  onDone: () => void;
-}) {
-  return (
-    <div className="card model-editor model-saved-panel" role="status">
-      <div className="model-saved-head">
-        <CheckCircle2 size={22} />
-        <div>
-          <h3>已加密保存</h3>
-          <p>「{profile.displayName}」已可在上传工作台的「识题模型」里选择。</p>
-        </div>
-      </div>
-      <button className="btn btn-primary" type="button" disabled={testing || !profile.enabled} onClick={onTest}>
-        {testing ? <LoaderCircle className="spin" size={15} /> : <Wifi size={15} />}
-        立即测试连接
-      </button>
-      <p className="field-hint">会发送一张小图，产生极少费用。</p>
-      {feedback && <p className={`model-card-feedback ${feedback.tone}`}>{feedback.text}</p>}
-      <div className="model-saved-actions">
-        <button className="btn" type="button" onClick={onAddAnother}>
-          <Plus size={14} /> 再添加一个
-        </button>
-        <button className="btn btn-ghost" type="button" onClick={onDone}>
-          完成
-        </button>
-      </div>
     </div>
   );
 }

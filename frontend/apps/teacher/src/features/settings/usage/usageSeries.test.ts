@@ -4,7 +4,6 @@ import { profileSummary, usageSummary } from "./testFixtures";
 import {
   ALL_PROFILES,
   buildChart,
-  CHART_COLORS,
   colorMap,
   filteredTotals,
   monthDates,
@@ -17,6 +16,9 @@ import {
   summarizeTotals,
   visibleItems,
 } from "./usageSeries";
+
+/** 配色测试专用调色板：只验证「按顺序分配、超出循环」的行为，不依赖真实颜色值。 */
+const TEST_PALETTE = ["p0c", "p1c", "p2c", "p3c", "p4c", "p5c"];
 
 const alpha = profileSummary({
   profileKey: "p-alpha",
@@ -171,17 +173,17 @@ describe("buildChart", () => {
 describe("配色", () => {
   it("按服务端顺序分配，超过 6 个循环", () => {
     const many = Array.from({ length: 8 }, (_, index) => profileSummary({ profileKey: `p${index}` }));
-    const colors = colorMap(many);
-    expect(colors.get("p0")).toBe(CHART_COLORS[0]);
-    expect(colors.get("p5")).toBe(CHART_COLORS[5]);
-    expect(colors.get("p6")).toBe(CHART_COLORS[0]);
+    const colors = colorMap(many, TEST_PALETTE);
+    expect(colors.get("p0")).toBe(TEST_PALETTE[0]);
+    expect(colors.get("p5")).toBe(TEST_PALETTE[5]);
+    expect(colors.get("p6")).toBe(TEST_PALETTE[0]);
   });
 
   it("筛选与指标切换不改变某个模型的颜色", () => {
-    const all = buildChart(summary, ALL_PROFILES, "tokens");
-    const onlyBeta = buildChart(summary, "p-beta", "cost");
+    const all = buildChart(summary, ALL_PROFILES, "tokens", colorMap(summary.items, TEST_PALETTE));
+    const onlyBeta = buildChart(summary, "p-beta", "cost", colorMap(summary.items, TEST_PALETTE));
     expect(onlyBeta.series[0]?.color).toBe(all.series[1]?.color);
-    expect(onlyBeta.series[0]?.color).toBe(CHART_COLORS[1]);
+    expect(onlyBeta.series[0]?.color).toBe(TEST_PALETTE[1]);
   });
 });
 

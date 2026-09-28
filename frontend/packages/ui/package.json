@@ -3,27 +3,36 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "sideEffects": ["**/*.css"],
   "exports": {
     ".": "./src/index.ts",
-    "./styles/globals.css": "./src/styles/globals.css"
+    "./styles/globals.css": "./src/styles/globals.css",
+    "./test-utils": "./src/test-utils/index.ts"
   },
   "scripts": {
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@jianti/domain": "workspace:*",
     "katex": "^0.16.11",
-    "lucide-react": "^0.468.0"
+    "lucide-react": "^0.468.0",
+    "motion": "^13.4.4"
   },
   "peerDependencies": {
     "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "react-router": "^7.0.1"
   },
   "devDependencies": {
     "@types/katex": "^0.16.7",
     "@types/react": "^19.0.1",
+    "@types/react-dom": "^19.3.0",
+    "happy-dom": "^15.11.7",
     "react": "^19.0.0",
+    "react-dom": "^19.3.0",
     "react-router": "^7.0.1",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.9"
   }
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   BANK_PAGE_SIZE,
+  activeFilterCount,
   UNFILED,
   UNSET,
   bankEmptyReason,
@@ -62,30 +63,33 @@ describe("parseBankUrl", () => {
     expect(parseBankUrl(params(`page=${raw}`)).page).toBe(expected);
   });
 
-  it("grade/region/textbook 三选一解析成 smart，value 可以是 UNSET 哨兵", () => {
-    expect(parseBankUrl(params("grade=高一")).smart).toEqual({ dimension: "grade", value: "高一" });
+  it("region/textbook 二选一解析成 smart，grade 是独立参数；value 可以是 UNSET 哨兵", () => {
+    expect(parseBankUrl(params("grade=高一"))).toMatchObject({ grade: "高一" });
+    expect(parseBankUrl(params("grade=高一")).smart).toBeUndefined();
     expect(parseBankUrl(params("region=华东")).smart).toEqual({ dimension: "region", value: "华东" });
     expect(parseBankUrl(params("textbook=人教版")).smart).toEqual({ dimension: "textbook", value: "人教版" });
-    expect(parseBankUrl(params(`grade=${UNSET}`)).smart).toEqual({ dimension: "grade", value: UNSET });
+    expect(parseBankUrl(params(`grade=${UNSET}`)).grade).toBe(UNSET);
+    expect(parseBankUrl(params(`region=${UNSET}`)).smart).toEqual({ dimension: "region", value: UNSET });
   });
 
-  it("同时出现多个 smart 维度参数时取第一个出现的", () => {
-    expect(parseBankUrl(params("region=华东&grade=高一")).smart).toEqual({
+  it("同时出现多个 smart 维度参数时取第一个出现的；grade 不参与抢占", () => {
+    expect(parseBankUrl(params("region=华东&textbook=人教版")).smart).toEqual({
       dimension: "region",
       value: "华东",
     });
-    expect(parseBankUrl(params("grade=高一&textbook=人教版")).smart).toEqual({
-      dimension: "grade",
-      value: "高一",
+    expect(parseBankUrl(params("grade=高一&textbook=人教版"))).toMatchObject({
+      grade: "高一",
+      smart: { dimension: "textbook", value: "人教版" },
     });
   });
 
-  it("folderId 与 smart 同时出现时二者互斥：保留 folderId，丢掉 smart（规格 §1.3 的 URL 形状示例）", () => {
-    const state = parseBankUrl(params("q=三角函数&type=single&folderId=xxx&grade=高一&page=2"));
+  it("folderId 与 smart 同时出现时二者互斥：保留 folderId，丢掉 smart（规格 §1.3 的 URL 形状示例）；grade 照留", () => {
+    const state = parseBankUrl(params("q=三角函数&type=single&folderId=xxx&region=华东&grade=高一&page=2"));
     expect(state).toEqual({
       q: "三角函数",
       type: "single",
       folderId: "xxx",
+      grade: "高一",
       page: 2,
       view: "list",
     });
@@ -139,7 +143,8 @@ describe("toSearchParams", () => {
       { q: "", page: 1, view: "list" },
       { q: "三角函数", type: "multiple", page: 3, view: "tiles" },
       { q: "", folderId: "folder-1", page: 1, view: "list" },
-      { q: "", smart: { dimension: "grade", value: UNSET }, page: 1, view: "list" },
+      { q: "", grade: UNSET, page: 1, view: "list" },
+      { q: "", folderId: "folder-1", grade: "七年级", page: 1, view: "list" },
       { q: "", answerStatus: "present", tag: "标签", documentId: "doc-9", page: 5, view: "list" },
     ];
     for (const state of states) {
@@ -172,7 +177,7 @@ describe("patchBankUrl", () => {
   });
 
   it("设置 folderId 时清掉 smart", () => {
-    const withSmart: BankUrlState = { q: "", smart: { dimension: "grade", value: "高一" }, page: 1, view: "list" };
+    const withSmart: BankUrlState = { q: "", smart: { dimension: "textbook", value: "人教版" }, page: 1, view: "list" };
     const next = patchBankUrl(withSmart, { folderId: "folder-1" });
     expect(next.folderId).toBe("folder-1");
     expect(next.smart).toBeUndefined();
@@ -228,14 +233,43 @@ describe("toBankFilters", () => {
     });
   });
 
-  it("smart 按维度落到 grade / region / textbook 之一，UNSET 哨兵原样透传", () => {
+  it("smart 按维度落到 region / textbook 之一，grade 独立透传，UNSET 哨兵原样透传", () => {
     const base: BankUrlState = { q: "", page: 1, view: "list" };
-    expect(toBankFilters({ ...base, smart: { dimension: "grade", value: "高一" } }, scope)).toMatchObject({ grade: "高一" });
+    expect(toBankFilters({ ...base, grade: "高一" }, scope)).toMatchObject({ grade: "高一" });
     expect(toBankFilters({ ...base, smart: { dimension: "region", value: "浙江" } }, scope)).toMatchObject({ region: "浙江" });
     const unsetTextbook = toBankFilters({ ...base, smart: { dimension: "textbook", value: UNSET } }, scope);
     expect(unsetTextbook).toMatchObject({ textbook: UNSET });
     expect(unsetTextbook).not.toHaveProperty("grade");
     expect(unsetTextbook).not.toHaveProperty("region");
+  });
+
+  it("grade 是独立参数：与 folderId / smart 都能组合，改它会回到第 1 页", () => {
+    const state = parseBankUrl(new URLSearchParams("folderId=f1&grade=七年级&page=3"));
+    expect(state).toMatchObject({ folderId: "f1", grade: "七年级", page: 3 });
+    expect(toBankFilters(state, { subject: "语文", stage: "middle" })).toMatchObject({ folderId: "f1", grade: "七年级" });
+    const withRegion = parseBankUrl(new URLSearchParams("region=浙江&grade=__unset__"));
+    expect(toBankFilters(withRegion, { subject: "语文", stage: "middle" })).toMatchObject({ region: "浙江", grade: UNSET });
+    expect(patchBankUrl(state, { grade: "八年级" }).page).toBe(1);
+    expect(toSearchParams(patchBankUrl(state, { grade: undefined })).has("grade")).toBe(false);
+  });
+
+  it("edit 参数往返，改它不重置页码，也不进请求", () => {
+    const state = parseBankUrl(new URLSearchParams("page=2&edit=q-1"));
+    expect(state.edit).toBe("q-1");
+    expect(patchBankUrl(state, { edit: "q-2" }).page).toBe(2);
+    expect(toSearchParams(state).get("edit")).toBe("q-1");
+    expect(toBankFilters(state, { subject: "语文", stage: "middle" })).not.toHaveProperty("edit");
+  });
+
+  it("空的 grade= 解析成 undefined（不算一项筛选，也不写回 URL）", () => {
+    const state = parseBankUrl(new URLSearchParams("grade="));
+    expect(state.grade).toBeUndefined();
+    expect(activeFilterCount(state)).toBe(0);
+    expect(toSearchParams(state).has("grade")).toBe(false);
+  });
+
+  it("activeFilterCount 计入年级", () => {
+    expect(activeFilterCount(parseBankUrl(new URLSearchParams("q=函数&grade=七年级&type=fill")))).toBe(3);
   });
 
   it("folderId 透传，含未分类哨兵 UNFILED", () => {
@@ -268,14 +302,16 @@ describe("bankEmptyReason", () => {
     expect(bankEmptyReason({ ...base, folderId: "" })).toBe("filtered");
   });
 
-  it("有任一检索条件（关键词 / 题型 / 标签 / 来源 / 答案 / 智能目录）→ filtered，哪怕同时在文件夹里", () => {
+  it("有任一检索条件（关键词 / 题型 / 标签 / 来源 / 答案 / 年级 / 智能目录）→ filtered，哪怕同时在文件夹里", () => {
     const inFolder: BankUrlState = { ...base, folderId: "folder-1" };
     expect(bankEmptyReason({ ...inFolder, q: "函数" })).toBe("filtered");
     expect(bankEmptyReason({ ...inFolder, type: "single" })).toBe("filtered");
     expect(bankEmptyReason({ ...inFolder, tag: "期中" })).toBe("filtered");
     expect(bankEmptyReason({ ...inFolder, documentId: "doc-1" })).toBe("filtered");
     expect(bankEmptyReason({ ...inFolder, answerStatus: "missing" })).toBe("filtered");
-    expect(bankEmptyReason({ ...base, smart: { dimension: "grade", value: "高一" } })).toBe("filtered");
+    // 09c：grade 从智能目录里拿出来成了独立筛选，两者都算检索条件。
+    expect(bankEmptyReason({ ...inFolder, grade: "高一" })).toBe("filtered");
+    expect(bankEmptyReason({ ...base, smart: { dimension: "region", value: "浙江" } })).toBe("filtered");
   });
 
   it("只有空白 / 空串的条件不算检索条件", () => {

@@ -7,6 +7,7 @@
  */
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, FolderInput, Pencil, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@jianti/ui";
 import {
   useCreatePaperFolder,
   useDeletePaperFolder,
@@ -14,7 +15,6 @@ import {
   type components,
 } from "@jianti/api-client";
 
-import { ConfirmDialog } from "../settings/shared/ConfirmDialog";
 import type { LibraryState } from "./libraryUrl";
 import { MoveDialog, type MoveTarget } from "./MoveDialog";
 import { NameDialog } from "./NameDialog";
@@ -201,7 +201,7 @@ export function PaperFolderTree({ folders, papers, current, onSelect, onFolderDe
       <ConfirmDialog
         open={dialog?.kind === "delete"}
         title="删除文件夹"
-        description={dialog?.kind === "delete" ? `删除文件夹“${dialog.folder.name}”？只能删除空文件夹。` : undefined}
+        message={dialog?.kind === "delete" ? `删除文件夹“${dialog.folder.name}”？只能删除空文件夹。` : undefined}
         confirmLabel="删除"
         tone="danger"
         pending={deleteFolder.isPending}

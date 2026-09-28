@@ -9,6 +9,7 @@
  */
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
+import { ConfirmDialog } from "@jianti/ui";
 import {
   useCopyPaper,
   useDeletePaper,
@@ -18,7 +19,6 @@ import {
 } from "@jianti/api-client";
 import { buildPaperSheetModel, formatScore, presetByKey, stageLabel, type DraftItem } from "@jianti/domain";
 
-import { ConfirmDialog } from "../settings/shared/ConfirmDialog";
 import { MoveDialog, type MoveTarget } from "./MoveDialog";
 import { NameDialog } from "./NameDialog";
 import { PaperSheet } from "./PaperSheet";
@@ -196,7 +196,7 @@ function Details({ summary, folders, onSelect, onDeleted }: PaperDetailsPanelPro
       <ConfirmDialog
         open={dialog === "delete"}
         title="删除试卷"
-        description={`永久删除试卷“${summary.title}”？此操作无法撤销。`}
+        message={`永久删除试卷“${summary.title}”？此操作无法撤销。`}
         note="题库里的题目不受影响。"
         confirmLabel="删除"
         tone="danger"

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 
+import { Select, type SelectOption } from "@jianti/ui";
 import { ApiError, useUsageRecords, type UsagePurpose, type UsageRecord } from "@jianti/api-client";
 
 import { exactNumber, money, monthLabel, PURPOSE_OPTIONS, purposeLabel, recordTime } from "./format";
@@ -61,6 +62,11 @@ export function UsageRecordsTable({ month, modelProfileId, unfilterableProfile, 
   const pagination = query.data?.pagination;
   const total = pagination?.total ?? 0;
   const pageCount = Math.max(1, pagination?.pageCount ?? 1);
+  const NO_PURPOSE = "";
+  const purposeOptions: SelectOption[] = [
+    { value: NO_PURPOSE, label: "全部用途" },
+    ...PURPOSE_OPTIONS.map((option) => ({ value: option, label: purposeLabel(option) })),
+  ];
 
   return (
     <section className="card usage-section usage-records-panel" aria-labelledby="usage-records-heading">
@@ -73,21 +79,16 @@ export function UsageRecordsTable({ month, modelProfileId, unfilterableProfile, 
             {unfilterableProfile ? " · 已删除的配置无法单独筛选，下表显示全部模型" : ""}
           </p>
         </div>
-        <select
-          aria-label="筛选用途"
+        <Select
+          variant="sm"
+          ariaLabel="筛选用途"
           value={purpose}
-          onChange={(event) => {
-            setPurpose(event.target.value as UsagePurpose | "");
+          options={purposeOptions}
+          onChange={(value) => {
+            setPurpose(value as UsagePurpose | "");
             setPage(1);
           }}
-        >
-          <option value="">全部用途</option>
-          {PURPOSE_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {purposeLabel(option)}
-            </option>
-          ))}
-        </select>
+        />
       </div>
 
       {query.isPending ? (

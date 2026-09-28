@@ -12,8 +12,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, Fragment, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+import { createUiMount, expectSelectValue, type UiMounted } from "@jianti/ui/test-utils";
 
 import type {
   ConfirmOriginalUploadResult,
@@ -97,24 +98,20 @@ function wiringDeps(): {
 }
 
 let container: HTMLDivElement;
-let root: Root;
+let mounted: UiMounted;
 let queryClient: QueryClient;
 const runRef: { current: Promise<unknown> | null } = { current: null };
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  // 09c：Select 替换原生 <select>，挂载改用 createUiMount（UiProviders + motion 特性）。
+  mounted = createUiMount();
+  container = mounted.container;
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   runRef.current = null;
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  container.remove();
+  await mounted.unmount();
   vi.clearAllMocks();
 });
 
@@ -156,22 +153,19 @@ describe("面板显示哪个模型，入队就用哪个（findings fix round 2�
   it("入队请求体里的 profileId 就是面板显示的那一个", async () => {
     const { deps, queueDocument } = wiringDeps();
 
-    await act(async () => {
-      root.render(
-        createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          createElement(Harness, {
-            profiles: [profile("p1", "主力模型"), profile("p2", "备用模型")],
-            deps,
-          }),
-        ),
-      );
-    });
+    await mounted.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(Harness, {
+          profiles: [profile("p1", "主力模型"), profile("p2", "备用模型")],
+          deps,
+        }),
+      ),
+    );
 
-    // 没有显式选择时面板显示第一个已启用配置。
-    const select = container.querySelector<HTMLSelectElement>("select");
-    expect(select?.value).toBe("p1");
+    // 没有显式选择时面板显示第一个已启用配置（p1「主力模型」）。
+    expectSelectValue("识题模型", "主力模型", container);
 
     await act(async () => {
       container.querySelector<HTMLButtonElement>("#start")?.click();
@@ -180,7 +174,7 @@ describe("面板显示哪个模型，入队就用哪个（findings fix round 2�
 
     expect(queueDocument).toHaveBeenCalledTimes(1);
     const [, body] = queueDocument.mock.calls[0]!;
-    expect(body.profileId).toBe(select?.value);
+    // 面板显示「主力模型」= p1，入队用的也是 p1。
     expect(body.profileId).toBe("p1");
   });
 });

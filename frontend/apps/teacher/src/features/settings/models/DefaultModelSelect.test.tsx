@@ -3,9 +3,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 
+import { findSelect, pickOption, readOptions } from "@jianti/ui/test-utils";
 import type { ModelProfile } from "@jianti/api-client";
 
-import { chooseOption, createMount, type Mounted } from "../shared/domTestUtils";
+import { click, createMount, type Mounted } from "../shared/domTestUtils";
 import { DefaultModelSelect } from "./DefaultModelSelect";
 import { makeProfile } from "./testFixtures";
 
@@ -35,35 +36,37 @@ async function renderSelect(canEdit: boolean, defaultProfileId: string | null = 
 describe("学校管理员", () => {
   it("选项只有「不指定」+ 已启用的本校共享 / 平台配置", async () => {
     await renderSelect(true);
-    const options = [...mounted.container.querySelectorAll("option")];
-    expect(options.map((option) => option.value)).toEqual(["", "platform-1", "tenant-1"]);
-    expect(options[0]?.textContent).toBe("不指定");
-    expect(options[1]?.textContent).toBe("平台 GPT（平台提供）");
+    const options = await readOptions("全校默认模型", mounted.container);
+    expect(options).toEqual(["不指定", "平台 GPT（平台提供）", "本校 Qwen（本校共享）"]);
   });
 
   it("改选即回调；选「不指定」回调 null", async () => {
     const { onChange } = await renderSelect(true, "tenant-1");
-    const select = mounted.container.querySelector("select");
-    expect(select?.value).toBe("tenant-1");
+    const trigger = findSelect("全校默认模型", mounted.container);
+    expect(trigger.querySelector(".ui-select-value")?.textContent).toBe("本校 Qwen（本校共享）");
 
-    await chooseOption(select, "platform-1");
+    await pickOption(trigger, "平台 GPT（平台提供）", mounted.container);
     expect(onChange).toHaveBeenLastCalledWith("platform-1");
-    await chooseOption(select, "");
+    await pickOption(trigger, "不指定", mounted.container);
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
 
   it("当前默认已停用时仍保留成一个不可选的选项", async () => {
     await renderSelect(true, "tenant-off");
-    const stale = mounted.container.querySelector<HTMLOptionElement>('option[value="tenant-off"]');
-    expect(stale?.disabled).toBe(true);
-    expect(stale?.textContent).toContain("已停用");
+    const trigger = findSelect("全校默认模型", mounted.container);
+    await click(trigger);
+    const stale = [...document.querySelectorAll('[role="option"]')].find((option) =>
+      option.textContent?.includes("已停用"),
+    );
+    expect(stale?.getAttribute("aria-disabled")).toBe("true");
+    expect(stale?.textContent).toContain("本校停用（已停用）");
   });
 });
 
 describe("教师", () => {
   it("没有任何控件；有默认时只给一行只读说明", async () => {
     await renderSelect(false, "tenant-1");
-    expect(mounted.container.querySelector("select")).toBeNull();
+    expect(document.body.querySelector('button[aria-haspopup="listbox"]')).toBeNull();
     expect(mounted.container.textContent).toContain("全校默认模型：本校 Qwen");
   });
 

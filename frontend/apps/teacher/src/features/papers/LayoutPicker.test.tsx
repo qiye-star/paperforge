@@ -4,6 +4,7 @@
  * 「预设」四项 +「我的模板」（按试卷学科 / 学段取）；选中回调；模板行尾「删除」确认后才删。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { confirmIn, dialogByTitle, flushMotion, queryDialog } from "@jianti/ui/test-utils";
 
 import { buttonByText, click, createMount, type Mounted } from "../settings/shared/domTestUtils";
 import { LayoutPicker } from "./LayoutPicker";
@@ -98,10 +99,12 @@ describe("LayoutPicker", () => {
     await renderPicker();
     await click(buttonByText(menu(), "删除"));
     expect(h.remove).not.toHaveBeenCalled();
-    const dialog = document.querySelector('[role="dialog"]')!;
+    // 09c：确认框换成 `@jianti/ui` 的 ConfirmDialog（role=alertdialog，确认键 data-dialog-confirm，关闭有离场动画）。
+    const dialog = dialogByTitle("删除模板");
     expect(dialog.textContent).toContain("删除模板「周测模板」？");
-    await click([...dialog.querySelectorAll("button")].find((button) => button.textContent === "删除"));
+    await confirmIn("删除模板");
     expect(h.remove).toHaveBeenCalledWith("t-1");
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await flushMotion();
+    expect(queryDialog("删除模板")).toBeNull();
   });
 });

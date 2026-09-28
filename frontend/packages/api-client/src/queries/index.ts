@@ -55,3 +55,5 @@ export * from "./grading";
 export * from "./studentAssignments";
 export * from "./mistakes";
 export * from "./practice";
+// 09c §7.9：题库就地编辑取一道题的完整字段。
+export * from "./questions";

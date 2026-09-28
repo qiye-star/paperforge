@@ -12,20 +12,31 @@
  * 第一个，这几处仍用 `data-source-optout`/`data-source-set-main` 属性选择器消歧——这是
  * domTestUtils 目前没有覆盖到的地方（它没有「按属性/按第 N 个」定位的辅助函数），「编辑」/
  * 「去补录答案」是 `<a>` 不是 `<button>`，`buttonByText` 也够不着，同样保留 `querySelectorAll("a")`。
- * `window.confirm` 的桩（控制「拆开」二次确认的返回值）也是本文件独有的，domTestUtils 不提供。
+ *
+ * 09c：挂载改 `createUiMount`（带 UiProviders）；「拆开」的 window.confirm 桩 → 真实确认框（`confirmIn` / `cancelIn`
+ * 「拆开合并卡片」）；来源链接从 `<Link>` 改成按钮、断言点击调用 `onOpenSource(cardId, sourceQuestionId)`（审核台入口
+ * 挪到编辑面板，T11 覆盖）；「编辑」所有题都有（规格 7.6，行为变化）；「双 Agent 审校」→「独立审校」、标签去掉「#」、
+ * 自动标签改虚线框 + title；元信息里的文档名（`.source-label`）删掉。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { MemoryRouter } from "react-router";
 
-import { buttonByText, click, createMount, type Mounted } from "../settings/shared/domTestUtils";
-import { QuestionCard, type BankQuestionOut, type QuestionCardProps } from "./QuestionCard";
+import { cancelIn, confirmIn, createUiMount, dialogByTitle, type UiMounted } from "@jianti/ui/test-utils";
 
-let mounted: Mounted;
+import { buttonByText, click } from "../settings/shared/domTestUtils";
+import {
+  OPT_OUT_CONFIRM_MESSAGE,
+  OPT_OUT_CONFIRM_TITLE,
+  QuestionCard,
+  type BankQuestionOut,
+  type QuestionCardProps,
+} from "./QuestionCard";
+
+let mounted: UiMounted;
 
 beforeEach(() => {
-  mounted = createMount();
-  vi.spyOn(window, "confirm");
+  mounted = createUiMount();
 });
 
 afterEach(async () => {
@@ -134,6 +145,7 @@ function generatedQuestion(): BankQuestionOut {
 function props(over: Partial<QuestionCardProps> = {}): QuestionCardProps {
   return {
     question: baseQuestion(),
+    index: 0,
     selected: false,
     expanded: false,
     onToggleSelect: vi.fn(),
@@ -142,6 +154,8 @@ function props(over: Partial<QuestionCardProps> = {}): QuestionCardProps {
     onSelectGroup: vi.fn(),
     onSetMain: vi.fn(),
     onOptOut: vi.fn(),
+    onEdit: vi.fn(),
+    onOpenSource: vi.fn(),
     ...over,
   };
 }
@@ -173,7 +187,7 @@ describe("QuestionCard 徽标", () => {
     expect(mounted.container.querySelector(".variation-review-badge")!.textContent).toContain("审校后修订");
   });
 
-  it("multi_agent（非 revised）→ 「双 Agent 审校」", async () => {
+  it("multi_agent（非 revised）→ 「独立审校」（原「双 Agent 审校」，09c §7.7）", async () => {
     await render(
       props({
         question: {
@@ -187,7 +201,8 @@ describe("QuestionCard 徽标", () => {
         },
       }),
     );
-    expect(mounted.container.querySelector(".variation-review-badge")!.textContent).toContain("双 Agent 审校");
+    expect(mounted.container.querySelector(".variation-review-badge")!.textContent).toContain("独立审校");
+    expect(mounted.container.textContent).not.toContain("Agent");
   });
 
   it("rules → 「规则校验」", async () => {
@@ -207,9 +222,11 @@ describe("QuestionCard 徽标", () => {
     expect(mounted.container.querySelector(".variation-review-badge.rules")!.textContent).toContain("规则校验");
   });
 
-  it("answerStatus = missing → 无答案浅色标记", async () => {
+  it("answerStatus = missing → 无答案标记（朱红浅底：需要老师处理）", async () => {
     await render(props({ question: { ...baseQuestion(), answerStatus: "missing" } }));
-    expect(mounted.container.querySelector("[data-answer-missing]")!.textContent).toBe("无答案");
+    const tag = mounted.container.querySelector("[data-answer-missing]")!;
+    expect(tag.textContent).toBe("无答案");
+    expect(tag.classList.contains("attention")).toBe(true);
   });
 
   it("answerStatus = present → 不显示无答案标记", async () => {
@@ -229,7 +246,7 @@ describe("QuestionCard 徽标", () => {
     expect(mounted.container.querySelector(".has-image")!.textContent).toContain("含图");
   });
 
-  it("标签：前 3 个 #tag + 第 4 个起折叠成 +N，source = ai 的带「自动」角标（09b：界面不写「AI」）", async () => {
+  it("标签：前 3 个 + 第 4 个起折叠成 +N（不带 #），source = ai 的是虚线框 + title 说明（界面不写「AI」）", async () => {
     await render(
       props({
         question: {
@@ -244,27 +261,45 @@ describe("QuestionCard 徽标", () => {
       }),
     );
     const tagEls = Array.from(mounted.container.querySelectorAll(".question-tag"));
-    expect(tagEls.map((el) => el.textContent)).toEqual(["#函数", "#导数自动", "#极限", "+1"]);
-    expect(tagEls[1]!.querySelector("sup")!.textContent).toBe("自动");
-    expect(tagEls[0]!.querySelector("sup")).toBeNull();
+    expect(tagEls.map((el) => el.textContent)).toEqual(["函数", "导数", "极限", "+1"]);
+    expect(tagEls[1]!.classList.contains("auto")).toBe(true);
+    expect(tagEls[1]!.getAttribute("title")).toBe("自动标签：审核时可以确认或去掉");
+    expect(tagEls[0]!.classList.contains("auto")).toBe(false);
+    expect(mounted.container.querySelector(".question-tag sup")).toBeNull();
+    // 知识点小标签在来源行里（09c §7.6）
+    expect(tagEls.every((el) => el.closest(".question-source-row"))).toBe(true);
+  });
+
+  it("元信息：题型类别色 · 年级 · 学科 · 卷面信息（缺项跳过）；文档名不在元信息里（来源行已有）", async () => {
+    await render(props());
+    const meta = mounted.container.querySelector(".question-meta")!;
+    expect(meta.querySelector(".q-type")!.textContent).toBe("单选题");
+    expect(meta.querySelector(".q-type")!.classList.contains("k-blue")).toBe(true);
+    expect(meta.textContent).toContain("高一 · 数学");
+    expect(meta.querySelector(".paper-meta")!.textContent).toBe("2021 · 华东 · 人教版 · 一中 · 期中");
+    expect(meta.querySelector(".source-label")).toBeNull();
+    expect(meta.textContent).not.toContain("2021答案");
+    expect(mounted.container.querySelector(".question-source-row")!.textContent).toContain("2021答案");
   });
 });
 
 describe("QuestionCard 顶部元信息行", () => {
-  it("原卷题：来源标签带文档名（悬停也是它），后跟「· 原题号 N」", async () => {
+  // 09c §7.6 起文档名不在元信息里（`.source-label` 删掉，来源行已有），原先对 `.source-label` 的断言迁到 `.paper-meta`
+  // 与来源行。
+  it("原卷题：卷面信息后跟「· 原题号 N」，文档名在来源行", async () => {
     await render(props());
-    const label = mounted.container.querySelector(".question-meta .source-label")!;
-    expect(label.textContent).toBe("2021 · 华东 · 人教版 · 一中 · 期中 · 2021答案.pdf");
-    expect(label.getAttribute("title")).toBe("2021答案.pdf");
-    expect(mounted.container.querySelector(".question-meta")!.textContent).toContain("· 原题号 5");
+    const meta = mounted.container.querySelector(".question-meta")!;
+    expect(meta.querySelector(".paper-meta")!.textContent).toBe("2021 · 华东 · 人教版 · 一中 · 期中");
+    expect(meta.textContent).toContain("· 原题号 5");
+    expect(mounted.container.querySelector(".question-source-row")!.textContent).toContain("2021答案");
   });
 
   it("变式题：不写合成文档名、不写「原题号」（那是合成文档里的序号），「变式题」只剩徽标一处", async () => {
     await render(props({ question: generatedQuestion() }));
     const meta = mounted.container.querySelector(".question-meta")!;
-    const label = meta.querySelector(".source-label")!;
-    expect(label.textContent).toBe("2021 · 华东 · 人教版 · 一中 · 期中");
-    expect(label.getAttribute("title")).toBeNull();
+    expect(meta.querySelector(".paper-meta")!.textContent).toBe("2021 · 华东 · 人教版 · 一中 · 期中");
+    expect(meta.querySelector(".source-label")).toBeNull();
+    expect(meta.textContent).not.toContain("2021答案");
     expect(meta.querySelector(".source-question-number")).toBeNull();
     expect(meta.textContent).not.toContain("原题号");
     expect(meta.textContent!.split("变式题")).toHaveLength(2);
@@ -322,17 +357,69 @@ describe("QuestionCard 来源行", () => {
     expect(mounted.container.querySelector("[data-source-answers-disagree]")!.textContent).toBe("各来源答案不一致");
   });
 
-  it("来源链接指向 reviewRoutePath(documentId) + ?question=questionId", async () => {
-    await render(props());
-    const link = mounted.container.querySelector<HTMLAnchorElement>('[data-question-source-link="q-main"]')!;
-    expect(link.tagName).toBe("A");
-    expect(link.getAttribute("href")).toBe("/documents/doc-1/review?question=q-main");
+  it("来源链接是按钮：点击调用 onOpenSource(卡片 id, 来源 questionId)（审核台入口挪到编辑面板）", async () => {
+    const value = props();
+    await render(value);
+    const link = mounted.container.querySelector<HTMLButtonElement>('[data-question-source-link="q-main"]')!;
+    expect(link.tagName).toBe("BUTTON");
+    expect(link.textContent).toBe("2021答案 · 数学部分 · 第 5 题");
+    await click(link);
+    expect(value.onOpenSource).toHaveBeenCalledWith("q-main", "q-main");
   });
 
   it("生成的合成文档（来源 origin = generated）：来源不给链接，纯文字", async () => {
-    await render(props({ question: generatedQuestion() }));
+    const value = props({ question: generatedQuestion() });
+    await render(value);
     const el = mounted.container.querySelector('[data-question-source-link="q-variation"]')!;
     expect(el.tagName).toBe("SPAN");
+    await click(el);
+    expect(value.onOpenSource).not.toHaveBeenCalled();
+  });
+
+  it("生成的合成文档、父题已删除（generatedFrom = null）：来源不给链接，写「变式 · 源自《…》」，不写上传时间与「原卷已移除」", async () => {
+    const base = generatedQuestion();
+    const question: BankQuestionOut = {
+      ...base,
+      sources: [{ ...base.sources![0]!, generatedFrom: null }],
+    };
+    const value = props({ question });
+    await render(value);
+    const el = mounted.container.querySelector('[data-question-source-link="q-variation"]')!;
+    expect(el.tagName).toBe("SPAN");
+    expect(el.textContent).toBe("变式 · 源自《2021答案》");
+    const row = mounted.container.querySelector(".question-source-row")!;
+    expect(row.textContent).not.toContain("上传");
+    expect(row.textContent).not.toContain("原卷已移除");
+    expect(mounted.container.textContent).not.toContain("AI");
+    await click(el);
+    expect(value.onOpenSource).not.toHaveBeenCalled();
+  });
+
+  it("其余来源的链接同样是按钮 → onOpenSource(卡片 id, 那条来源的 questionId)", async () => {
+    const question: BankQuestionOut = {
+      ...baseQuestion(),
+      sources: [
+        baseQuestion().sources![0]!,
+        {
+          questionId: "q-other",
+          documentId: "doc-2",
+          documentName: "2021试卷.pdf",
+          sectionLabel: "数学部分",
+          number: "5",
+          uploadedAt: UPLOADED_AT,
+          sourceRemoved: false,
+          origin: "original",
+          generatedFrom: null,
+          hasAnswer: false,
+        },
+      ],
+      merge: { groupId: "g-1", mainQuestionId: "q-main", isMain: true, pinned: false, answersDisagree: false },
+    };
+    const value = props({ question });
+    await render(value);
+    await click(buttonByText(mounted.container, "另见"));
+    await click(mounted.container.querySelector('[data-question-source-link="q-other"]'));
+    expect(value.onOpenSource).toHaveBeenCalledWith("q-main", "q-other");
   });
 
   it("变式题的来源行写父题出处 + 采用时间：不重复「AI 变式」、不写合成文档的题号、没有「上传」「原卷已移除」", async () => {
@@ -374,12 +461,12 @@ describe("QuestionCard 来源行", () => {
     await click(setMainButton);
     expect(value.onSetMain).toHaveBeenCalledWith("q-other");
 
-    (window.confirm as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
     await click(mounted.container.querySelector('[data-source-optout="q-other"]'));
+    await cancelIn(OPT_OUT_CONFIRM_TITLE);
     expect(value.onOptOut).not.toHaveBeenCalled();
 
-    (window.confirm as ReturnType<typeof vi.fn>).mockReturnValueOnce(true);
     await click(mounted.container.querySelector('[data-source-optout="q-other"]'));
+    await confirmIn(OPT_OUT_CONFIRM_TITLE);
     expect(value.onOptOut).toHaveBeenCalledWith("q-other");
   });
 
@@ -439,7 +526,7 @@ describe("QuestionCard 来源行", () => {
     expect(optOutMain).not.toBeNull();
   });
 
-  it("点主版本行的「拆开」：先 window.confirm，取消不回调、确认才回调 onOptOut(主版本自己的 id)", async () => {
+  it("点主版本行的「拆开」：先确认（标题「拆开合并卡片」、文案原样），取消不回调、确认才回调 onOptOut(主版本自己的 id)", async () => {
     const question: BankQuestionOut = {
       ...baseQuestion(),
       merge: { groupId: "g-1", mainQuestionId: "q-main", isMain: true, pinned: false, answersDisagree: false },
@@ -448,12 +535,17 @@ describe("QuestionCard 来源行", () => {
     await render(value);
     const optOutMain = mounted.container.querySelector<HTMLButtonElement>('[data-source-optout="q-main"]')!;
 
-    (window.confirm as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
     await click(optOutMain);
+    expect(OPT_OUT_CONFIRM_TITLE).toBe("拆开合并卡片");
+    expect(dialogByTitle(OPT_OUT_CONFIRM_TITLE).textContent).toContain(
+      "把这道题从题库的合并卡片里拆出来？它会单独成卡，以后也不再自动合并（不能撤销）。",
+    );
+    expect(dialogByTitle(OPT_OUT_CONFIRM_TITLE).textContent).toContain(OPT_OUT_CONFIRM_MESSAGE);
+    await cancelIn(OPT_OUT_CONFIRM_TITLE);
     expect(value.onOptOut).not.toHaveBeenCalled();
 
-    (window.confirm as ReturnType<typeof vi.fn>).mockReturnValueOnce(true);
     await click(optOutMain);
+    await confirmIn(OPT_OUT_CONFIRM_TITLE);
     expect(value.onOptOut).toHaveBeenCalledWith("q-main");
   });
 
@@ -572,26 +664,29 @@ describe("QuestionCard 生成变式置灰", () => {
   });
 });
 
-describe("QuestionCard 编辑链接", () => {
-  it("origin = original 且未移除原卷 → 显示编辑链接", async () => {
-    await render(props());
-    const link = Array.from(mounted.container.querySelectorAll("a")).find((a) => a.textContent?.includes("编辑"));
-    expect(link).not.toBeUndefined();
-    expect(link!.getAttribute("href")).toBe("/documents/doc-1/review");
+describe("QuestionCard 编辑", () => {
+  it("origin = original 且未移除原卷 → 有「编辑」，点击调用 onEdit(卡片 id)", async () => {
+    const value = props();
+    await render(value);
+    const button = mounted.container.querySelector<HTMLButtonElement>(".edit-action")!;
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.textContent).toContain("编辑");
+    await click(button);
+    expect(value.onEdit).toHaveBeenCalledWith("q-main");
   });
 
-  it("origin = generated → 不显示编辑链接", async () => {
-    await render(props({ question: { ...baseQuestion(), document: { ...baseQuestion().document, origin: "generated" } } }));
-    expect(
-      Array.from(mounted.container.querySelectorAll("a")).find((a) => a.textContent?.includes("编辑")),
-    ).toBeUndefined();
+  it("origin = generated（变式题）也有「编辑」（09c §7.6：所有题都能就地编辑）", async () => {
+    const value = props({ question: { ...baseQuestion(), document: { ...baseQuestion().document, origin: "generated" } } });
+    await render(value);
+    await click(mounted.container.querySelector(".edit-action"));
+    expect(value.onEdit).toHaveBeenCalledWith("q-main");
   });
 
-  it("原卷已移除 → 不显示编辑链接", async () => {
-    await render(props({ question: { ...baseQuestion(), document: { ...baseQuestion().document, sourceRemoved: true } } }));
-    expect(
-      Array.from(mounted.container.querySelectorAll("a")).find((a) => a.textContent?.includes("编辑")),
-    ).toBeUndefined();
+  it("原卷已移除的题也有「编辑」", async () => {
+    const value = props({ question: { ...baseQuestion(), document: { ...baseQuestion().document, sourceRemoved: true } } });
+    await render(value);
+    await click(mounted.container.querySelector(".edit-action"));
+    expect(value.onEdit).toHaveBeenCalledWith("q-main");
   });
 });
 
@@ -606,10 +701,13 @@ describe("QuestionCard 选择与展开", () => {
     expect(value.onToggleExpand).toHaveBeenCalledTimes(1);
   });
 
-  it("selected = true 时题卡带 selected 类、勾选图标出现", async () => {
+  it("selected = true 时题卡带 selected 类、勾选框 aria-checked=true，aria-label 原样", async () => {
     await render(props({ selected: true }));
     const card = mounted.container.querySelector(".question-card")!;
     expect(card.className).toContain("selected");
-    expect(mounted.container.querySelector(".question-check svg")).not.toBeNull();
+    const check = mounted.container.querySelector(".question-check")!;
+    expect(check.getAttribute("role")).toBe("checkbox");
+    expect(check.getAttribute("aria-checked")).toBe("true");
+    expect(check.getAttribute("aria-label")).toBe("取消选择第 5 题");
   });
 });
