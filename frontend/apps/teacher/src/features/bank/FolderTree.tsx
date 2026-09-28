@@ -218,8 +218,10 @@ export function FolderTree({
   const confirm = useConfirm();
   const prompt = usePrompt();
   const [openMoveFolderId, setOpenMoveFolderId] = useState<string | null>(null);
-  /** 智能目录两段默认都收起（原来默认展开的「按年级」挪进了筛选条）。 */
-  const [openSmart, setOpenSmart] = useState<Partial<Record<SmartDimension, boolean>>>({});
+  /** 智能目录两段默认收起（原来默认展开的「按年级」挪进了筛选条）；深链到某一项（?region= / ?textbook=）时那一段先展开。 */
+  const [openSmart, setOpenSmart] = useState<Partial<Record<SmartDimension, boolean>>>(() =>
+    activeSmart ? { [activeSmart.dimension]: true } : {},
+  );
 
   /** 从当前所在位置新建文件夹：正浏览某个自建文件夹时新建其子文件夹，否则新建到根目录。 */
   const currentFolderId = activeFolderId && activeFolderId !== UNFILED ? activeFolderId : null;

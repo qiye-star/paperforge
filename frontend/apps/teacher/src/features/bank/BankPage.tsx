@@ -367,6 +367,13 @@ export function BankPage() {
     });
   }
 
+  /** 「取消选择」：连同上一次批量操作的错误一起清掉（错误说的是那一批已选的题）。 */
+  function clearSelection() {
+    setSelected([]);
+    moveQuestions.reset();
+    deleteQuestions.reset();
+  }
+
   // 批量移动 / 删除（确认已在 SelectionBar / SelectionBasket 里做过）
   function dropFromSelection(ids: readonly string[]) {
     const done = new Set(ids);
@@ -451,7 +458,8 @@ export function BankPage() {
   // 编辑 / 来源：T11 换成编辑面板 + 原卷对照。在那之前兜底为站内打开审核台（与原来的链接行为一致）；变式题的「编辑」暂时不做事。
   function handleEdit(questionId: string) {
     const card = items.find((item) => item.id === questionId);
-    if (!card || card.document.origin === "generated") return;
+    // 与原来的「编辑」链接一致：变式题与原卷已移除的题没有审核台可去。
+    if (!card || card.document.origin === "generated" || card.document.sourceRemoved) return;
     navigate(`${reviewRoutePath(card.documentId)}?question=${encodeURIComponent(card.id)}`);
   }
 
@@ -654,12 +662,12 @@ export function BankPage() {
         folders={data.folders}
         selected={selected}
         pending={bulkPending}
-        error={bulkError ? describeBankError(bulkError) : null}
+        error={bulkError && selected.length > 0 ? describeBankError(bulkError) : null}
         basketOpen={basketOpen}
         onOpenBasket={() => setBasketOpen(true)}
         onMove={handleMoveQuestions}
         onDelete={handleDeleteQuestions}
-        onClear={() => setSelected([])}
+        onClear={clearSelection}
       />
 
       {/* 抽屉开关在页面：选择清空时一并关上（见 basketOpen 的声明处）。 */}
@@ -669,7 +677,7 @@ export function BankPage() {
         items={selected}
         onMove={(index, offset) => setSelected((current) => moveOrderedItem(current, index, offset))}
         onRemove={(questionId) => setSelected((current) => current.filter((item) => item.id !== questionId))}
-        onClear={() => setSelected([])}
+        onClear={clearSelection}
         onDelete={handleDeleteQuestions}
       />
 

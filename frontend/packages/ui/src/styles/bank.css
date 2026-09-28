@@ -13,7 +13,7 @@
 .grow { flex: 1; }
 
 /* ---- 目录栏（样张 .dir） ---- */
-.bank-folder-pane { position: sticky; top: 16px; min-width: 0; display: grid; gap: 2px; padding-top: 2px; font-size: 14px; }
+.bank-folder-pane { position: sticky; top: 16px; min-width: 0; max-height: calc(100vh - 32px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: grid; align-content: start; gap: 2px; padding: 2px 2px 8px 0; font-size: 14px; }
 .bank-quick-links, .folder-list, .smart-folder-items { position: relative; display: grid; gap: 2px; }
 .folder-section-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 6px 4px 10px; color: var(--text-3); font-size: 12px; letter-spacing: .04em; }
 .folder-section-head .ui-icon-btn { width: 24px; height: 24px; }
@@ -39,7 +39,7 @@
 .bank-folder-actions .ui-icon-btn { width: 24px; height: 24px; }
 .bank-folder-row:hover .bank-folder-actions, .bank-folder-row:focus-within .bank-folder-actions { opacity: 1; pointer-events: auto; }
 .bank-folder-row:hover .dir-item .n, .bank-folder-row:focus-within .dir-item .n { opacity: 0; }
-.bank-folder-move-menu { position: absolute; z-index: 20; left: 8px; min-width: 200px; max-height: 240px; overflow: auto; margin-top: 2px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-pop); transform-origin: top left; animation: bank-pop-in var(--dur-2) var(--ease-out); }
+.bank-folder-move-menu { position: relative; z-index: 20; margin-left: 8px; min-width: 200px; max-height: 240px; overflow: auto; margin-top: 2px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-pop); transform-origin: top left; animation: bank-pop-in var(--dur-2) var(--ease-out); }
 .bank-folder-move-menu button { display: block; width: 100%; border: 0; border-radius: var(--radius); padding: 7px 9px; background: transparent; color: var(--text-2); font-size: 13px; text-align: left; cursor: pointer; }
 .bank-folder-move-menu button:hover { background: var(--row-hover); color: var(--text); }
 .bank-folder-move-menu p { margin: 4px 8px; color: var(--text-3); font-size: 12px; }
@@ -114,7 +114,7 @@
 .question-card:hover { background: var(--row-hover); }
 .question-card.selected { background: var(--row-selected); }
 .question-card.flash { animation: bank-card-flash 1.4s var(--ease-out); }
-@keyframes bank-card-flash { 0% { background: var(--primary-soft); } 100% { background: var(--surface); } }
+@keyframes bank-card-flash { 0% { background: var(--primary-soft); } 100% { background: transparent; } }
 .question-card .question-check { grid-row: 1; margin-top: 2px; }
 .question-card-main { grid-column: 2; min-width: 0; }
 .question-meta { min-width: 0; min-height: 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-3); font-size: 12px; }
@@ -223,8 +223,12 @@
 }
 @media (max-width: 1100px) {
   .bank-explorer { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .bank-folder-pane { position: static; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-  .bank-folder-pane .dir-hr, .bank-folder-pane .folder-section-head { display: none; }
+  .bank-folder-pane { position: static; max-height: none; overflow: visible; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .bank-folder-pane .dir-hr, .bank-folder-pane .folder-section-head:not(.folder-pane-heading) { display: none; }
+  /* 「我的文件夹」标题行收成一个 ＋：根目录新建文件夹的唯一入口，窄屏也要在 */
+  .bank-folder-pane .folder-pane-heading { margin: 0; }
+  .bank-folder-pane .folder-pane-heading > span { display: none; }
+  .bank-folder-move-menu { position: absolute; left: 0; top: 100%; margin-left: 0; }
   .bank-quick-links, .folder-pane-scroll, .folder-list, .smart-folder-items { display: flex; flex-wrap: wrap; gap: 4px; }
   .folder-section { display: contents; }
   .smart-folder-items { padding-left: 0; }

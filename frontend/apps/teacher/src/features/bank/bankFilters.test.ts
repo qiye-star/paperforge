@@ -260,6 +260,13 @@ describe("toBankFilters", () => {
     expect(toBankFilters(state, { subject: "语文", stage: "middle" })).not.toHaveProperty("edit");
   });
 
+  it("空的 grade= 解析成 undefined（不算一项筛选，也不写回 URL）", () => {
+    const state = parseBankUrl(new URLSearchParams("grade="));
+    expect(state.grade).toBeUndefined();
+    expect(activeFilterCount(state)).toBe(0);
+    expect(toSearchParams(state).has("grade")).toBe(false);
+  });
+
   it("activeFilterCount 计入年级", () => {
     expect(activeFilterCount(parseBankUrl(new URLSearchParams("q=函数&grade=七年级&type=fill")))).toBe(3);
   });

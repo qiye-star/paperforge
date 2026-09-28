@@ -346,16 +346,30 @@ describe("智能目录", () => {
   });
 
   it("点开「按地区」后点选具体地区调用 onSelectSmart(\"region\", value)，命中 activeSmart 时高亮", async () => {
-    const props = await render({
-      facets: facets({ regions: [{ value: "浙江", count: 5 }] }),
-      activeSmart: { dimension: "region", value: "浙江" },
-    });
+    const props = await render({ facets: facets({ regions: [{ value: "浙江", count: 5 }] }) });
     await click(smartToggle("按地区"));
     expect(smartToggle("按地区").getAttribute("aria-expanded")).toBe("true");
     const button = buttonByText(mounted.container, "浙江");
-    expect(button?.className).toContain("active");
+    expect(button?.className).not.toContain("active");
     await click(button);
     expect(props.onSelectSmart).toHaveBeenCalledWith("region", "浙江");
+
+    // 页面把 activeSmart 换成它之后高亮（段落保持展开）
+    await mounted.render(
+      createElement(FolderTree, { ...props, activeSmart: { dimension: "region", value: "浙江" } }),
+    );
+    expect(smartToggle("按地区").getAttribute("aria-expanded")).toBe("true");
+    expect(buttonByText(mounted.container, "浙江")?.className).toContain("active");
+  });
+
+  it("深链到某个智能目录项（activeSmart）时那一段一开始就展开，另一段仍收起", async () => {
+    await render({
+      facets: facets({ regions: [{ value: "浙江", count: 5 }], textbooks: [{ value: "人教版", count: 2 }] }),
+      activeSmart: { dimension: "textbook", value: "人教版" },
+    });
+    expect(smartToggle("按教材").getAttribute("aria-expanded")).toBe("true");
+    expect(smartToggle("按地区").getAttribute("aria-expanded")).toBe("false");
+    expect(buttonByText(mounted.container, "人教版")?.getAttribute("aria-current")).toBe("true");
   });
 
   it("value 为 null 的分面显示「未设置地区/教材」，点击回调 UNSET", async () => {

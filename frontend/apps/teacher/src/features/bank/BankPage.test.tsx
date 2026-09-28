@@ -680,6 +680,23 @@ describe("BankPage——选择篮与批量操作", () => {
     expect(overviewCalls()).toHaveLength(before);
   });
 
+  it("批量删除被拒后点「取消选择」：错误条随之消失，再选题也不会冒出上一批的错误", async () => {
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    on("POST", "/api/questions/batch-delete", () => problem(409, "question_referenced"));
+
+    await click(query(".bank-delete-selected"));
+    await confirmIn(DELETE_CONFIRM_TITLE);
+    await waitFor(() => query("[data-bulk-actions-error]") !== null, "命令条错误");
+
+    await click(query('.ui-floatbar button[aria-label="取消选择"]'));
+    await flushMotion();
+    expect(query("[data-bulk-actions-error]")).toBeNull();
+
+    await click(query('[data-question-card="q-1"] .question-check'));
+    expect(query("[data-bulk-actions-error]")).toBeNull();
+  });
+
   it("批量移动：请求体带有序 ids 与目标文件夹，成功后失效重新请求、提示服务端回执里的题数", async () => {
     on("GET", "/api/bank/overview", () =>
       jsonResponse(
@@ -1112,6 +1129,44 @@ describe("BankPage——合并卡片与教学画像", () => {
 // ---------------------------------------------------------------------------
 // 页头（09c §7.2）：标题、概况、列表 / 平铺切换（原 BulkActions 的两条视图用例搬到这里）
 // ---------------------------------------------------------------------------
+
+describe("BankPage——编辑的兜底（T11 之前）", () => {
+  it("原卷题的「编辑」站内打开审核台并定位到这道题；原卷已移除的题不跳", async () => {
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(
+        overview({
+          items: [
+            makeQuestion({ id: "q-1", stem: "第一题" }),
+            makeQuestion({ id: "q-gone", stem: "原卷已移除", document: { ...makeQuestion().document, sourceRemoved: true } }),
+          ],
+        }),
+      ),
+    );
+    let pathname = "";
+    function PathProbe(): null {
+      pathname = useLocation().pathname;
+      return null;
+    }
+    await mounted.render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/bank"]}>
+          <Routes>
+            <Route path="/bank" element={<><BankPage /><PathProbe /></>} />
+            <Route path="*" element={<PathProbe />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => query('[data-question-card="q-gone"]') !== null, "题库页挂载");
+
+    await click(query('[data-question-card="q-gone"] .edit-action'));
+    expect(pathname).toBe("/bank");
+
+    await click(query('[data-question-card="q-1"] .edit-action'));
+    await waitFor(() => pathname !== "/bank", "跳到审核台");
+    expect(pathname).toMatch(/\/documents\/.+\/review$/);
+  });
+});
 
 describe("BankPage——页头", () => {
   function viewTab(title: string): HTMLButtonElement {

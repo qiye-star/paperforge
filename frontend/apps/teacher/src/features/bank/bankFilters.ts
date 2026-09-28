@@ -98,7 +98,7 @@ export function parseBankUrl(params: URLSearchParams): BankUrlState {
   if (folderId !== null) state.folderId = folderId;
 
   const grade = params.get("grade");
-  if (grade !== null) state.grade = grade;
+  if (grade) state.grade = grade; // 空的 `grade=` 当没写
 
   const answerStatus = params.get("answerStatus");
   if (answerStatus !== null && isAnswerStatus(answerStatus)) state.answerStatus = answerStatus;
