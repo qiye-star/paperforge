@@ -2169,6 +2169,157 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/student/mistakes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的错题本（最近答错的在前；默认不含已掌握）
+         * @description 题目带答案与解析（学生此刻已经看过得分）。``practicable`` 为假的错题（来自教师私人题、
+         *     无标准答案、解答题……）只能在这里看，不能进「错题重做」。没关联学生档案返回空列表。
+         */
+        get: operations["listMyMistakes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/mistakes/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 从错题本移除一道题
+         * @description 删行；以后再做错会重新入本、从 1 次算起。不在自己的错题本里 → 404。
+         */
+        delete: operations["removeMyMistake"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/mistakes/{question_id}/mastered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把一道错题标记为已掌握
+         * @description 置 ``masteredAt``（已掌握的保持原时刻）；之后再做错会回到未掌握。不在自己的错题本里 → 404。
+         */
+        post: operations["markMistakeMastered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的练习记录（最近的在前，至多 100 条）
+         * @description 没关联学生档案返回空列表。
+         */
+        get: operations["listMyPractice"];
+        put?: never;
+        /**
+         * 开始一次自主练习（按知识点 / 错题重做 / 随机）
+         * @description 只出本校校本库里有标准答案、已入库的单选 / 多选 / 填空题；``by_mistake`` 只出自己错题本里
+         *     未掌握、且满足同样条件的题（来自教师私人题的错题不能练）。一道都没有 → 422 ``practice_no_questions``。
+         *     题目不含答案与解析。
+         */
+        post: operations["createPracticeSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/practice/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 自主练习的出题选项（知识点、学科、学段、可重做的错题数）
+         * @description 只统计能进练习的题（本校校本库、有标准答案、单选 / 多选 / 填空、已入库）。没关联学生档案返回全空。
+         */
+        get: operations["getPracticeOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/practice/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 一次练习的题目（交过卷的带结果）
+         * @description 题目不含答案与解析；交过卷才带 ``results``（标准答案与解析在那里）。不是自己的练习 → 404。
+         *     出题之后被移出练习可见集合的题（比如改成了私人题）不再显示。
+         */
+        get: operations["getPracticeSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/practice/{session_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 交练习：选择题与填空自动判，判不出的填空看标准答案自判
+         * @description 返回每题对错、标准答案与解析；做错的题进错题本（``source = practice``）。填空归一化后不相等且没带
+         *     ``selfJudgedCorrect`` → ``needsSelfJudge``、不入本、会话不结束：看过标准答案后再交一次，只补自判（作答内容
+         *     第一轮就已锁定）。全部判定后 ``score`` = 做对题数 / 总题数 × 100，会话结束；再交 409
+         *     ``resource_not_writable``。练习不计入成绩。
+         */
+        post: operations["submitPractice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tags": {
         parameters: {
             query?: never;
@@ -4004,6 +4155,38 @@ export interface components {
             questionId: string;
             source: components["schemas"]["QuestionSourceOut"];
         };
+        /** MistakeOut */
+        MistakeOut: {
+            /**
+             * Firstwrongat
+             * Format: date-time
+             */
+            firstWrongAt: string;
+            /**
+             * Lastwrongat
+             * Format: date-time
+             */
+            lastWrongAt: string;
+            /** Masteredat */
+            masteredAt: string | null;
+            /** Practicable */
+            practicable: boolean;
+            question: components["schemas"]["StudentRevealedQuestionOut"];
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            source: components["schemas"]["MistakeSource"];
+            /** Wrongcount */
+            wrongCount: number;
+        };
+        /**
+         * MistakeSource
+         * @description docs/rebuild/13 §1.4：错题最近一次来自作业还是自主练习。
+         * @enum {string}
+         */
+        MistakeSource: "assignment" | "practice";
         /** ModelPresetListOut */
         ModelPresetListOut: {
             /** Catalogfetchedat */
@@ -4604,6 +4787,139 @@ export interface components {
             items: {
                 [key: string]: unknown;
             }[];
+        };
+        /** PracticeAnswerIn */
+        PracticeAnswerIn: {
+            /** Choicekeys */
+            choiceKeys?: string[] | null;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Selfjudgedcorrect */
+            selfJudgedCorrect?: boolean | null;
+            /** Text */
+            text?: string | null;
+        };
+        /** PracticeCreateIn */
+        PracticeCreateIn: {
+            /**
+             * Count
+             * @default 10
+             */
+            count: number;
+            mode: components["schemas"]["PracticeMode"];
+            /** Questionids */
+            questionIds?: string[] | null;
+            /** Stage */
+            stage?: ("primary" | "middle" | "high") | null;
+            /** Subject */
+            subject?: string | null;
+            /** Tags */
+            tags?: string[] | null;
+        };
+        /** PracticeItemOut */
+        PracticeItemOut: {
+            /** Position */
+            position: number;
+            question: components["schemas"]["StudentQuestionOut"];
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+        };
+        /**
+         * PracticeMode
+         * @description docs/rebuild/13 §1.4：自主练习的三种出题方式——按知识点、按错题、按学段学科随机。
+         * @enum {string}
+         */
+        PracticeMode: "by_tag" | "by_mistake" | "random";
+        /** PracticeOptionsOut */
+        PracticeOptionsOut: {
+            /** Mistakecount */
+            mistakeCount: number;
+            /** Stages */
+            stages: ("primary" | "middle" | "high")[];
+            /** Subjects */
+            subjects: string[];
+            /** Tags */
+            tags: components["schemas"]["PracticeTagOut"][];
+        };
+        /** PracticeResultItemOut */
+        PracticeResultItemOut: {
+            /** Analysis */
+            analysis: string | null;
+            /** Correct */
+            correct: boolean | null;
+            /** Needsselfjudge */
+            needsSelfJudge: boolean;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Standardanswer */
+            standardAnswer: string | null;
+        };
+        /** PracticeResultOut */
+        PracticeResultOut: {
+            /** Items */
+            items: components["schemas"]["PracticeResultItemOut"][];
+            /** Score */
+            score: number | null;
+        };
+        /** PracticeSessionOut */
+        PracticeSessionOut: {
+            /** Finishedat */
+            finishedAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            mode: components["schemas"]["PracticeMode"];
+            /** Questions */
+            questions: components["schemas"]["PracticeItemOut"][];
+            results: components["schemas"]["PracticeResultOut"] | null;
+            /**
+             * Startedat
+             * Format: date-time
+             */
+            startedAt: string;
+        };
+        /** PracticeSubmitIn */
+        PracticeSubmitIn: {
+            /** Answers */
+            answers: components["schemas"]["PracticeAnswerIn"][];
+        };
+        /** PracticeSummaryOut */
+        PracticeSummaryOut: {
+            /** Finishedat */
+            finishedAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            mode: components["schemas"]["PracticeMode"];
+            /** Questioncount */
+            questionCount: number;
+            /** Score */
+            score: number | null;
+            /**
+             * Startedat
+             * Format: date-time
+             */
+            startedAt: string;
+        };
+        /** PracticeTagOut */
+        PracticeTagOut: {
+            /** Count */
+            count: number;
+            /** Name */
+            name: string;
         };
         /** PrintAssetOut */
         PrintAssetOut: {
@@ -5551,6 +5867,81 @@ export interface components {
              * Format: uuid
              */
             userId: string;
+        };
+        /** StudentAssetOut */
+        StudentAssetOut: {
+            /** Height */
+            height: number | null;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+            /** Url */
+            url: string;
+            /** Width */
+            width: number | null;
+        };
+        /** StudentMaterialAssetOut */
+        StudentMaterialAssetOut: {
+            /** Height */
+            height: number | null;
+            /** Url */
+            url: string;
+            /** Width */
+            width: number | null;
+        };
+        /** StudentMaterialOut */
+        StudentMaterialOut: {
+            /** Assets */
+            assets: components["schemas"]["StudentMaterialAssetOut"][];
+            /** Content */
+            content: string | null;
+            /** Title */
+            title: string;
+        };
+        /** StudentOptionOut */
+        StudentOptionOut: {
+            /** Content */
+            content: string;
+            /** Key */
+            key: string;
+        };
+        /**
+         * StudentQuestionOut
+         * @description 学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。
+         */
+        StudentQuestionOut: {
+            /** Assets */
+            assets: components["schemas"]["StudentAssetOut"][];
+            material: components["schemas"]["StudentMaterialOut"] | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["StudentOptionOut"][];
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
+        };
+        /**
+         * StudentRevealedQuestionOut
+         * @description 学生已经可以看答案时的视图（错题本）：多出答案、解析与答案图。
+         *
+         *     无标准答案的题 ``answer`` 为 ``null``、也不带答案图。
+         */
+        StudentRevealedQuestionOut: {
+            /** Analysis */
+            analysis: string | null;
+            /** Answer */
+            answer: string | null;
+            /** Assets */
+            assets: components["schemas"]["StudentAssetOut"][];
+            material: components["schemas"]["StudentMaterialOut"] | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["StudentOptionOut"][];
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
         };
         /**
          * TagOut
@@ -9985,6 +10376,278 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueueActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listMyMistakes: {
+        parameters: {
+            query?: {
+                includeMastered?: boolean;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MistakeOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    removeMyMistake: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    markMistakeMastered: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MistakeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listMyPractice: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeSummaryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createPracticeSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticeCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPracticeOptions: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeOptionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPracticeSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitPractice: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticeSubmitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeResultOut"];
                 };
             };
             /** @description Validation Error */

@@ -145,6 +145,29 @@ def _strict_stage_condition(stage: EducationStage) -> ColumnElement[bool]:
     return and_(grade.is_not(None), grade != _EMPTY, *parts)
 
 
+def question_subject() -> ColumnElement[Any]:
+    """题目的学科表达式（``COALESCE(节学科, 文档学科)``，空串当空）。调用方负责 join ``documents`` 与
+    ``document_sections``（同 ``_joined``）。docs/plan/13 Task 8 的练习选项（学科列表）用。
+    """
+    return _subject()
+
+
+def strict_scope_conditions(
+    *, subject: str | None, stage: EducationStage | None
+) -> list[ColumnElement[bool]]:
+    """严格的教学范围：学科**严格等于**、年级**非空且**属于学段；为 ``None`` 的一项不加条件。
+
+    智能补齐（R16，``fill_pool_conditions``）与 docs/plan/13 的自主练习（R14「按学段学科」）共用——两者都是
+    「替用户挑题」，宁缺毋滥；题库检索自己浏览时才用宽松口径（``_scope_conditions``，R5）。
+    """
+    conditions: list[ColumnElement[bool]] = []
+    if subject is not None:
+        conditions.append(_subject() == subject)
+    if stage is not None:
+        conditions.append(_strict_stage_condition(stage))
+    return conditions
+
+
 def fill_pool_conditions(
     tenant_id: UUID, *, subject: str, stage: EducationStage
 ) -> list[ColumnElement[bool]]:
@@ -155,8 +178,7 @@ def fill_pool_conditions(
     """
     return [
         *_card_conditions(tenant_id),
-        _subject() == subject,
-        _strict_stage_condition(stage),
+        *strict_scope_conditions(subject=subject, stage=stage),
         Question.material_id.is_(None),
     ]
 
@@ -700,9 +722,11 @@ __all__ = [
     "list_cards",
     "load_card_details",
     "load_teacher_profile",
+    "question_subject",
     "scope_facets",
     "scope_folders",
     "scope_sources",
     "scope_tag_names",
     "search_cards",
+    "strict_scope_conditions",
 ]

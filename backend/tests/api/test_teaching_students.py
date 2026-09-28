@@ -131,12 +131,15 @@ async def test_seeded_student_token_authenticates_as_a_student_member(
     assert [(t["tenantId"], t["role"]) for t in tenants] == [(str(seeded_teacher.home_tenant.id), "student")]
 
 
-async def test_apply_mistake_outcomes_stub_accepts_the_frozen_signature(
+async def test_apply_mistake_outcomes_accepts_the_frozen_signature(
     session_factory: async_sessionmaker[AsyncSession],
     seeded_teacher: SeededTeacher,
     seeded_student: SeededStudent,
 ) -> None:
-    """桩（Task 8 实现）：签名冻结，调用不报错、返回 None。"""
+    """签名冻结（Task 7 的发布按这个签名调用）：调用不报错、返回 None。
+
+    入本规则见 test_student_mistakes.py。
+    """
     async with session_factory() as session:
         result = await apply_mistake_outcomes(
             session,
