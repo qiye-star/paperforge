@@ -10,7 +10,7 @@
  *   `removeClassStudent(id, studentId)`                      → DELETE /classes/{id}/students/{studentId}   204，只删班级关联
  *   `linkStudentAccount(id, studentId, body)`                → PUT  /classes/{id}/students/{studentId}/account   关联/解除账号
  *
- * 写操作全部失效字面量前缀 `["classes"]`（`qk.classes()`/`qk.class(id)`/`qk.studentAccounts()`
+ * 写操作全部失效字面量前缀 `["classes"]`（`qk.classesList(…)`/`qk.class(id)`/`qk.studentAccounts()`
  * 的公共前缀，照 `papers.ts`/`questionBulk.ts` 的既有取舍）——班级管理是低频操作，没有必要
  * 做逐字段的乐观缓存修补。
  *
@@ -85,8 +85,16 @@ export function useStudentAccounts() {
   return useQuery({ queryKey: qk.studentAccounts(), queryFn: fetchStudentAccounts });
 }
 
+/**
+ * 班级列表的 query 配置：key 带 `includeArchived`（`qk.classesList`，终审 C-I1）——两个取值各自一个缓存条目。
+ * 导出成纯函数以便不渲染 React 也能用真 `QueryClient` 单测。
+ */
+export function classesListQuery(includeArchived = false) {
+  return { queryKey: qk.classesList(includeArchived), queryFn: () => fetchClasses(includeArchived) };
+}
+
 export function useClasses(includeArchived = false) {
-  return useQuery({ queryKey: qk.classes(), queryFn: () => fetchClasses(includeArchived) });
+  return useQuery(classesListQuery(includeArchived));
 }
 
 export function useClass(classId: string | null) {
@@ -98,7 +106,7 @@ export function useClass(classId: string | null) {
 }
 
 /**
- * 班级域写操作共用的失效目标：字面量前缀 `["classes"]`（涵盖 `qk.classes()`/`qk.class(id)`/
+ * 班级域写操作共用的失效目标：字面量前缀 `["classes"]`（涵盖 `qk.classesList(…)`/`qk.class(id)`/
  * `qk.studentAccounts()`）。导出成纯函数以便用真 `QueryClient` + `vi.spyOn` 独立单测。
  */
 export function invalidateClasses(queryClient: QueryClient): void {

@@ -12,8 +12,10 @@ vi.mock("../auth/session", () => ({
   silentRefresh: vi.fn(async () => false),
 }));
 
+import { qk } from "./keys";
 import {
   addClassStudent,
+  classesListQuery,
   createClass,
   fetchClass,
   fetchClasses,
@@ -176,5 +178,33 @@ describe("invalidateClasses", () => {
     invalidateClasses(client);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: ["classes"] });
+  });
+});
+
+describe("班级列表缓存键（终审 C-I1）", () => {
+  it("includeArchived 参与 key：两个取值是两个缓存条目，互不覆盖", async () => {
+    expect(qk.classesList(false)).not.toEqual(qk.classesList(true));
+    expect(classesListQuery(false).queryKey).toEqual(qk.classesList(false));
+    expect(classesListQuery(true).queryKey).toEqual(qk.classesList(true));
+
+    const client = new QueryClient();
+    stubFetch([CLASS_SUMMARY]);
+    await client.fetchQuery(classesListQuery(false));
+    vi.unstubAllGlobals();
+    stubFetch([CLASS_SUMMARY, { ...CLASS_SUMMARY, id: "c-archived", archived: true }]);
+    await client.fetchQuery(classesListQuery(true));
+
+    expect(client.getQueryData<ClassSummary[]>(qk.classesList(false))).toHaveLength(1);
+    expect(client.getQueryData<ClassSummary[]>(qk.classesList(true))).toHaveLength(2);
+  });
+
+  it("写操作按 [\"classes\"] 前缀失效时，两个取值的列表都被标脏", async () => {
+    const client = new QueryClient();
+    stubFetch([CLASS_SUMMARY]);
+    await client.fetchQuery(classesListQuery(false));
+    await client.fetchQuery(classesListQuery(true));
+    invalidateClasses(client);
+    expect(client.getQueryState(qk.classesList(false))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(qk.classesList(true))?.isInvalidated).toBe(true);
   });
 });

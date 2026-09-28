@@ -14,10 +14,24 @@
  *   3. 服务端限体积靠的是预签名 POST 策略，不是 PUT（见后端 storage 层说明）。
  *
  * 失败时 MinIO 返回的是 S3 XML 错误体，不是后端的 RFC7807 信封，因此这里构造一个普通的
- * `ApiError`（code `upload_failed`），调用方按 `.code` 分支即可。
+ * `ApiError`（code `upload_failed`），调用方按 `.code` 分支即可。断网时 `fetch` 本身 reject
+ * （浏览器抛 `TypeError`）——同样包成 `ApiError("upload_failed")`、`status = 0`、`retryable = true`
+ * （终审 C-I2：调用方的重试界面只认 `ApiError.code`，不能漏进一个裸 `TypeError`）。
  */
 import { ApiError } from "../errors";
 import { apiFetchJson, jsonRequest } from "../http";
+
+/** 网络层失败（`fetch` reject）的中文提示；`status = 0` 表示根本没拿到 HTTP 响应。 */
+export const UPLOAD_NETWORK_DETAIL = "网络中断，图片没有传上去，请重试";
+
+/**
+ * 把一个非 `ApiError` 的失败（断网 `TypeError` 等）包成可重试的 `ApiError("upload_failed")`；
+ * 已经是 `ApiError`（后端信封 / 直传非 2xx）原样返回——那里面的 `.code` 调用方要用（如 `payload_too_large`）。
+ */
+export function asUploadError(reason: unknown, extra: Record<string, unknown>): ApiError {
+  if (reason instanceof ApiError) return reason;
+  return new ApiError("upload_failed", 0, UPLOAD_NETWORK_DETAIL, extra, undefined, true);
+}
 import type { components } from "../generated/schema";
 
 export type UploadTicket = components["schemas"]["UploadTicket"];
@@ -42,13 +56,21 @@ export async function submitToTicket(
   }
   formData.append("file", file, fileName ?? ticket.key);
 
-  const response = await fetch(ticket.url, { method: ticket.method, body: formData });
+  let response: Response;
+  try {
+    response = await fetch(ticket.url, { method: ticket.method, body: formData });
+  } catch (networkError) {
+    throw asUploadError(networkError, { url: ticket.url, key: ticket.key, step: "upload", uploaded: false });
+  }
   if (!response.ok) {
     throw new ApiError(
       "upload_failed",
       response.status,
       `上传失败（HTTP ${response.status}）`,
-      { url: ticket.url, key: ticket.key },
+      { url: ticket.url, key: ticket.key, step: "upload", uploaded: false },
+      undefined,
+      // 5xx 是存储服务一时不可用，值得重试；4xx 多半是票据过期 / 策略不符，重试同一张票据没有意义。
+      response.status >= 500,
     );
   }
 }

@@ -48,6 +48,9 @@ export const qk = {
   // `paperPrintData` 按 `variant` 分 key 的取舍）；失效时按不含这些尾部参数的前缀数组
   // 做部分匹配（`invalidateQueries` 默认 `exact: false`），一次失效覆盖全部过滤值。
   classes: () => ["classes"] as const,
+  // 终审 C-I1：班级列表按 `includeArchived` 分条目缓存（原来两个取值共用 `classes()` 一个条目，
+  // 30 秒 staleTime 内切换「显示已归档」会看到另一份列表）。仍在 `["classes"]` 前缀下，写操作的前缀失效照样命中。
+  classesList: (includeArchived: boolean) => ["classes", "list", { includeArchived }] as const,
   class: (id: string) => ["classes", id] as const,
   studentAccounts: () => ["classes", "student-accounts"] as const,
   assignments: (filters: Record<string, unknown>) => ["assignments", filters] as const,

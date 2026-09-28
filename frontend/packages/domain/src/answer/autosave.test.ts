@@ -181,4 +181,64 @@ describe("createAutosaveScheduler", () => {
     await vi.advanceTimersByTimeAsync(INTERVAL_MS * 2);
     expect(save).not.toHaveBeenCalled();
   });
+  // ── flush() 在最终那次保存失败时 reject（终审 C-I3）────────────────────────
+  // 典型用法 `await scheduler.flush(); await submit();`——最后一次保存失败还照样交卷，
+  // 服务端判的是上一版草稿，学生最后改的内容永久丢失（交过卷就不能再写）。
+
+  it("save 失败时 flush() reject（原样带出错误），脏标记保留，下个周期照常重试", async () => {
+    const failure = new Error("网络中断");
+    const save = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
+    const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
+
+    scheduler.markDirty();
+    await expect(scheduler.flush()).rejects.toBe(failure);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    // 仍然是脏的：下一个周期自动重试并成功。
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+    expect(save).toHaveBeenCalledTimes(2);
+    // 成功之后不再脏，flush 直接 resolve、不再存。
+    await expect(scheduler.flush()).resolves.toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("flush() 等到的进行中保存失败、紧接着它自己的那次保存成功 → resolve", async () => {
+    const first = createDeferred<void>();
+    const save = vi.fn().mockImplementationOnce(() => first.promise).mockResolvedValueOnce(undefined);
+    const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
+
+    scheduler.markDirty();
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    const flushPromise = scheduler.flush();
+    first.reject(new Error("第一次失败"));
+    await expect(flushPromise).resolves.toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("flush() 等到的进行中保存失败、它自己的重试也失败 → reject", async () => {
+    const first = createDeferred<void>();
+    const second = new Error("还是失败");
+    const save = vi.fn().mockImplementationOnce(() => first.promise).mockRejectedValueOnce(second);
+    const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
+
+    scheduler.markDirty();
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+    const flushPromise = scheduler.flush();
+    first.reject(new Error("第一次失败"));
+    await expect(flushPromise).rejects.toBe(second);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("定时触发的保存失败不会产生未处理的 rejection（只有 flush 的调用方收到错误）", async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error("周期保存失败")).mockResolvedValueOnce(undefined);
+    const scheduler = createAutosaveScheduler({ intervalMs: INTERVAL_MS, save, ...timers });
+
+    scheduler.markDirty();
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+    expect(save).toHaveBeenCalledTimes(2);
+    await expect(scheduler.flush()).resolves.toBeUndefined();
+  });
 });

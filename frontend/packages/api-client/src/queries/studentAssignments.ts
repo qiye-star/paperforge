@@ -20,8 +20,11 @@
  * **等于**实际像素）——这些字段任务说明的签名 `uploadAnswerImage(submissionId, questionId, index,
  * blob)` 没有列全，这里按契约补上（`apps/student` 的 `compressImage()` 已经产出这三项，见
  * `features/answering/compressImage.ts`），签名从四个位置参数改成一个具名对象，其余组合逻辑
- * （票据 → 直传 → 确认）与任务说明一致。任何一步失败都让 `ApiError` 原样上抛，调用方自己决定
- * 要不要重试（`submitToTicket`/`confirmAnswerImage` 本身已经各自构造 `ApiError`）。
+ * （票据 → 直传 → 确认）与任务说明一致。任何一步失败都抛 `ApiError`（终审 C-I2）：后端信封里的错误
+ * （如票据 413 `payload_too_large`）原样上抛；断网（`fetch` reject 的 `TypeError`，票据与确认是 POST、
+ * `apiFetch` 不重试、会原样漏出来）一律包成 `ApiError("upload_failed", 0, …, retryable = true)`。
+ * `extra.step` ∈ `ticket`/`upload`/`confirm` 指明断在哪一步；拿到票据之后的失败带 `extra.key`，
+ * `extra.uploaded = true` 表示对象已经传上去、只差确认——调用方重试时可以只重做确认。
  *
  * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
  */
@@ -29,7 +32,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 
 import type { components } from "../generated/schema";
 import { apiFetchJson, jsonRequest } from "../http";
-import { requestUploadTicket, submitToTicket } from "./files";
+import { asUploadError, requestUploadTicket, submitToTicket, type UploadTicket } from "./files";
 import { qk } from "./keys";
 
 type Schemas = components["schemas"];
@@ -113,21 +116,34 @@ export interface UploadAnswerImageInput {
 
 /** `requestUploadTicket` → `submitToTicket`（直传 MinIO）→ `confirmAnswerImage` 三步的组合。 */
 export async function uploadAnswerImage(input: UploadAnswerImageInput): Promise<AnswerResult> {
-  const ticket = await requestUploadTicket({
-    purpose: "submission",
-    contentType: input.contentType,
-    size: input.blob.size,
-    submissionId: input.submissionId,
-    questionId: input.questionId,
-    index: input.index,
-  });
-  await submitToTicket(ticket, input.blob, input.fileName);
-  return confirmAnswerImage(input.submissionId, input.questionId, {
-    key: ticket.key,
-    contentType: input.contentType,
-    width: input.width,
-    height: input.height,
-  });
+  let ticket: UploadTicket;
+  try {
+    ticket = await requestUploadTicket({
+      purpose: "submission",
+      contentType: input.contentType,
+      size: input.blob.size,
+      submissionId: input.submissionId,
+      questionId: input.questionId,
+      index: input.index,
+    });
+  } catch (reason) {
+    throw asUploadError(reason, { step: "ticket", uploaded: false });
+  }
+  try {
+    await submitToTicket(ticket, input.blob, input.fileName);
+  } catch (reason) {
+    throw asUploadError(reason, { step: "upload", key: ticket.key, uploaded: false });
+  }
+  try {
+    return await confirmAnswerImage(input.submissionId, input.questionId, {
+      key: ticket.key,
+      contentType: input.contentType,
+      width: input.width,
+      height: input.height,
+    });
+  } catch (reason) {
+    throw asUploadError(reason, { step: "confirm", key: ticket.key, uploaded: true });
+  }
 }
 
 export function useMyAssignments() {

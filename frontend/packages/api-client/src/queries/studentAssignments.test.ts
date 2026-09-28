@@ -30,6 +30,8 @@ import {
   type MyResult,
   type MySubmission,
 } from "./studentAssignments";
+import { ApiError } from "../errors";
+import { submitToTicket } from "./files";
 import { qk } from "./keys";
 
 interface FetchCall {
@@ -231,6 +233,128 @@ describe("uploadAnswerImage", () => {
       width: 800,
       height: 600,
     });
+  });
+});
+
+describe("uploadAnswerImage 失败路径（终审 C-I2）：任何一步失败都是 ApiError，带出错的步骤", () => {
+  const TICKET = {
+    key: "submissions/sub-1/q-1/0.jpg",
+    method: "POST",
+    url: "https://minio.example.test/jianti-bucket",
+    fields: { policy: "p", "x-amz-signature": "sig" },
+    maxBytes: 10 * 1024 * 1024,
+  };
+  const INPUT = {
+    submissionId: "sub-1",
+    questionId: "q-1",
+    index: 0,
+    blob: new Blob(["fake-image-bytes"], { type: "image/jpeg" }),
+    contentType: "image/jpeg",
+    width: 800,
+    height: 600,
+  };
+  type Step = "ticket" | "upload" | "confirm";
+
+  /** 在 `failAt` 这一步让 `fetch` 本身 reject（断网：浏览器抛 `TypeError: Failed to fetch`）。 */
+  function stubNetworkDropAt(failAt: Step) {
+    const steps: Step[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const step: Step =
+          url === "/api/files/upload-url" ? "ticket" : url === TICKET.url ? "upload" : "confirm";
+        steps.push(step);
+        if (step === failAt) throw new TypeError("Failed to fetch");
+        if (step === "ticket") {
+          return new Response(JSON.stringify(TICKET), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (step === "upload") return new Response(null, { status: 204 });
+        return new Response(JSON.stringify(ANSWER), { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+    return steps;
+  }
+
+  async function caught(promise: Promise<unknown>): Promise<ApiError> {
+    const error = await promise.then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    return error as ApiError;
+  }
+
+  it.each<[Step, Step[]]>([
+    ["ticket", ["ticket"]],
+    ["upload", ["ticket", "upload"]],
+    ["confirm", ["ticket", "upload", "confirm"]],
+  ])("%s 这一步断网 → ApiError(upload_failed)、可重试、extra.step 指明哪一步", async (failAt, reached) => {
+    const steps = stubNetworkDropAt(failAt);
+    const error = await caught(uploadAnswerImage(INPUT));
+    expect(steps).toEqual(reached);
+    expect(error.code).toBe("upload_failed");
+    expect(error.status).toBe(0);
+    expect(error.retryable).toBe(true);
+    expect(error.extra.step).toBe(failAt);
+    // 拿到票据之后的失败带出 key；直传已经成功（确认那一步才断）时 uploaded = true，调用方重试可以只重做确认。
+    expect(error.extra.key).toBe(failAt === "ticket" ? undefined : TICKET.key);
+    expect(error.extra.uploaded).toBe(failAt === "confirm");
+  });
+
+  it("后端返回的 ApiError（如票据 413 payload_too_large）原样上抛，不被改写成 upload_failed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify({ code: "payload_too_large", detail: "图片超过 10MB", extra: {} }), {
+          status: 413,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    const error = await caught(uploadAnswerImage(INPUT));
+    expect(error.code).toBe("payload_too_large");
+    expect(error.status).toBe(413);
+  });
+
+  it("直传被 MinIO 拒（非 2xx、S3 XML 错误体）→ ApiError(upload_failed)，extra.step = upload", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/files/upload-url") {
+          return new Response(JSON.stringify(TICKET), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 });
+      }),
+    );
+    const error = await caught(uploadAnswerImage(INPUT));
+    expect(error.code).toBe("upload_failed");
+    expect(error.status).toBe(403);
+    expect(error.extra.step).toBe("upload");
+  });
+});
+
+describe("submitToTicket 断网（终审 C-I2）", () => {
+  it("fetch reject → ApiError(upload_failed)，不是裸 TypeError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const ticket = {
+      key: "submissions/sub-1/q-1/0.jpg",
+      method: "POST",
+      url: "https://minio.example.test/jianti-bucket",
+      fields: {},
+      maxBytes: 1024,
+    };
+    const error = await submitToTicket(ticket, new Blob(["x"])).then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("upload_failed");
+    expect((error as ApiError).retryable).toBe(true);
   });
 });
 
