@@ -134,24 +134,42 @@ export function Select<T extends string = string>({
     if (open) place();
   }, [open, place]);
 
+  // place 随 filtered.length / showSearch 变化（搜索时选项数变了）而重新创建；监听 effect 不该因此
+  // 反复拆装（尤其是 resize/scroll 触发的重新定位——见下一个 effect），改用 ref 拿最新的 place。
+  const placeRef = useRef(place);
+  useEffect(() => {
+    placeRef.current = place;
+  });
+
   const focusedForOpen = useRef(false);
+
+  // 关闭时清掉 position：一是让下一次打开不会先在旧坐标闪一下，二是把 focusedForOpen 复位，
+  // 让下一次打开重新走一次「弹层落定后对焦」。
+  useEffect(() => {
+    if (open) return;
+    setPosition(null);
+    focusedForOpen.current = false;
+  }, [open]);
+
   useEffect(() => {
     // position 由上面的 layout effect 异步落定（弹层挂到 body 的 portal，需等它真正挂载出搜索框 / 列表节点
     // 才能 focus 到），所以这里等 position 落定后再对准焦点一次；用 ref 闩住避免随后位置重算（resize/scroll）反复抢焦点。
-    if (!open) {
-      focusedForOpen.current = false;
-      return;
-    }
-    if (position && !focusedForOpen.current) {
+    if (open && position && !focusedForOpen.current) {
       focusedForOpen.current = true;
       (showSearch ? searchRef.current : listRef.current)?.focus({ preventScroll: true });
     }
+  }, [open, showSearch, position]);
+
+  // 只在开合 / 是否带搜索框变化时挂拆监听——不依赖 position，否则每次 resize/scroll 重新定位都会
+  // 触发这个 effect 的 cleanup + 重新订阅（拆装 pointerdown/resize/scroll 监听），白白浪费且有竞态风险。
+  useEffect(() => {
+    if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
       setOpen(false);
     };
-    const onReflow = () => place();
+    const onReflow = () => placeRef.current();
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("resize", onReflow);
     window.addEventListener("scroll", onReflow, true);
@@ -160,8 +178,7 @@ export function Select<T extends string = string>({
       window.removeEventListener("resize", onReflow);
       window.removeEventListener("scroll", onReflow, true);
     };
-    // 只在开合时挂监听；place 随选项数变化，由上面的 layout effect 负责重新定位。
-  }, [open, showSearch, position]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, showSearch]);
 
   useEffect(() => {
     if (!open || activeIndex < 0) return;
