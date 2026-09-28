@@ -29,9 +29,12 @@
  *   `Toast`，计数照旧只来自 `useAcceptVariationCandidates` 失效后重新请求的总览。
  * - 09c §7.1~§7.2：页头用 `@jianti/ui` 的 `PageHeader`（标题「题库」、概况数字 `CountUp`、右侧列表 / 平铺
  *   `SegmentedControl`）；版面两列（目录栏 · 吸顶筛选条 + 列表）；有选中时底部升起 `SelectionBar`，选题篮开关在这里。
+ * - 09c §7.9~§7.10：「编辑」打开就地编辑面板（`edit/QuestionEditSheet`，URL 带 `edit={id}`、replace，刷新后恢复），来源链接
+ *   另外打开原卷对照（`edit/SourceCompareSheet`，贴在编辑面板左边；开合记在本机 `jianti.bank.compareOpen`）。面板里有未保存的
+ *   修改时，经 `guardedPatch` 的目录 / 筛选 / 翻页变化先问「放弃未保存的修改？」；浏览器前进后退不拦（执行口径 6）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { ChevronRight, Grid2X2, House, Library, List, RotateCw, X } from "lucide-react";
 
 import {
@@ -48,6 +51,7 @@ import {
   type BankOverview,
   type BankQuestion,
   type BankStats,
+  type QuestionDetail,
   type QuestionFolder,
 } from "@jianti/api-client";
 import { moveOrderedItem, type QuestionType } from "@jianti/domain";
@@ -57,11 +61,13 @@ import {
   PageHeader,
   SegmentedControl,
   SkeletonRows,
+  readPref,
+  useConfirm,
   useEducationScope,
   useToast,
+  writePref,
 } from "@jianti/ui";
 
-import { reviewRoutePath } from "../review";
 import { SelectionBar, type BankView } from "./SelectionBar";
 import { FolderTree } from "./FolderTree";
 import { QuestionGrid } from "./QuestionGrid";
@@ -80,12 +86,20 @@ import {
   type BankUrlState,
   type SmartDimension,
 } from "./bankFilters";
+import { DISCARD_CONFIRM, QuestionEditSheet } from "./edit/QuestionEditSheet";
+import { SourceCompareSheet } from "./edit/SourceCompareSheet";
+import { cardFromDetail, type EditCard } from "./edit/sourceRegions";
 import { useDebouncedValue } from "./useDebouncedValue";
 import { VariationDialog } from "./variations/VariationDialog";
 import { VARIATION_DISCARDED_NOTICE, variationAcceptedNotice } from "./variations/variationNotices";
 
 /** 检索防抖（规格 §1.3、全局约束）。 */
 const SEARCH_DEBOUNCE_MS = 220;
+
+/** 原卷对照上次开着没有（本机偏好，09c 全局约束）。 */
+const COMPARE_KEY = "jianti.bank.compareOpen";
+/** 保存后卡片轻闪的时长（与 bank.css 的 `bank-card-flash` 一致）。 */
+const FLASH_MS = 1400;
 
 const PROFILE_SAVED_NOTICE = "教学画像已保存，后续识题会自动使用对应地区与教材标签";
 
@@ -158,8 +172,8 @@ function BankHeader({ stats, view, onViewChange }: { stats?: BankStats; view: Ba
 
 export function BankPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
   const toast = useToast();
+  const confirm = useConfirm();
   const urlState = useMemo(() => parseBankUrl(searchParams), [searchParams]);
   const { subject, stage } = useEducationScope();
   const overview = useBankOverview(toBankFilters(urlState, { subject, stage }));
@@ -183,11 +197,68 @@ export function BankPage() {
     latest.current = { urlState, setSearchParams };
   });
 
-  /** 按当前 URL 打补丁（`patchBankUrl`：除 page/view 外的变化把 page 重置为 1）。默认 push。 */
+  /** 按当前 URL 打补丁（`patchBankUrl`：除 page/view/edit 外的变化把 page 重置为 1）。默认 push。 */
   const patchUrl = useCallback((patch: Partial<BankUrlState>, replace = false) => {
     const { urlState: current, setSearchParams: set } = latest.current;
     set(toSearchParams(patchBankUrl(current, patch)), { replace });
   }, []);
+
+  // ---- 就地编辑面板 + 原卷对照（09c §7.9~§7.10） ------------------------------------------------
+  const editId = urlState.edit ?? null;
+  /** 最近一次打开的题：关闭后面板还要用它滑出去。 */
+  const [shownEditId, setShownEditId] = useState<string | null>(editId);
+  if (editId && editId !== shownEditId) setShownEditId(editId);
+  const [compareOpen, setCompareOpen] = useState(() => readPref(COMPARE_KEY) === "1");
+  const [compareSourceId, setCompareSourceId] = useState<string | null>(null);
+  const [editWidth, setEditWidth] = useState(600);
+  const [detailCard, setDetailCard] = useState<EditCard | null>(null);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const editDirty = useRef(false);
+
+  useEffect(() => {
+    if (!flashId) return;
+    const timer = window.setTimeout(() => setFlashId(null), FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [flashId]);
+
+  function setCompare(open: boolean) {
+    setCompareOpen(open);
+    writePref(COMPARE_KEY, open ? "1" : "0");
+  }
+
+  /** 打开编辑面板：`withCompare` 不给时沿用上次的对照开合；`sourceQuestionId` 是对照哪一份来源（缺省主版本）。 */
+  function openEditor(questionId: string, withCompare?: boolean, sourceQuestionId?: string) {
+    if (withCompare !== undefined) setCompare(withCompare);
+    setCompareSourceId(sourceQuestionId ?? null);
+    patchUrl({ edit: questionId }, true);
+  }
+
+  function closeEditor() {
+    editDirty.current = false;
+    patchUrl({ edit: undefined }, true);
+  }
+
+  const reportEditDirty = useCallback((dirty: boolean) => {
+    editDirty.current = dirty;
+  }, []);
+
+  const reportDetail = useCallback((detail: QuestionDetail) => {
+    setDetailCard(cardFromDetail(detail));
+  }, []);
+
+  /**
+   * 目录 / 筛选 / 翻页走这一层：编辑面板开着时这些变化会关掉它；有未保存的修改就先问（执行口径 6）。
+   * 只改 `view` 不算离开。搜索框的防抖写 URL 不经这里（面板开着时搜索框在遮罩下面，打不了字）。
+   */
+  const guardedPatch = useCallback(
+    async (patch: Partial<BankUrlState>, replace = false) => {
+      const leavesEditor = Boolean(latest.current.urlState.edit) && !("edit" in patch) && Object.keys(patch).some((key) => key !== "view");
+      if (leavesEditor && editDirty.current && !(await confirm(DISCARD_CONFIRM))) return;
+      if (leavesEditor) editDirty.current = false;
+      patchUrl(leavesEditor ? { ...patch, edit: undefined } : patch, replace);
+    },
+    [confirm, patchUrl],
+  );
 
   // 当前页比总览刚返回的 `pageCount` 还大（翻到最后一页之后批量删除/移动清空了它，或后端不会
   // 主动钳制页码）时，把 URL 的 page 拉回最后一页（C-M1）。只看**这一次真正成功**的响应
@@ -455,21 +526,6 @@ export function BankPage() {
   // 防抖期间输入框与 URL 的 q 可能不同——计数跟输入框走（原行为）。
   const activeFilterCount = countActiveFilters({ ...urlState, q: queryInput });
 
-  // 编辑 / 来源：T11 换成编辑面板 + 原卷对照。在那之前兜底为站内打开审核台（与原来的链接行为一致）；变式题的「编辑」暂时不做事。
-  function handleEdit(questionId: string) {
-    const card = items.find((item) => item.id === questionId);
-    // 与原来的「编辑」链接一致：变式题与原卷已移除的题没有审核台可去。
-    if (!card || card.document.origin === "generated" || card.document.sourceRemoved) return;
-    navigate(`${reviewRoutePath(card.documentId)}?question=${encodeURIComponent(card.id)}`);
-  }
-
-  function handleOpenSource(questionId: string, sourceQuestionId: string) {
-    const card = items.find((item) => item.id === questionId);
-    const source = card?.sources?.find((item) => item.questionId === sourceQuestionId);
-    if (!source) return;
-    navigate(`${reviewRoutePath(source.documentId)}?question=${encodeURIComponent(source.questionId)}`);
-  }
-
   /** 换文件夹 / 目录视为新的一页（卡片错峰进入）；筛选与翻页不算。 */
   const staggerKey = `${scopeKey}|${urlState.folderId ?? ""}|${urlState.smart?.value ?? ""}`;
 
@@ -512,12 +568,48 @@ export function BankPage() {
 
   const changeView = (view: BankView) => patchUrl({ view }, true);
 
+  // 编辑面板与原卷对照：同样与 `!data` 分支无关（刷新带 `edit=` 时总览可能还在加载）。
+  const editCard: EditCard | null = shownEditId ? (items.find((item) => item.id === shownEditId) ?? null) : null;
+  const compareCard = editCard ?? (detailCard && detailCard.id === shownEditId ? detailCard : null);
+  const editorNodes = shownEditId ? (
+    <>
+      <QuestionEditSheet
+        open={Boolean(editId)}
+        questionId={editId ?? shownEditId}
+        pageItems={items}
+        card={editCard}
+        compareOpen={compareOpen}
+        onToggleCompare={() => setCompare(!compareOpen)}
+        onNavigate={(questionId) => {
+          setCompareSourceId(null);
+          patchUrl({ edit: questionId }, true);
+        }}
+        onClose={closeEditor}
+        onSaved={(questionId) => setFlashId(questionId)}
+        onDirtyChange={reportEditDirty}
+        onWidthChange={setEditWidth}
+        onLoaded={reportDetail}
+        subject={subject}
+        stage={stage}
+      />
+      <SourceCompareSheet
+        open={Boolean(editId) && compareOpen}
+        onClose={() => setCompare(false)}
+        card={compareCard}
+        sourceQuestionId={compareSourceId}
+        onSourceChange={setCompareSourceId}
+        editWidth={editWidth}
+      />
+    </>
+  ) : null;
+
   if (!data) {
     return (
       <div className="page-shell bank-page bank-explorer-page">
         <BankHeader view={urlState.view} onViewChange={changeView} />
         {queryErrorNotice ?? <SkeletonRows rows={6} variant="question" label="正在加载题库…" />}
         {variationDialogNode}
+        {editorNodes}
       </div>
     );
   }
@@ -526,13 +618,13 @@ export function BankPage() {
   // 年级筛选不进地址栏（它是筛选，不是位置）。
   const crumbs = (
     <nav className="explorer-addressbar" aria-label="当前位置">
-      <button type="button" onClick={() => patchUrl({ folderId: undefined })}>
+      <button type="button" onClick={() => void guardedPatch({ folderId: undefined })}>
         <House size={13} /> 题库
       </button>
       {trail.map((folder) => (
         <span key={folder.id}>
           <ChevronRight size={12} />
-          <button type="button" onClick={() => patchUrl({ folderId: folder.id })}>
+          <button type="button" onClick={() => void guardedPatch({ folderId: folder.id })}>
             {folder.name}
           </button>
         </span>
@@ -581,8 +673,8 @@ export function BankPage() {
           activeFolderId={activeFolderId}
           activeSmart={activeSmart}
           profile={data.profile}
-          onSelectFolder={(folderId) => patchUrl({ folderId: folderId ?? undefined })}
-          onSelectSmart={(dimension, value) => patchUrl({ smart: { dimension, value } })}
+          onSelectFolder={(folderId) => void guardedPatch({ folderId: folderId ?? undefined })}
+          onSelectSmart={(dimension, value) => void guardedPatch({ smart: { dimension, value } })}
           onCreate={handleCreateFolder}
           onRename={handleRenameFolder}
           onMove={handleMoveFolder}
@@ -596,18 +688,18 @@ export function BankPage() {
             query={queryInput}
             onQueryChange={setQueryInput}
             type={urlState.type}
-            onTypeChange={(type: QuestionType | undefined) => patchUrl({ type })}
+            onTypeChange={(type: QuestionType | undefined) => void guardedPatch({ type })}
             sourceId={urlState.documentId || undefined}
             sources={data.sources}
-            onSourceChange={(documentId) => patchUrl({ documentId })}
+            onSourceChange={(documentId) => void guardedPatch({ documentId })}
             answerStatus={urlState.answerStatus}
-            onAnswerStatusChange={(answerStatus: BankAnswerStatusFilter | undefined) => patchUrl({ answerStatus })}
+            onAnswerStatusChange={(answerStatus: BankAnswerStatusFilter | undefined) => void guardedPatch({ answerStatus })}
             grade={urlState.grade}
             grades={data.facets.grades}
-            onGradeChange={(grade) => patchUrl({ grade })}
+            onGradeChange={(grade) => void guardedPatch({ grade })}
             tags={data.tags}
             activeTag={urlState.tag || undefined}
-            onTagChange={(tag) => patchUrl({ tag })}
+            onTagChange={(tag) => void guardedPatch({ tag })}
             activeFilterCount={activeFilterCount}
             onClear={clearFilters}
           />
@@ -631,8 +723,9 @@ export function BankPage() {
             onSelectGroup={(memberQuestionIds) => void selectGroup(memberQuestionIds)}
             onSetMain={handleSetMain}
             onOptOut={handleOptOut}
-            onEdit={handleEdit}
-            onOpenSource={handleOpenSource}
+            onEdit={(questionId) => openEditor(questionId)}
+            onOpenSource={(questionId, sourceQuestionId) => openEditor(questionId, true, sourceQuestionId)}
+            flashId={flashId}
             staggerKey={staggerKey}
             isFirstLoad={false}
             crumbs={crumbs}
@@ -653,7 +746,7 @@ export function BankPage() {
             }
             isFetching={overview.isFetching}
             pagination={data.pagination}
-            onPageChange={(page) => patchUrl({ page })}
+            onPageChange={(page) => void guardedPatch({ page })}
           />
         </main>
       </div>
@@ -682,6 +775,8 @@ export function BankPage() {
       />
 
       {variationDialogNode}
+
+      {editorNodes}
 
       <TeacherProfileDialog
         profile={data.profile}

@@ -44,3 +44,5 @@ export * from "./questionFolders";
 export * from "./questionBulk";
 // docs/rebuild/11 §4.1/§4.3（Task 11b）：变式生成、按运行/幂等键查询、采用与放弃。
 export * from "./variations";
+// 09c §7.9：题库就地编辑取一道题的完整字段。
+export * from "./questions";
