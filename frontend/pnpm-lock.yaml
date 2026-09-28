@@ -118,12 +118,18 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^5.0.4
         version: 5.2.0(supports-color@10.2.2)(vite@6.4.3(@types/node@22.20.4))
+      happy-dom:
+        specifier: ^15.11.7
+        version: 15.11.7
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
       vite:
         specifier: ^6.0.1
         version: 6.4.3(@types/node@22.20.4)
+      vitest:
+        specifier: ^2.1.9
+        version: 2.1.9(@types/node@22.20.4)(happy-dom@15.11.7)(supports-color@10.2.2)
 
   apps/teacher:
     dependencies:

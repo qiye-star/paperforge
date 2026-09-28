@@ -84,3 +84,10 @@ export * from "./paper/paper-presets";
 export * from "./paper/paper-numbering";
 export * from "./paper/paper-sheet-model";
 export * from "./paper/paper-items";
+
+// 学生端作答（docs/rebuild/13 §4.5）：拍照压缩尺寸计划、草稿自动保存调度器、公式符号
+// 面板、草稿差分与选项切换。均为零 IO 纯函数，计时器由调用方注入。
+export * from "./answer/imageResize";
+export * from "./answer/autosave";
+export * from "./answer/mathSymbols";
+export * from "./answer/answerDraft";
