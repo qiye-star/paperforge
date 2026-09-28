@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { components } from "@jianti/api-client";
 
-import { makeQuestion } from "../bankFixtures";
 import { cardFromDetail, findReviewQuestion, firstBoxPage, questionBoxesByPage, type EditCard } from "./sourceRegions";
 
 type DocumentReviewOut = components["schemas"]["DocumentReviewOut"];
@@ -43,16 +42,22 @@ describe("sourceRegions", () => {
     expect(firstBoxPage(reviewQuestion("q-3", [region(1, "answer", 5)], 4))).toBe(4);
   });
 
-  it("cardFromDetail：刷新打开时用题目详情拼一张最小卡片（来源、文档是否生成）", () => {
-    const sources = makeQuestion({ id: "q-9" }).sources ?? [];
-    const own = { documentId: "doc-9", documentName: "期中卷.pdf", hasAnswer: true, number: "3", questionId: "q-9", sectionLabel: "一", sourceRemoved: false, uploadedAt: "2026-09-20T08:00:00Z" };
-    const card = cardFromDetail({ id: "q-9", documentId: "doc-9", number: "3", sources: [...sources, own] } as never);
-    expect(card.id).toBe("q-9");
-    expect(card.isVariation).toBe(false);
-    expect(card.document.origin).toBe("original");
-    expect(card.document.documentName).toBe("期中卷.pdf");
-    expect(card.sources).toHaveLength(1);
-    const orphan: EditCard = cardFromDetail({ id: "q-8", documentId: "doc-gen", number: "1", sources: [own] } as never);
-    expect(orphan.document.origin).toBe("generated");
+  it("cardFromDetail：按自己所在文档的名字判断变式题（没合并的题 sources = [自己]；合并卡片里自己未必排第一）", () => {
+    const own = (over: Record<string, unknown> = {}) => ({ documentId: "doc-9", documentName: "期中卷.pdf", hasAnswer: true, number: "3", questionId: "q-9", sectionLabel: "一", sourceRemoved: false, uploadedAt: "2026-09-20T08:00:00Z", ...over });
+    const original = cardFromDetail({ id: "q-9", documentId: "doc-9", number: "3", sources: [own()] } as never);
+    expect(original.isVariation).toBe(false);
+    expect(original.document.origin).toBe("original");
+    expect(original.document.documentName).toBe("期中卷.pdf");
+    expect(original.sources).toHaveLength(1);
+
+    const variation: EditCard = cardFromDetail({ id: "q-9", documentId: "doc-9", number: "3", sources: [own({ documentName: "AI 变式 · 期中卷.pdf" })] } as never);
+    expect(variation.isVariation).toBe(true);
+    expect(variation.document.origin).toBe("generated");
+
+    const mainElsewhere = own({ questionId: "q-1", documentId: "doc-1", documentName: "2021答案.pdf" });
+    const merged = cardFromDetail({ id: "q-9", documentId: "doc-9", number: "3", sources: [mainElsewhere, own({ sourceRemoved: true })] } as never);
+    expect(merged.document.origin).toBe("original");
+    expect(merged.document.documentName).toBe("期中卷.pdf");
+    expect(merged.document.sourceRemoved).toBe(true);
   });
 });

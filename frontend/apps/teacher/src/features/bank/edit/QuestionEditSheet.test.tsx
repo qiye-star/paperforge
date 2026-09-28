@@ -292,6 +292,20 @@ describe("QuestionEditSheet", () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
+  it("PATCH 成功、PUT tags 失败：给出错误，但照样失效题库总览与这道题（题目其实已经改了）", async () => {
+    on("PUT", "/api/questions/q-5/tags", () => problem(500, "internal_error"));
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await renderLoaded();
+    await typeValue(stem(), "新题干");
+    await clickEl(sheet().querySelector('[aria-label="去掉知识点 函数"]'));
+    await clickEl(button("保存"));
+    await waitFor(() => sheet().querySelector(".qd-error") !== null, "错误出现");
+    expect(callsTo("PATCH", "/api/questions/q-5")).toHaveLength(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bank"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["questions", "q-5"] });
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
   it("分值不是数字：不发请求，行内提示「分值要是数字」", async () => {
     await renderLoaded();
     const score = [...sheet().querySelectorAll<HTMLInputElement>("input.num")][0]!;

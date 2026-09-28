@@ -208,7 +208,7 @@ describe("SourceCompareSheet", () => {
     expect(reviewCalls()).toHaveLength(2);
   });
 
-  it("modal=false：和编辑面板一起开时，页面上只有编辑面板那一层遮罩；对照面板不是模态", async () => {
+  it("modal=false：和编辑面板一起开时，页面上只有编辑面板那一层遮罩；对照面板是编辑面板的伙伴（编辑面板不标 aria-modal）", async () => {
     await mounted.render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
@@ -234,7 +234,8 @@ describe("SourceCompareSheet", () => {
     await waitFor(() => image() !== null, "页图出现");
     expect(document.querySelectorAll(".ui-sheet-scrim")).toHaveLength(1);
     expect(panel().hasAttribute("aria-modal")).toBe(false);
-    expect(document.querySelector(".question-edit-sheet")!.getAttribute("aria-modal")).toBe("true");
+    expect(panel().hasAttribute("data-ui-sheet-companion")).toBe(true);
+    expect(document.querySelector(".question-edit-sheet")!.hasAttribute("aria-modal")).toBe(false);
     expect(panel().style.right).toBe("600px");
   });
 });

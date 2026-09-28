@@ -2,8 +2,9 @@
  * 09c §7.9（决策 52）：题库就地编辑面板。打开时 `GET /questions/{id}` 拿完整字段；保存只发改过的字段（不发 status），
  * 标签有变化时再 PUT tags。有改动时关闭、Esc、点遮罩、上一题 / 下一题都先问「放弃未保存的修改？」，另加 beforeunload。
  *
- * 面板在一次打开期间不重新挂载（上一题 / 下一题只换 `questionId`，表单按 id 重新初始化），关闭时滑出；
- * 页面每次从关着打开都换一次 `key`，所以重新打开的一定是干净的表单。
+ * 面板一直挂着、由 `open` 控制（不按题目 id 换 `key`）：上一题 / 下一题只换 `questionId`，表单按 id 重新初始化；
+ * 关上时清掉表单（滑出用的是关上前那一帧的内容），所以再打开同一道题一定是干净的表单。
+ * 原卷对照开着时它是这个面板的「伙伴」（`Sheet` 的 `hasCompanion`）：Tab 在两块面板间循环，对照里按 Esc 只收起对照。
  */
 import { ChevronLeft, ChevronRight, PanelLeft, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -127,10 +128,21 @@ export function QuestionEditSheet({
   }, [data]);
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+
+  // 原卷对照收起（× 或在里面按 Esc）时焦点跟着没了：放回「原卷对照」按钮。
+  const compareWasOpen = useRef(compareOpen);
+  useEffect(() => {
+    const wasOpen = compareWasOpen.current;
+    compareWasOpen.current = compareOpen;
+    if (!wasOpen || compareOpen || !open) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest("[data-ui-sheet-companion]")) compareButtonRef.current?.focus({ preventScroll: true });
+  }, [compareOpen, open]);
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
+      event.returnValue = ""; // 老一些的浏览器只认这个
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
@@ -188,11 +200,11 @@ export function QuestionEditSheet({
   const header = (
     <header className="qd-head">
       <span className="qd-step">
-        <button type="button" className="ui-icon-btn" aria-label="上一题" disabled={index <= 0} onClick={() => void guardedNavigate(-1)}>
+        <button type="button" className="ui-icon-btn" aria-label="上一题" disabled={saving || index <= 0} onClick={() => void guardedNavigate(-1)}>
           <ChevronLeft size={16} aria-hidden="true" />
         </button>
         <span className="num">{index >= 0 ? `${index + 1} / ${pageItems.length}` : "—"}</span>
-        <button type="button" className="ui-icon-btn" aria-label="下一题" disabled={index < 0 || index >= pageItems.length - 1} onClick={() => void guardedNavigate(1)}>
+        <button type="button" className="ui-icon-btn" aria-label="下一题" disabled={saving || index < 0 || index >= pageItems.length - 1} onClick={() => void guardedNavigate(1)}>
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       </span>
@@ -303,7 +315,9 @@ export function QuestionEditSheet({
       storageKey="jianti.bank.editW"
       ariaLabel={number ? `编辑第 ${number} 题` : "编辑题目"}
       className="question-edit-sheet"
+      // 51：Sheet 的遮罩在 zIndex − 2 = 49，原卷对照（50）夹在遮罩之上、编辑面板之下，像从编辑面板后面滑出。
       zIndex={51}
+      hasCompanion={compareOpen}
       initialFocus={compareButtonRef}
       onWidthChange={onWidthChange}
       header={header}

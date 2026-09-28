@@ -182,6 +182,7 @@ export function SourceCompareSheet({ open, onClose, card, sourceQuestionId, onSo
       maxWidth={Math.max(420, (typeof window === "undefined" ? 1440 : window.innerWidth) - 200 - editWidth)}
       storageKey="jianti.bank.sourceW"
       offsetRight={editWidth}
+      // 50：在编辑面板（51）之下、它的遮罩（49）之上。
       zIndex={50}
       ariaLabel="原卷对照"
       className="source-compare-sheet"

@@ -3,6 +3,7 @@
  * 另有 `cardFromDetail`：URL 直接带 `edit=`（刷新）而这道题不在当前这一页时，用 `GET /questions/{id}` 的数据拼一张最小卡片。
  */
 import type { BankQuestion, components, QuestionDetail } from "@jianti/api-client";
+import { isGeneratedDocumentName } from "@jianti/domain";
 
 type DocumentReviewOut = components["schemas"]["DocumentReviewOut"];
 type QuestionReviewOut = components["schemas"]["QuestionReviewOut"];
@@ -39,22 +40,24 @@ export function firstBoxPage(question: QuestionReviewOut): number | null {
 }
 
 /**
- * 题目详情里没有文档的 `origin`：主版本来源（`sources[0]`）就是这道题自己所在的文档时当原卷题，否则当生成文档里的题
- * （变式题的来源指向源文档）。
+ * 题目详情里没有文档的 `origin`，只能按这道题**自己所在文档**的名字判断：后端生成变式时文档名带「AI 变式 · 」前缀
+ * （`isGeneratedDocumentName`）。自己的来源行在 `sources` 里（没合并的题 `sources = [自己]`；合并卡片里自己也在其中，
+ * 但未必是 `sources[0]`）；万一找不到，退回主版本那一行的名字。
  */
 export function cardFromDetail(detail: QuestionDetail): EditCard {
   const sources = detail.sources ?? [];
-  const own = sources.find((source) => source.documentId === detail.documentId) ?? null;
-  const original = sources[0]?.documentId === detail.documentId;
+  const own = sources.find((source) => source.questionId === detail.id) ?? sources.find((source) => source.documentId === detail.documentId) ?? null;
+  const documentName = own?.documentName ?? sources[0]?.documentName ?? "";
+  const generated = isGeneratedDocumentName(documentName);
   return {
     id: detail.id,
     documentId: detail.documentId,
     number: detail.number,
-    isVariation: false,
+    isVariation: generated,
     sources,
     document: {
-      documentName: own?.documentName ?? sources[0]?.documentName ?? "",
-      origin: original ? "original" : "generated",
+      documentName,
+      origin: generated ? "generated" : "original",
       sourceRemoved: own?.sourceRemoved ?? false,
     },
   };

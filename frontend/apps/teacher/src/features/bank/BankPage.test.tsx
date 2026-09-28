@@ -39,6 +39,7 @@ import {
   createUiMount,
   expectSelectValue,
   flushMotion,
+  keyOn,
   pickOption,
   queryDialog,
   readOptions,
@@ -1277,6 +1278,24 @@ describe("BankPage——就地编辑面板与原卷对照", () => {
     await waitFor(() => pathname !== "/bank", "跳到审核台");
     expect(pathname).toBe("/documents/doc-1/review");
     expect(search).toBe("?question=q-1");
+  });
+
+  it("对照开着：Tab 从编辑面板最后一个可聚焦元素进到原卷对照；在对照里按 Esc 只收起对照，编辑面板还在、焦点回到「原卷对照」", async () => {
+    window.localStorage.setItem("jianti.bank.compareOpen", "1");
+    await renderPage("/bank?edit=q-1");
+    await waitFor(() => editSheet()?.querySelector("textarea") !== null && compareSheet() !== null, "两块面板都开着");
+    const focusable = [...editSheet()!.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")];
+    focusable[focusable.length - 1]!.focus();
+    await keyOn(document.activeElement, "Tab");
+    expect(compareSheet()!.contains(document.activeElement)).toBe(true);
+
+    await keyOn(document.activeElement, "Escape");
+    await flushMotion();
+    expect(compareSheet()).toBeNull();
+    expect(editSheet()).not.toBeNull();
+    expect(currentParams().get("edit")).toBe("q-1");
+    expect(window.localStorage.getItem("jianti.bank.compareOpen")).toBe("0");
+    expect(document.activeElement?.textContent).toContain("原卷对照");
   });
 
   it("保存成功后卡片轻闪（.flash），并重新请求题库总览", async () => {

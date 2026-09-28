@@ -570,7 +570,8 @@ export function BankPage() {
 
   // 编辑面板与原卷对照：同样与 `!data` 分支无关（刷新带 `edit=` 时总览可能还在加载）。
   const editCard: EditCard | null = shownEditId ? (items.find((item) => item.id === shownEditId) ?? null) : null;
-  const compareCard = editCard ?? (detailCard && detailCard.id === shownEditId ? detailCard : null);
+  // 用题目详情拼的卡片只在总览已经到了、而这道题确实不在当前页时才用（总览还在加载时先等它，卡片里的信息更全）。
+  const compareCard = editCard ?? (data && detailCard && detailCard.id === shownEditId ? detailCard : null);
   const editorNodes = shownEditId ? (
     <>
       <QuestionEditSheet
