@@ -78,7 +78,10 @@ grep -rnE "var\(--attention" frontend/packages/ui/src/styles --include=*.css | g
 `attention-allow.json`；**归不进去的不要塞白名单**，那是要改颜色（多半该换 `--notice`）的产品代码问题，
 报给控制者。
 
-当前清单与白名单类别的对应（本次生成时逐条核对过）：
+当前清单与白名单类别的对应（本次生成时逐条核对过；2026-09-28 W2 复核时新增 `.upload-task-state.tone-attention`
+（工作台队列行「待审核」状态词），并把失配的 `.basket-destructive-actions button.permanent-delete`
+改成实际渲染的 `.question-basket .permanent-delete`——`.basket-destructive-actions` 这个类名在当前代码里
+已经不存在，旧条目一直没真正生效）：
 
 | 选择器 | 白名单类别 | 场景 |
 |---|---|---|
@@ -92,9 +95,9 @@ grep -rnE "var\(--attention" frontend/packages/ui/src/styles --include=*.css | g
 | `.answer-connector-marker.status-conflict`, `.answer-region-chip > .answer-region-remove` | 冲突题框 / 危险按钮 | 答案连线冲突标记；删除答案区（危险操作）的悬停态 |
 | `.diff-panel`, `.diff-row`, `.diff-toggle`, `.diff-value-vision` | 需人工核查 | 模型识别值与人工修正值不一致的对照面板 |
 | `.q-no.is-attention.is-selected` 由上一条 `.q-no.is-attention` 覆盖（同一元素追加类名） | 同上 | — |
-| `.btn-danger-soft`, `.btn-danger-solid`, `.icon-danger`, `.explorer-commandbar > button.danger`, `.basket-item-actions button.danger`, `.bank-delete-selected`, `.basket-destructive-actions button.permanent-delete`, `.asset-card-actions button.danger`, `.review-more-menu > div > button.danger`, `.material-editor-danger .btn.danger`, `.dialog-icon` | 危险按钮 | 各处删除 / 移出题库等破坏性操作的按钮与删除确认对话框图标 |
+| `.btn-danger-soft`, `.btn-danger-solid`, `.icon-danger`, `.explorer-commandbar > button.danger`, `.basket-item-actions button.danger`, `.bank-delete-selected`, `.question-basket .permanent-delete`, `.asset-card-actions button.danger`, `.review-more-menu > div > button.danger`, `.material-editor-danger .btn.danger`, `.dialog-icon` | 危险按钮 | 各处删除 / 移出题库等破坏性操作的按钮与删除确认对话框图标 |
 | `.field-error`, `.form-error`, `.editor-inline-error`, `.bank-notice.error`, `.answer-import-error`, `.queue-controls > p.error`, `.upload-concurrency > p.error`, `.upload-model-setting > p.error`, `.upload-task-action-error`, `.upload-dropzone-rejected`, `.review-save-state.danger`, `.ui-dialog .error`, `.connection-state.failed` | 错误提示 | 表单校验、保存失败、模型连接测试失败等错误文案 |
-| `.sm-attention`, `.ui-seg-count.attention`, `.ui-toast.attention`, `.upload-doc-tab.attention` | 待审 / 需人工核查（通用组件） | `StatusMark`/`SegmentedControl`/`Toast`/文档页签的 `tone="attention"`——这些组件只在调用方判定「需要老师处理」时才会传入该 tone，样式本身是复用的视觉令牌 |
+| `.sm-attention`, `.ui-seg-count.attention`, `.ui-toast.attention`, `.upload-doc-tab.attention`, `.upload-task-state.tone-attention` | 待审 / 需人工核查（通用组件） | `StatusMark`/`SegmentedControl`/`Toast`/文档页签/队列行状态词的 `tone="attention"`——这些组件只在调用方判定「需要老师处理」时才会传入该 tone，样式本身是复用的视觉令牌。队列行的 `.upload-task-state.tone-attention` 只在 `markForTask`（`apps/teacher/src/features/upload/lib/taskMarks.ts`）判定 `serverStatus === "reviewing"`（待审核）时出现 |
 
 不用 `[role=alert]` 这种不带类名的属性选择器兜底：当前所有用 `role="alert"` 包裹的提示区块（如
 `ReviewReadinessBanner`）都已经被上表里具体的类名选择器（`.review-readiness-banner` 等）覆盖到了；留着

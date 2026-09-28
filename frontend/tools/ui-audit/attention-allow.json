@@ -5,7 +5,6 @@
   ".asset-card-actions button.danger",
   ".bank-delete-selected",
   ".bank-notice.error",
-  ".basket-destructive-actions button.permanent-delete",
   ".basket-item-actions button.danger",
   ".btn-danger-soft",
   ".btn-danger-solid",
@@ -35,6 +34,7 @@
   ".q-no.is-attention",
   ".question-box.status-conflict",
   ".question-box.status-pending",
+  ".question-basket .permanent-delete",
   ".queue-controls > p.error",
   ".readiness-action",
   ".readiness-locked-note",
@@ -53,5 +53,6 @@
   ".upload-doc-tab.attention",
   ".upload-dropzone-rejected",
   ".upload-model-setting > p.error",
-  ".upload-task-action-error"
+  ".upload-task-action-error",
+  ".upload-task-state.tone-attention"
 ]
