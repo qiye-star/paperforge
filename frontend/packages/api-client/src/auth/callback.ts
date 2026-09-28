@@ -15,6 +15,12 @@ import type { AppKeyValue } from "./types";
 export class AuthCallbackError extends Error {}
 
 /**
+ * 登出回跳的 `state`：Casdoor 登出后只会重定向到这个端登记过的回调页（带 `?state=`），回调页据此认出
+ * 「这是登出回来」而不是一次登录回调。字面值必须与后端 `jianti_adapters/auth/oidc.py::LOGOUT_STATE` 一致。
+ */
+export const LOGOUT_STATE = "jianti-logout";
+
+/**
  * @param app 当前处理回调的应用
  * @param callbackPath 当前应用的回调路径（如 `/auth/callback`）——同时用作
  *   `redirect_uri` 的一部分（必须与发起授权请求时逐字一致）和 `safeReturnTo` 的
@@ -31,6 +37,10 @@ export async function handleAuthCallback(app: AppKeyValue, callbackPath: string,
 
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
+  if (!code && state === LOGOUT_STATE) {
+    // 登出回来：会话与刷新 cookie 已经清掉，回首页；<RequireAuth> 恢复不了会话，会重新走登录。
+    return "/";
+  }
   if (!code || !state) {
     throw new AuthCallbackError("回调地址缺少 code 或 state 参数");
   }

@@ -47,7 +47,11 @@ describe("RequireAuth", () => {
   function mount(): void {
     act(() =>
       root.render(
-        createElement(RequireAuth, { app: "student", fallback: createElement("p", null, "正在登录") }, createElement("p", null, "受保护内容")),
+        createElement(RequireAuth, {
+          app: "student",
+          fallback: createElement("p", null, "正在登录"),
+          children: createElement("p", null, "受保护内容"),
+        }),
       ),
     );
   }

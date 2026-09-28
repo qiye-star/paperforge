@@ -4071,6 +4071,17 @@
           "app": {
             "$ref": "#/components/schemas/AppKey"
           },
+          "idTokenHint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idtokenhint"
+          },
           "returnTo": {
             "default": "/",
             "title": "Returnto",

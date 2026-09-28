@@ -75,12 +75,20 @@ export interface LogoutResult {
   logoutUrl: string | null;
 }
 
-export async function requestLogout(app: AppKeyValue, returnTo: string): Promise<LogoutResult> {
+/**
+ * `idTokenHint` 传当前的 access token：Casdoor 只有带着它才会把浏览器重定向回本站（它按 access token
+ * 查自己的令牌表），不带就只回一段 JSON、浏览器卡在 Casdoor 上。没有 token 时后端返回 `logoutUrl = null`。
+ */
+export async function requestLogout(
+  app: AppKeyValue,
+  returnTo: string,
+  idTokenHint: string | null = null,
+): Promise<LogoutResult> {
   const response = await fetch(`${AUTH_BASE}/logout`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify({ app, returnTo }),
+    body: JSON.stringify(idTokenHint ? { app, returnTo, idTokenHint } : { app, returnTo }),
   });
   return parseJsonOrThrow<LogoutResult>(response);
 }

@@ -4453,6 +4453,8 @@ export interface components {
         /** LogoutRequest */
         LogoutRequest: {
             app: components["schemas"]["AppKey"];
+            /** Idtokenhint */
+            idTokenHint?: string | null;
             /**
              * Returnto
              * @default /

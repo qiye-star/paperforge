@@ -87,6 +87,9 @@ export function setSession(app: AppKeyValue, result: ExchangeResponse): void {
 }
 
 export function clearSession(): void {
+  // 会话被清掉（登出 / 刷新失败）之后，之前那次「恢复成功」的缓存不能再用，否则 <RequireAuth>
+  // 拿到缓存的 true 就不跳登录，页面卡住。
+  restoreAttempt = null;
   currentApp = null;
   clearRefreshTimer();
   state = null;

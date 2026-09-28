@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
 from urllib.parse import urlencode
 
 import httpx
@@ -111,17 +112,30 @@ async def authorization_endpoint() -> str:
     return (await get_discovery().get()).authorization_endpoint
 
 
-async def logout_url(*, id_token: str | None, post_logout_redirect_uri: str) -> str | None:
-    """拼 Casdoor 的登出地址。provider 没公布 end_session_endpoint 时返回 None。
+#: 登出回跳时带回来的 ``state``。前端回调页（``@jianti/api-client`` 的 ``callback.ts::LOGOUT_STATE``）
+#: 认出它就知道这是「登出回来」而不是一次登录回调——两边字面值必须一致。
+LOGOUT_STATE: Final[str] = "jianti-logout"
 
-    返回 None 不是错误：本地会话（内存里的 access token + refresh cookie）已经被清掉，
-    只是 Casdoor 那边的登录态还在，下次点登录会直接跳回来而不是重新输密码。
-    调用方据此决定要不要把用户跳过去。
+
+async def logout_url(*, id_token: str | None, post_logout_redirect_uri: str) -> str | None:
+    """拼 Casdoor 的登出地址（OIDC RP-Initiated Logout）。返回 None 表示「不要把浏览器送去 Casdoor」。
+
+    Casdoor 的 ``Logout()`` 只有在同时带着 ``id_token_hint`` 时才会重定向回 ``post_logout_redirect_uri``
+    （它把 hint 当 access token 查自己的令牌表，并且只放行该应用登记过的回调地址）；缺了 hint 就只清掉
+    Casdoor 会话、回一段 ``{"status":"ok"}``——浏览器卡在那个 JSON 页上（13 阶段真实栈验收）。所以：
+
+    - 没有 hint，或 provider 没公布 end_session_endpoint → 返回 None。调用方只清本地会话、回本站首页；
+      Casdoor 那边的登录态还在，下次登录会出现「以某账号继续」，可以选「登录其他账号」。
+    - 有 hint → 带上 hint 与 ``state=LOGOUT_STATE``，回跳地址由调用方给（应当是该端登记过的回调页）。
     """
+    if not id_token:
+        return None
     endpoints = await get_discovery().get()
     if not endpoints.end_session_endpoint:
         return None
-    params = {"post_logout_redirect_uri": post_logout_redirect_uri}
-    if id_token:
-        params["id_token_hint"] = id_token
+    params = {
+        "id_token_hint": id_token,
+        "post_logout_redirect_uri": post_logout_redirect_uri,
+        "state": LOGOUT_STATE,
+    }
     return f"{endpoints.end_session_endpoint}?{urlencode(params)}"

@@ -200,9 +200,12 @@ async def refresh(
 
 class LogoutRequest(CamelModel):
     app: AppKey
-    #: 登出后浏览器落地的地址，只用来拼 Casdoor 的 post_logout_redirect_uri，
-    #: 不做任何跳转校验——这个值不会被本端点用来发起任何服务端重定向。
+    #: 登出后浏览器落地的地址。保留字段兼容旧前端；Casdoor 只放行登记过的回调地址，
+    #: 所以 post_logout_redirect_uri 固定用这个端的回调页，前端回调页认出 ``state`` 再回首页。
     return_to: str = "/"
+    #: 当前的 access token，作为 Casdoor 登出的 ``id_token_hint``（Casdoor 按 access token 查令牌表）。
+    #: 不传就不送浏览器去 Casdoor（``logoutUrl = null``），见 ``oidc.logout_url``。
+    id_token_hint: str | None = None
 
 
 class LogoutResponse(CamelModel):
@@ -215,8 +218,8 @@ class LogoutResponse(CamelModel):
 async def logout(payload: LogoutRequest, response: Response) -> LogoutResponse:
     response.delete_cookie(key=_cookie_name(payload.app), path=_REFRESH_COOKIE_PATH)
     url = await logout_url(
-        id_token=None,
-        post_logout_redirect_uri=settings.app_base_url.rstrip("/") + payload.return_to,
+        id_token=payload.id_token_hint,
+        post_logout_redirect_uri=settings.app_base_url.rstrip("/") + get_app(payload.app).callback_path,
     )
     return LogoutResponse(logout_url=url)
 

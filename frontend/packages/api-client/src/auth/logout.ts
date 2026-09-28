@@ -6,7 +6,7 @@
  */
 
 import { requestLogout } from "./client";
-import { clearSession } from "./session";
+import { clearSession, getAccessToken } from "./session";
 import { safeReturnTo } from "./returnTo";
 import type { AppKeyValue } from "./types";
 
@@ -14,7 +14,8 @@ export async function logout(app: AppKeyValue, returnTo = "/"): Promise<void> {
   const target = safeReturnTo(returnTo);
   let logoutUrl: string | null = null;
   try {
-    const result = await requestLogout(app, target);
+    // 先取 token 再清会话：它是 Casdoor 登出的 id_token_hint（见 client.ts::requestLogout）。
+    const result = await requestLogout(app, target, getAccessToken());
     logoutUrl = result.logoutUrl;
   } finally {
     // 无论后端调用是否成功，本地状态先清掉——用户点了登出，就不该再被当成已登录。
