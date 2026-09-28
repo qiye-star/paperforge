@@ -1,0 +1,19 @@
+/* 09c §4.3 StatusMark（样张「状态标记 StatusMark」一节） */
+.ui-status-mark { position: relative; flex: none; display: inline-grid; place-items: center; }
+.ui-status-glyph { grid-area: 1 / 1; display: grid; width: 100%; height: 100%; }
+.ui-status-mark svg { width: 100%; height: 100%; overflow: visible; }
+.ui-status-mark .ring { fill: none; stroke-width: 1.75; }
+.sm-queued .ring { stroke: var(--line-strong); stroke-dasharray: 2.4 2.6; }
+.sm-running .loop { fill: none; stroke: var(--primary); stroke-width: 9; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: ui-loopdraw 1.6s var(--ease-in-out) infinite; }
+.sm-running .dot { fill: var(--primary); }
+.sm-attention .ring { stroke: var(--attention); stroke-width: 2; }
+.sm-attention .dot { fill: var(--attention); }
+.sm-done .ring { stroke: var(--success); fill: var(--success-soft); }
+.sm-done .tick { fill: none; stroke: var(--success); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sm-notice .ring { stroke: var(--notice); stroke-width: 2; }
+.sm-notice .bang { stroke: var(--notice); stroke-width: 2; stroke-linecap: round; }
+.ui-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ui-draw .42s var(--ease-out) forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .sm-running .loop { animation: none; stroke-dashoffset: 0; }
+  .ui-draw { animation: none; stroke-dashoffset: 0; }
+}

@@ -29,3 +29,26 @@ export * from "./teacherMode";
 export * from "./theme";
 export * from "./useEducationScope";
 export * from "./useTheme";
+
+// docs/rebuild/09c（组件、动效与深色模式）：令牌第二版与外观运行时、motion 接入、17 个共用组件。
+export * from "./motion";
+export * from "./MotionProvider";
+export * from "./UiProviders";
+export * from "./categoryTones";
+export * from "./LoopMark";
+export * from "./StatusMark";
+export * from "./SegmentedControl";
+export * from "./CountUp";
+export * from "./Collapse";
+export * from "./AnimatedList";
+export * from "./Select";
+export * from "./Checkbox";
+export * from "./Dialog";
+export * from "./DialogProvider";
+export * from "./Toast";
+export * from "./Sheet";
+export * from "./FloatingBar";
+export * from "./DropOverlay";
+export * from "./EmptyState";
+export * from "./PageHeader";
+export * from "./ThemeToggle";
