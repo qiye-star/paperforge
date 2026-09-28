@@ -1,0 +1,81 @@
+/* 作业首页（学生端设计稿「作业首页」）。只引用 tokens.css 与 student.css 的 --st-* 刻度变量；
+   字号 ≥ 12px、字重 ≤ 600、无渐变；琥珀 = 快截止，学生端不用朱红。 */
+
+.sa-page { max-width: 1180px; margin: 0 auto; padding: 28px 36px 80px; color: var(--text); }
+.sa-page .btn { min-height: 38px; border-radius: var(--st-r); font-size: var(--st-fs-sm); }
+.sa-page .btn:hover { border-color: var(--act-fill); color: var(--c-sky); }
+.sa-page .btn.btn-act:hover { color: var(--on-primary); }
+.sa-page .btn-lg { min-height: 46px; padding: 0 22px; font-size: var(--st-fs); }
+.sa-page .btn-sm { min-height: 30px; }
+
+/* ---- 页头 ---- */
+.sa-head { margin-bottom: 22px; }
+.sa-eyebrow { margin: 0 0 4px; color: var(--text-3); font-size: var(--st-fs-sm); }
+.sa-head h1 { margin: 0; font-size: var(--st-h1); font-weight: 600; line-height: 1.3; }
+.sa-sum { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; color: var(--text-3); font-size: var(--st-fs-sm); }
+.sa-sum b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sa-pip { display: inline-flex; align-items: center; gap: 6px; }
+.sa-pip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.sa-pip.act::before { background: var(--c-sky); }
+.sa-pip.right::before { background: var(--success); }
+
+.sa-error { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--notice-line); border-radius: var(--st-rc); background: var(--notice-soft); color: var(--notice); font-size: var(--st-fs-sm); }
+
+/* ---- hero：最近要交 + 小卡 ---- */
+.sa-hero { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--st-gap); }
+.sa-hero.no-due { grid-template-columns: minmax(0, 1fr); }
+.sa-hero.no-due .sa-side { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.card.sa-due { position: relative; overflow: hidden; padding: 26px 28px; border-radius: var(--st-rc); }
+.sa-due::after { content: ""; position: absolute; right: -60px; top: -80px; width: 260px; height: 260px; border-radius: 50%; background: var(--c-sky-soft); opacity: .7; pointer-events: none; }
+.sa-due-main { position: relative; z-index: 1; display: grid; justify-items: start; gap: 2px; }
+.sa-due-eyebrow { color: var(--text-3); font-size: var(--st-fs-xs); letter-spacing: .04em; }
+.sa-due-title { font-size: calc(var(--st-fs) + 5px); font-weight: 600; line-height: 1.35; }
+.sa-due-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0 0; color: var(--text-3); font-size: var(--st-fs-sm); }
+.sa-clock { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 8px 12px; border-radius: var(--st-r); background: var(--surface-2); color: var(--text-2); font-size: var(--st-fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+.sa-clock.soon { background: var(--notice-soft); color: var(--notice); }
+.sa-due-actions { display: flex; gap: 10px; margin-top: 20px; }
+
+.sa-side { display: grid; gap: var(--st-gap); align-content: start; }
+.card.sa-mini { display: grid; gap: 12px; padding: 18px 20px; border-radius: var(--st-rc); }
+.sa-mini-head { display: flex; align-items: center; justify-content: space-between; }
+.sa-mini-head b { display: flex; align-items: center; gap: 8px; font-size: var(--st-fs); font-weight: 600; }
+.sa-mini-head b svg { color: var(--c-sky); }
+.sa-link { color: var(--c-sky); font-size: var(--st-fs-sm); font-weight: 500; }
+.sa-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sa-big { display: flex; align-items: baseline; gap: 8px; }
+.sa-big strong { font-size: 34px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.sa-big span, .sa-mini-note { margin: 0; color: var(--text-3); font-size: var(--st-fs-sm); }
+.sa-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.sa-chip { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 5px; background: var(--c-sky-soft); color: var(--c-sky); font-size: 12px; font-weight: 500; }
+.sa-mini-btn { justify-self: start; }
+
+/* ---- 全部作业 ---- */
+.sa-section { margin-top: 28px; }
+.sa-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.sa-section-head h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: calc(var(--st-fs) + 2px); font-weight: 600; }
+.sa-section-head h2 small { color: var(--text-3); font-size: var(--st-fs-sm); font-weight: 400; }
+.card.sa-rows { overflow: hidden; border-radius: var(--st-rc); }
+.sa-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 64px 280px 120px; gap: 18px; align-items: center;
+  padding: 16px 20px; border-bottom: 1px solid var(--line-2); background: var(--surface);
+  transition: background var(--dur-1) var(--ease-out);
+}
+.sa-row:last-child { border-bottom: 0; }
+.sa-row:hover { background: var(--row-hover); }
+.sa-row-title { display: grid; gap: 3px; min-width: 0; }
+.sa-row-title b { overflow: hidden; font-size: var(--st-fs); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.sa-row-title small { color: var(--text-3); font-size: var(--st-fs-xs); }
+.sa-status-label { justify-self: start; padding: 2px 8px; border-radius: 5px; background: var(--surface-3); color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.sa-row[data-status="in_progress"] .sa-status-label { background: var(--c-sky-soft); color: var(--c-sky); }
+.sa-row[data-status="published"] .sa-status-label { background: var(--success-soft); color: var(--success); }
+.sa-row-state { font-size: var(--st-fs-sm); color: var(--text-2); }
+.sa-state { display: inline-flex; align-items: center; gap: 8px; }
+.sa-state.soon { color: var(--notice); font-weight: 500; }
+.sa-flag { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--text-2); font-size: 12px; }
+.sa-grading { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); }
+.sa-grading .ui-loop { color: var(--c-sky); }
+.sa-score { display: inline-flex; align-items: center; gap: 12px; }
+.sa-score-ring { width: 42px; height: 42px; }
+.sa-score b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sa-score b small { color: var(--text-3); font-size: 13px; font-weight: 400; }
+.sa-row-go { display: flex; justify-content: flex-end; }

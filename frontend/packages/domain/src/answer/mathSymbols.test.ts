@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { insertSymbol, MATH_SYMBOLS, type MathSymbol } from "./mathSymbols";
+import { insertMathSymbol, insertSymbol, isInsideInlineMath, MATH_SYMBOLS, type MathSymbol } from "./mathSymbols";
 
 function symbolByLabel(label: string): MathSymbol {
   const sym = MATH_SYMBOLS.find((s) => s.label === label);
@@ -70,7 +70,8 @@ describe("insertSymbol", () => {
     const pi = symbolByLabel("π");
     const result = insertSymbol("r=", 2, 2, pi);
 
-    expect(result.text).toBe("r=\\pi");
+    // M3：命令符号后补一个分隔空格，光标落在空格之后。
+    expect(result.text).toBe("r=\\pi ");
     expect(result.caret).toBe(result.text.length);
   });
 
@@ -78,8 +79,8 @@ describe("insertSymbol", () => {
     const times = symbolByLabel("×");
     const result = insertSymbol("2 3", 2, 2, times);
 
-    expect(result.text).toBe("2 \\times3");
-    expect(result.caret).toBe(2 + times.latex.length);
+    expect(result.text).toBe("2 \\times 3");
+    expect(result.caret).toBe(2 + times.latex.length + 1);
   });
 
   it("selStart 与 selEnd 反过来传也能正确处理（反向选区）", () => {
@@ -87,5 +88,57 @@ describe("insertSymbol", () => {
     const result = insertSymbol("a+b", 2, 1, frac);
 
     expect(result.text).toBe("a\\frac{}{}b");
+  });
+});
+
+describe("insertSymbol：命令符号的分隔（M3）", () => {
+  it("\\alpha 后紧跟着打字母不会拼成 \\alphax", () => {
+    const alpha = symbolByLabel("α");
+    const inserted = insertSymbol("", 0, 0, alpha);
+    const typed = inserted.text.slice(0, inserted.caret) + "x" + inserted.text.slice(inserted.caret);
+
+    expect(typed).toBe("\\alpha x");
+    expect(typed).not.toContain("\\alphax");
+  });
+
+  it("sin / le / times 这类命令都补空格；结构类符号（花括号结尾）不补", () => {
+    for (const label of ["sin", "≤", "×", "·"]) {
+      expect(insertSymbol("", 0, 0, symbolByLabel(label)).text.endsWith(" ")).toBe(true);
+    }
+    expect(insertSymbol("", 0, 0, symbolByLabel("分数")).text).toBe("\\frac{}{}");
+    expect(insertSymbol("", 0, 0, symbolByLabel("上标")).text).toBe("^{}");
+  });
+});
+
+describe("insertMathSymbol：公式外自动包 $…$（M4）", () => {
+  it("光标在普通文字里：包成 $符号$，光标停在公式内部", () => {
+    const pi = symbolByLabel("π");
+    const result = insertMathSymbol("面积是", 3, 3, pi);
+
+    expect(result.text).toBe("面积是$\\pi $");
+    expect(result.text.slice(0, result.caret)).toBe("面积是$\\pi ");
+    expect(isInsideInlineMath(result.text, result.caret)).toBe(true);
+  });
+
+  it("结构符号包 $…$ 后光标仍落在第一对花括号里", () => {
+    const frac = symbolByLabel("分数");
+    const result = insertMathSymbol("", 0, 0, frac);
+
+    expect(result.text).toBe("$\\frac{}{}$");
+    expect(result.text[result.caret - 1]).toBe("{");
+    expect(result.text[result.caret]).toBe("}");
+  });
+
+  it("光标已经在 $…$ 之间：原样插入，不再多包一层", () => {
+    const sqrt = symbolByLabel("根号");
+    const result = insertMathSymbol("$x+$", 3, 3, sqrt);
+
+    expect(result.text).toBe("$x+\\sqrt{}$");
+  });
+
+  it("isInsideInlineMath：数光标前未转义的 $", () => {
+    expect(isInsideInlineMath("a$b$c", 2)).toBe(true);
+    expect(isInsideInlineMath("a$b$c", 4)).toBe(false);
+    expect(isInsideInlineMath("价格 \\$5", 6)).toBe(false);
   });
 });

@@ -11,9 +11,8 @@ export default mergeConfig(
   defineConfig({
     test: {
       restoreMocks: true,
-      // 09c §4.0：测试不等动画（MotionGlobalConfig.skipAnimations = true）。直接复用 @jianti/ui 的 setup 文件——
-      // 学生端没有直接依赖 motion，不必为一行开关单独加依赖。
-      setupFiles: ["../../packages/ui/src/test-setup.ts"],
+      // 13 Phase B：DOM 测试挂真 @jianti/ui 组件（motion），照教师端关掉动画。
+      setupFiles: ["./src/test-setup.ts"],
     },
   }),
 );
