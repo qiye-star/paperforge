@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
+import { pickOption } from "@jianti/ui/test-utils";
 import { useUsageRecords, type UsageRecordPage, type UsageRecordsQuery } from "@jianti/api-client";
 
 import { usageRecord } from "./testFixtures";
@@ -140,12 +141,7 @@ describe("UsageRecordsTable", () => {
     await act(async () => button("下一页").click());
     expect(lastQuery().page).toBe(2);
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="筛选用途"]');
-    if (!select) throw new Error("缺少用途筛选");
-    await act(async () => {
-      select.value = "variation_generation";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await pickOption("筛选用途", "变式生成", container);
     expect(lastQuery()).toMatchObject({ page: 1, purpose: "variation_generation" });
   });
 

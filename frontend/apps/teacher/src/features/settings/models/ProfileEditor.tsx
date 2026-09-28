@@ -8,9 +8,10 @@
  *
  * API Key 只活在这个组件的 state 里：不进 query key、不打日志，保存成功后立即清掉。
  */
-import { useId, useReducer, useState, type FormEvent } from "react";
+import { useEffect, useId, useReducer, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, Plus, RefreshCw, Save, ShieldCheck, X } from "lucide-react";
 
+import { Select } from "@jianti/ui";
 import {
   useCreateModelProfile,
   useDiscoverModels,
@@ -54,6 +55,8 @@ export interface ProfileEditorProps {
   scopeOptions: readonly EditorScope[];
   onCancel?: () => void;
   onSaved: (profile: ModelProfile, mode: "create" | "edit") => void;
+  /** 有未保存改动时通知外层（外层的 Sheet 关闭前据此决定要不要先问一句）。 */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function ProfileEditor({
@@ -66,6 +69,7 @@ export function ProfileEditor({
   scopeOptions,
   onCancel,
   onSaved,
+  onDirtyChange,
 }: ProfileEditorProps) {
   const isEdit = profile !== null;
   const [state, dispatch] = useReducer(editorReducer, null, () =>
@@ -73,6 +77,11 @@ export function ProfileEditor({
       ? stateFromProfile(profile, presets.find((preset) => preset.id === profile.presetId) ?? null)
       : createInitialState(scopeOptions[0] ?? "personal"),
   );
+  const initialStateRef = useRef(state);
+  useEffect(() => {
+    onDirtyChange?.(JSON.stringify(state) !== JSON.stringify(initialStateRef.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
   const [fieldErrors, setFieldErrors] = useState<EditorErrors>({});
   const [formError, setFormError] = useState<DescribedError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -333,20 +342,17 @@ export function ProfileEditor({
                   />
                   {fieldErrors.baseUrl && <small className="field-error">{fieldErrors.baseUrl}</small>}
                 </label>
-                <label className="wide">
-                  <span>接口协议</span>
-                  <select
+                <div className="model-select-field wide">
+                  <span id={`${headingId}-provider`}>接口协议</span>
+                  <Select
+                    variant="field"
                     name="provider"
+                    labelledBy={`${headingId}-provider`}
                     value={state.provider}
-                    onChange={(event) => dispatch({ type: "setProvider", value: event.target.value as ModelProtocol })}
-                  >
-                    {PROTOCOL_OPTIONS.map((protocol) => (
-                      <option key={protocol} value={protocol}>
-                        {PROTOCOL_LABELS[protocol]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={PROTOCOL_OPTIONS.map((protocol) => ({ value: protocol, label: PROTOCOL_LABELS[protocol] }))}
+                    onChange={(value) => dispatch({ type: "setProvider", value: value as ModelProtocol })}
+                  />
+                </div>
               </div>
             </details>
 
@@ -424,20 +430,17 @@ export function ProfileEditor({
                 {fieldErrors.timeoutSeconds && <small className="field-error">{fieldErrors.timeoutSeconds}</small>}
               </label>
               {showScope && (
-                <label>
-                  <span>使用范围</span>
-                  <select
+                <div className="model-select-field">
+                  <span id={`${headingId}-scope`}>使用范围</span>
+                  <Select
+                    variant="field"
                     name="scope"
+                    labelledBy={`${headingId}-scope`}
                     value={state.scope}
-                    onChange={(event) => dispatch({ type: "setScope", value: event.target.value as EditorScope })}
-                  >
-                    {scopeOptions.map((scope) => (
-                      <option key={scope} value={scope}>
-                        {SCOPE_LABELS[scope]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={scopeOptions.map((scope) => ({ value: scope, label: SCOPE_LABELS[scope] }))}
+                    onChange={(value) => dispatch({ type: "setScope", value: value as EditorScope })}
+                  />
+                </div>
               )}
               <label className="model-check wide">
                 <input

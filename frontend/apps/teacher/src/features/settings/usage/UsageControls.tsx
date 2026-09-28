@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
+import { Select, SegmentedControl, type SelectOption } from "@jianti/ui";
 import type { UsageProfileSummary } from "@jianti/api-client";
 
 import { monthLabel, shiftMonth } from "./format";
@@ -33,6 +34,10 @@ export function UsageControls({
   onMetricChange,
 }: UsageControlsProps) {
   const atLatest = month >= maxMonth;
+  const modelOptions: SelectOption[] = [
+    { value: ALL_PROFILES, label: "全部模型" },
+    ...items.map((item) => ({ value: item.profileKey, label: profileOptionLabel(item) })),
+  ];
   return (
     <div className="usage-controls">
       <div className="month-stepper">
@@ -51,27 +56,16 @@ export function UsageControls({
           <ChevronRight size={16} />
         </button>
       </div>
-      <select aria-label="筛选模型" value={filter} onChange={(event) => onFilterChange(event.target.value)}>
-        <option value={ALL_PROFILES}>全部模型</option>
-        {items.map((item) => (
-          <option key={item.profileKey} value={item.profileKey}>
-            {profileOptionLabel(item)}
-          </option>
-        ))}
-      </select>
-      <div className="metric-switch" role="group" aria-label="图表指标">
-        {METRICS.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            className={metric === option.value ? "active" : ""}
-            aria-pressed={metric === option.value}
-            onClick={() => onMetricChange(option.value)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+      <Select variant="field" ariaLabel="筛选模型" value={filter} options={modelOptions} onChange={onFilterChange} />
+      <SegmentedControl
+        id="usage-metric"
+        size="sm"
+        ariaLabel="图表指标"
+        className="usage-metric-switch"
+        value={metric}
+        onChange={onMetricChange}
+        options={METRICS}
+      />
     </div>
   );
 }

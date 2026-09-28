@@ -18,11 +18,7 @@
 .model-default-bar strong { font-size: 13px; }
 .model-default-bar small { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .model-default-control { display: flex; align-items: center; gap: 8px; }
-.model-default-control select {
-  min-width: 240px; height: 38px; border: 1px solid var(--line); border-radius: var(--radius-card);
-  padding: 0 30px 0 11px; background: var(--surface); color: var(--ink); font-size: 12px; outline: none;
-}
-.model-default-control select:focus { border-color: var(--green); box-shadow: 0 0 0 3px var(--primary-ring); }
+.model-default-control .ui-select { min-width: 240px; }
 .model-default-readonly { margin: 0 0 16px; color: var(--muted); font-size: 12px; }
 .model-default-readonly strong { color: var(--ink); }
 
@@ -46,13 +42,11 @@
 .model-card-facts .no { color: var(--notice); font-weight: 600; }
 .model-card-actions { flex-wrap: wrap; justify-content: flex-end; }
 .model-card-readonly { color: var(--text-3); font-size: 12px; }
-.model-card-feedback { margin: 9px 0 0; padding: 7px 9px; border-radius: var(--radius); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.model-card-feedback { display: flex; align-items: center; gap: 6px; margin: 9px 0 0; padding: 7px 9px; border-radius: var(--radius); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .model-card-feedback.success { background: var(--bg); color: var(--primary-hover); }
 .model-card-feedback.error { background: var(--surface-2); color: var(--attention-text); }
 
-/* ---- 编辑器：向导分节 ---- */
-/* 向导可能比视口高，sticky 会让底部的保存按钮够不着。 */
-.model-editor.model-wizard { position: static; }
+/* ---- 编辑器：向导分节（现在装在右侧 Sheet 里，不再需要 sticky/静态覆盖） ---- */
 .model-wizard-section { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line-2); }
 .model-wizard-step { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 12px; }
 .model-wizard-step b {
@@ -71,6 +65,9 @@
 .field-hint { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.5; }
 .field-hint.warn { color: var(--notice); }
 .model-editor-fields > .field-hint.wide, .model-editor-fields > .model-key-link.wide { grid-column: 1 / -1; }
+.model-select-field { display: grid; gap: 5px; }
+.model-select-field > span { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.model-editor-fields > .model-select-field.wide { grid-column: 1 / -1; }
 .model-key-link { color: var(--green-dark); font-size: 12px; font-weight: 600; text-decoration: none; }
 .model-key-link:hover { text-decoration: underline; }
 
@@ -150,18 +147,8 @@
 }
 .price-reference-use:hover { text-decoration: underline; }
 
-/* ---- 右栏空闲 / 保存成功 ---- */
-.model-idle-panel { justify-items: start; }
-.model-idle-panel h3 { margin: 0; font-size: 15px; }
-.model-idle-panel p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.model-saved-panel { justify-items: stretch; }
-.model-saved-head { display: flex; align-items: flex-start; gap: 10px; color: var(--green); }
-.model-saved-head h3 { margin: 0; color: var(--ink); font-size: 16px; }
-.model-saved-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
-.model-saved-actions { display: flex; gap: 8px; justify-content: flex-end; }
-
 @media (max-width: 650px) {
   .model-default-bar { display: grid; }
-  .model-default-control select { min-width: 0; width: 100%; }
+  .model-default-control .ui-select { min-width: 0; width: 100%; }
   .model-template-grid { grid-template-columns: 1fr; }
 }

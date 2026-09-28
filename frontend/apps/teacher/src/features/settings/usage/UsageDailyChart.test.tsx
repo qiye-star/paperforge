@@ -10,7 +10,10 @@ import type * as Recharts from "recharts";
 
 import { profileSummary, usageSummary } from "./testFixtures";
 import { UsageDailyChart, UsageTooltipContent } from "./UsageDailyChart";
-import { ALL_PROFILES, buildChart, type UsageMetric } from "./usageSeries";
+import { ALL_PROFILES, buildChart, colorMap, type UsageMetric } from "./usageSeries";
+
+// 测试专用调色板：真实颜色字符串，好让图例色块的唯一性断言有意义（生产代码走 useChartPalette()）。
+const TEST_COLORS = ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666"];
 
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof Recharts>();
@@ -59,7 +62,7 @@ const withUsage = usageSummary({
 });
 
 async function render(summary = withUsage, metric: UsageMetric = "tokens", filter = ALL_PROFILES) {
-  const chart = buildChart(summary, filter, metric);
+  const chart = buildChart(summary, filter, metric, colorMap(summary.items, TEST_COLORS));
   await act(async () => {
     root.render(<UsageDailyChart chart={chart} metric={metric} month={summary.month} />);
   });
