@@ -61,9 +61,6 @@
 .model-selected-preset strong { font-size: 12px; }
 .model-selected-preset small { color: var(--muted); font-size: 12px; line-height: 1.45; }
 
-.field-error { color: var(--attention-text); font-size: 12px; line-height: 1.4; }
-.field-hint { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.5; }
-.field-hint.warn { color: var(--notice); }
 .model-editor-fields > .field-hint.wide, .model-editor-fields > .model-key-link.wide { grid-column: 1 / -1; }
 .model-select-field { display: grid; gap: 5px; }
 .model-select-field > span { color: var(--text-2); font-size: 12px; font-weight: 600; }

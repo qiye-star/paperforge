@@ -15,7 +15,11 @@
 .ui-dialog .error { margin: 12px 0 0; color: var(--attention-text); font-size: 13px; }
 .ui-prompt .field { display: grid; gap: 6px; margin-top: 4px; }
 .ui-prompt .field > span { color: var(--text-3); font-size: 12px; }
-.field-error { margin: 6px 0 0; color: var(--attention-text); font-size: 12px; }
+.field-error { margin: 6px 0 0; color: var(--attention-text); font-size: 12px; line-height: 1.4; }
+/* 通用的字段提示；原先写在模型设置页的 models.css 里、随入口 chunk 全局生效（题库的编辑面板也用），
+   模型设置页改懒加载（09c 规格 11.4）后挪到这里，保持全站可用。 */
+.field-hint { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.field-hint.warn { color: var(--notice); }
 
 .input { height: 34px; width: 100%; min-width: 0; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 14px; }
 .input::placeholder { color: var(--placeholder); }

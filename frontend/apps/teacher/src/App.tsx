@@ -4,9 +4,7 @@ import "@jianti/ui/styles/globals.css";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { CallbackPage } from "./auth/CallbackPage";
-import { BankPage } from "./features/bank";
-import { REVIEW_ROUTE_PATH, ReviewPage } from "./features/review";
-import { ModelSettingsPage } from "./features/settings/models/ModelSettingsPage";
+import { REVIEW_ROUTE_PATH } from "./features/review/reviewPaths";
 import { UploadPage } from "./features/upload/UploadPage";
 import { ShellLayout } from "./ShellLayout";
 
@@ -26,13 +24,23 @@ const router = createBrowserRouter([
       // `/documents/:documentId/review` → 审核工作台）。
       { index: true, element: <UploadPage /> },
       // docs/rebuild/11：题库（检索状态在 URL 里，`/bank?q=…&type=…&folderId=…&page=…`）。
-      { path: "bank", element: <BankPage /> },
+      // 09c 规格 11.4：题库、模型设置、审核台都按路由懒加载，入口 chunk 只留上传工作台（首页）与外壳——
+      // KaTeX（MathText）只有题库与审核台用，跟着它们进各自的异步 chunk。
+      {
+        path: "bank",
+        lazy: async () => ({ Component: (await import("./features/bank/BankPage")).BankPage }),
+      },
       { path: "papers/new", element: <PlaceholderPage title="制卷" /> },
       { path: "papers", element: <PlaceholderPage title="卷库" /> },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },
       { path: "assignments", element: <PlaceholderPage title="作业批改" /> },
       // docs/rebuild/10c。用量页懒加载：Recharts 只在这一页用，不进上传工作台的首屏包。
-      { path: "settings/models", element: <ModelSettingsPage /> },
+      {
+        path: "settings/models",
+        lazy: async () => ({
+          Component: (await import("./features/settings/models/ModelSettingsPage")).ModelSettingsPage,
+        }),
+      },
       {
         path: "settings/usage",
         lazy: async () => ({
@@ -46,12 +54,18 @@ const router = createBrowserRouter([
     // AppShell 会变成"壳里再放一个满屏窗口"。所以按上面那条注释的模式注册成布局路由的**兄弟**
     // ——在 shell 之外，但仍在 `<RequireAuth>` 之内（未登录必须照样弹登录页，不能因为绕过
     // shell 就绕过鉴权）。
+    // 只有页面组件懒加载（规格 11.4）：`lazy` 整个交回 `element`，鉴权包裹与改前一模一样。
     path: REVIEW_ROUTE_PATH,
-    element: (
-      <RequireAuth app="teacher" fallback={<LoginTransition />}>
-        <ReviewPage />
-      </RequireAuth>
-    ),
+    lazy: async () => {
+      const { ReviewPage } = await import("./features/review/ReviewPage");
+      return {
+        element: (
+          <RequireAuth app="teacher" fallback={<LoginTransition />}>
+            <ReviewPage />
+          </RequireAuth>
+        ),
+      };
+    },
   },
 ]);
 
