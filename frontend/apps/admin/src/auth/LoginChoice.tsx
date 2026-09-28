@@ -7,7 +7,7 @@
  * 会被算两次，见 App.tsx 里的说明）。外观与教师端的登录过渡页同一张卡片（docs/rebuild/09b 第四节）。
  */
 import { startLogin } from "@jianti/api-client";
-import { BrandLockup } from "@jianti/ui";
+import { BrandLockup, EmptyState } from "@jianti/ui";
 import { useLocation } from "react-router";
 
 interface LoginChoiceLocationState {
@@ -23,7 +23,7 @@ export function LoginChoice() {
       <div className="login-transition-card">
         <BrandLockup markSize={56} />
         <h1>卷匠 · 管理后台</h1>
-        <p>请选择登录身份。</p>
+        <EmptyState title="请选择登录身份。" />
         <div className="login-transition-actions">
           <button type="button" className="btn btn-primary" onClick={() => void startLogin("admin", returnTo)}>
             学校管理员登录

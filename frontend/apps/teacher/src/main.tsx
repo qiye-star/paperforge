@@ -1,5 +1,5 @@
 import { createQueryClient, QueryClientProvider } from "@jianti/api-client";
-import { applyStoredTheme } from "@jianti/ui";
+import { applyStoredTheme, UiProviders } from "@jianti/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -13,7 +13,9 @@ const queryClient = createQueryClient();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <UiProviders>
+        <App />
+      </UiProviders>
     </QueryClientProvider>
   </StrictMode>,
 );
