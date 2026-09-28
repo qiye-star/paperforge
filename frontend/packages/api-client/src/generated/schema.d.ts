@@ -2138,6 +2138,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/queue/grading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 批改队列总览
+         * @description 暂停状态（租户级）+ 自己任教班级的排队 / 进行中 / 失败计数。
+         */
+        get: operations["getGradingQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/queue/grading/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 恢复批改队列
+         * @description 清掉本租户的批改暂停与连续失败计数；没暂停时是无害的 no-op。不重排运行（模块 docstring）。
+         */
+        post: operations["resumeGradingQueue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/queue/pause": {
         parameters: {
             query?: never;
@@ -4046,6 +4086,22 @@ export interface components {
             qualityMode: components["schemas"]["VariationQualityMode"];
             /** Reviewerprofileid */
             reviewerProfileId?: string | null;
+        };
+        /**
+         * GradingQueueOut
+         * @description 批改队列总览。``pause_reason`` 是教师可见的跳闸文案（不写「AI」）。
+         */
+        GradingQueueOut: {
+            /** Failed */
+            failed: number;
+            /** Pausereason */
+            pauseReason: string | null;
+            /** Paused */
+            paused: boolean;
+            /** Queued */
+            queued: number;
+            /** Running */
+            running: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -10712,6 +10768,70 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                     "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getGradingQueue: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradingQueueOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resumeGradingQueue: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradingQueueOut"];
                 };
             };
             /** @description Validation Error */

@@ -14,6 +14,7 @@ Docker Compose 本地开发环境：Redis + api + worker + web（nginx 内置三
 | `redis` | `redis:7-alpine` | 127.0.0.1:16379 | compose 自己的独立实例，不复用宿主 6379 |
 | `api` | `deploy/api.Dockerfile`（`target: api`） | 不发布，经 web(nginx) | 容器内 8080 |
 | `worker` | `deploy/api.Dockerfile`（`target: worker`） | 不发布 | arq，`jianti_worker.settings.WorkerSettings`（08） |
+| `grading-worker` | `deploy/api.Dockerfile`（`target: worker`） | 不发布 | arq，`jianti_worker.grading_settings.GradingWorkerSettings`（13，队列 `jianti:grade`；compose 里覆盖 `command` 与 `healthcheck`，同样 `stop_grace_period: 120s`） |
 | `web` | `deploy/web.Dockerfile` | 80 | nginx + 三个 SPA 构建产物，一个镜像 |
 | ~~postgres~~ | 复用宿主 18.6 | 已有 5432 | 见 `scripts/init-host-postgres.sql` |
 | ~~minio~~ | 复用宿主 `C:\minio.exe` | 已有 9000/9001 | 见 `scripts/init-minio.sh` |

@@ -9,7 +9,7 @@
 > 服务已接入。`admin_cli.py`（`jianti-admin` 命令的唯一入口）已随 04/05/06/07 逐阶段
 > 长出 `repair`/`seed-demo`/`gc-objects`/`reprice` 四个子命令——这个文件跟 arq 任务
 > 队列无关，只是恰好也放在这个包里（`pyproject.toml` 的 `[project.scripts]`）。
-> AI 批改任务（`grading`）不在本阶段范围，留给后续教学阶段。实施见
+> AI 批改任务（`grading`）在 13 阶段落地，见下文「结构」段末。实施见
 > [`docs/rebuild/08`](../../../docs/rebuild/08-异步任务与识题管道.md)文末执行记录。
 >
 > 10d（`docs/rebuild/10d`）：`tasks/extraction.py` 在识题流收到 `done` 之后、`reconcile_document` 之前调用
@@ -33,7 +33,10 @@ src/jianti_worker/
                       跑 jianti_domains.ingestion.service 三个纯函数、心跳、终态（08）
 ```
 
-AI 批改任务（复用同一套租约状态机）留给后续教学阶段，`tasks/` 下暂无 `grading.py`。
+13（docs/plan/13 Task 6c）：批改 worker 是**另一个进程**（compose `grading-worker`）——`grading_settings.py::GradingWorkerSettings`
+（队列 `jianti:grade`）+ `tasks/grading.py::grade_submission`（逐题落分，失败走 `record_grading_failure`，`max_attempts` 恒为
+`GRADING_MAX_ATTEMPTS = 5`）+ `tasks/grading_dispatch.py::grading_dispatch_tick`（cron 名不能与 `dispatch_tick` 相同）。
+`lifecycle`/`heartbeat` 两个模块两边共用：批改注入 `ActiveLease(release=…)` 与 `LeaseHeartbeat(renew=…)`。
 
 ## 最重要的一条规则
 
