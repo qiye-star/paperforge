@@ -14,10 +14,10 @@ export type UsageMetric = "tokens" | "cost";
 export const ALL_PROFILES = "all";
 
 /**
- * 按模型堆叠的配色（docs/rebuild/09b §1.1）：藏青深 / 浅、琥珀深 / 浅、墨灰深 / 浅——相邻两色明度也拉开，
- * 不只靠色相区分。Recharts 的 SVG 属性不认 CSS 变量，所以这里写十六进制值，取值与 tokens.css 对齐。
+ * 按模型堆叠的配色令牌（09c §9.3）：Recharts 的 SVG 属性不认 CSS 变量，实际取色由 `useChartPalette()`
+ * 通过 `useThemeColors()` 在运行时读出这些令牌对应的计算值——深色模式下自动跟着变，这里只列令牌名。
  */
-export const CHART_COLORS = ["#1E4F91", "#9DB5D9", "#A15C07", "#E3C08A", "#4E5561", "#B8BEC7"] as const;
+export const CHART_COLOR_TOKENS = ["c-blue", "c-teal", "c-violet", "notice", "c-plum", "c-slate"] as const;
 
 const DELETED_PREFIX = "deleted:";
 
@@ -32,11 +32,14 @@ export function profileOptionLabel(item: UsageProfileSummary): string {
   return item.deleted || item.displayName === null ? `${DELETED_PROFILE_LABEL} · ${item.model}` : item.displayName;
 }
 
-/** 按服务端返回的顺序分配颜色；只依赖完整列表，筛选与指标切换都不会让颜色跳变。 */
-export function colorMap(items: readonly UsageProfileSummary[]): Map<string, string> {
+/**
+ * 按服务端返回的顺序分配颜色；只依赖完整列表，筛选与指标切换都不会让颜色跳变。
+ * `palette` 必传（生产代码传 `useChartPalette()` 取到的运行时色值；测试可以传任意字符串数组）。
+ */
+export function colorMap(items: readonly UsageProfileSummary[], palette: readonly string[]): Map<string, string> {
   const colors = new Map<string, string>();
   items.forEach((item, index) => {
-    colors.set(item.profileKey, CHART_COLORS[index % CHART_COLORS.length] ?? CHART_COLORS[0]);
+    colors.set(item.profileKey, palette[index % palette.length] ?? palette[0] ?? "");
   });
   return colors;
 }
@@ -133,14 +136,14 @@ export function buildChart(
   summary: UsageSummary,
   filter: string,
   metric: UsageMetric,
-  colors: ReadonlyMap<string, string> = colorMap(summary.items),
+  colors: ReadonlyMap<string, string> = colorMap(summary.items, CHART_COLOR_TOKENS),
 ): ChartModel {
   const series: ChartSeries[] = visibleItems(summary.items, resolveFilter(summary.items, filter)).map(
     (item, index) => ({
       profileKey: item.profileKey,
       dataKey: `s${index}`,
       label: profileOptionLabel(item),
-      color: colors.get(item.profileKey) ?? CHART_COLORS[0],
+      color: colors.get(item.profileKey) ?? CHART_COLOR_TOKENS[0],
     }),
   );
   const byDate = new Map(summary.daily.map((day) => [day.date, day]));

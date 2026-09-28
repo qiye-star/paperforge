@@ -4,6 +4,7 @@
  */
 import { LoaderCircle, Pencil, Power, Trash2, Wifi } from "lucide-react";
 
+import { StatusMark } from "@jianti/ui";
 import type { ModelProfile } from "@jianti/api-client";
 
 import { cachedPriceText, dateTimeText, msToSeconds, PROTOCOL_LABELS, priceText } from "../shared/format";
@@ -34,7 +35,7 @@ interface ProfileCardProps {
 function scopePill(profile: ModelProfile): { label: string; tone: string } {
   if (profile.scope === "platform") return { label: "平台提供", tone: "dark" };
   if (profile.scope === "tenant") return { label: "本校共享", tone: "green" };
-  return { label: profile.canManage ? "我的" : "个人", tone: "orange" };
+  return { label: profile.canManage ? "我的" : "个人", tone: "gray" };
 }
 
 function connectionState(profile: ModelProfile): { className: string; label: string } {
@@ -134,12 +135,22 @@ export function ProfileCard({
         )}
       </div>
 
-      {profile.lastTestStatus === "failed" && profile.lastTestMessage && !feedback && (
-        <p className="model-card-feedback error">{profile.lastTestMessage}</p>
+      {busyAction === "test" && (
+        <p className="model-card-feedback" role="status">
+          <StatusMark kind="running" label="正在测试连接" size={16} />
+          <span>正在测试连接…</span>
+        </p>
       )}
-      {feedback && (
+      {busyAction !== "test" && profile.lastTestStatus === "failed" && profile.lastTestMessage && !feedback && (
+        <p className="model-card-feedback error" role="alert">
+          <StatusMark kind="notice" label={profile.lastTestMessage} size={16} />
+          <span>{profile.lastTestMessage}</span>
+        </p>
+      )}
+      {busyAction !== "test" && feedback && (
         <p className={`model-card-feedback ${feedback.tone}`} role={feedback.tone === "error" ? "alert" : "status"}>
-          {feedback.text}
+          <StatusMark kind={feedback.tone === "success" ? "done" : "notice"} label={feedback.text} size={16} />
+          <span>{feedback.text}</span>
         </p>
       )}
     </article>

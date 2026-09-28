@@ -15,21 +15,19 @@
 .usage-panel-head h2 { margin: 5px 0 4px; font-family: inherit; font-size: 16px; }
 .usage-panel-head p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .usage-controls { display: flex; align-items: center; gap: 8px; }
-.usage-controls select { height: 38px; min-width: 130px; border: 1px solid var(--line); border-radius: var(--radius-card); padding: 0 31px 0 11px; background: var(--surface); color: var(--text-2); font-size: 12px; outline: none; }
+.usage-controls .ui-select { min-width: 130px; }
 .month-stepper { height: 38px; display: grid; grid-template-columns: 36px 112px 36px; align-items: center; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
 .month-stepper button { height: 36px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text-3); cursor: pointer; }
 .month-stepper button:hover { color: var(--green); }.month-stepper button:disabled { opacity: .28; cursor: not-allowed; }
 .month-stepper strong { text-align: center; font-size: 12px; }
-.metric-switch { height: 38px; display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--bg); }
-.metric-switch button { min-width: 50px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-3); font-size: 12px; font-weight: 600; cursor: pointer; }
-.metric-switch button.active { background: var(--surface); color: var(--green-dark); box-shadow: var(--shadow-1); }
+.usage-metric-switch { height: 38px; }
 .usage-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; margin: 22px 0 17px; }
 .usage-metric { min-width: 0; display: grid; grid-template-columns: 35px minmax(0,1fr); gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-2); }
 .usage-metric > i { width: 35px; height: 35px; display: grid; place-items: center; border-radius: var(--radius-card); background: var(--green-soft); color: var(--green); font-style: normal; }
 .usage-metric span, .usage-metric strong, .usage-metric small { display: block; }
 .usage-metric span { color: var(--text-3); font-size: 12px; font-weight: 600; }
 .usage-metric strong { margin-top: 3px; overflow: hidden; font-family: inherit; font-size: 20px; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
-.usage-metric small { margin-top: 4px; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-metric small { display: -webkit-box; margin-top: 4px; overflow: hidden; color: var(--text-3); font-size: 12px; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .usage-chart-shell { position: relative; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
 .usage-chart-scroll { position: relative; min-height: 280px; overflow-x: auto; }
 .chart-empty { position: absolute; inset: 42px 30px 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--text-3); pointer-events: none; }
@@ -46,8 +44,8 @@
 .usage-empty { grid-column: 1 / -1; padding: 23px; border: 1px dashed var(--line); border-radius: var(--radius-card); color: var(--text-3); font-size: 12px; text-align: center; }
 .usage-footnote { margin: 12px 1px 0; color: var(--text-3); font-size: 12px; line-height: 1.6; }
 .model-manager { margin-top: 31px; }
-.model-manager-grid { display: grid; grid-template-columns: minmax(0,1.05fr) minmax(390px,.95fr); gap: 15px; align-items: start; }
-.model-profile-list { gap: 9px; }
+.model-manager-grid { display: grid; align-items: start; }
+.model-profile-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .model-profile-card { padding: 15px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); transition: border-color .15s ease, box-shadow .15s ease; }
 .model-profile-card.editing { box-shadow: inset 3px 0 var(--green), 0 0 0 2px var(--primary-ring); }
 .model-profile-main { min-width: 0; }
@@ -56,7 +54,7 @@
 .model-profile-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 11px 0 0; padding-top: 10px; border-top: 1px solid var(--line-2); }
 .model-profile-footer > div { display: flex; align-items: center; gap: 5px; }.connection-state { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 12px; }.connection-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }.connection-state.success { color: var(--green); }.connection-state.success::before { background: var(--green); }.connection-state.failed { color: var(--attention-text); }.connection-state.failed::before { background: var(--attention); }
 .icon-button { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text-3); cursor: pointer; }
-.model-editor { position: sticky; top: 15px; display: grid; gap: 14px; padding: 20px; box-shadow: none; }
+.model-editor { display: grid; gap: 14px; padding: 20px; box-shadow: none; }
 .model-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }.model-editor-head h3 { margin: 0; font-size: 16px; }.model-editor-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .model-editor-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }.model-editor-fields label, .price-fields label { display: grid; gap: 5px; }.model-editor-fields label.wide { grid-column: 1 / -1; }.model-editor-fields label > span, .price-fields label > span { color: var(--text-2); font-size: 12px; font-weight: 600; }.model-editor-fields label > span small { margin-left: 5px; color: var(--text-3); font-weight: 500; }
 .model-editor input, .model-editor select { width: 100%; min-width: 0; height: 38px; border: 1px solid var(--line); border-radius: var(--radius); padding: 0 10px; background: var(--surface); color: var(--ink); font-size: 12px; outline: none; }.model-editor input:focus, .model-editor select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }.model-editor input:disabled, .model-editor select:disabled { color: var(--text-3); background: var(--bg); cursor: not-allowed; }
@@ -67,14 +65,14 @@
 @media (max-width: 1080px) {
   .usage-panel-head { display: block; }.usage-controls { margin-top: 14px; flex-wrap: wrap; }
   .usage-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .model-manager-grid { grid-template-columns: 1fr; }.model-editor { position: static; }
 }
 
 @media (max-width: 650px) {
   .model-settings-page { padding: 22px 10px 45px; }.model-settings-header { align-items: flex-start; }.model-settings-header h1 { font-size: 20px; }
-  .usage-panel { padding: 14px; }.usage-controls { display: grid; grid-template-columns: 1fr 1fr; }.month-stepper { grid-column: 1 / -1; grid-template-columns: 36px 1fr 36px; }.usage-controls select { min-width: 0; width: 100%; }.metric-switch { width: 100%; }.metric-switch button { flex: 1; }
+  .usage-panel { padding: 14px; }.usage-controls { display: grid; grid-template-columns: 1fr 1fr; }.month-stepper { grid-column: 1 / -1; grid-template-columns: 36px 1fr 36px; }.usage-controls .ui-select { min-width: 0; width: 100%; }.usage-metric-switch { width: 100%; }
   .usage-metrics { grid-template-columns: 1fr 1fr; gap: 7px; }.usage-metric { grid-template-columns: 1fr; padding: 11px; }.usage-metric > i { width: 29px; height: 29px; }.usage-metric strong { font-size: 16px; }.usage-metric small { white-space: normal; }
   .usage-model-grid { grid-template-columns: 1fr; }.token-breakdown { grid-template-columns: repeat(2,minmax(0,1fr)); }.usage-model-title b { max-width: 100px; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  .model-profile-list { grid-template-columns: 1fr; }
   .model-profile-footer { align-items: flex-end; }.model-profile-footer > div { flex-wrap: wrap; justify-content: flex-end; }
   .model-editor { padding: 15px; }.model-editor-fields { grid-template-columns: 1fr; }.model-editor-fields label.wide { grid-column: auto; }.price-fields { grid-template-columns: 1fr; }
 }

@@ -1,11 +1,9 @@
 import { ChartColumn } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
+import { useChartPalette } from "./chartPalette";
 import { axisMoney, axisNumber, dayLabel, money, monthLabel, tokenText } from "./format";
 import { seriesValue, showDayTick, type ChartModel, type ChartRow, type ChartSeries, type UsageMetric } from "./usageSeries";
-
-// 与 tokens.css 的 --text-3 / --line / --line-strong / --primary-ring 对齐（Recharts 的 SVG 属性不认 CSS 变量）。
-const AXIS_TICK = { fill: "#646A73", fontSize: 12 };
 
 function valueText(metric: UsageMetric, value: number): string {
   return metric === "tokens" ? tokenText(value) : money(value);
@@ -53,6 +51,8 @@ export interface UsageDailyChartProps {
 }
 
 export function UsageDailyChart({ chart, metric, month }: UsageDailyChartProps) {
+  const palette = useChartPalette();
+  const axisTick = { fill: palette.text3, fontSize: 12 };
   const dayCount = chart.rows.length;
   const pricedNothing = chart.hasCalls && metric === "cost" && chart.maximum === 0;
 
@@ -66,20 +66,20 @@ export function UsageDailyChart({ chart, metric, month }: UsageDailyChartProps) 
         >
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chart.rows} margin={{ top: 18, right: 18, bottom: 6, left: 4 }}>
-              <CartesianGrid vertical={false} stroke="#E3E5E8" />
+              <CartesianGrid vertical={false} stroke={palette.line2} />
               <XAxis
                 dataKey="day"
                 interval={0}
                 tickLine={false}
-                axisLine={{ stroke: "#C9CDD4" }}
-                tick={AXIS_TICK}
+                axisLine={{ stroke: palette.line2 }}
+                tick={axisTick}
                 tickFormatter={(day: number) => (showDayTick(day, dayCount) ? String(day) : "")}
               />
               <YAxis
                 width={68}
                 tickLine={false}
                 axisLine={false}
-                tick={AXIS_TICK}
+                tick={axisTick}
                 allowDecimals={metric === "cost"}
                 domain={[0, chart.maximum > 0 ? "auto" : 1]}
                 tickFormatter={(value: number) =>
@@ -87,7 +87,7 @@ export function UsageDailyChart({ chart, metric, month }: UsageDailyChartProps) 
                 }
               />
               <Tooltip
-                cursor={{ fill: "rgba(30, 79, 145, 0.06)" }}
+                cursor={{ fill: palette.cursor }}
                 isAnimationActive={false}
                 content={({ label }) => (
                   <UsageTooltipContent

@@ -12,6 +12,7 @@ import {
   type UsageProfileSummary,
 } from "@jianti/api-client";
 
+import { useChartPalette } from "./chartPalette";
 import { beijingMonth, monthLabel } from "./format";
 import { QuotaPanel } from "./QuotaPanel";
 import { UsageControls } from "./UsageControls";
@@ -70,7 +71,8 @@ export function ModelUsagePage() {
   const summary = summaryQuery.data;
   const items = summary?.items ?? EMPTY_ITEMS;
   const activeFilter = resolveFilter(items, filter);
-  const colors = useMemo(() => colorMap(items), [items]);
+  const palette = useChartPalette();
+  const colors = useMemo(() => colorMap(items, palette), [items, palette]);
   const chart = useMemo(
     () => (summary ? buildChart(summary, activeFilter, metric, colors) : null),
     [summary, activeFilter, metric, colors],
