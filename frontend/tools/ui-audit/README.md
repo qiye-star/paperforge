@@ -20,20 +20,38 @@ node tools/ui-audit/run.mjs --base http://localhost --out tools/ui-audit/out
 node tools/ui-audit/run.mjs --base http://localhost --out tools/ui-audit/out \
   --sizes 1280x800,1366x768,1440x900,1920x1080 --themes light,dark \
   --states workbench,bank,bank-edit,review,models,usage
+
+# 接管一个已经在跑、教师已经登录好的 Chromium/Edge（该窗口需以 --remote-debugging-port=<port> 启动），
+# 不再另外弹出新窗口、不用重新登录：
+node tools/ui-audit/run.mjs --attach 9222 --base http://localhost --out tools/ui-audit/out
 ```
 
-运行后会打开一个**有界面**的独立浏览器窗口（独立的 `--user-data-dir`，不影响你平时用的浏览器 profile），
-打印「请在打开的浏览器窗口里登录」，脚本轮询等待 `.app-frame` 出现（即登录完成），随后接管：切视口尺寸、
-切 `prefers-color-scheme`，六个静态状态各点一次站内链接，每个组合跑一次 `__uiAudit.run` 并截图。最后再用
-`prefers-reduced-motion` / `prefers-reduced-transparency` 各状态跑一次（检查 7）。退出码：有发现 → 1，全部
-通过 → 0，脚本自身出错 → 2。
+运行后（不带 `--attach` 时）会打开一个**有界面**的独立浏览器窗口（独立的 `--user-data-dir`，不影响你平时用
+的浏览器 profile），打印「请在打开的浏览器窗口里登录」，脚本轮询等待应用外壳出现（即登录完成），随后接管：
+切视口尺寸、切 `prefers-color-scheme`，六个静态状态各点一次站内链接，每个组合跑一次 `__uiAudit.run` 并截图。
+最后再用 `prefers-reduced-motion` / `prefers-reduced-transparency` 各状态跑一次（检查 7）。退出码：有发现 →
+1，全部通过 → 0，脚本自身出错 → 2。
+
+带 `--attach <port>` 时，脚本不启动浏览器，而是连到 `127.0.0.1:<port>` 的 DevTools 端点，取其中 URL 以
+`--base` 开头的那个标签页——用你自己已经登录好的窗口（`msedge.exe --remote-debugging-port=9222` 或同款
+Chrome 参数手动起一个）。这种情况下如果页面已经在应用外壳里，或者恰好停在审核台这个脱离外壳的全屏路由上，
+就直接跳过「请登录」的等待。
+
+站内跳转（`go`）现在会自动处理审核台之后的下一步：审核台没有侧栏，目标链接当下点不到时，脚本会先点审核台
+自带的返回链接（标题「返回上传工作台」的 `a[href="/"]`）回到应用外壳，再轮询最多 ~3s 等目标链接出现后点
+击；找不到才报错。全程仍然只做站内 `<a>` 点击，不做整页刷新（access token 只在内存里，刷新会退出登录）。
+
+任何一步失败（找不到链接、审计脚本抛错等）都不会中断整轮跑——该组合会被记成一条
+`{ state, viewport, theme, error }` 写进 `report.json`（`report.json` 现在是每跑完一个组合就落一次盘，不
+是全部跑完才写，中途中断也能看到已经跑过的结果），随后站内跳回工作台，继续下一个组合。
 
 `--upload` 目前只是预留在文档里的开关，本任务不实现「开始上传」这一步真正的文件选择与上传（避免往本机
 题库写测试文档）；真要覆盖上传状态，由 T16 在浏览器里手动走一遍再单独跑一次 `__uiAudit.run()`。
 
 ## 输出
 
-- `out/report.json`：每个组合一条 `AuditReport`（`url`/`viewport`/`theme`/`state`/`checks`），`checks` 下
+- `out/report.json`：每个组合一条 `AuditReport`（`url`/`viewport`/`theme`/`state`/`checks`），或者（该组合
+  跑失败时）一条 `{ state, viewport, theme, error }`，`checks` 下
   12 类检查各是一个 `Finding[]`（`{ selector, detail }`），空数组即通过。
 - `out/<state>-<宽>x<高>-<主题>.png`：对应组合的整页截图，供人工复核用。
 
