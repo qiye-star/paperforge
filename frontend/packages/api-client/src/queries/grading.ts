@@ -8,10 +8,14 @@
  *   `rejectAiScores(id)`                                         → POST /submissions/{id}/reject-ai              驳回全部未确认自动给分
  *   `updateSubmissionComment(id, body)`                          → PATCH /submissions/{id}                       总评语
  *   `retrySubmissionGrading(id)`                                 → POST /submissions/{id}/grading/retry          重新自动给分（运行须是 failed）
+ *   `fetchGradingQueue()`/`useGradingQueue()`                    → GET  /queue/grading                            批改队列总览（是否暂停/排队/运行/失败数）
+ *   `resumeGradingQueue()`                                        → POST /queue/grading/resume                    恢复本租户批改队列
  *
- * 批改队列（`getGradingQueue`/`resumeGradingQueue`，`/queue/grading`）依赖的 T6c 后端尚未合入
- * 本 worktree 的基线（派发说明明确"先不写这两个"），本文件先不实现，等 T6c 合入后再补——
- * `qk.gradingQueue()` 键已在 `keys.ts` 占位。
+ * `getGradingQueue`/`resumeGradingQueue` 依赖的 T6c 后端合入后补上（控制者已把集成分支合进本
+ * worktree）；`qk.gradingQueue()` 键此前已在 `keys.ts` 占位。恢复成功后失效它自己（`GradingQueueOut`
+ * 是权威现值，`resumeGradingQueue` 的响应体本身就是恢复后的最新队列状态，照 `queue.ts::useResumeQueue`
+ * 直接 `setQueryData` 也可以，这里选择失效重取——批改队列不是高频轮询对象，没有必要为了省一次请求
+ * 而多维护一条"响应体与查询结果同形"的隐性假设）。
  *
  * 失效规则（docs/plan/13 Task 9 段落）："改分 / 采纳 / 驳回 / 评语 → 失效
  * `qk.submissionReview(id)`、`qk.assignmentSubmissions(aid)`、`qk.questionAnswers(aid, qid)`"。
@@ -42,6 +46,7 @@ export type ScoreResult = Schemas["ScoreOut"];
 export type RejectedResult = Schemas["RejectedOut"];
 export type UpdateSubmissionCommentRequest = Schemas["UpdateSubmissionCommentIn"];
 export type RetryGradingResult = Schemas["RetryGradingOut"];
+export type GradingQueueStatus = Schemas["GradingQueueOut"];
 
 function submissionPath(submissionId: string): string {
   return `/submissions/${encodeURIComponent(submissionId)}`;
@@ -90,6 +95,15 @@ export async function updateSubmissionComment(
 /** 运行不是 `failed` → 409 `resource_not_writable`。 */
 export async function retrySubmissionGrading(submissionId: string): Promise<RetryGradingResult> {
   return apiFetchJson<RetryGradingResult>(`${submissionPath(submissionId)}/grading/retry`, { method: "POST" });
+}
+
+export async function fetchGradingQueue(): Promise<GradingQueueStatus> {
+  return apiFetchJson<GradingQueueStatus>("/queue/grading");
+}
+
+/** 恢复本租户批改队列（连续 3 次运行失败会被熔断暂停，R20）。 */
+export async function resumeGradingQueue(): Promise<GradingQueueStatus> {
+  return apiFetchJson<GradingQueueStatus>("/queue/grading/resume", { method: "POST" });
 }
 
 export function useSubmissionForReview(submissionId: string | null) {
@@ -192,5 +206,22 @@ export function useRetrySubmissionGrading() {
         assignmentId: variables.assignmentId,
         submissionId: variables.submissionId,
       }),
+  });
+}
+
+export function useGradingQueue() {
+  return useQuery({ queryKey: qk.gradingQueue(), queryFn: fetchGradingQueue });
+}
+
+/** 导出成纯函数以便用真 `QueryClient` + `vi.spyOn` 独立单测（同 `invalidateGradingAction` 的取舍）。 */
+export function invalidateGradingQueue(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: qk.gradingQueue() });
+}
+
+export function useResumeGradingQueue() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => resumeGradingQueue(),
+    onSuccess: () => invalidateGradingQueue(queryClient),
   });
 }

@@ -15,12 +15,16 @@ vi.mock("../auth/session", () => ({
 import {
   adoptAiScore,
   adoptAllAiScores,
+  fetchGradingQueue,
   fetchSubmissionForReview,
   invalidateGradingAction,
+  invalidateGradingQueue,
   rejectAiScores,
+  resumeGradingQueue,
   retrySubmissionGrading,
   setSubmissionScore,
   updateSubmissionComment,
+  type GradingQueueStatus,
   type SubmissionReview,
 } from "./grading";
 import { qk } from "./keys";
@@ -139,6 +143,39 @@ describe("retrySubmissionGrading", () => {
     expect(result).toEqual({ queued: true });
     expect(calls[0]!.url).toBe("/api/submissions/sub-1/grading/retry");
     expect(calls[0]!.init.method).toBe("POST");
+  });
+});
+
+const GRADING_QUEUE: GradingQueueStatus = { paused: false, pauseReason: null, queued: 0, running: 0, failed: 0 };
+
+describe("fetchGradingQueue", () => {
+  it("GET /queue/grading", async () => {
+    const calls = stubFetch(GRADING_QUEUE);
+    await expect(fetchGradingQueue()).resolves.toEqual(GRADING_QUEUE);
+    expect(calls[0]!.url).toBe("/api/queue/grading");
+    expect(calls[0]!.init.method ?? "GET").toBe("GET");
+  });
+});
+
+describe("resumeGradingQueue", () => {
+  it("POST /queue/grading/resume，无 body，回执是恢复后的队列状态", async () => {
+    const resumed: GradingQueueStatus = { ...GRADING_QUEUE, paused: false };
+    const calls = stubFetch(resumed);
+    const result = await resumeGradingQueue();
+    expect(result).toEqual(resumed);
+    expect(calls[0]!.url).toBe("/api/queue/grading/resume");
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.init.body).toBeUndefined();
+  });
+});
+
+describe("invalidateGradingQueue", () => {
+  it("失效 qk.gradingQueue()", () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    invalidateGradingQueue(client);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenNthCalledWith(1, { queryKey: qk.gradingQueue() });
   });
 });
 
