@@ -16,7 +16,7 @@
  * 分支——没有「设为主版本」，它已经是了，但「拆开」照给，后端 `optOutQuestionMerge` 对主版本一样生效）。`sources`
  * 还有其余来源时折叠成「另见 N 份」，展开才看得到；这几行非主版本给「设为主版本」、每条都给「拆开」。变式采用时
  * 合成的文档（来源的 `origin === "generated"`）没有审核台，不给链接，只是纯文字；它的来源行由 `formatQuestionSource`
- * 写成「AI 变式 · 由《2021答案》数学部分第 11 题生成」+ 采用时间（没有「原卷已移除」）。
+ * 写成「变式 · 源自《2021答案》第 11 题」+ 采用时间（没有「原卷已移除」，界面不出现「AI」）。
  */
 import { useState } from "react";
 import { Link } from "react-router";

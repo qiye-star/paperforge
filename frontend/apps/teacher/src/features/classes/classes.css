@@ -1,0 +1,81 @@
+/*
+ * 班级学生页（docs/rebuild/13 Task 13，画板 J-Classes）。09b / 09c 规则：只引用 tokens.css 变量、字号 ≥ 12px、
+ * 字重 ≤ 600、无渐变；朱红只给「需要老师处理」（这一页用不到，危险确认键的颜色在 @jianti/ui 的 ConfirmDialog 里）。
+ * 放在 feature 目录、由 ClassesPage 引入（同 12 的 papers/library.css），随路由懒加载。
+ */
+
+/* ---- 页眉摘要 ---- */
+.classes-summary { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.classes-summary b { color: var(--text); font-weight: 600; }
+.classes-summary .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--line-strong); }
+
+.classes-status { padding: 16px; }
+.classes-status p { margin: 0 0 10px; color: var(--attention-text); font-size: 14px; }
+
+/* ---- 两栏 ---- */
+.classes-columns { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; align-items: start; }
+.classes-columns > .card { min-width: 0; }
+
+/* ---- 左栏：班级列表 ---- */
+.class-list { padding: 12px 0 8px; }
+.class-list-head { padding: 0 12px 10px; border-bottom: 1px solid var(--line-2); }
+.class-list-items { margin: 0; padding: 6px 0 0; list-style: none; }
+.class-item { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 10px 14px; border: 0; border-left: 3px solid transparent; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--dur-1) var(--ease-out); }
+.class-item:hover { background: var(--row-hover); }
+.class-item[aria-current="true"] { border-left-color: var(--primary); background: var(--row-selected); }
+.class-item b { overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.class-item[aria-current="true"] b { color: var(--primary); }
+.class-item span { overflow: hidden; color: var(--text-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.class-list-empty { padding: 28px 16px; }
+
+/* ---- 右栏：名单 ---- */
+.roster-panel { padding: 16px 18px 12px; }
+.roster-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.roster-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.roster-title h2 { overflow: hidden; margin: 0; font-size: 16px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.roster-title .muted { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.roster-actions { display: flex; flex-shrink: 0; gap: 8px; }
+
+.roster-toolbar { display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; }
+.roster-search { display: flex; align-items: center; gap: 6px; width: 240px; max-width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text-3); }
+.roster-search:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+.roster-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.roster-search input::placeholder { color: var(--placeholder); }
+
+.roster-error { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); color: var(--text); font-size: 13px; line-height: 1.6; }
+.roster-readonly { margin: 0 0 10px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.roster-status { padding: 16px 0; }
+.roster-status p { margin: 0 0 10px; color: var(--attention-text); font-size: 14px; }
+.roster-empty { padding: 40px 16px; }
+
+.roster-scroll { overflow-x: auto; }
+.roster-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.roster-table th { padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; }
+.roster-table td { padding: 9px 10px; border-bottom: 1px solid var(--line-2); vertical-align: middle; }
+.roster-table tbody tr:hover { background: var(--row-hover); }
+.roster-no, .roster-seat { color: var(--text-2); white-space: nowrap; }
+.roster-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roster-ops-head, .roster-ops { text-align: right; white-space: nowrap; }
+.roster-ops-inner { display: flex; justify-content: flex-end; gap: 14px; }
+
+.account-state { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; overflow: hidden; color: var(--text-3); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.account-state::before { content: ""; flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.account-state.linked { color: var(--text); }
+.account-state.linked::before { background: var(--success); }
+
+.roster-link { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-size: 13px; cursor: pointer; }
+.roster-link:hover { color: var(--primary-hover); text-decoration: underline; }
+.roster-link:disabled { color: var(--placeholder); cursor: not-allowed; text-decoration: none; }
+
+/* ---- 对话框表单 ---- */
+.class-form { display: grid; gap: 12px; }
+.class-field { display: grid; gap: 6px; min-width: 0; }
+.class-field > span { color: var(--text-3); font-size: 12px; }
+.class-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.class-field-short { max-width: 50%; }
+.class-form .field-error { margin: 0; }
+
+@media (max-width: 900px) {
+  .classes-columns { grid-template-columns: minmax(0, 1fr); }
+  .roster-head { flex-wrap: wrap; }
+}

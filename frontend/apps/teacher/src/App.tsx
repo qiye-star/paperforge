@@ -1,5 +1,5 @@
 import { RequireAuth } from "@jianti/api-client";
-import { EducationScopeProvider, LoginTransition, PlaceholderPage } from "@jianti/ui";
+import { EducationScopeProvider, LoginTransition } from "@jianti/ui";
 import "@jianti/ui/styles/globals.css";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
@@ -97,7 +97,11 @@ const router = createBrowserRouter([
         path: "papers",
         lazy: async () => ({ Component: (await import("./features/papers/PaperLibraryPage")).PaperLibraryPage }),
       },
-      { path: "classes", element: <PlaceholderPage title="班级学生" /> },
+      // docs/rebuild/13 Task 13：班级学生（视图 / 选中的班在 URL 里：`/classes?view=archived&class=…`）。按路由懒加载。
+      {
+        path: "classes",
+        lazy: async () => ({ Component: (await import("./features/classes/ClassesPage")).ClassesPage }),
+      },
       // docs/plan/13 Task 14：作业列表。
       {
         path: "assignments",
