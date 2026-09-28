@@ -43,4 +43,31 @@ export const qk = {
   paperPrintData: (id: string, variant: "student" | "answers") => ["papers", id, "print", variant] as const,
   // 我的模板按当前试卷的学科/学段过滤（R22）。
   paperTemplates: (subject: string, stage: string) => ["paper-templates", subject, stage] as const,
+  // docs/rebuild/13 §4.1（Task 9）：班级、作业、批改、学生作答、错题、练习——追加式新增。
+  // `classId`/`includeMastered` 等可选过滤参与 key，是为了不同过滤值各自独立缓存（同
+  // `paperPrintData` 按 `variant` 分 key 的取舍）；失效时按不含这些尾部参数的前缀数组
+  // 做部分匹配（`invalidateQueries` 默认 `exact: false`），一次失效覆盖全部过滤值。
+  classes: () => ["classes"] as const,
+  class: (id: string) => ["classes", id] as const,
+  studentAccounts: () => ["classes", "student-accounts"] as const,
+  assignments: (filters: Record<string, unknown>) => ["assignments", filters] as const,
+  assignment: (id: string) => ["assignments", id] as const,
+  assignmentPreview: (paperId: string) => ["assignments", "preview", paperId] as const,
+  assignmentReport: (id: string, classId?: string | null) =>
+    ["assignments", id, "report", classId ?? null] as const,
+  assignmentSubmissions: (id: string, classId?: string | null) =>
+    ["assignments", id, "submissions", classId ?? null] as const,
+  questionAnswers: (id: string, questionId: string, classId?: string | null) =>
+    ["assignments", id, "questions", questionId, "answers", classId ?? null] as const,
+  submissionReview: (id: string) => ["submissions", id] as const,
+  // 批改队列（T6c，`getGradingQueue`/`resumeGradingQueue`）暂未合入，键先占位，
+  // 用独立前缀（不是 `["queue", ...]`）以免与既有的识题队列 `qk.queue()` 混淆。
+  gradingQueue: () => ["grading-queue"] as const,
+  myAssignments: () => ["student", "assignments"] as const,
+  mySubmission: (id: string) => ["student", "submissions", id] as const,
+  myResult: (id: string) => ["student", "submissions", id, "result"] as const,
+  myMistakes: (includeMastered: boolean) => ["student", "mistakes", includeMastered] as const,
+  practiceOptions: () => ["student", "practice", "options"] as const,
+  myPractice: () => ["student", "practice"] as const,
+  practiceSession: (id: string) => ["student", "practice", id] as const,
 } as const;

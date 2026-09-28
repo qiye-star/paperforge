@@ -48,3 +48,10 @@ export * from "./variations";
 export * from "./papers";
 export * from "./paperFolders";
 export * from "./paperTemplates";
+// docs/rebuild/13 §4.1（Task 9）：班级、作业、批改、学生作答、错题、练习。
+export * from "./classes";
+export * from "./assignments";
+export * from "./grading";
+export * from "./studentAssignments";
+export * from "./mistakes";
+export * from "./practice";

@@ -1,0 +1,196 @@
+/**
+ * 批改台查询层（docs/rebuild/13 Task 9，契约 §4.1，`/submissions`）：
+ *
+ *   `fetchSubmissionForReview(id)`/`useSubmissionForReview(id)` → GET  /submissions/{id}                       批改台单份提交
+ *   `setSubmissionScore(id, questionId, body)`                  → PUT  /submissions/{id}/scores/{questionId}    改分/写单题评语
+ *   `adoptAiScore(id, questionId)`                               → POST /submissions/{id}/scores/{questionId}/adopt   单题采纳
+ *   `adoptAllAiScores(id)`                                       → POST /submissions/{id}/adopt-all              整份一键采纳
+ *   `rejectAiScores(id)`                                         → POST /submissions/{id}/reject-ai              驳回全部未确认自动给分
+ *   `updateSubmissionComment(id, body)`                          → PATCH /submissions/{id}                       总评语
+ *   `retrySubmissionGrading(id)`                                 → POST /submissions/{id}/grading/retry          重新自动给分（运行须是 failed）
+ *
+ * 批改队列（`getGradingQueue`/`resumeGradingQueue`，`/queue/grading`）依赖的 T6c 后端尚未合入
+ * 本 worktree 的基线（派发说明明确"先不写这两个"），本文件先不实现，等 T6c 合入后再补——
+ * `qk.gradingQueue()` 键已在 `keys.ts` 占位。
+ *
+ * 失效规则（docs/plan/13 Task 9 段落）："改分 / 采纳 / 驳回 / 评语 → 失效
+ * `qk.submissionReview(id)`、`qk.assignmentSubmissions(aid)`、`qk.questionAnswers(aid, qid)`"。
+ * 这几个端点的 URL 都只带 `submissionId`，不带 `assignmentId`/`questionId` 的完整信息（`reject-ai`/
+ * `adopt-all`/评语甚至没有 `questionId`），所以每个 mutation 的入参都额外带一个仅用于失效、不进
+ * 请求体/路径的 `assignmentId`（调用方——批改台页面——本来就已知道自己在看哪份作业）；有具体
+ * `questionId` 的动作（改分、单题采纳）才失效 `qk.questionAnswers`，整份动作（一键采纳、驳回、
+ * 评语、重试）没有单一 `questionId`，只失效前两项。`invalidateGradingAction` 对 `assignmentSubmissions`/
+ * `questionAnswers` 用不含 `classId` 尾参数的前缀数组做部分匹配，一次失效覆盖任意 `classId` 过滤下
+ * 的缓存条目（`invalidateQueries` 默认 `exact: false`）。
+ *
+ * 类型一律从生成的 `components["schemas"]` 取（frontend/CLAUDE.md 硬规则），不手抄。
+ */
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+
+import type { components } from "../generated/schema";
+import { apiFetchJson, jsonRequest } from "../http";
+import { qk } from "./keys";
+
+type Schemas = components["schemas"];
+
+export type SubmissionReview = Schemas["SubmissionReviewOut"];
+export type SetScoreRequest = Schemas["SetScoreIn"];
+export type ScoreResult = Schemas["ScoreOut"];
+// `AdoptedOut` 的类型别名 `AdoptedResult` 已由 `assignments.ts`（`adoptQuestionAiScores` 复用同一
+// 生成 schema）导出——两个模块都经 `queries/index.ts` 的 `export *` 汇总，同名类型重复导出会撞
+// TS2308；这里直接引用生成类型，不重复声明别名。
+export type RejectedResult = Schemas["RejectedOut"];
+export type UpdateSubmissionCommentRequest = Schemas["UpdateSubmissionCommentIn"];
+export type RetryGradingResult = Schemas["RetryGradingOut"];
+
+function submissionPath(submissionId: string): string {
+  return `/submissions/${encodeURIComponent(submissionId)}`;
+}
+
+export async function fetchSubmissionForReview(submissionId: string): Promise<SubmissionReview> {
+  return apiFetchJson<SubmissionReview>(submissionPath(submissionId));
+}
+
+/** `0 ≤ score ≤ maxScore`、0.5 的整数倍，否则 422；作业关闭 409 `assignment_closed`。 */
+export async function setSubmissionScore(
+  submissionId: string,
+  questionId: string,
+  body: SetScoreRequest,
+): Promise<ScoreResult> {
+  return apiFetchJson<ScoreResult>(
+    `${submissionPath(submissionId)}/scores/${encodeURIComponent(questionId)}`,
+    jsonRequest(body, "PUT"),
+  );
+}
+
+/** 该题没有自动给分 422 `validation_failed`。 */
+export async function adoptAiScore(submissionId: string, questionId: string): Promise<ScoreResult> {
+  return apiFetchJson<ScoreResult>(
+    `${submissionPath(submissionId)}/scores/${encodeURIComponent(questionId)}/adopt`,
+    { method: "POST" },
+  );
+}
+
+export async function adoptAllAiScores(submissionId: string): Promise<Schemas["AdoptedOut"]> {
+  return apiFetchJson<Schemas["AdoptedOut"]>(`${submissionPath(submissionId)}/adopt-all`, { method: "POST" });
+}
+
+/** R2：把未确认的 `graded_by=ai` 行的 `score` 置 NULL（`ai_*` 保留）。 */
+export async function rejectAiScores(submissionId: string): Promise<RejectedResult> {
+  return apiFetchJson<RejectedResult>(`${submissionPath(submissionId)}/reject-ai`, { method: "POST" });
+}
+
+export async function updateSubmissionComment(
+  submissionId: string,
+  body: UpdateSubmissionCommentRequest,
+): Promise<SubmissionReview> {
+  return apiFetchJson<SubmissionReview>(submissionPath(submissionId), jsonRequest(body, "PATCH"));
+}
+
+/** 运行不是 `failed` → 409 `resource_not_writable`。 */
+export async function retrySubmissionGrading(submissionId: string): Promise<RetryGradingResult> {
+  return apiFetchJson<RetryGradingResult>(`${submissionPath(submissionId)}/grading/retry`, { method: "POST" });
+}
+
+export function useSubmissionForReview(submissionId: string | null) {
+  return useQuery({
+    queryKey: qk.submissionReview(submissionId ?? ""),
+    queryFn: () => fetchSubmissionForReview(submissionId as string),
+    enabled: Boolean(submissionId),
+  });
+}
+
+/**
+ * 批改动作共用的失效目标。`questionId` 缺省时只失效前两项（整份动作没有单一 `questionId`）。
+ * 导出成纯函数是为了能用真 `QueryClient` + `vi.spyOn` 独立单测。
+ */
+export function invalidateGradingAction(
+  queryClient: QueryClient,
+  target: { assignmentId: string; submissionId: string; questionId?: string },
+): void {
+  void queryClient.invalidateQueries({ queryKey: qk.submissionReview(target.submissionId) });
+  void queryClient.invalidateQueries({ queryKey: ["assignments", target.assignmentId, "submissions"] });
+  if (target.questionId) {
+    void queryClient.invalidateQueries({
+      queryKey: ["assignments", target.assignmentId, "questions", target.questionId, "answers"],
+    });
+  }
+}
+
+export function useSetSubmissionScore() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { submissionId: string; questionId: string; assignmentId: string; body: SetScoreRequest }) =>
+      setSubmissionScore(input.submissionId, input.questionId, input.body),
+    onSuccess: (_result, variables) =>
+      invalidateGradingAction(queryClient, {
+        assignmentId: variables.assignmentId,
+        submissionId: variables.submissionId,
+        questionId: variables.questionId,
+      }),
+  });
+}
+
+export function useAdoptAiScore() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { submissionId: string; questionId: string; assignmentId: string }) =>
+      adoptAiScore(input.submissionId, input.questionId),
+    onSuccess: (_result, variables) =>
+      invalidateGradingAction(queryClient, {
+        assignmentId: variables.assignmentId,
+        submissionId: variables.submissionId,
+        questionId: variables.questionId,
+      }),
+  });
+}
+
+export function useAdoptAllAiScores() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { submissionId: string; assignmentId: string }) => adoptAllAiScores(input.submissionId),
+    onSuccess: (_result, variables) =>
+      invalidateGradingAction(queryClient, {
+        assignmentId: variables.assignmentId,
+        submissionId: variables.submissionId,
+      }),
+  });
+}
+
+export function useRejectAiScores() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { submissionId: string; assignmentId: string }) => rejectAiScores(input.submissionId),
+    onSuccess: (_result, variables) =>
+      invalidateGradingAction(queryClient, {
+        assignmentId: variables.assignmentId,
+        submissionId: variables.submissionId,
+      }),
+  });
+}
+
+export function useUpdateSubmissionComment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { submissionId: string; assignmentId: string; teacherComment: string }) =>
+      updateSubmissionComment(input.submissionId, { teacherComment: input.teacherComment }),
+    onSuccess: (_result, variables) =>
+      invalidateGradingAction(queryClient, {
+        assignmentId: variables.assignmentId,
+        submissionId: variables.submissionId,
+      }),
+  });
+}
+
+export function useRetrySubmissionGrading() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { submissionId: string; assignmentId: string }) =>
+      retrySubmissionGrading(input.submissionId),
+    onSuccess: (_result, variables) =>
+      invalidateGradingAction(queryClient, {
+        assignmentId: variables.assignmentId,
+        submissionId: variables.submissionId,
+      }),
+  });
+}
