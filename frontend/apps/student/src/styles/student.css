@@ -59,3 +59,6 @@
 @media (prefers-reduced-motion: reduce) {
   .st-loop.draw, .st-ring .val.reveal { animation-duration: 1ms; }
 }
+
+/* 非学生账号登进学生端时的说明（roleGate.tsx） */
+.not-student-actions { display: flex; gap: 8px; justify-content: center; }
