@@ -179,5 +179,7 @@ grep -rnE "var\(--attention" frontend/packages/ui/src/styles --include=*.css | g
   元素；原卷（扫描图）上的标签按它自己的底色算。
 - `dialogCalls` 只能抓到当前页面上下文里对 `window.alert/confirm/prompt` 的直接调用；如果代码在 iframe
   或独立弹出窗口里调用原生对话框，这里看不到。
-- `checkMotion` 依赖 `Element.getAnimations()`，只能看到走 Web Animations API（含 `motion`/Framer Motion）
-  的动画；纯 CSS `transition`（无 `@keyframes`）不在其列。
+- `checkMotion` 依赖 `document.getAnimations()`（规格 11.1 第 7 条的原话），看得到 CSS 动画、CSS 过渡与 motion
+  交给 WAAPI 的动画；motion 用 JS 逐帧写样式的动画（弹簧、`layout`/`layoutId` 投影，例如分段控件的指示块）
+  **看不到**——2026-09-28 实测在题库编辑面板里切「编辑 / 预览」，正常与减少动态效果下 `getAnimations()` 都是空的。
+  这部分靠 `MotionConfig reducedMotion="user"`（`MotionProvider.tsx`）保证，浏览器验收时人工看一眼。
