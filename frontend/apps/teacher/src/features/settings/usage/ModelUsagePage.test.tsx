@@ -217,9 +217,18 @@ describe("月份步进器", () => {
 });
 
 describe("按角色", () => {
+  it("页头用共用 PageHeader：图标块 + 标题，操作按钮在右侧，没有「设置 /」面包屑", async () => {
+    await render();
+    const header = container.querySelector(".ui-page-header")!;
+    expect(header.querySelector("h1")?.textContent).toBe("用量与费用");
+    expect(header.querySelector(".ui-page-tile svg")).not.toBeNull();
+    expect(header.querySelector(".ui-page-actions")?.textContent).toContain("刷新用量");
+    expect(container.querySelector(".eyebrow")).toBeNull();
+  });
+
   it("教师：副标题说只统计本人，明细没有教师列", async () => {
     await render();
-    const subtitle = container.querySelector(".page-header p")?.textContent ?? "";
+    const subtitle = container.querySelector(".ui-page-summary")?.textContent ?? "";
     expect(subtitle).toContain("仅统计你本人的调用");
     expect(subtitle).not.toContain("全校");
     expect([...container.querySelectorAll("thead th")].map((node) => node.textContent)).not.toContain("教师");
@@ -228,7 +237,7 @@ describe("按角色", () => {
   it("学校管理员：副标题说统计全校，明细带教师列", async () => {
     mocked.role.mockReturnValue("school_admin");
     await render();
-    expect(container.querySelector(".page-header p")?.textContent).toContain("统计全校教师的调用");
+    expect(container.querySelector(".ui-page-summary")?.textContent).toContain("统计全校教师的调用");
     expect([...container.querySelectorAll("thead th")].map((node) => node.textContent)).toContain("教师");
     expect(container.querySelector("tbody")?.textContent).toContain("王老师");
   });

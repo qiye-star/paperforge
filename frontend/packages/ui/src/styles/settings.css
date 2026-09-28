@@ -77,8 +77,9 @@
   .model-editor { padding: 15px; }.model-editor-fields { grid-template-columns: 1fr; }.model-editor-fields label.wide { grid-column: auto; }.price-fields { grid-template-columns: 1fr; }
 }
 .model-manager-page { margin-top: 0; }
-.model-page-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
+/* 页头改用共用 PageHeader（09c §4.15）：窄屏时操作按钮换到标题下面一行、左对齐 */
 @media (max-width: 760px) {
-  .model-page-actions { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+  .model-settings-header { flex-wrap: wrap; }
+  .model-settings-header .ui-page-actions { width: 100%; justify-content: flex-start; }
 }

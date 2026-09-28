@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { KeyRound, LoaderCircle, RefreshCw } from "lucide-react";
+import { ChartColumn, KeyRound, LoaderCircle, RefreshCw } from "lucide-react";
 
 import {
   ApiError,
@@ -11,6 +11,7 @@ import {
   useUsageSummary,
   type UsageProfileSummary,
 } from "@jianti/api-client";
+import { PageHeader } from "@jianti/ui";
 
 import { useChartPalette } from "./chartPalette";
 import { beijingMonth, monthLabel } from "./format";
@@ -86,29 +87,32 @@ export function ModelUsagePage() {
 
   return (
     <div className="page-shell model-settings-page usage-page">
-      <header className="page-header model-settings-header">
-        <div>
-          <span className="eyebrow">设置 / 用量与费用</span>
-          <h1>用量与费用</h1>
-          <p>
+      <PageHeader
+        className="model-settings-header"
+        title="用量与费用"
+        icon={<ChartColumn />}
+        summary={
+          <span>
             按月份和模型查看 Token、处理页数与估算费用；
             {isSchoolAdmin ? "统计全校教师的调用。" : "仅统计你本人的调用。"}
-          </p>
-        </div>
-        <div className="model-page-actions">
-          <Link className="btn" to="/settings/models">
-            <KeyRound size={15} /> 管理模型配置
-          </Link>
-          <button
-            type="button"
-            className="btn"
-            disabled={refreshing}
-            onClick={() => void queryClient.invalidateQueries({ queryKey: qk.usage() })}
-          >
-            <RefreshCw className={refreshing ? "spin" : ""} size={15} /> 刷新用量
-          </button>
-        </div>
-      </header>
+          </span>
+        }
+        actions={
+          <>
+            <Link className="btn" to="/settings/models">
+              <KeyRound size={15} /> 管理模型配置
+            </Link>
+            <button
+              type="button"
+              className="btn"
+              disabled={refreshing}
+              onClick={() => void queryClient.invalidateQueries({ queryKey: qk.usage() })}
+            >
+              <RefreshCw className={refreshing ? "spin" : ""} size={15} /> 刷新用量
+            </button>
+          </>
+        }
+      />
 
       <section className="card usage-panel usage-section" aria-labelledby="usage-heading">
         <div className="usage-panel-head">
