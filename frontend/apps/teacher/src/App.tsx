@@ -99,6 +99,11 @@ const router = createBrowserRouter([
       },
       { path: "classes", element: <PlaceholderPage title="班级学生" /> },
       { path: "assignments", element: <PlaceholderPage title="作业批改" /> },
+      // docs/plan/13 Task 15/16：批改台（按题目 / 按学生 / 报表三个页签，页签与选中项在 URL 里）。按路由懒加载。
+      {
+        path: "assignments/:assignmentId",
+        lazy: async () => ({ Component: (await import("./features/grading/GradingPage")).GradingPage }),
+      },
       // docs/rebuild/10c。用量页懒加载：Recharts 只在这一页用，不进上传工作台的首屏包。
       {
         path: "settings/models",

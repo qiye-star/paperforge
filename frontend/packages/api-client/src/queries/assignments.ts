@@ -166,6 +166,9 @@ export function useQuestionAnswers(assignmentId: string | null, questionId: stri
  */
 export function invalidateAssignments(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ["assignments"] });
+  // 13 Phase B（M1）：整题采纳 / 发布也改了批改台单份提交视图（`qk.submissionReview(id)` = `["submissions", id]`），
+  // 这些动作一次动多份提交，按前缀全部失效，不再等 30 秒 staleTime。
+  void queryClient.invalidateQueries({ queryKey: ["submissions"] });
 }
 
 export function useCreateAssignment() {

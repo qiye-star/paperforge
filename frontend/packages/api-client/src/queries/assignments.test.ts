@@ -248,7 +248,9 @@ describe("invalidateAssignments", () => {
     const client = new QueryClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     invalidateAssignments(client);
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(2);
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: ["assignments"] });
+    // M1：整题采纳 / 发布连带批改台单份提交视图。
+    expect(spy).toHaveBeenNthCalledWith(2, { queryKey: ["submissions"] });
   });
 });

@@ -1,0 +1,611 @@
+// @vitest-environment happy-dom
+/**
+ * 批改台（Task 15）与班级报表（Task 16）的集成契约：真 `createQueryClient()` + 全局打桩的 `fetch` + `MemoryRouter`，
+ * 整页挂载真子组件（createUiMount 自带 UiProviders：Toast / 对话框 / motion）。
+ *
+ * 写操作之后页面上的新数据只来自重新请求（hook 负责失效），用例靠「第二次请求返回新值」证明这一点。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, type ReactElement } from "react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+
+import { createQueryClient } from "@jianti/api-client";
+import type { AssignmentReport, QuestionAnswers, SubmissionRow } from "@jianti/api-client";
+import { clickEl, confirmIn, createUiMount, flushMotion, keyOn, typeValue, type UiMounted } from "@jianti/ui/test-utils";
+
+import { GradingPage } from "./GradingPage";
+import {
+  makeAnswerRow,
+  makeAssignment,
+  makeItem,
+  makeQueue,
+  makeReport,
+  makeReview,
+  makeRow,
+} from "./gradingFixtures";
+import { sortReportStudents } from "./gradingModel";
+
+// ---------------------------------------------------------------------------
+// fetch 打桩：按 `method + pathname` 路由，后注册的覆盖先注册的
+// ---------------------------------------------------------------------------
+
+interface FetchCall {
+  method: string;
+  url: URL;
+  body: unknown;
+}
+type Reply = (call: FetchCall) => Response | Promise<Response>;
+
+let calls: FetchCall[] = [];
+let routes: Array<{ method: string; path: string; reply: Reply }> = [];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as unknown as Response;
+}
+
+function problem(status: number, code: string): Response {
+  return jsonResponse({ type: "about:blank", title: code, status, code, detail: "服务端文案", extra: {}, retryable: false }, status);
+}
+
+function on(method: string, path: string, reply: Reply): void {
+  routes.push({ method, path, reply });
+}
+
+function installFetch(): void {
+  calls = [];
+  routes = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input), "http://localhost");
+    const method = (init.method ?? "GET").toUpperCase();
+    const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+    const call: FetchCall = { method, url, body };
+    calls.push(call);
+    const route = [...routes].reverse().find((candidate) => candidate.method === method && candidate.path === url.pathname);
+    if (!route) return Promise.reject(new Error(`用例没打桩这个请求：${method} ${url.pathname}${url.search}`));
+    return Promise.resolve(route.reply(call));
+  });
+}
+
+const callsTo = (method: string, path: string) =>
+  calls.filter((call) => call.method === method && call.url.pathname === path);
+
+// ---------------------------------------------------------------------------
+// 夹具：三道题（单选 / 解答 / 填空）、三名学生（待复核 / 已复核 / 作答中）
+// ---------------------------------------------------------------------------
+
+const ITEMS = [
+  makeItem({ questionId: "q-1", position: 1, maxScore: 5 }, { number: "1", type: "single", stem: "选出正确的一项", options: [{ key: "A", content: "is" }, { key: "B", content: "are" }] }),
+  makeItem({ questionId: "q-2", position: 2, maxScore: 10 }, { number: "2", type: "answer", stem: "求 $x^2=4$ 的解", answer: "$x=\\pm 2$", tags: ["一元二次方程"] }),
+  makeItem({ questionId: "q-3", position: 3, maxScore: 5 }, { number: "3", type: "fill", stem: "填空", answer: "3" }),
+];
+
+function rows(over: Partial<Record<string, Partial<SubmissionRow>>> = {}): SubmissionRow[] {
+  return [
+    makeRow({ id: "s-01", name: "陈思远", status: "ai_graded", pendingCount: 1, lowConfidenceCount: 1, totalScore: 12, ...over["s-01"] }),
+    makeRow({ id: "s-02", name: "李佳怡", status: "reviewed", totalScore: 14, ...over["s-02"] }),
+    makeRow({ id: "s-03", name: "王浩然", status: "in_progress", submittedAt: null, ...over["s-03"] }),
+  ];
+}
+
+const Q1: QuestionAnswers = {
+  item: ITEMS[0]!,
+  answers: [
+    makeAnswerRow("s-01", "陈思远", { score: 5, gradedBy: "auto", confirmed: true, needsReview: false }, { choiceKeys: ["A"] }),
+    makeAnswerRow("s-02", "李佳怡", { score: 5, gradedBy: "auto", confirmed: true, needsReview: false }, { choiceKeys: ["A"] }),
+  ],
+};
+
+function q2(
+  s1: Parameters<typeof makeAnswerRow>[2] = {
+    score: 7, gradedBy: "ai", confirmed: false, aiScore: 7, aiComment: "要点齐全；最后一步符号错误。",
+    aiKeyPoints: [{ point: "列出方程", earned: true }, { point: "两个解都写出", earned: false }],
+    aiConfidence: 0.52, lowConfidence: true, needsReview: true,
+  },
+): QuestionAnswers {
+  return {
+    item: ITEMS[1]!,
+    answers: [
+      makeAnswerRow("s-01", "陈思远", s1, { text: "$x=2$", images: [{ key: "k-1", url: "https://minio.test/a.jpg" }] }),
+      makeAnswerRow("s-02", "李佳怡", {
+        score: 9, gradedBy: "ai", confirmed: true, aiScore: 9, aiComment: "完整。", aiConfidence: 0.93, needsReview: false,
+      }, { text: "$x=\\pm 2$" }),
+    ],
+  };
+}
+
+const Q3: QuestionAnswers = {
+  item: ITEMS[2]!,
+  answers: [
+    makeAnswerRow("s-01", "陈思远", { score: 5, gradedBy: "auto", confirmed: true, needsReview: false }, { text: "3" }),
+    makeAnswerRow("s-02", "李佳怡", { score: 5, gradedBy: "auto", confirmed: true, needsReview: false }, { text: "3" }),
+  ],
+};
+
+function report(over: Partial<AssignmentReport> = {}): AssignmentReport {
+  return makeReport({
+    classAverageRate: 0.65,
+    questions: [
+      { questionId: "q-1", position: 1, earned: 10, maximum: 10, rate: 1 },
+      { questionId: "q-2", position: 2, earned: 9, maximum: 20, rate: 0.45 },
+      { questionId: "q-3", position: 3, earned: 0, maximum: 0, rate: null },
+    ],
+    students: [
+      { studentId: "stu-z", name: "张伟", earned: 16, maximum: 20, rate: 0.8 },
+      { studentId: "stu-c", name: "陈思远", earned: 12, maximum: 20, rate: 0.6 },
+      { studentId: "stu-l", name: "李娜", earned: 16, maximum: 20, rate: 0.8 },
+    ],
+    tags: [
+      { tag: "一元二次方程", earned: 9, maximum: 20, rate: 0.45 },
+      { tag: "填空专练", earned: 0, maximum: 0, rate: null },
+    ],
+    weakQuestionIds: ["q-2"],
+    ...over,
+  });
+}
+
+function installDefaults(): void {
+  on("GET", "/api/assignments/a-1", () => jsonResponse(makeAssignment({ items: ITEMS })));
+  on("GET", "/api/assignments/a-1/submissions", () => jsonResponse(rows()));
+  on("GET", "/api/assignments/a-1/report", () => jsonResponse(report()));
+  on("GET", "/api/queue/grading", () => jsonResponse(makeQueue()));
+  on("GET", "/api/assignments/a-1/questions/q-1/answers", () => jsonResponse(Q1));
+  on("GET", "/api/assignments/a-1/questions/q-2/answers", () => jsonResponse(q2()));
+  on("GET", "/api/assignments/a-1/questions/q-3/answers", () => jsonResponse(Q3));
+}
+
+// ---------------------------------------------------------------------------
+// 挂载
+// ---------------------------------------------------------------------------
+
+let mounted: UiMounted;
+let client: QueryClient;
+let currentPath = "";
+let currentSearch = "";
+
+function LocationProbe(): null {
+  const location = useLocation();
+  currentPath = location.pathname;
+  currentSearch = location.search;
+  return null;
+}
+
+function Harness({ entry }: { entry: string }): ReactElement {
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/assignments/:assignmentId" element={<GradingPage />} />
+          <Route path="/bank" element={<p className="bank-probe">题库</p>} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+const q = <T extends Element = HTMLElement>(selector: string) => mounted.container.querySelector<T>(selector);
+const qa = <T extends Element = HTMLElement>(selector: string) => [...mounted.container.querySelectorAll<T>(selector)];
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  }
+  throw new Error(`等待超时：${label}`);
+}
+
+async function renderPage(entry = "/assignments/a-1"): Promise<void> {
+  await mounted.render(<Harness entry={entry} />);
+  await waitFor(() => q(".grading-tabs") !== null, "批改台挂载");
+}
+
+function tab(label: string): HTMLButtonElement {
+  const hit = qa<HTMLButtonElement>('.grading-tabs [role="tab"]').find((button) => button.textContent?.includes(label));
+  if (!hit) throw new Error(`没有页签「${label}」`);
+  return hit;
+}
+
+function button(root: ParentNode, text: string): HTMLButtonElement {
+  const hit = [...root.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.includes(text));
+  if (!hit) throw new Error(`没有按钮「${text}」`);
+  return hit;
+}
+
+const card = (key: string) => q(`.grading-answer-card[data-card-key="${key}"]`);
+const railItem = (questionId: string) => q(`.grading-rail-item[data-question-id="${questionId}"]`);
+
+async function openQuestion(questionId: string): Promise<void> {
+  await waitFor(() => railItem(questionId) !== null, "题目列表");
+  await clickEl(railItem(questionId));
+  await waitFor(() => card("s-01") !== null && card("s-01")!.closest(".grading-question-view") !== null, `第 ${questionId} 题作答`);
+}
+
+/** 可见文字 + aria-label + title 里都不出现「AI」（09b 增补，09c 审计第 3 条）。 */
+function expectNoAiText(): void {
+  const root = document.body;
+  expect(root.textContent ?? "").not.toMatch(/AI/);
+  for (const element of root.querySelectorAll("[aria-label],[title]")) {
+    expect(element.getAttribute("aria-label") ?? "").not.toMatch(/AI/);
+    expect(element.getAttribute("title") ?? "").not.toMatch(/AI/);
+  }
+}
+
+beforeEach(() => {
+  mounted = createUiMount();
+  client = createQueryClient();
+  currentPath = "";
+  currentSearch = "";
+  installFetch();
+  installDefaults();
+});
+
+afterEach(async () => {
+  await mounted.unmount();
+  client.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+// ---------------------------------------------------------------------------
+
+describe("GradingPage · 页头与视图切换", () => {
+  it("页头：标题、状态、班级、已提交数；默认是「按题目批改」，可切到按学生与报表，页签写进 URL", async () => {
+    await renderPage();
+    await waitFor(() => q(".grading-publish-plan")?.textContent === "将发布 1 份 · 跳过 1 份", "发布预估");
+    expect(q(".grading-header h1")?.textContent).toBe("英语单元测试");
+    expect(q("[data-assignment-status]")?.textContent).toBe("进行中");
+    expect(q(".grading-summary")?.textContent).toContain("九年级(2)班");
+    expect(q(".grading-summary")?.textContent).toContain("已提交 2 / 3");
+
+    expect(tab("按题目批改").getAttribute("aria-selected")).toBe("true");
+    expect(q(".grading-question-view")).not.toBeNull();
+
+    await clickEl(tab("按学生批改"));
+    expect(q(".grading-student-view")).not.toBeNull();
+    expect(q(".grading-question-view")).toBeNull();
+    expect(new URLSearchParams(currentSearch).get("view")).toBe("students");
+
+    await clickEl(tab("报表"));
+    await waitFor(() => q('[data-testid="grading-report"]') !== null, "报表");
+    expect(new URLSearchParams(currentSearch).get("view")).toBe("report");
+
+    await clickEl(tab("按题目批改"));
+    expect(q(".grading-question-view")).not.toBeNull();
+    expect(new URLSearchParams(currentSearch).get("view")).toBeNull();
+  });
+
+  it("三个视图的整页文字（含 aria-label / title）都不出现「AI」", async () => {
+    await renderPage();
+    await openQuestion("q-2");
+    expectNoAiText();
+    await clickEl(tab("按学生批改"));
+    on("GET", "/api/submissions/s-01", () => jsonResponse(makeReview({ id: "s-01", items: [{ ...ITEMS[1]!, answer: q2().answers[0]!.answer, score: q2().answers[0]!.score }] })));
+    await waitFor(() => q(".grading-student-view .grading-answer-card") !== null, "整卷");
+    expectNoAiText();
+    await clickEl(tab("报表"));
+    await waitFor(() => q('[data-testid="grading-report"]') !== null, "报表");
+    expectNoAiText();
+  });
+});
+
+describe("GradingPage · 按题目批改", () => {
+  it("左栏：有待复核的题号是朱红红圈，其余中性；逐题显示待复核 / 已确认数与得分率（薄弱题红字）", async () => {
+    await renderPage();
+    await waitFor(() => railItem("q-2")?.querySelector("small")?.textContent === "待复核 1 · 已确认 1", "q-2 计数");
+    expect(railItem("q-2")!.querySelector(".q-no")!.classList.contains("is-attention")).toBe(true);
+    expect(railItem("q-1")!.querySelector(".q-no")!.classList.contains("is-attention")).toBe(false);
+    expect(railItem("q-1")!.querySelector("small")?.textContent).toBe("已确认 2");
+    expect(railItem("q-2")!.querySelector(".grading-rail-rate")?.classList.contains("is-weak")).toBe(true);
+    expect(railItem("q-2")!.querySelector(".grading-rail-rate")?.textContent).toBe("45%");
+    // rate = null 的题不显示 0%、也不标红。
+    expect(railItem("q-3")!.querySelector(".grading-rail-rate")?.textContent).toBe("—");
+    expect(railItem("q-3")!.querySelector(".grading-rail-rate")?.classList.contains("is-weak")).toBe(false);
+  });
+
+  it("低置信度的待复核作答：分数红圈 +「置信度低」红标签；已确认的没有红圈；显示评语、要点勾选、作答文字与照片", async () => {
+    await renderPage();
+    await openQuestion("q-2");
+    const low = card("s-01")!;
+    expect(low.classList.contains("is-attention")).toBe(true);
+    expect(low.querySelector(".grading-score-value")!.classList.contains("is-attention")).toBe(true);
+    const lowTag = low.querySelector(".grading-low-confidence")!;
+    expect(lowTag.textContent).toBe("置信度低");
+    expect(lowTag.classList.contains("attention")).toBe(true);
+    expect(low.querySelector(".grading-ai-line")?.textContent).toBe("自动给分 7 分");
+    expect(low.querySelector(".grading-ai-comment")?.textContent).toContain("要点齐全");
+    const points = [...low.querySelectorAll(".grading-key-points li")].map((li) => [li.textContent, li.getAttribute("data-earned")]);
+    expect(points).toEqual([["列出方程", "true"], ["两个解都写出", "false"]]);
+    expect(low.querySelector(".grading-answer-text .math-inline")).not.toBeNull();
+
+    const ok = card("s-02")!;
+    expect(ok.classList.contains("is-attention")).toBe(false);
+    expect(ok.querySelector(".grading-score-value")!.classList.contains("is-attention")).toBe(false);
+
+    // 照片可放大
+    await clickEl(low.querySelector(".grading-answer-thumb"));
+    await flushMotion();
+    expect(document.body.querySelector<HTMLImageElement>(".grading-zoom-image")?.getAttribute("src")).toBe("https://minio.test/a.jpg");
+  });
+
+  it("采纳：POST 单题 adopt（手传的 assignmentId 让按题目视图重取），重取后红圈消失", async () => {
+    let adopted = false;
+    on("POST", "/api/submissions/s-01/scores/q-2/adopt", () => {
+      adopted = true;
+      return jsonResponse({});
+    });
+    on("GET", "/api/assignments/a-1/questions/q-2/answers", () =>
+      jsonResponse(adopted ? q2({ score: 7, gradedBy: "ai", confirmed: true, aiScore: 7, aiConfidence: 0.52, lowConfidence: true, needsReview: false }) : q2()),
+    );
+    await renderPage();
+    await openQuestion("q-2");
+    await clickEl(card("s-01")!.querySelector('[data-action="adopt"]'));
+    await waitFor(() => card("s-01")?.classList.contains("is-attention") === false, "采纳后重取");
+    expect(callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt")).toHaveLength(1);
+    expect(card("s-01")!.querySelector(".grading-score-value")!.classList.contains("is-attention")).toBe(false);
+    // 已确认后「置信度低」退成中性标签，「采纳」不可再点。
+    expect(card("s-01")!.querySelector(".grading-low-confidence")!.classList.contains("attention")).toBe(false);
+    expect(card("s-01")!.querySelector<HTMLButtonElement>('[data-action="adopt"]')!.disabled).toBe(true);
+    // M2：动了分数也要重取报表与提交列表。
+    expect(callsTo("GET", "/api/assignments/a-1/report").length).toBeGreaterThanOrEqual(2);
+    expect(callsTo("GET", "/api/assignments/a-1/submissions").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("改分：PUT {score, comment}；改分后仍显示「自动给分 7 分」原始分", async () => {
+    let changed = false;
+    on("PUT", "/api/submissions/s-01/scores/q-2", () => {
+      changed = true;
+      return jsonResponse({});
+    });
+    on("GET", "/api/assignments/a-1/questions/q-2/answers", () =>
+      jsonResponse(
+        changed
+          ? q2({ score: 6.5, gradedBy: "teacher", confirmed: true, aiScore: 7, aiComment: "要点齐全；最后一步符号错误。", aiConfidence: 0.52, lowConfidence: true, needsReview: false, comment: "符号再检查" })
+          : q2(),
+      ),
+    );
+    await renderPage();
+    await openQuestion("q-2");
+    const panel = card("s-01")!;
+    await typeValue(panel.querySelector('input[aria-label="改分"]'), "6.5");
+    await typeValue(panel.querySelector('input[aria-label="本题评语"]'), "符号再检查");
+    await clickEl(panel.querySelector('[data-action="set-score"]'));
+    await waitFor(() => card("s-01")?.querySelector(".grading-score-value")?.textContent === "6.5", "改分后重取");
+    expect(callsTo("PUT", "/api/submissions/s-01/scores/q-2")[0]!.body).toEqual({ score: 6.5, comment: "符号再检查" });
+    expect(card("s-01")!.querySelector(".grading-ai-line")?.textContent).toBe("自动给分 7 分");
+    expect(card("s-01")!.querySelector(".grading-score-state")?.textContent).toBe("已改分");
+  });
+
+  it("改分输入不合法（超满分 / 不是 0.5 的倍数）：就地提示，不发请求", async () => {
+    await renderPage();
+    await openQuestion("q-2");
+    const panel = card("s-01")!;
+    await typeValue(panel.querySelector('input[aria-label="改分"]'), "7.3");
+    await clickEl(panel.querySelector('[data-action="set-score"]'));
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe("分数须是 0.5 的整数倍");
+    await typeValue(panel.querySelector('input[aria-label="改分"]'), "11");
+    await clickEl(panel.querySelector('[data-action="set-score"]'));
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe("分数应在 0～10 之间");
+    expect(callsTo("PUT", "/api/submissions/s-01/scores/q-2")).toHaveLength(0);
+  });
+
+  it("作业关闭后改分 → 409 assignment_closed：按 code 给出可读提示", async () => {
+    on("PUT", "/api/submissions/s-01/scores/q-2", () => problem(409, "assignment_closed"));
+    await renderPage();
+    await openQuestion("q-2");
+    await typeValue(card("s-01")!.querySelector('input[aria-label="改分"]'), "6");
+    await clickEl(card("s-01")!.querySelector('[data-action="set-score"]'));
+    await waitFor(() => card("s-01")?.querySelector('[role="alert"]') !== null, "错误提示");
+    expect(card("s-01")!.querySelector('[role="alert"]')?.textContent).toBe("作业已关闭，不能再改分、采纳或写评语");
+  });
+
+  it("整题一键采纳：按钮显示可采纳数，POST 整题 adopt", async () => {
+    on("POST", "/api/assignments/a-1/questions/q-2/adopt", () => jsonResponse({ adopted: 1 }));
+    await renderPage();
+    await openQuestion("q-2");
+    const adopt = q<HTMLButtonElement>('[data-action="adopt-question"]')!;
+    expect(adopt.textContent).toBe("整题一键采纳（1）");
+    await clickEl(adopt);
+    await waitFor(() => callsTo("POST", "/api/assignments/a-1/questions/q-2/adopt").length === 1, "整题采纳");
+  });
+
+  it("筛选「待复核」只剩需要老师处理的作答", async () => {
+    await renderPage();
+    await openQuestion("q-2");
+    const pendingTab = [...q(".grading-main-head")!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("待复核"))!;
+    await clickEl(pendingTab);
+    expect(qa(".grading-answer-card").map((element) => element.getAttribute("data-card-key"))).toEqual(["s-01"]);
+  });
+
+  it("键盘：J/K 上下一份，Enter 采纳当前这一份；输入框里的 J 与 Enter 不拦", async () => {
+    // 让第二份也可采纳，看 Enter 落在谁身上。
+    on("GET", "/api/assignments/a-1/questions/q-2/answers", () =>
+      jsonResponse({
+        ...q2(),
+        answers: [
+          q2().answers[0]!,
+          makeAnswerRow("s-02", "李佳怡", { score: 9, gradedBy: "ai", confirmed: false, aiScore: 9, needsReview: true }),
+        ],
+      }),
+    );
+    on("POST", "/api/submissions/s-02/scores/q-2/adopt", () => jsonResponse({}));
+    on("POST", "/api/submissions/s-01/scores/q-2/adopt", () => jsonResponse({}));
+    await renderPage();
+    await openQuestion("q-2");
+    // openQuestion 的点击会让焦点留在左栏按钮上；键盘事件从 body 发出。
+    expect(card("s-01")!.getAttribute("data-active")).toBe("true");
+    await keyOn(document.body, "j");
+    expect(card("s-02")!.getAttribute("data-active")).toBe("true");
+    await keyOn(document.body, "J");
+    expect(card("s-02")!.getAttribute("data-active")).toBe("true"); // 到头不回绕
+    await keyOn(document.body, "k");
+    expect(card("s-01")!.getAttribute("data-active")).toBe("true");
+    await keyOn(document.body, "j");
+    await keyOn(document.body, "Enter");
+    await waitFor(() => callsTo("POST", "/api/submissions/s-02/scores/q-2/adopt").length === 1, "Enter 采纳");
+    expect(callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt")).toHaveLength(0);
+
+    // 输入框里：J 不切换、Enter 不采纳。
+    const input = card("s-02")!.querySelector<HTMLInputElement>('input[aria-label="本题评语"]')!;
+    await keyOn(input, "j");
+    expect(card("s-02")!.getAttribute("data-active")).toBe("true");
+    await keyOn(input, "Enter");
+    expect(callsTo("POST", "/api/submissions/s-02/scores/q-2/adopt")).toHaveLength(1);
+  });
+});
+
+describe("GradingPage · 顶部动作与提示", () => {
+  it("批量发布：显示将发布 / 跳过数；确认后 POST publish 并提示结果", async () => {
+    on("POST", "/api/assignments/a-1/publish", () => jsonResponse({ published: 1, skipped: [{ submissionId: "s-01", reason: "not_reviewed" }] }));
+    await renderPage();
+    await waitFor(() => q(".grading-publish-plan")?.textContent === "将发布 1 份 · 跳过 1 份", "发布预估");
+    const publish = q<HTMLButtonElement>('[data-action="publish"]')!;
+    expect(publish.disabled).toBe(false);
+    await clickEl(publish);
+    await flushMotion();
+    await confirmIn("批量发布成绩");
+    await waitFor(() => callsTo("POST", "/api/assignments/a-1/publish").length === 1, "发布请求");
+    await waitFor(() => (document.body.textContent ?? "").includes("已发布 1 份，跳过 1 份未复核"), "发布结果提示");
+  });
+
+  it("没有 reviewed 时「批量发布」禁用", async () => {
+    on("GET", "/api/assignments/a-1/submissions", () => jsonResponse(rows({ "s-02": { status: "ai_graded", pendingCount: 1 } })));
+    await renderPage();
+    await waitFor(() => q(".grading-publish-plan")?.textContent === "将发布 0 份 · 跳过 2 份", "发布预估");
+    expect(q<HTMLButtonElement>('[data-action="publish"]')!.disabled).toBe(true);
+  });
+
+  it("作业关闭后「批量发布」不因关闭而禁用（R13），并有中性提示", async () => {
+    on("GET", "/api/assignments/a-1", () => jsonResponse(makeAssignment({ items: ITEMS, status: "closed" })));
+    await renderPage();
+    await waitFor(() => q(".grading-publish-plan")?.textContent === "将发布 1 份 · 跳过 1 份", "发布预估");
+    expect(q("[data-assignment-status]")?.textContent).toBe("已关闭");
+    expect(q<HTMLButtonElement>('[data-action="publish"]')!.disabled).toBe(false);
+    expect(q('[data-notice="closed"]')?.textContent).toContain("已复核的提交仍可发布");
+  });
+
+  it("批改队列按租户暂停：琥珀提示 +「恢复」→ POST resume 后重取队列、提示消失", async () => {
+    let resumed = false;
+    on("GET", "/api/queue/grading", () => jsonResponse(makeQueue({ paused: !resumed, pauseReason: "circuit_open", failed: 3 })));
+    on("POST", "/api/queue/grading/resume", () => {
+      resumed = true;
+      return jsonResponse(makeQueue());
+    });
+    await renderPage();
+    await waitFor(() => q('[data-notice="queue-paused"]') !== null, "暂停提示");
+    expect(q('[data-notice="queue-paused"]')!.classList.contains("grading-notice")).toBe(true);
+    await clickEl(button(q('[data-notice="queue-paused"]')!, "恢复"));
+    await waitFor(() => q('[data-notice="queue-paused"]') === null, "恢复后提示消失");
+    expect(callsTo("POST", "/api/queue/grading/resume")).toHaveLength(1);
+  });
+
+  it("自动给分失败：提示 +「重新自动给分」→ 逐份 POST retry，并重取批改队列（M2）", async () => {
+    on("GET", "/api/assignments/a-1/submissions", () => jsonResponse(rows({ "s-01": { gradingFailed: true } })));
+    on("POST", "/api/submissions/s-01/grading/retry", () => jsonResponse({ queued: true }, 202));
+    await renderPage();
+    await waitFor(() => q('[data-notice="grading-failed"]') !== null, "失败提示");
+    expect(q('[data-notice="grading-failed"]')!.textContent).toContain("1 份提交自动给分失败");
+    const queueBefore = callsTo("GET", "/api/queue/grading").length;
+    await clickEl(button(q('[data-notice="grading-failed"]')!, "重新自动给分"));
+    await waitFor(() => callsTo("POST", "/api/submissions/s-01/grading/retry").length === 1, "重试请求");
+    await waitFor(() => callsTo("GET", "/api/queue/grading").length > queueBefore, "队列重取");
+  });
+
+  it("驳回全部自动给分：确认框（危险）→ 对每份待复核的提交 POST reject-ai", async () => {
+    on("POST", "/api/submissions/s-01/reject-ai", () => jsonResponse({ rejected: 1 }));
+    await renderPage();
+    await waitFor(() => q<HTMLButtonElement>('[data-action="reject-all"]')?.disabled === false, "驳回可用");
+    await clickEl(q('[data-action="reject-all"]'));
+    await flushMotion();
+    await confirmIn("驳回全部自动给分");
+    await waitFor(() => callsTo("POST", "/api/submissions/s-01/reject-ai").length === 1, "驳回请求");
+    expect(callsTo("POST", "/api/submissions/s-02/reject-ai")).toHaveLength(0);
+  });
+});
+
+describe("GradingPage · 按学生批改", () => {
+  it("学生列表：状态、总分、待复核红圈；整卷逐题同一给分栏；保存整卷评语 PATCH", async () => {
+    on("GET", "/api/submissions/s-01", () =>
+      jsonResponse(
+        makeReview({
+          id: "s-01",
+          totalScore: 12,
+          items: [
+            { ...ITEMS[0]!, answer: Q1.answers[0]!.answer, score: Q1.answers[0]!.score },
+            { ...ITEMS[1]!, answer: q2().answers[0]!.answer, score: q2().answers[0]!.score },
+          ],
+        }),
+      ),
+    );
+    on("PATCH", "/api/submissions/s-01", () => jsonResponse(makeReview({ id: "s-01", teacherComment: "继续加油" })));
+    await renderPage("/assignments/a-1?view=students");
+    await waitFor(() => q(".grading-student-view .grading-answer-card") !== null, "整卷");
+    const first = q('.grading-rail-item[data-submission-id="s-01"]')!;
+    expect(first.querySelector(".grading-pending-count")!.classList.contains("is-attention")).toBe(true);
+    expect(first.textContent).toContain("待复核");
+    expect(first.querySelector(".grading-rail-rate")?.textContent).toBe("12");
+    expect(q('.grading-rail-item[data-submission-id="s-02"] .grading-pending-count')!.classList.contains("is-attention")).toBe(false);
+
+    expect(qa(".grading-student-view .grading-answer-card")).toHaveLength(2);
+    expect(card("q-2")!.querySelector(".grading-low-confidence")).not.toBeNull();
+
+    await typeValue(q("#grading-paper-comment"), "继续加油");
+    await clickEl(q('[data-action="save-comment"]'));
+    await waitFor(() => callsTo("PATCH", "/api/submissions/s-01").length === 1, "评语请求");
+    expect(callsTo("PATCH", "/api/submissions/s-01")[0]!.body).toEqual({ teacherComment: "继续加油" });
+  });
+});
+
+describe("GradingPage · 报表", () => {
+  it("班级平均、每生（同分按 zh-CN 拼音排序）、每题、每知识点；rate=null 显示「暂无数据」且不标红；薄弱题红圈", async () => {
+    await renderPage("/assignments/a-1?view=report");
+    await waitFor(() => q('[data-testid="grading-report"]') !== null, "报表");
+    expect(q(".grading-report-summary .grading-stat-number")?.textContent).toBe("65%");
+    expect(q(".grading-report-summary .grading-stat-number")!.classList.contains("is-weak")).toBe(true);
+
+    // 张（U+5F20）码位在李（U+674E）之前；zh-CN 拼音 li < zhang，所以同分 80% 时李娜在前。
+    const names = qa(".grading-student-name").map((cell) => cell.textContent);
+    expect(names).toEqual(["李娜", "张伟", "陈思远"]);
+    expect(q('tr[data-student-id="stu-c"]')?.getAttribute("data-weak")).toBe("true");
+    expect(q('tr[data-student-id="stu-c"] .grading-rate')!.classList.contains("is-weak")).toBe(true);
+
+    const q3 = q('tr[data-question-id="q-3"] .grading-rate')!;
+    expect(q3.textContent).toBe("暂无数据");
+    expect(q3.classList.contains("is-weak")).toBe(false);
+    expect(q('tr[data-question-id="q-2"] .grading-rate')!.classList.contains("is-weak")).toBe(true);
+    expect(q('tr[data-tag="填空专练"] .grading-rate')?.textContent).toBe("暂无数据");
+
+    const weak = qa('ul[aria-label="薄弱题"] li');
+    expect(weak.map((li) => li.getAttribute("data-question-id"))).toEqual(["q-2"]);
+    expect(weak[0]!.querySelector(".q-no.is-attention")?.textContent).toBe("2");
+  });
+
+  it("知识点行「去题库找题」→ /bank?tag=…（11 阶段的参数名是 tag）", async () => {
+    await renderPage("/assignments/a-1?view=report");
+    await waitFor(() => q('tr[data-tag="一元二次方程"] a') !== null, "知识点行");
+    const link = q<HTMLAnchorElement>('tr[data-tag="一元二次方程"] a')!;
+    expect(link.textContent).toBe("去题库找题");
+    expect(link.getAttribute("href")).toBe(`/bank?tag=${encodeURIComponent("一元二次方程")}`);
+    await clickEl(link);
+    await waitFor(() => currentPath === "/bank", "跳到题库");
+    expect(new URLSearchParams(currentSearch).get("tag")).toBe("一元二次方程");
+  });
+
+  it("sortReportStudents 用 Intl.Collator(\"zh-CN\")，不是默认码位顺序", () => {
+    const sorted = sortReportStudents([
+      { studentId: "1", name: "张三", earned: 1, maximum: 2, rate: 0.5 },
+      { studentId: "2", name: "李四", earned: 1, maximum: 2, rate: 0.5 },
+      { studentId: "3", name: "王五", earned: 2, maximum: 2, rate: 1 },
+    ]);
+    expect(sorted.map((student) => student.name)).toEqual(["王五", "李四", "张三"]);
+  });
+});
