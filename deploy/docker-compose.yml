@@ -57,6 +57,32 @@ services:
     stop_grace_period: 120s
     # 不发布端口、不进 nginx 路由表——worker 没有 HTTP 面。
 
+  # docs/plan/13 R6：批改 worker——同一镜像的 worker target，只换进程入口与健康检查（覆盖镜像里查识题
+  # worker 的 HEALTHCHECK）。独立队列 jianti:grade，批改积压不会堵住识题、反之亦然。
+  grading-worker:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+      target: worker
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file: [.env]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    command: ["arq", "jianti_worker.grading_settings.GradingWorkerSettings"]
+    healthcheck:
+      test: ["CMD", "arq", "--check", "jianti_worker.grading_settings.GradingWorkerSettings"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      redis: { condition: service_healthy }
+    # 批改租约 120s；GradingWorkerSettings.job_completion_wait=100s 必须严格小于这个值，
+    # on_shutdown 才来得及经 ActiveLease.release 把租约还给队列。
+    stop_grace_period: 120s
+
   web:
     build:
       context: ..

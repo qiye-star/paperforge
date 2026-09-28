@@ -60,6 +60,8 @@
 - ``/student``（13 Task 5：学生作答与交卷——``listMyAssignments``/``startMySubmission``/``getMySubmission``/
   ``saveMyAnswers``/``confirmAnswerImage``/``removeAnswerImage``/``submitMySubmission``/``getMyResult``，见
   ``student.py``）
+- ``/queue/grading``（13 Task 6c：批改队列——``getGradingQueue``/``resumeGradingQueue``，
+见 ``grading_queue.py``）
 - ``/student/mistakes*``、``/student/practice*``（13 Task 8：错题本与自主练习——``listMyMistakes``/
   ``removeMyMistake``/``markMistakeMastered``/``getPracticeOptions``/``listMyPractice``/
   ``createPracticeSession``/``getPracticeSession``/``submitPractice``，见 ``student_learning.py``；
@@ -76,6 +78,7 @@ from jianti_api.routers import (
     classes,
     documents,
     files,
+    grading_queue,
     health,
     models,
     paper_folders,
@@ -127,6 +130,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     models.router,
     usage.router,
     queue.router,
+    # 13 阶段 Task 6c：批改队列总览与恢复（``/queue/grading``、``/queue/grading/resume``）。与 queue.router 的
+    # ``/queue``/``/queue/pause``/``/queue/resume`` 等都是字面量路径、段数或末段不同，互不冲突。
+    grading_queue.router,
     # 13 阶段 Task 3：教师班级管理（``/classes``，独立前缀，与其余 router 无冲突）。
     classes.router,
     # 13 阶段 Task 4：布置作业（``/assignments``，独立前缀；模块内 ``/assignments/preview``
@@ -152,6 +158,7 @@ __all__ = [
     "classes",
     "documents",
     "files",
+    "grading_queue",
     "health",
     "models",
     "paper_folders",
