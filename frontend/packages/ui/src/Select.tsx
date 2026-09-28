@@ -48,6 +48,8 @@ export interface SelectProps<T extends string = string> {
   /** 外部标题的 id；按钮与列表都用 aria-labelledby 关联它。 */
   labelledBy?: string;
   className?: string;
+  /** 挂到按钮上的 data-* 属性（如 { "data-asset-role-select": "" }），给测试与旧选择器用。 */
+  data?: Record<string, string>;
 }
 
 const SEARCH_THRESHOLD = 8;
@@ -63,7 +65,7 @@ interface PopPosition {
 
 export function Select<T extends string = string>({
   value, onChange, options, variant = "field", label, placeholder = "请选择", searchable,
-  ariaLabel, id, disabled = false, name, neutralValue, labelledBy, className,
+  ariaLabel, id, disabled = false, name, neutralValue, labelledBy, className, data,
 }: SelectProps<T>) {
   const autoId = useId();
   const triggerId = id ?? `sel${autoId.replace(/:/g, "")}`;
@@ -277,6 +279,7 @@ export function Select<T extends string = string>({
         disabled={disabled}
         onClick={() => (open ? close(false) : openList())}
         onKeyDown={onTriggerKeyDown}
+        {...data}
       >
         {variant === "pill" && label ? <span className="ui-select-key">{label}</span> : null}
         {selected?.dot ? <i className="ui-select-dot" style={{ background: `var(${selected.dot})` }} aria-hidden="true" /> : null}

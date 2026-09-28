@@ -14,6 +14,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { domMax } from "motion/react";
+import { UiProviders } from "@jianti/ui";
+import { pickOption } from "@jianti/ui/test-utils";
 
 import { SectionHeader } from "./SectionHeader";
 import type { ReviewSection } from "./reviewMachine";
@@ -53,7 +56,7 @@ afterEach(async () => {
 
 function render(props: Parameters<typeof SectionHeader>[0]) {
   return act(async () => {
-    root.render(createElement(SectionHeader, props));
+    root.render(createElement(UiProviders, { motionFeatures: domMax, children: createElement(SectionHeader, props) }));
   });
 }
 
@@ -138,12 +141,7 @@ describe("SectionHeader", () => {
     });
     expect(handlers.onRename).toHaveBeenCalledWith("二、解答题");
 
-    const subject = container.querySelector<HTMLSelectElement>(".section-subject-field select")!;
-    const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-    await act(async () => {
-      setSelectValue.call(subject, "");
-      subject.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await pickOption("分节学科", "未指定学科");
     expect(handlers.onChangeSubject).toHaveBeenCalledWith(null);
   });
 });
@@ -166,12 +164,7 @@ describe("SectionHeader · 10d §四 学科待确认", () => {
     });
     expect(onConfirmSubject).toHaveBeenCalledTimes(1);
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="分节学科"]')!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(select, "物理");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await pickOption("分节学科", "物理");
     expect(handlers.onChangeSubject).toHaveBeenCalledWith("物理");
   });
 

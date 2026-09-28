@@ -17,7 +17,7 @@
  */
 
 import type { MouseEvent, ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Crown, GitMerge, Scissors, Unlink } from "lucide-react";
 import { formatQuestionSource, questionSourceDocumentTitle, questionSourceLocation } from "@jianti/domain";
 
@@ -32,8 +32,8 @@ export interface MergeNoticeProps {
   onOptOut: () => void;
   /** 「设为主版本」（`setQuestionMergeMain`）。 */
   onSetMain: () => void;
-  /** 点来源链接、跳走之前问一句；返回 `false` 就留在这里。不传＝直接跳。 */
-  confirmLeave?: () => boolean;
+  /** 点来源链接、跳走之前问一句；解析为 `false` 就留在这里。不传＝直接跳。09c：改为异步（`useConfirm`）。 */
+  confirmLeave?: () => Promise<boolean>;
 }
 
 /** 入库后合并那一句里的来源：「《2021答案》· 数学部分 · 第 11 题」（文档名加书名号，§六 的写法）。 */
@@ -44,18 +44,30 @@ function bracketedSourceTitle(source: ReviewQuestionSource): string {
 }
 
 export function MergeNotice({ question, busy = false, onOptOut, onSetMain, confirmLeave }: MergeNoticeProps) {
-  const sourceLink = (source: ReviewQuestionSource, children: ReactNode) => (
-    <Link
-      to={reviewQuestionPath(source.documentId, source.questionId)}
-      data-merge-source={source.questionId}
-      title="打开这份原卷的审核台，定位到这道题"
-      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-        if (confirmLeave && !confirmLeave()) event.preventDefault();
-      }}
-    >
-      {children}
-    </Link>
-  );
+  const navigate = useNavigate();
+  const sourceLink = (source: ReviewQuestionSource, children: ReactNode) => {
+    const to = reviewQuestionPath(source.documentId, source.questionId);
+    return (
+      <Link
+        to={to}
+        data-merge-source={source.questionId}
+        title="打开这份原卷的审核台，定位到这道题"
+        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+          if (!confirmLeave) return;
+          // 带修饰键或中键 / 右键：浏览器自己开新标签页，不离开这一页，不必问。
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          // 确认是异步的：先拦下这次跳转，教师点了「仍然打开」再走路由内跳转。
+          event.preventDefault();
+          void (async () => {
+            if (!(await confirmLeave())) return;
+            void navigate(to);
+          })();
+        }}
+      >
+        {children}
+      </Link>
+    );
+  };
 
   const { merge, mergeTarget } = question;
 

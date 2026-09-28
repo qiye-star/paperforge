@@ -17,9 +17,12 @@
  * `qk.tags()` 的缓存数据让租户侧标签同步可见，`fetch` 用 stub 收集请求。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { domMax } from "motion/react";
+import { UiProviders } from "@jianti/ui";
+import { pickOption } from "@jianti/ui/test-utils";
 
 import { qk } from "@jianti/api-client";
 import { presetTags, stageFromGrade } from "@jianti/domain";
@@ -92,6 +95,14 @@ function makeQuestion(over: Partial<ReviewQuestion> = {}): ReviewQuestion {
   };
 }
 
+/** 09c：题型 / 分节下拉换成共用 Select，挂载处在 QueryClientProvider 外再包 `UiProviders`。 */
+function UiQueryProviders({ client, children }: { client: QueryClient; children?: ReactNode }) {
+  return createElement(UiProviders, {
+    motionFeatures: domMax,
+    children: createElement(QueryClientProvider, { client }, children),
+  });
+}
+
 let container: HTMLDivElement;
 let root: Root;
 let queryClient: QueryClient;
@@ -144,7 +155,7 @@ function renderEditor(
 ) {
   root.render(
     createElement(
-      QueryClientProvider,
+      UiQueryProviders,
       { client: queryClient },
       createElement(QuestionEditor, {
         question,
@@ -332,12 +343,7 @@ describe("QuestionEditor", () => {
     const dispatch = vi.fn();
     await mount(makeQuestion(), SECTION, dispatch);
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="所属分节"]')!;
-    const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-    await act(async () => {
-      setSelectValue.call(select, "s-2");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await pickOption("所属分节", "二、填空题");
 
     expect(dispatch).toHaveBeenCalledWith({
       type: "MOVE_QUESTION_TO_SECTION",
@@ -529,7 +535,7 @@ async function mountWithDocument(question: ReviewQuestion, dispatch: (action: Re
   await act(async () => {
     root.render(
       createElement(
-        QueryClientProvider,
+        UiQueryProviders,
         { client: queryClient },
         createElement(QuestionEditor, {
           question,
@@ -729,7 +735,7 @@ async function mountAnswerEditor(
   await act(async () => {
     root.render(
       createElement(
-        QueryClientProvider,
+        UiQueryProviders,
         { client: queryClient },
         createElement(QuestionEditor, {
           question,

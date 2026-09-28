@@ -27,6 +27,7 @@
 
 import { useState, type Dispatch } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight } from "lucide-react";
+import { Collapse, useConfirm } from "@jianti/ui";
 
 import {
   unresolvedFieldDiffs,
@@ -93,6 +94,7 @@ export function DiffPanel({ question, dispatch, defaultExpanded = true }: DiffPa
   const [manualField, setManualField] = useState<string | null>(null);
   const [manualDraft, setManualDraft] = useState("");
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const confirm = useConfirm();
 
   const resolve = (field: string, resolution: ConflictResolution, value?: unknown) => {
     dispatch({ type: "RESOLVE_CONFLICT_FIELD", questionId: question.id, field, resolution, value });
@@ -118,13 +120,13 @@ export function DiffPanel({ question, dispatch, defaultExpanded = true }: DiffPa
         </button>
         {expanded ? (
           <div className="diff-batch">
-            <button type="button" data-diff-batch="text" onClick={() => confirmAdoptAll(dispatch, "text")}>
+            <button type="button" data-diff-batch="text" onClick={() => void confirmAdoptAll(dispatch, "text", confirm)}>
               采纳全部文字层
             </button>
             <button
               type="button"
               data-diff-batch="vision"
-              onClick={() => confirmAdoptAll(dispatch, "vision")}
+              onClick={() => void confirmAdoptAll(dispatch, "vision", confirm)}
             >
               采纳全部视觉
             </button>
@@ -132,112 +134,115 @@ export function DiffPanel({ question, dispatch, defaultExpanded = true }: DiffPa
         ) : null}
       </header>
 
-      {!expanded ? null : unresolved.length === 0 ? (
-        <p className="diff-empty">
-          {question.fieldDiffs.length === 0 ? "本题无字段差异。" : "全部差异字段已处理。"}
-        </p>
-      ) : (
-        <div className="diff-rows">
-          {unresolved.map((entry) => (
-            <div className="diff-row" key={entry.field} data-field={entry.field}>
-              <div className="diff-row-head">
-                <strong>{fieldLabel(entry.field)}</strong>
-                {/* 10d §五：服务端判的「可疑纠正」——只标注，不替教师做决定。 */}
-                {entry.suspicious ? (
-                  <span
-                    className="diff-suspicious"
-                    data-diff-suspicious
-                    title="视觉的纠正与文字层差得太远，或出现了文字层没有的数字/选项字母，请对照原卷"
-                  >
-                    可疑纠正
-                  </span>
-                ) : null}
-                {entry.similarity != null ? (
-                  <span className="diff-similarity">相似度 {entry.similarity.toFixed(2)}</span>
-                ) : null}
-              </div>
-
-              <div className="diff-values">
-                <div className="diff-value diff-value-text">
-                  <b>文字层</b>
-                  <span>{formatValue(entry.textValue)}</span>
+      {/* 09c §9.1：收起展开走 Collapse（收起后卸载，与原来 `expanded ? … : null` 一致）。 */}
+      <Collapse open={expanded}>
+        {unresolved.length === 0 ? (
+          <p className="diff-empty">
+            {question.fieldDiffs.length === 0 ? "本题无字段差异。" : "全部差异字段已处理。"}
+          </p>
+        ) : (
+          <div className="diff-rows">
+            {unresolved.map((entry) => (
+              <div className="diff-row" key={entry.field} data-field={entry.field}>
+                <div className="diff-row-head">
+                  <strong>{fieldLabel(entry.field)}</strong>
+                  {/* 10d §五：服务端判的「可疑纠正」——只标注，不替教师做决定。 */}
+                  {entry.suspicious ? (
+                    <span
+                      className="diff-suspicious"
+                      data-diff-suspicious
+                      title="视觉的纠正与文字层差得太远，或出现了文字层没有的数字/选项字母，请对照原卷"
+                    >
+                      可疑纠正
+                    </span>
+                  ) : null}
+                  {entry.similarity != null ? (
+                    <span className="diff-similarity">相似度 {entry.similarity.toFixed(2)}</span>
+                  ) : null}
                 </div>
-                <div className="diff-value diff-value-vision">
-                  <b>视觉</b>
-                  <span>{formatValue(entry.visionValue)}</span>
+
+                <div className="diff-values">
+                  <div className="diff-value diff-value-text">
+                    <b>文字层</b>
+                    <span>{formatValue(entry.textValue)}</span>
+                  </div>
+                  <div className="diff-value diff-value-vision">
+                    <b>视觉</b>
+                    <span>{formatValue(entry.visionValue)}</span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="diff-actions" role="radiogroup" aria-label={`${fieldLabel(entry.field)}的处理方式`}>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={false}
-                  data-diff-action="text"
-                  onClick={() => resolve(entry.field, "text")}
-                >
-                  用文字层
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={false}
-                  data-diff-action="vision"
-                  onClick={() => resolve(entry.field, "vision")}
-                >
-                  用视觉
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={manualField === entry.field}
-                  data-diff-action="manual"
-                  onClick={() => {
-                    setManualField(entry.field);
-                    setManualDraft(formatValue(entry.textValue) === "—" ? "" : formatValue(entry.textValue));
-                  }}
-                >
-                  手工修正
-                </button>
-              </div>
-
-              {manualField === entry.field ? (
-                <div className="diff-manual">
-                  <input
-                    type="text"
-                    aria-label={`${fieldLabel(entry.field)}手工修正内容`}
-                    value={manualDraft}
-                    onChange={(event) => setManualDraft(event.target.value)}
-                  />
+                <div className="diff-actions" role="radiogroup" aria-label={`${fieldLabel(entry.field)}的处理方式`}>
                   <button
                     type="button"
-                    data-diff-action="manual-apply"
-                    onClick={() => resolve(entry.field, "manual", manualDraft)}
+                    role="radio"
+                    aria-checked={false}
+                    data-diff-action="text"
+                    onClick={() => resolve(entry.field, "text")}
                   >
-                    应用
+                    用文字层
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={false}
+                    data-diff-action="vision"
+                    onClick={() => resolve(entry.field, "vision")}
+                  >
+                    用视觉
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={manualField === entry.field}
+                    data-diff-action="manual"
+                    onClick={() => {
+                      setManualField(entry.field);
+                      setManualDraft(formatValue(entry.textValue) === "—" ? "" : formatValue(entry.textValue));
+                    }}
+                  >
+                    手工修正
                   </button>
                 </div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      )}
 
-      {expanded && resolved.length > 0 ? (
-        <details className="diff-agreed">
-          <summary>
-            <Check size={12} /> 已判定（{resolved.length}）
-          </summary>
-          <div className="diff-agreed-list">
-            {resolved.map((entry) => (
-              <div className="diff-agreed-row" key={entry.field} data-field={entry.field}>
-                <strong>{fieldLabel(entry.field)}</strong>
-                <span>{formatValue(entry.textValue)}</span>
+                {manualField === entry.field ? (
+                  <div className="diff-manual">
+                    <input
+                      type="text"
+                      aria-label={`${fieldLabel(entry.field)}手工修正内容`}
+                      value={manualDraft}
+                      onChange={(event) => setManualDraft(event.target.value)}
+                    />
+                    <button
+                      type="button"
+                      data-diff-action="manual-apply"
+                      onClick={() => resolve(entry.field, "manual", manualDraft)}
+                    >
+                      应用
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
-        </details>
-      ) : null}
+        )}
+
+        {resolved.length > 0 ? (
+          <details className="diff-agreed">
+            <summary>
+              <Check size={12} /> 已判定（{resolved.length}）
+            </summary>
+            <div className="diff-agreed-list">
+              {resolved.map((entry) => (
+                <div className="diff-agreed-row" key={entry.field} data-field={entry.field}>
+                  <strong>{fieldLabel(entry.field)}</strong>
+                  <span>{formatValue(entry.textValue)}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        ) : null}
+      </Collapse>
     </section>
   );
 }

@@ -33,7 +33,8 @@
 import { useEffect, useRef, type Dispatch } from "react";
 import { Check } from "lucide-react";
 import { typeLabels } from "@jianti/domain";
-import { QuestionNumber } from "@jianti/ui";
+import { m } from "motion/react";
+import { QuestionNumber, SegmentedControl, spring } from "@jianti/ui";
 
 import { Disclosure } from "./Disclosure";
 import { LooseImageRail } from "./LooseImageRail";
@@ -204,6 +205,10 @@ export function QuestionList({
       data-diagnosed={diagnosed.has(question.id) ? "" : undefined}
       onClick={() => select(question.id)}
     >
+      {/* 09c §9.1：选中项的底色块用 layoutId 从上一项滑过来（不错峰）。 */}
+      {question.id === activeQuestionId ? (
+        <m.span className="question-list-ind" layoutId="question-list-ind" transition={spring.snappy} aria-hidden="true" />
+      ) : null}
       <QuestionNumber
         value={question.number}
         tone={question.status === "approved" ? "neutral" : "attention"}
@@ -241,21 +246,22 @@ export function QuestionList({
         <b>{state.questionOrder.length}</b>
       </div>
 
-      <div className="question-list-filters" role="group" aria-label="筛选题目">
-        {FILTERS.map((item) => (
-          <button
-            type="button"
-            key={item.value}
-            className={`question-list-filter${state.listFilter === item.value ? " active" : ""}`}
-            data-list-filter={item.value}
-            aria-pressed={state.listFilter === item.value}
-            onClick={() => dispatch({ type: "SET_LIST_FILTER", filter: item.value })}
-          >
-            {item.label}
-            <b>{questionListOrder(state, item.value).length}</b>
-          </button>
-        ))}
-      </div>
+      {/* 09c §9.1：筛选换成 SegmentedControl（计数滚动、指示块滑过去）；`data-list-filter` 挂在各项按钮上。 */}
+      <SegmentedControl
+        id="question-filter"
+        size="sm"
+        ariaLabel="题目筛选"
+        className="question-list-filters"
+        value={state.listFilter}
+        onChange={(filter) => dispatch({ type: "SET_LIST_FILTER", filter })}
+        options={FILTERS.map((item) => ({
+          value: item.value,
+          label: item.label,
+          count: questionListOrder(state, item.value).length,
+          tone: item.value === "conflict" ? ("attention" as const) : undefined,
+          data: { "data-list-filter": item.value },
+        }))}
+      />
 
       {groups.length === 0 ? (
         state.listFilter === "all" || state.questionOrder.length === 0 ? (

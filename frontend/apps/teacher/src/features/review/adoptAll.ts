@@ -9,12 +9,17 @@
  */
 
 import type { Dispatch } from "react";
+import type { ConfirmOptions } from "@jianti/ui";
 
 import type { ReviewAction } from "./reviewMachine";
 
-/** 批量采纳前二次确认；教师确认后派发一条 `ADOPT_ALL`。 */
-export function confirmAdoptAll(dispatch: Dispatch<ReviewAction>, source: "text" | "vision"): void {
+/** 批量采纳前二次确认；教师确认后派发一条 `ADOPT_ALL`。确认框由调用方传入（`useConfirm()`），这里不碰全局对象。 */
+export async function confirmAdoptAll(
+  dispatch: Dispatch<ReviewAction>,
+  source: "text" | "vision",
+  confirm: (options: ConfirmOptions) => Promise<boolean>,
+): Promise<void> {
   const label = source === "text" ? "文字层" : "视觉";
-  if (!window.confirm(`将本卷所有未处理的差异字段统一采纳「${label}」的取值？`)) return;
+  if (!(await confirm({ title: "采纳全部", message: `将本卷所有未处理的差异字段统一采纳「${label}」的取值？`, confirmLabel: "全部采纳" }))) return;
   dispatch({ type: "ADOPT_ALL", source });
 }

@@ -14,8 +14,8 @@
 .question-rail button strong, .question-rail button small { display: block; }.question-rail button strong { font-size: 12px; }.question-rail button small { font-size: 12px; color: var(--text-3); margin-top: 3px; }
 .source-panel { min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }.hint { color: var(--text-3); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
 .zoom-control { flex: 0 0 auto; display: inline-grid; grid-template-columns: 30px 44px 30px; align-items: stretch; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-1); }.zoom-control button { width: 30px; height: 30px; border: 0; background: var(--surface); color: var(--text-2); display: grid; place-items: center; cursor: pointer; transition: color .15s ease, background .15s ease; }.zoom-control button:hover:not(:disabled) { background: var(--green-soft); color: var(--green-dark); }.zoom-control button:focus-visible { position: relative; z-index: 1; outline: 2px solid var(--green); outline-offset: -2px; }.zoom-control button:disabled { color: var(--text-3); cursor: not-allowed; }.zoom-control span { min-width: 44px; height: 30px; display: grid; place-items: center; border-left: 1px solid var(--line); border-right: 1px solid var(--line); color: var(--text-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.page-stage { min-height: 0; flex: 1; overflow: auto; padding: 22px 12px 40px; display: flex; justify-content: center; align-items: flex-start; background: var(--surface-3); }
-.exam-page { position: relative; max-width: 690px; min-width: 410px; background: var(--surface); box-shadow: var(--shadow-pop); user-select: none; touch-action: none; transition: width .15s ease; }.exam-page > img { width: 100%; height: auto; display: block; pointer-events: none; }
+.page-stage { min-height: 0; flex: 1; overflow: auto; padding: 22px 12px 40px; display: flex; justify-content: center; align-items: flex-start; background: var(--scan-desk); }
+.exam-page { position: relative; max-width: 690px; min-width: 410px; background: var(--scan-paper); box-shadow: var(--shadow-pop); user-select: none; touch-action: none; transition: width .15s ease; }.exam-page > img { width: 100%; height: auto; display: block; pointer-events: none; }
 .page-stage-continuous { display: block; padding: 20px 14px 48px; scroll-behavior: smooth; }.exam-page-wrap { position: relative; display: flex; justify-content: center; margin: 0 auto 30px; padding-top: 20px; }.exam-page-wrap:last-child { margin-bottom: 0; }.exam-page-wrap .exam-page { flex: 0 0 auto; scroll-margin-top: 18px; }
 .question-box { position: absolute; border: 1.5px solid color-mix(in srgb, var(--primary) 52%, transparent); background: color-mix(in srgb, var(--primary) 6%, transparent); cursor: pointer; padding: 0; }.question-box:hover, .question-box.active { border: 2px solid var(--primary); background: color-mix(in srgb, var(--primary) 11%, transparent); box-shadow: 0 0 0 2px var(--line-strong); }.question-box span { position: absolute; left: -2px; top: -18px; background: var(--primary); color: var(--on-primary); font: 600 12px var(--font-ui); padding: 3px 5px; border-radius: 3px 3px 0 0; }
 .region-edit-box { position: absolute; z-index: 5; border: 2px solid var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); cursor: move; touch-action: none; }.region-edit-box > span { position: absolute; right: -2px; top: -22px; display: flex; align-items: center; gap: 3px; padding: 4px 6px; border-radius: 4px 4px 0 0; background: var(--primary-hover); color: var(--on-primary); font-size: 12px; white-space: nowrap; }.region-edit-box .resize-handle { background: var(--primary-hover); }
@@ -80,7 +80,11 @@
 .question-list-item { width: 100%; border: 1px solid transparent; background: transparent; border-radius: var(--radius-card); padding: 8px 7px; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; text-align: left; color: var(--text-3); cursor: pointer; margin-bottom: 2px; }
 .question-list-state { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .question-list-item:hover { background: var(--surface); }
-.question-list-item.active { background: var(--primary-soft); border-color: transparent; box-shadow: none; color: var(--text); }
+.question-list-item { position: relative; }
+.question-list-item.active { background: transparent; border-color: transparent; box-shadow: none; color: var(--text); }
+/* 09c §9.1：选中底色块（m.span layoutId），在选中项之间滑过去；内容压在它上面。 */
+.question-list-ind { position: absolute; inset: -1px; z-index: 0; border-radius: inherit; background: var(--primary-soft); pointer-events: none; }
+.question-list-item > :not(.question-list-ind) { position: relative; z-index: 1; }
 .question-list-main { min-width: 0; }
 .question-list-item strong, .question-list-item small { display: block; }
 .question-list-item strong { font-size: 12px; }
@@ -143,19 +147,18 @@
    顶部状态条、图片资产画廊、审核就绪提示条。同样只追加新类。
    ============================================================ */
 
-/* ---- 顶部状态条（.review-status-bar） ---- */
-.review-status-bar { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.review-status-meta { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+/* ---- 09c §9.1：原状态条并进顶栏——左边标题下的小字（.review-status-meta），右边一组操作（.review-status-actions） ---- */
+.review-title .review-title-meta span { display: inline; margin: 0; overflow: visible; }
+.review-title-meta .review-status-meta > span::before { content: " · "; color: var(--muted); font-weight: 400; }
 .status-doc-kind { color: var(--ink); font-size: 12px; font-weight: 600; }
 .status-parse-mode { color: var(--primary); font-size: 12px; font-weight: 600; }
 .review-status-stats { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
-.status-note { flex-basis: 100%; color: var(--text-3); font-size: 12px; line-height: 1.4; }
+.status-note { color: var(--text-3); font-size: 12px; line-height: 1.4; }
 .status-vision-degraded { color: var(--notice); }
 .review-status-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
-.review-batch-actions { display: flex; gap: 5px; }
-.review-batch-actions button { min-height: 30px; border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 0 12px; background: var(--surface); color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; }
-.review-batch-actions button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
-.review-batch-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.review-batch-actions { position: relative; flex: 0 0 auto; }
+.review-batch-actions > .btn { min-height: 36px; padding: 7px 9px; font-size: 12px; white-space: nowrap; }
+.review-batch-menu { position: absolute; z-index: 30; top: calc(100% + 7px); right: 0; transform-origin: top right; }
 
 /* ---- 图片资产画廊（.asset-gallery-cards） ---- */
 .asset-group-ops { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
@@ -201,15 +204,16 @@
 
 /* ---- T18 审核台容器：状态行 / SSE 提示 / 右侧编辑列 / 只读详情 / 加载态 ---- */
 .review-status-row { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.review-status-row .review-status-bar { flex: 1 1 auto; min-width: 0; }
-.review-status-row .header-actions { min-width: 0; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; }
-.review-sse-notice { flex: 0 0 auto; max-width: 240px; margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.4; }
+.review-status-row { padding: 4px 16px; }
+.review-sse-notice { flex: 0 1 auto; min-width: 0; margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.4; }
+.review-topbar-actions { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 /* 就绪提示条是 flex 列的直接子元素：旧的 `margin: 10px 0` 在无内边距的列里会贴边。 */
 .review-layout > .review-readiness-banner { margin: 8px 14px; }
 
 .review-save-controls { min-width: 0; }
 .review-save-state { max-width: 190px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
 .review-save-state.danger { color: var(--attention-text); }
+.review-save-mark { flex: 0 0 auto; }
 
 /* 第三栏：操作条 + 编辑器 + 图片 + 裁剪预览 + 差异面板叠成一列，整列自己滚。 */
 .editor-column { min-width: 0; display: flex; flex-direction: column; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); }
@@ -217,6 +221,11 @@
 .editor-column > .editor-panel { border-left: 0; overflow: visible; flex: 0 0 auto; }
 .editor-column-actions { flex: 0 0 auto; display: grid; gap: 8px; padding: 12px 18px 0; }
 .editor-action-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 09c §9.1：主按钮单独一行铺满，次级按钮一行，放不下的进「更多」。 */
+.editor-action-primary > .btn { flex: 1 1 auto; justify-content: center; }
+.editor-action-secondary { flex-wrap: nowrap; }
+.editor-action-secondary > .btn { min-width: 0; }
+.editor-action-more > summary { min-height: 30px; padding: 5px 8px; }
 .editor-inline-error { margin: 0; padding: 7px 9px; border: 1px solid var(--attention-line); border-radius: var(--radius); background: var(--surface-2); color: var(--attention-text); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .crop-preview-panel { flex: 0 0 auto; padding: 0 18px 14px; }
 .crop-preview-panel .render-preview-label { display: block; margin-bottom: 4px; }
@@ -323,12 +332,9 @@
 
 /* ---- 左侧列表筛选（全部 / 待审 / 冲突 / 有诊断） ---- */
 /* 185px（窄屏 140px）的列表栏放不下一行四枚：固定 2×2，比自由换行整齐。 */
-.question-list-filters { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 4px; padding: 0 3px 10px; }
-.question-list-filter { display: inline-flex; align-items: center; justify-content: center; gap: 3px; border: 1px solid var(--line); border-radius: 99px; padding: 3px 7px; background: var(--surface); color: var(--text-3); font-size: 12px; font-weight: 600; cursor: pointer; }
-.question-list-filter b { color: var(--text-3); font-weight: 600; font-variant-numeric: tabular-nums; }
-.question-list-filter:hover { border-color: var(--primary); }
-.question-list-filter.active { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); }
-.question-list-filter.active b { color: var(--green-dark); }
+/* 09c §9.1：筛选是 SegmentedControl（.ui-seg），窄栏里排成 2×2。 */
+.question-list-filters.ui-seg { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); margin: 0 3px 10px; }
+.question-list-filters.ui-seg > button { justify-content: center; min-width: 0; padding: 0 6px; }
 .question-list-filter-empty { padding: 4px 8px; }
 .question-list-diag { display: inline-block; width: 5px; height: 5px; margin-right: 4px; border-radius: 50%; background: var(--orange); vertical-align: 1px; }
 .question-list-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
@@ -406,7 +412,7 @@ button.section-subject-review:hover { background: var(--attention-soft); }
 .material-editor-title h2 { margin: 4px 0 2px; font-size: 16px; }
 .material-editor-title .eyebrow { color: var(--primary); }
 .material-editor-title small { color: var(--muted); font-size: 12px; }
-.material-editor .edit-field em { color: var(--attention-text); font-weight: 600; }
+.material-editor .edit-field em { color: var(--notice); font-weight: 600; }
 .material-editor-actions { display: flex; justify-content: flex-end; margin-top: 7px; }
 .material-members { margin-top: 14px; }
 .material-members ol { list-style: none; display: grid; gap: 4px; margin: 7px 0 0; padding: 0; }
@@ -632,3 +638,6 @@ button.section-subject-review:hover { background: var(--attention-soft); }
 .asset-box-passive.from-loose > span { background: var(--primary); }
 .asset-box-passive.from-loose.active { z-index: 4; border-width: 2.5px; border-style: solid; border-color: var(--primary); box-shadow: 0 0 0 2px var(--line-strong), var(--shadow-1); }
 .material-asset-box.from-loose.active { z-index: 4; border-width: 2.5px; border-style: solid; border-color: var(--primary); box-shadow: 0 0 0 2px var(--line-strong), var(--shadow-1); }
+
+/* 09c §8.3：「试卷详情」换成共用 Dialog，className 保留旧的 .delete-dialog（测试选择器），标题按 Dialog 的写法。 */
+.ui-dialog.delete-dialog .ui-dialog-head h2 { margin: 0; font-size: 16px; }
