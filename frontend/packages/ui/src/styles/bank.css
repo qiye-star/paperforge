@@ -46,7 +46,9 @@
 @keyframes bank-pop-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
 .smart-folder-section { display: grid; gap: 2px; }
 .smart-folder-items { padding-left: 16px; }
-.teacher-profile-card { margin-top: 14px; }
+/* 只给目录栏里的教学画像摘要卡加顶部间距——同一 className 也被 TeacherProfileDialog 传给共用
+   Dialog 当外层 class，不加选择器前缀会连对话框面板本体一起被推下去。 */
+.bank-folder-pane .teacher-profile-card { margin-top: 14px; }
 .teacher-profile-summary { width: 100%; display: grid; gap: 2px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); color: var(--text); text-align: left; cursor: pointer; transition: border-color var(--dur-1) var(--ease-out); }
 .teacher-profile-summary:hover { border-color: var(--line-strong); }
 .teacher-profile-summary b { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 500; }
@@ -254,7 +256,7 @@
   .folder-section { display: contents; }
   .smart-folder-items { padding-left: 0; }
   .dir-item { width: auto; max-width: 220px; }
-  .teacher-profile-card { margin-top: 0; }
+  .bank-folder-pane .teacher-profile-card { margin-top: 0; }
   .teacher-profile-summary { padding: 6px 10px; }
   .question-cards.tiles { grid-template-columns: minmax(0, 1fr); }
 }
