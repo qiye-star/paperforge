@@ -3,6 +3,22 @@
  * `VariationDialog`（Task 16）——Approach A：`@jianti/api-client` 的 `generateVariations`/`fetchVariationRunByKey`
  * 与两个 mutation hook、`useModelProfiles` 换成可控的假实现；轮询走真 `QueryClient` + fake timers（1500 ms 一次）。
  *
+ * 09c（Task 10）：外层换成 `@jianti/ui` 的共用 `Dialog`，5 处下拉换成 `Select`——
+ * - 挂载改用 `createUiMount`（自动包 `<UiProviders motionFeatures={domMax}>`，`Dialog`/`Select`/`LoopMark`/
+ *   `StatusMark` 都要用到动画特性）；`Dialog`/`Select` 挂到 `document.body`（portal），`$` 改成
+ *   `document.querySelector`，不再用 `mounted.container`；
+ * - 原生 `<select>` 的查法（`chooseOption` 按值选）换成 `@jianti/ui/test-utils` 的 `pickOption`/`readOptions`/
+ *   `expectSelectValue`（按可见文字）；
+ * - `Dialog` 的关闭三件套（Esc / 点遮罩 / 右上角）由 `Dialog` 自己接管：Esc 监听在 `document` 上（不是原来
+ *   手写监听的 `window`），点遮罩是 `.ui-scrim` 的 `click`（不是原来手写的 `.variation-dialog-backdrop` 的
+ *   `mousedown`）；`dismissible`/`hideClose` 按 `busy`（忙碌：运行中 / 采用中 / 放弃中 / 查重放中）而不是按
+ *   `active`（离开编辑态就算，含审阅态）——`hasCandidates` 时 `active` 为真但并不忙碌，Esc/点遮罩仍要能触发
+ *   「放弃本批」，逐条对照下面「关闭」一节的用例；
+ *   `hideClose` 时右上角关闭按钮不渲染（不是原来的「渲染但 disabled」），断言相应改成查不到该按钮；
+ * - 打开时的默认焦点交给 `Dialog`（没给 `initialFocus` 时落在内容区第一个可聚焦元素，这里是「独立审校」按钮），
+ *   不再是对话框容器本身；
+ * - 面板 className 多了 `Dialog` 自己拼的 `ui-dialog ui-dialog-{size}` 前缀。
+ *
  * 断言：默认参数；quick 模式隐藏审校下拉；提交体字段与 `idempotencyKey` 格式（`crypto.randomUUID()`）；
  * 进度条的当前步来自轮询到的真实阶段；409 进行中保留键继续轮询；失败文案按 code；网络失败后 **30 s**（按时间：
  * 每次轮询都很慢、或者浏览器离线一次都发不出去也一样）→「网络中断，请重试」，这时参数锁定、只能原样重试（同一个键、
@@ -13,8 +29,9 @@ import { act } from "react";
 import { QueryClientProvider, onlineManager, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError, createQueryClient, type ModelProfile, type VariationRunOut } from "@jianti/api-client";
+import { createUiMount, findSelect, pickOption, readOptions, expectSelectValue, type UiMounted } from "@jianti/ui/test-utils";
 
-import { buttonByText, chooseOption, click, createMount, typeInto, type Mounted } from "../../settings/shared/domTestUtils";
+import { buttonByText, click, typeInto } from "../../settings/shared/domTestUtils";
 import { makeQuestion } from "../bankFixtures";
 import { makeRun, makeRunningRun } from "./variationFixtures";
 import { IDEMPOTENCY_KEY_PATTERN, REPLAY_CHECK_TIMEOUT_MS } from "./variationRunMachine";
@@ -54,7 +71,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reje
   return { promise, resolve, reject };
 }
 
-let mounted: Mounted;
+let mounted: UiMounted;
 let client: QueryClient;
 const onClose = vi.fn();
 const onAccepted = vi.fn();
@@ -62,7 +79,7 @@ const onDiscarded = vi.fn();
 const onActiveChange = vi.fn();
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount();
   client = createQueryClient();
   h.profiles = { items: [], defaultProfileId: null };
   for (const fn of [h.generate, h.fetchByKey, h.accept, h.discard, onClose, onAccepted, onDiscarded, onActiveChange]) fn.mockReset();
@@ -90,10 +107,16 @@ async function renderDialog(stem = "3. 已知函数 $f(x)=x^2$，求最小值") 
   );
 }
 
-const $ = <T extends Element = HTMLElement>(selector: string) => mounted.container.querySelector<T>(selector);
+/** `Dialog`/`Select` 挂在 `document.body`（portal），一律从 `document` 查。 */
+const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 
-function select(name: string): HTMLSelectElement | null {
-  return $<HTMLSelectElement>(`select[name="${name}"]`);
+/** `findSelect` 找不到会抛错；这里包一层给「不存在」场景用（如 quick 模式下没有审校模型下拉）。 */
+function findSelectOrNull(name: string): HTMLButtonElement | null {
+  try {
+    return findSelect(name);
+  } catch {
+    return null;
+  }
 }
 
 function qualityButton(label: string): HTMLButtonElement | undefined {
@@ -141,48 +164,51 @@ function postedBody(call = 0): Record<string, unknown> {
   return h.generate.mock.calls[call]![1] as Record<string, unknown>;
 }
 
+/** `.form-error` 现在挂在 `.ui-dialog-body` 里（`.variation-dialog` 的孙元素，不再是直接子元素）。 */
 function formError(): string | null {
-  return $(".variation-dialog > .form-error")?.textContent ?? null;
+  return $(".variation-dialog .form-error")?.textContent ?? null;
 }
 
+/** `Dialog` 的 Esc 监听在 `document` 上（不是 `window`）。 */
 async function pressEscape(): Promise<void> {
   await act(async () => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+}
+
+/** 点遮罩：`Dialog` 的 `.ui-scrim` 监听的是 `click`（不是原来手写的 `mousedown`）。 */
+async function clickScrim(): Promise<void> {
+  await act(async () => {
+    $(".ui-scrim")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
 }
 
 describe("参数表单", () => {
-  it("默认：独立审校 / 难度相近 / 2 道 / 按需生成题图 / 默认模型；标题、原题预览（去掉题号）、焦点落在对话框上", async () => {
+  it("默认：独立审校 / 难度相近 / 2 道 / 按需生成题图 / 默认模型；标题、原题预览（去掉题号）、焦点落在第一个可聚焦控件上", async () => {
     h.profiles = { items: [profile("p-1", "通义千问"), profile("p-2", "停用的", false), profile("p-3", "DeepSeek")], defaultProfileId: "p-1" };
     await renderDialog();
 
     const dialog = $('[role="dialog"]')!;
-    expect(dialog.className).toBe("variation-dialog");
+    expect(dialog.className).toBe("ui-dialog ui-dialog-md variation-dialog");
     expect($("#" + dialog.getAttribute("aria-labelledby"))?.textContent).toBe("生成变式题");
-    expect(document.activeElement).toBe(dialog);
+    // 没给 initialFocus 时，Dialog 默认落在内容区第一个可聚焦元素——这里是「独立审校」质量模式按钮。
+    expect(document.activeElement).toBe(qualityButton("独立审校"));
     expect($(".variation-source p")?.textContent).not.toMatch(/^3\./);
     expect($(".variation-source p")?.textContent).toContain("已知函数");
 
     expect(qualityButton("独立审校")?.className).toBe("active");
     expect(qualityButton("独立审校")?.textContent).toContain("推荐");
     expect(qualityButton("快速生成")?.className).toBe("");
-    expect(select("difficulty")?.value).toBe("similar");
-    expect([...select("difficulty")!.options].map((option) => option.textContent)).toEqual(["更简单", "难度相近", "更有挑战", "由易到难"]);
-    expect(select("count")?.value).toBe("2");
-    expect([...select("count")!.options].map((option) => option.value)).toEqual(["1", "2", "3"]);
-    expect(select("diagramMode")?.value).toBe("auto");
-    expect([...select("diagramMode")!.options].map((option) => option.textContent)).toEqual([
-      "按需生成题图（推荐）",
-      "无需题图，改写为纯文字题",
-    ]);
+    expectSelectValue("难度", "难度相近");
+    expect(await readOptions("难度")).toEqual(["更简单", "难度相近", "更有挑战", "由易到难"]);
+    expectSelectValue("数量", "2 道");
+    expect(await readOptions("数量")).toEqual(["1 道", "2 道", "3 道"]);
+    expectSelectValue("题图工具", "按需生成题图（推荐）");
+    expect(await readOptions("题图工具")).toEqual(["按需生成题图（推荐）", "无需题图，改写为纯文字题"]);
     // 命题模型：「默认模型」+ 启用的配置（停用的不列）。
-    expect(select("generatorProfileId")?.value).toBe("");
-    expect([...select("generatorProfileId")!.options].map((option) => option.textContent)).toEqual(["默认模型", "通义千问", "DeepSeek"]);
-    expect([...select("reviewerProfileId")!.options].map((option) => option.textContent)).toEqual([
-      "与命题模型相同，但使用独立上下文",
-      "通义千问",
-      "DeepSeek",
-    ]);
+    expectSelectValue("命题模型", "默认模型");
+    expect(await readOptions("命题模型")).toEqual(["默认模型", "通义千问", "DeepSeek"]);
+    expect(await readOptions("审校模型")).toEqual(["与命题模型相同，但使用独立上下文", "通义千问", "DeepSeek"]);
     expect($<HTMLInputElement>('input[name="focus"]')?.maxLength).toBe(120);
     expect($<HTMLTextAreaElement>('textarea[name="instructions"]')?.maxLength).toBe(500);
     expect($(".variation-dialog > footer p")?.textContent).toBe("默认采用固定双 Agent 流程，避免自由对话带来的成本与不确定性。");
@@ -190,13 +216,13 @@ describe("参数表单", () => {
 
   it("快速生成：隐藏审校模型下拉，底注换成快速模式的提示", async () => {
     await renderDialog();
-    expect(select("reviewerProfileId")).not.toBeNull();
+    expect(findSelectOrNull("审校模型")).not.toBeNull();
 
     await click(qualityButton("快速生成"));
 
     expect(qualityButton("快速生成")?.className).toBe("active");
-    expect(select("reviewerProfileId")).toBeNull();
-    expect(select("generatorProfileId")).not.toBeNull();
+    expect(findSelectOrNull("审校模型")).toBeNull();
+    expect(findSelectOrNull("命题模型")).not.toBeNull();
     expect($(".variation-dialog > footer p")?.textContent).toBe("快速模式成本更低，建议老师更仔细核对答案。");
   });
 
@@ -205,11 +231,11 @@ describe("参数表单", () => {
     h.generate.mockReturnValue(new Promise(() => {}));
     await renderDialog();
 
-    await chooseOption(select("difficulty"), "harder");
-    await chooseOption(select("count"), "3");
-    await chooseOption(select("diagramMode"), "never");
-    await chooseOption(select("generatorProfileId"), "p-1");
-    await chooseOption(select("reviewerProfileId"), "p-3");
+    await pickOption("难度", "更有挑战");
+    await pickOption("数量", "3 道");
+    await pickOption("题图工具", "无需题图，改写为纯文字题");
+    await pickOption("命题模型", "通义千问");
+    await pickOption("审校模型", "DeepSeek");
     await typeInto($('input[name="focus"]'), "改为生活情境");
     await typeIntoTextarea($('textarea[name="instructions"]'), "数值保持整数");
     await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
@@ -237,7 +263,7 @@ describe("参数表单", () => {
     h.generate.mockReturnValue(new Promise(() => {}));
     await renderDialog();
 
-    await chooseOption(select("reviewerProfileId"), "p-1");
+    await pickOption("审校模型", "通义千问");
     await click(qualityButton("快速生成"));
     await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
 
@@ -262,7 +288,8 @@ describe("运行中：阶段订阅", () => {
     expect($(".variation-workflow-loading > p")?.textContent).toBe("页面会保留本次请求标识；即使网络短暂中断，重试也不会重复生成。");
     expect(activeStep()).toBeNull(); // 第一次轮询：运行还没建好
     expect(buttonByText($(".variation-dialog > footer")!, "取消")?.disabled).toBe(true);
-    expect($<HTMLButtonElement>('header button[aria-label="关闭"]')?.disabled).toBe(true);
+    // 运行中（busy）：Dialog 的 hideClose 生效，右上角关闭按钮不渲染。
+    expect($<HTMLButtonElement>('header button[aria-label="关闭"]')).toBeNull();
 
     await advance(1500);
     expect(activeStep()).toContain("命题 Agent 生成冗余候选");
@@ -277,7 +304,7 @@ describe("运行中：阶段订阅", () => {
 
     post.resolve({ run: makeRun(), cached: false });
     await advance(0);
-    expect($('[role="dialog"]')?.className).toBe("variation-dialog reviewing");
+    expect($('[role="dialog"]')?.className).toBe("ui-dialog ui-dialog-lg variation-dialog reviewing");
     expect($("#" + $('[role="dialog"]')!.getAttribute("aria-labelledby"))?.textContent).toBe("核对变式题候选");
 
     // 进入审阅后不再轮询。
@@ -294,7 +321,7 @@ describe("运行中：阶段订阅", () => {
     await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
     await advance(0);
 
-    const steps = [...mounted.container.querySelectorAll(".variation-workflow-loading li")];
+    const steps = [...document.querySelectorAll(".variation-workflow-loading li")];
     expect(steps[2]?.textContent).toContain("已选择快速模式");
     expect(steps[2]?.className).toBe("skipped");
     expect($(".variation-workflow-loading strong")?.textContent).toBe("正在生成并校验…");
@@ -459,13 +486,14 @@ describe("失败文案按 code", () => {
 
 describe("待重放时锁定参数", () => {
   async function interrupt(): Promise<Record<string, unknown>> {
-    installFakeClock();
     h.profiles = { items: [profile("p-1", "通义千问")], defaultProfileId: null };
     h.generate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await renderDialog();
-    await chooseOption(select("count"), "3");
-    await chooseOption(select("generatorProfileId"), "p-1");
+    // Select 的下拉挑选依赖 flushMotion（真实的 setTimeout）：先在真定时器下选好参数，再假表。
+    await pickOption("数量", "3 道");
+    await pickOption("命题模型", "通义千问");
     await typeInto($('input[name="focus"]'), "改为生活情境");
+    installFakeClock();
     await click(buttonByText($(".variation-dialog > footer")!, "开始生成"));
     await advance(0);
     await advance(31_000);
@@ -476,7 +504,7 @@ describe("待重放时锁定参数", () => {
   it("网络中断（保留了键）：表单全部禁用，主按钮只剩「重试」，底注说明为什么", async () => {
     await interrupt();
 
-    const controls = [...mounted.container.querySelectorAll<HTMLInputElement>(".variation-form input, .variation-form select, .variation-form textarea, .variation-form button")];
+    const controls = [...document.querySelectorAll<HTMLButtonElement>(".variation-form input, .variation-form textarea, .variation-form button")];
     expect(controls.length).toBeGreaterThan(5);
     expect(controls.every((control) => control.disabled)).toBe(true);
     expect(buttonByText($(".variation-dialog > footer")!, "开始生成")).toBeUndefined();
@@ -504,7 +532,7 @@ describe("待重放时锁定参数", () => {
     await settle();
 
     expect(formError()).toBe("本月变式额度已用完，请联系管理员");
-    expect(select("count")?.disabled).toBe(false);
+    expect(findSelect("数量").disabled).toBe(false);
     expect($<HTMLInputElement>('input[name="focus"]')?.disabled).toBe(false);
     expect(buttonByText($(".variation-dialog > footer")!, "开始生成")?.disabled).toBe(false);
   });
@@ -589,7 +617,8 @@ describe("待重放时锁定参数", () => {
       expect($(".variation-dialog > footer p")?.textContent).toBe("正在确认本批是否已生成…");
       expect(buttonByText($(".variation-dialog > footer")!, "取消")?.disabled).toBe(true);
       expect(buttonByText($(".variation-dialog > footer")!, "重试")?.disabled).toBe(true);
-      expect($<HTMLButtonElement>('header button[aria-label="关闭"]')?.disabled).toBe(true);
+      // 查重放期间也算 busy，Dialog 的右上角关闭按钮不渲染。
+      expect($<HTMLButtonElement>('header button[aria-label="关闭"]')).toBeNull();
 
       await act(async () => {
         pending.resolve(null);
@@ -641,15 +670,13 @@ describe("关闭", () => {
     await click(buttonByText($(".variation-dialog > footer")!, "取消"));
     await click($('header button[aria-label="关闭"]'));
     await pressEscape();
-    await act(async () => {
-      $(".variation-dialog-backdrop")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    });
+    await clickScrim();
     expect(onClose).toHaveBeenCalledTimes(4);
     expect(h.discard).not.toHaveBeenCalled();
 
-    // 点对话框内部不算点背景。
+    // 点对话框内部不算点背景（面板与遮罩是兄弟节点，面板上的点击本来就到不了遮罩的 onClick）。
     await act(async () => {
-      $('[role="dialog"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      $('[role="dialog"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(4);
   });
@@ -662,9 +689,7 @@ describe("关闭", () => {
     await advance(0);
 
     await pressEscape();
-    await act(async () => {
-      $(".variation-dialog-backdrop")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    });
+    await clickScrim();
     expect(onClose).not.toHaveBeenCalled();
   });
 
