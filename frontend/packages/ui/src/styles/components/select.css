@@ -6,7 +6,7 @@
 .ui-select-trigger[aria-expanded="true"] { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
 .ui-select-trigger[disabled] { opacity: .45; cursor: not-allowed; }
 .ui-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ui-select-value.placeholder { color: var(--placeholder); }
+.ui-select-value.placeholder { color: var(--text-3); }
 .ui-select-chevron { flex: none; color: var(--text-3); transition: transform var(--dur-2) var(--ease-out); }
 .ui-select-trigger[aria-expanded="true"] .ui-select-chevron { transform: rotate(180deg); }
 .ui-select-pill .ui-select-trigger { font-size: 13px; gap: 4px; }
