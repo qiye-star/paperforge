@@ -57,6 +57,37 @@
         "title": "AddClassStudentRequest",
         "type": "object"
       },
+      "AdoptedOut": {
+        "properties": {
+          "adopted": {
+            "title": "Adopted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "adopted"
+        ],
+        "title": "AdoptedOut",
+        "type": "object"
+      },
+      "AiKeyPointOut": {
+        "properties": {
+          "earned": {
+            "title": "Earned",
+            "type": "boolean"
+          },
+          "point": {
+            "title": "Point",
+            "type": "string"
+          }
+        },
+        "required": [
+          "point",
+          "earned"
+        ],
+        "title": "AiKeyPointOut",
+        "type": "object"
+      },
       "AnswerDraftIn": {
         "additionalProperties": false,
         "description": "一道题的草稿。字段**没给**表示这次不改这一项；给了 ``null`` / 空列表 / 空串表示清空。",
@@ -724,6 +755,70 @@
           "subjectiveCount"
         ],
         "title": "AssignmentPreviewOut",
+        "type": "object"
+      },
+      "AssignmentReportOut": {
+        "description": "班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``。\n\n学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator(\"zh-CN\")`` 排同分者。知识点按正确率升序；\n``weakQuestionIds`` = 正确率 < 0.7 的题。",
+        "properties": {
+          "assignedCount": {
+            "title": "Assignedcount",
+            "type": "integer"
+          },
+          "classAverageRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classaveragerate"
+          },
+          "gradedCount": {
+            "title": "Gradedcount",
+            "type": "integer"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ReportQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "students": {
+            "items": {
+              "$ref": "#/components/schemas/ReportStudentOut"
+            },
+            "title": "Students",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "weakQuestionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Weakquestionids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assignedCount",
+          "gradedCount",
+          "classAverageRate",
+          "students",
+          "questions",
+          "tags",
+          "weakQuestionIds"
+        ],
+        "title": "AssignmentReportOut",
         "type": "object"
       },
       "AssignmentSnapshotOut": {
@@ -3661,6 +3756,19 @@
         "title": "ExtractionAgreement",
         "type": "string"
       },
+      "ExtractionRunStatus": {
+        "description": "lib/extraction-run.ts + lib/extraction-queue.ts 实测的 extraction_runs.status 取值。",
+        "enum": [
+          "queued",
+          "running",
+          "retry_wait",
+          "paused",
+          "complete",
+          "failed"
+        ],
+        "title": "ExtractionRunStatus",
+        "type": "string"
+      },
       "FacetCountOut": {
         "properties": {
           "count": {
@@ -3755,6 +3863,53 @@
           "idempotencyKey"
         ],
         "title": "GenerateVariationsRequest",
+        "type": "object"
+      },
+      "GradedBy": {
+        "description": "docs/rebuild/04 §2.5 新增字段：谁给的这个分数。``auto`` 客观题判分，``ai`` 自动给分初评\n（采纳后仍是 ``ai``），``teacher`` 教师改过分（docs/plan/13 R2）。",
+        "enum": [
+          "auto",
+          "ai",
+          "teacher"
+        ],
+        "title": "GradedBy",
+        "type": "string"
+      },
+      "GradingStatusOut": {
+        "description": "这份提交的批改运行（R20）：``failed`` 时批改台显示「自动给分失败：{原因}」+「重新自动给分」。",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errorcode"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExtractionRunStatus"
+          }
+        },
+        "required": [
+          "status",
+          "error",
+          "errorCode"
+        ],
+        "title": "GradingStatusOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -7216,6 +7371,70 @@
         "title": "PrintVariant",
         "type": "string"
       },
+      "PublishIn": {
+        "additionalProperties": false,
+        "description": "``submissionIds`` 缺省 = 任教班级里这份作业还没发布的全部提交。\n\n其中 ``reviewed`` 的发布，其余跳过。",
+        "properties": {
+          "submissionIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submissionids"
+          }
+        },
+        "title": "PublishIn",
+        "type": "object"
+      },
+      "PublishOut": {
+        "properties": {
+          "published": {
+            "title": "Published",
+            "type": "integer"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/PublishSkippedOut"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "published",
+          "skipped"
+        ],
+        "title": "PublishOut",
+        "type": "object"
+      },
+      "PublishSkippedOut": {
+        "properties": {
+          "reason": {
+            "const": "not_reviewed",
+            "title": "Reason",
+            "type": "string"
+          },
+          "submissionId": {
+            "format": "uuid",
+            "title": "Submissionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "reason"
+        ],
+        "title": "PublishSkippedOut",
+        "type": "object"
+      },
       "Purpose": {
         "description": "上传/存储的用途，决定大小上限、允许的内容类型、以及 key 归属哪个模板。",
         "enum": [
@@ -7228,6 +7447,57 @@
         ],
         "title": "Purpose",
         "type": "string"
+      },
+      "QuestionAnswerOut": {
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/AnswerOut"
+          },
+          "score": {
+            "$ref": "#/components/schemas/ScoreOut"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubmissionStatus"
+          },
+          "student": {
+            "$ref": "#/components/schemas/ReviewStudentOut"
+          },
+          "submissionId": {
+            "format": "uuid",
+            "title": "Submissionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "student",
+          "status",
+          "answer",
+          "score"
+        ],
+        "title": "QuestionAnswerOut",
+        "type": "object"
+      },
+      "QuestionAnswersOut": {
+        "description": "按题目视图：这道题 + 任教班级里每名学生的作答与分。",
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionAnswerOut"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "item": {
+            "$ref": "#/components/schemas/AssignmentItemOut"
+          }
+        },
+        "required": [
+          "item",
+          "answers"
+        ],
+        "title": "QuestionAnswersOut",
+        "type": "object"
       },
       "QuestionAssetCreateRequest": {
         "additionalProperties": false,
@@ -8883,6 +9153,115 @@
         "title": "RegionSource",
         "type": "string"
       },
+      "RejectedOut": {
+        "properties": {
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rejected"
+        ],
+        "title": "RejectedOut",
+        "type": "object"
+      },
+      "ReportQuestionOut": {
+        "properties": {
+          "earned": {
+            "title": "Earned",
+            "type": "number"
+          },
+          "maximum": {
+            "title": "Maximum",
+            "type": "number"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "questionId",
+          "position",
+          "earned",
+          "maximum",
+          "rate"
+        ],
+        "title": "ReportQuestionOut",
+        "type": "object"
+      },
+      "ReportStudentOut": {
+        "properties": {
+          "earned": {
+            "title": "Earned",
+            "type": "number"
+          },
+          "maximum": {
+            "title": "Maximum",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "studentId": {
+            "format": "uuid",
+            "title": "Studentid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "studentId",
+          "name",
+          "earned",
+          "maximum",
+          "rate"
+        ],
+        "title": "ReportStudentOut",
+        "type": "object"
+      },
+      "ReportTagOut": {
+        "properties": {
+          "earned": {
+            "title": "Earned",
+            "type": "number"
+          },
+          "maximum": {
+            "title": "Maximum",
+            "type": "number"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "earned",
+          "maximum",
+          "rate"
+        ],
+        "title": "ReportTagOut",
+        "type": "object"
+      },
       "RepriceResultOut": {
         "description": "契约占位的 response model——07 §4.4 说重算是\"一条命令\"，验收用的是\n\n``jianti-admin reprice``（``jianti_adapters/admin/reprice.py``），HTTP 入口本身\n留给 14 阶段的运营后台 UI。这里只把形状定下来，进 OpenAPI 供前端预先对接。",
         "properties": {
@@ -8995,6 +9374,19 @@
         "title": "ResultQuestionOut",
         "type": "object"
       },
+      "RetryGradingOut": {
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "title": "RetryGradingOut",
+        "type": "object"
+      },
       "ReviewDiagnosticOut": {
         "description": "审核台「漏题检查」的一条（docs/rebuild/10d §1.3）。前端按 ``kind`` 组织文案，``text`` 是证据原文。",
         "properties": {
@@ -9100,6 +9492,42 @@
         "title": "ReviewDiagnosticOut",
         "type": "object"
       },
+      "ReviewItemOut": {
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/AnswerOut"
+          },
+          "maxScore": {
+            "title": "Maxscore",
+            "type": "number"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "score": {
+            "$ref": "#/components/schemas/ScoreOut"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/AssignmentSnapshotOut"
+          }
+        },
+        "required": [
+          "questionId",
+          "position",
+          "maxScore",
+          "snapshot",
+          "answer",
+          "score"
+        ],
+        "title": "ReviewItemOut",
+        "type": "object"
+      },
       "ReviewPageOut": {
         "properties": {
           "height": {
@@ -9139,6 +9567,30 @@
         "title": "ReviewPageOut",
         "type": "object"
       },
+      "ReviewStudentOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "studentNo": {
+            "title": "Studentno",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "studentNo"
+        ],
+        "title": "ReviewStudentOut",
+        "type": "object"
+      },
       "SaveAnswersIn": {
         "additionalProperties": false,
         "properties": {
@@ -9170,6 +9622,116 @@
           "savedAt"
         ],
         "title": "SaveAnswersOut",
+        "type": "object"
+      },
+      "ScoreOut": {
+        "description": "一道题的评分（§4.1）。``needsReview`` = 还没分或还没确认；``lowConfidence`` = 自动给分置信度 < 0.7。",
+        "properties": {
+          "aiComment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aicomment"
+          },
+          "aiConfidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aiconfidence"
+          },
+          "aiKeyPoints": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AiKeyPointOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aikeypoints"
+          },
+          "aiScore": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aiscore"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "gradedBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GradedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lowConfidence": {
+            "title": "Lowconfidence",
+            "type": "boolean"
+          },
+          "needsReview": {
+            "title": "Needsreview",
+            "type": "boolean"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "score",
+          "gradedBy",
+          "confirmed",
+          "comment",
+          "aiScore",
+          "aiComment",
+          "aiKeyPoints",
+          "aiConfidence",
+          "lowConfidence",
+          "needsReview"
+        ],
+        "title": "ScoreOut",
         "type": "object"
       },
       "SectionGapOut": {
@@ -9238,6 +9800,33 @@
           "profileId"
         ],
         "title": "SetDefaultModelProfileRequest",
+        "type": "object"
+      },
+      "SetScoreIn": {
+        "additionalProperties": false,
+        "description": "``0 ≤ score ≤ maxScore``、0.5 的整数倍（否则 422）。``comment`` 不给就不改单题评语。",
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "score"
+        ],
+        "title": "SetScoreIn",
         "type": "object"
       },
       "SmartFillAdditionOut": {
@@ -9853,6 +10442,156 @@
         "title": "StudentRevealedQuestionOut",
         "type": "object"
       },
+      "SubmissionReviewOut": {
+        "properties": {
+          "className": {
+            "title": "Classname",
+            "type": "string"
+          },
+          "grading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GradingStatusOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubmissionStatus"
+          },
+          "student": {
+            "$ref": "#/components/schemas/ReviewStudentOut"
+          },
+          "teacherComment": {
+            "title": "Teachercomment",
+            "type": "string"
+          },
+          "totalScore": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalscore"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "student",
+          "className",
+          "teacherComment",
+          "totalScore",
+          "grading",
+          "items"
+        ],
+        "title": "SubmissionReviewOut",
+        "type": "object"
+      },
+      "SubmissionRowOut": {
+        "properties": {
+          "classId": {
+            "format": "uuid",
+            "title": "Classid",
+            "type": "string"
+          },
+          "className": {
+            "title": "Classname",
+            "type": "string"
+          },
+          "gradingFailed": {
+            "title": "Gradingfailed",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lowConfidenceCount": {
+            "title": "Lowconfidencecount",
+            "type": "integer"
+          },
+          "pendingCount": {
+            "title": "Pendingcount",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubmissionStatus"
+          },
+          "student": {
+            "$ref": "#/components/schemas/ReviewStudentOut"
+          },
+          "submittedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submittedat"
+          },
+          "totalScore": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalscore"
+          }
+        },
+        "required": [
+          "id",
+          "student",
+          "classId",
+          "className",
+          "status",
+          "totalScore",
+          "submittedAt",
+          "pendingCount",
+          "lowConfidenceCount",
+          "gradingFailed"
+        ],
+        "title": "SubmissionRowOut",
+        "type": "object"
+      },
+      "SubmissionStatus": {
+        "description": "docs/plan/13 R1：规格的 7 态。旧系统只有 assigned/graded，04 阶段加过一个 submitted；\n``graded`` 删掉（库里没有行；15 阶段导入旧数据时 ``graded → published``）。\n\n``submitted`` 只在提交事务内短暂存在——同一事务判完客观题，有要自动给分的题转 ``ai_grading``，\n没有转 ``ai_graded``（界面文案「待复核」）。学生侧折叠成 4 个（``teaching.submission_state``）。",
+        "enum": [
+          "assigned",
+          "in_progress",
+          "submitted",
+          "ai_grading",
+          "ai_graded",
+          "reviewed",
+          "published"
+        ],
+        "title": "SubmissionStatus",
+        "type": "string"
+      },
       "SubmitResultOut": {
         "properties": {
           "autoScoredCount": {
@@ -10182,6 +10921,21 @@
           "teacherMode"
         ],
         "title": "TenantSettingsOut",
+        "type": "object"
+      },
+      "UpdateSubmissionCommentIn": {
+        "additionalProperties": false,
+        "properties": {
+          "teacherComment": {
+            "maxLength": 1000,
+            "title": "Teachercomment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "teacherComment"
+        ],
+        "title": "UpdateSubmissionCommentIn",
         "type": "object"
       },
       "UploadTicket": {
@@ -11920,6 +12674,284 @@
         ]
       }
     },
+    "/assignments/{assignment_id}/publish": {
+      "post": {
+        "description": "``submissionIds`` 缺省 = 任教班级里还没发布的全部提交。只发布已复核的，其余进 ``skipped``\n（``reason = not_reviewed``），不因个别未复核整批失败。任何一个 id 不在任教范围内 → 整批 404。\n作业已结束也能发布（发布不改分）。发布时错题自动进学生的错题本。",
+        "operationId": "publishAssignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "发布成绩（只发已复核的提交）",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/questions/{question_id}/adopt": {
+      "post": {
+        "description": "只确认 ``gradedBy = ai`` 且有自动给分分数的行；教师改过的分不动。\n\n作业已结束 409 ``assignment_closed``。",
+        "operationId": "adoptQuestionAiScores",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "整题一键采纳：这道题所有还没确认的自动给分",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/questions/{question_id}/answers": {
+      "get": {
+        "description": "题目快照含答案；作答照片签成 300 秒的 URL。题不在这份作业里 404。",
+        "operationId": "listQuestionAnswers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAnswersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "批改台·按题目：这道题每名学生的作答与得分",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
     "/assignments/{assignment_id}/reopen": {
       "post": {
         "description": "``→ active``，重复调用幂等。至少任教其中一个班，否则 404。",
@@ -11992,6 +13024,198 @@
           }
         },
         "summary": "重新开放已结束的作业",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/report": {
+      "get": {
+        "description": "只统计已复核 / 已发布的提交（R23）；教师只含任教班级，学校管理员含本校全部班级。\n教师一个班都没任教、``classId`` 不在可见范围 → 404。",
+        "operationId": "getAssignmentReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "班级报表：学生得分率、每题正确率、知识点、薄弱题",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/submissions": {
+      "get": {
+        "description": "按班名、学号排序；含没交的提交（纸质作业可由教师逐题录分，R3）。",
+        "operationId": "listAssignmentSubmissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SubmissionRowOut"
+                  },
+                  "title": "Response Listassignmentsubmissions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "批改台·按学生：任教班级的全部提交与待处理数",
         "tags": [
           "assignments"
         ]
@@ -21554,6 +22778,583 @@
         "summary": "交卷：客观题立即判分，其余题进入自动给分",
         "tags": [
           "student"
+        ]
+      }
+    },
+    "/submissions/{submission_id}": {
+      "get": {
+        "description": "快照不剥离（含标准答案、解析、答案图）；题图与作答照片签成 300 秒的 URL。没有评分行的题\n（待自动给分、还没交）``score`` 为 ``null``、``needsReview = true``。非任教班级 404。",
+        "operationId": "getSubmissionForReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "批改一份提交：题目（含答案）、学生作答、照片、每题得分与自动给分",
+        "tags": [
+          "submissions"
+        ]
+      },
+      "patch": {
+        "description": "≤ 1000 字（超了 422）；学生在发布后看到。作业已结束 409 ``assignment_closed``。",
+        "operationId": "updateSubmissionComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSubmissionCommentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "写整卷评语",
+        "tags": [
+          "submissions"
+        ]
+      }
+    },
+    "/submissions/{submission_id}/adopt-all": {
+      "post": {
+        "description": "只动未确认、有分数的自动给分；教师改过的分与客观题判分不动。作业已结束 409 ``assignment_closed``。",
+        "operationId": "adoptAllAiScores",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "整卷采纳还没确认的自动给分",
+        "tags": [
+          "submissions"
+        ]
+      }
+    },
+    "/submissions/{submission_id}/grading/retry": {
+      "post": {
+        "description": "批改运行回到队列（重试次数清零、错误清空），提交回到「自动给分中」；已出结果的题不重批。\n运行不是失败状态（或提交已复核 / 发布）409 ``resource_not_writable``。",
+        "operationId": "retrySubmissionGrading",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryGradingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "自动给分失败后重新自动给分",
+        "tags": [
+          "submissions"
+        ]
+      }
+    },
+    "/submissions/{submission_id}/reject-ai": {
+      "post": {
+        "description": "未确认的自动给分分数清空（等教师手工打分），自动给分的原始分与评语保留。\n\n作业已结束 409 ``assignment_closed``。",
+        "operationId": "rejectAiScores",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RejectedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "驳回全部还没确认的自动给分",
+        "tags": [
+          "submissions"
+        ]
+      }
+    },
+    "/submissions/{submission_id}/scores/{question_id}": {
+      "put": {
+        "description": "``0 ≤ score ≤ maxScore`` 且是 0.5 的整数倍，否则 422 ``validation_failed``；\n评语 ≤ 1000 字、不给就不改。\n写 ``gradedBy = teacher`` 并确认；``aiScore``/``aiComment`` 等原样保留。还没有评分行的题（待自动给分、\n纸质作业还没交）直接建行——每题都打过分即进入 ``reviewed``（R3）。作业已结束 409 ``assignment_closed``。",
+        "operationId": "setSubmissionScore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetScoreIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改分（保留自动给分的原始分）",
+        "tags": [
+          "submissions"
+        ]
+      }
+    },
+    "/submissions/{submission_id}/scores/{question_id}/adopt": {
+      "post": {
+        "description": "分数取自动给分的原始分并确认，``gradedBy`` 仍是 ``ai``。这道题没有自动给分的分数 422\n``validation_failed``；作业已结束 409 ``assignment_closed``。",
+        "operationId": "adoptAiScore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "采纳这道题的自动给分",
+        "tags": [
+          "submissions"
         ]
       }
     },

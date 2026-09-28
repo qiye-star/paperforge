@@ -91,6 +91,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assignments/{assignment_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发布成绩（只发已复核的提交）
+         * @description ``submissionIds`` 缺省 = 任教班级里还没发布的全部提交。只发布已复核的，其余进 ``skipped``
+         *     （``reason = not_reviewed``），不因个别未复核整批失败。任何一个 id 不在任教范围内 → 整批 404。
+         *     作业已结束也能发布（发布不改分）。发布时错题自动进学生的错题本。
+         */
+        post: operations["publishAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/questions/{question_id}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 整题一键采纳：这道题所有还没确认的自动给分
+         * @description 只确认 ``gradedBy = ai`` 且有自动给分分数的行；教师改过的分不动。
+         *
+         *     作业已结束 409 ``assignment_closed``。
+         */
+        post: operations["adoptQuestionAiScores"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/questions/{question_id}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 批改台·按题目：这道题每名学生的作答与得分
+         * @description 题目快照含答案；作答照片签成 300 秒的 URL。题不在这份作业里 404。
+         */
+        get: operations["listQuestionAnswers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assignments/{assignment_id}/reopen": {
         parameters: {
             query?: never;
@@ -105,6 +169,47 @@ export interface paths {
          * @description ``→ active``，重复调用幂等。至少任教其中一个班，否则 404。
          */
         post: operations["reopenAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 班级报表：学生得分率、每题正确率、知识点、薄弱题
+         * @description 只统计已复核 / 已发布的提交（R23）；教师只含任教班级，学校管理员含本校全部班级。
+         *     教师一个班都没任教、``classId`` 不在可见范围 → 404。
+         */
+        get: operations["getAssignmentReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 批改台·按学生：任教班级的全部提交与待处理数
+         * @description 按班名、学号排序；含没交的提交（纸质作业可由教师逐题录分，R3）。
+         */
+        get: operations["listAssignmentSubmissions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2478,6 +2583,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 批改一份提交：题目（含答案）、学生作答、照片、每题得分与自动给分
+         * @description 快照不剥离（含标准答案、解析、答案图）；题图与作答照片签成 300 秒的 URL。没有评分行的题
+         *     （待自动给分、还没交）``score`` 为 ``null``、``needsReview = true``。非任教班级 404。
+         */
+        get: operations["getSubmissionForReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 写整卷评语
+         * @description ≤ 1000 字（超了 422）；学生在发布后看到。作业已结束 409 ``assignment_closed``。
+         */
+        patch: operations["updateSubmissionComment"];
+        trace?: never;
+    };
+    "/submissions/{submission_id}/adopt-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 整卷采纳还没确认的自动给分
+         * @description 只动未确认、有分数的自动给分；教师改过的分与客观题判分不动。作业已结束 409 ``assignment_closed``。
+         */
+        post: operations["adoptAllAiScores"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/submissions/{submission_id}/grading/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 自动给分失败后重新自动给分
+         * @description 批改运行回到队列（重试次数清零、错误清空），提交回到「自动给分中」；已出结果的题不重批。
+         *     运行不是失败状态（或提交已复核 / 发布）409 ``resource_not_writable``。
+         */
+        post: operations["retrySubmissionGrading"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/submissions/{submission_id}/reject-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 驳回全部还没确认的自动给分
+         * @description 未确认的自动给分分数清空（等教师手工打分），自动给分的原始分与评语保留。
+         *
+         *     作业已结束 409 ``assignment_closed``。
+         */
+        post: operations["rejectAiScores"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/submissions/{submission_id}/scores/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 改分（保留自动给分的原始分）
+         * @description ``0 ≤ score ≤ maxScore`` 且是 0.5 的整数倍，否则 422 ``validation_failed``；
+         *     评语 ≤ 1000 字、不给就不改。
+         *     写 ``gradedBy = teacher`` 并确认；``aiScore``/``aiComment`` 等原样保留。还没有评分行的题（待自动给分、
+         *     纸质作业还没交）直接建行——每题都打过分即进入 ``reviewed``（R3）。作业已结束 409 ``assignment_closed``。
+         */
+        put: operations["setSubmissionScore"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/submissions/{submission_id}/scores/{question_id}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 采纳这道题的自动给分
+         * @description 分数取自动给分的原始分并确认，``gradedBy`` 仍是 ``ai``。这道题没有自动给分的分数 422
+         *     ``validation_failed``；作业已结束 409 ``assignment_closed``。
+         */
+        post: operations["adoptAiScore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tags": {
         parameters: {
             query?: never;
@@ -2701,6 +2938,18 @@ export interface components {
             seatNumber?: string | null;
             /** Studentno */
             studentNo: string;
+        };
+        /** AdoptedOut */
+        AdoptedOut: {
+            /** Adopted */
+            adopted: number;
+        };
+        /** AiKeyPointOut */
+        AiKeyPointOut: {
+            /** Earned */
+            earned: boolean;
+            /** Point */
+            point: string;
         };
         /**
          * AnswerDraftIn
@@ -3010,6 +3259,29 @@ export interface components {
             subjectiveCount: number;
             /** Totalscore */
             totalScore: number;
+        };
+        /**
+         * AssignmentReportOut
+         * @description 班级报表（R23）：只统计 ``reviewed`` + ``published``；``classAverageRate`` 没有已评提交时为 ``null``。
+         *
+         *     学生按得分降序（同分按姓名码位）；前端展示时再用 ``Intl.Collator("zh-CN")`` 排同分者。知识点按正确率升序；
+         *     ``weakQuestionIds`` = 正确率 < 0.7 的题。
+         */
+        AssignmentReportOut: {
+            /** Assignedcount */
+            assignedCount: number;
+            /** Classaveragerate */
+            classAverageRate: number | null;
+            /** Gradedcount */
+            gradedCount: number;
+            /** Questions */
+            questions: components["schemas"]["ReportQuestionOut"][];
+            /** Students */
+            students: components["schemas"]["ReportStudentOut"][];
+            /** Tags */
+            tags: components["schemas"]["ReportTagOut"][];
+            /** Weakquestionids */
+            weakQuestionIds: string[];
         };
         /**
          * AssignmentSnapshotOut
@@ -4007,6 +4279,12 @@ export interface components {
          * @enum {string}
          */
         ExtractionAgreement: "both_agree" | "conflict" | "vision_only" | "text_only" | "vision_single";
+        /**
+         * ExtractionRunStatus
+         * @description lib/extraction-run.ts + lib/extraction-queue.ts 实测的 extraction_runs.status 取值。
+         * @enum {string}
+         */
+        ExtractionRunStatus: "queued" | "running" | "retry_wait" | "paused" | "complete" | "failed";
         /** FacetCountOut */
         FacetCountOut: {
             /** Count */
@@ -4046,6 +4324,24 @@ export interface components {
             qualityMode: components["schemas"]["VariationQualityMode"];
             /** Reviewerprofileid */
             reviewerProfileId?: string | null;
+        };
+        /**
+         * GradedBy
+         * @description docs/rebuild/04 §2.5 新增字段：谁给的这个分数。``auto`` 客观题判分，``ai`` 自动给分初评
+         *     （采纳后仍是 ``ai``），``teacher`` 教师改过分（docs/plan/13 R2）。
+         * @enum {string}
+         */
+        GradedBy: "auto" | "ai" | "teacher";
+        /**
+         * GradingStatusOut
+         * @description 这份提交的批改运行（R20）：``failed`` 时批改台显示「自动给分失败：{原因}」+「重新自动给分」。
+         */
+        GradingStatusOut: {
+            /** Error */
+            error: string | null;
+            /** Errorcode */
+            errorCode: string | null;
+            status: components["schemas"]["ExtractionRunStatus"];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -5326,11 +5622,62 @@ export interface components {
          */
         PrintVariant: "student" | "answers";
         /**
+         * PublishIn
+         * @description ``submissionIds`` 缺省 = 任教班级里这份作业还没发布的全部提交。
+         *
+         *     其中 ``reviewed`` 的发布，其余跳过。
+         */
+        PublishIn: {
+            /** Submissionids */
+            submissionIds?: string[] | null;
+        };
+        /** PublishOut */
+        PublishOut: {
+            /** Published */
+            published: number;
+            /** Skipped */
+            skipped: components["schemas"]["PublishSkippedOut"][];
+        };
+        /** PublishSkippedOut */
+        PublishSkippedOut: {
+            /**
+             * Reason
+             * @constant
+             */
+            reason: "not_reviewed";
+            /**
+             * Submissionid
+             * Format: uuid
+             */
+            submissionId: string;
+        };
+        /**
          * Purpose
          * @description 上传/存储的用途，决定大小上限、允许的内容类型、以及 key 归属哪个模板。
          * @enum {string}
          */
         Purpose: "original" | "page" | "xobject" | "crop" | "generated" | "submission";
+        /** QuestionAnswerOut */
+        QuestionAnswerOut: {
+            answer: components["schemas"]["AnswerOut"];
+            score: components["schemas"]["ScoreOut"];
+            status: components["schemas"]["SubmissionStatus"];
+            student: components["schemas"]["ReviewStudentOut"];
+            /**
+             * Submissionid
+             * Format: uuid
+             */
+            submissionId: string;
+        };
+        /**
+         * QuestionAnswersOut
+         * @description 按题目视图：这道题 + 任教班级里每名学生的作答与分。
+         */
+        QuestionAnswersOut: {
+            /** Answers */
+            answers: components["schemas"]["QuestionAnswerOut"][];
+            item: components["schemas"]["AssignmentItemOut"];
+        };
         /**
          * QuestionAssetCreateRequest
          * @description ``POST /questions/{id}/assets`` 的请求体——实施计划 §1.2。
@@ -5990,6 +6337,54 @@ export interface components {
          * @enum {string}
          */
         RegionSource: "auto_text" | "auto_vision" | "manual";
+        /** RejectedOut */
+        RejectedOut: {
+            /** Rejected */
+            rejected: number;
+        };
+        /** ReportQuestionOut */
+        ReportQuestionOut: {
+            /** Earned */
+            earned: number;
+            /** Maximum */
+            maximum: number;
+            /** Position */
+            position: number;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Rate */
+            rate: number;
+        };
+        /** ReportStudentOut */
+        ReportStudentOut: {
+            /** Earned */
+            earned: number;
+            /** Maximum */
+            maximum: number;
+            /** Name */
+            name: string;
+            /** Rate */
+            rate: number;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+        };
+        /** ReportTagOut */
+        ReportTagOut: {
+            /** Earned */
+            earned: number;
+            /** Maximum */
+            maximum: number;
+            /** Rate */
+            rate: number;
+            /** Tag */
+            tag: string;
+        };
         /**
          * RepriceResultOut
          * @description 契约占位的 response model——07 §4.4 说重算是"一条命令"，验收用的是
@@ -6025,6 +6420,11 @@ export interface components {
             stem: string;
             type: components["schemas"]["QuestionType"];
         };
+        /** RetryGradingOut */
+        RetryGradingOut: {
+            /** Queued */
+            queued: boolean;
+        };
         /**
          * ReviewDiagnosticOut
          * @description 审核台「漏题检查」的一条（docs/rebuild/10d §1.3）。前端按 ``kind`` 组织文案，``text`` 是证据原文。
@@ -6052,6 +6452,21 @@ export interface components {
             /** Y */
             y: number | null;
         };
+        /** ReviewItemOut */
+        ReviewItemOut: {
+            answer: components["schemas"]["AnswerOut"];
+            /** Maxscore */
+            maxScore: number;
+            /** Position */
+            position: number;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            score: components["schemas"]["ScoreOut"];
+            snapshot: components["schemas"]["AssignmentSnapshotOut"];
+        };
         /** ReviewPageOut */
         ReviewPageOut: {
             /** Height */
@@ -6070,6 +6485,18 @@ export interface components {
             /** Width */
             width: number;
         };
+        /** ReviewStudentOut */
+        ReviewStudentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Studentno */
+            studentNo: string;
+        };
         /** SaveAnswersIn */
         SaveAnswersIn: {
             /** Answers */
@@ -6082,6 +6509,31 @@ export interface components {
              * Format: date-time
              */
             savedAt: string;
+        };
+        /**
+         * ScoreOut
+         * @description 一道题的评分（§4.1）。``needsReview`` = 还没分或还没确认；``lowConfidence`` = 自动给分置信度 < 0.7。
+         */
+        ScoreOut: {
+            /** Aicomment */
+            aiComment: string | null;
+            /** Aiconfidence */
+            aiConfidence: number | null;
+            /** Aikeypoints */
+            aiKeyPoints: components["schemas"]["AiKeyPointOut"][] | null;
+            /** Aiscore */
+            aiScore: number | null;
+            /** Comment */
+            comment: string | null;
+            /** Confirmed */
+            confirmed: boolean;
+            gradedBy: components["schemas"]["GradedBy"] | null;
+            /** Lowconfidence */
+            lowConfidence: boolean;
+            /** Needsreview */
+            needsReview: boolean;
+            /** Score */
+            score: number | null;
         };
         /**
          * SectionGapOut
@@ -6102,6 +6554,16 @@ export interface components {
         SetDefaultModelProfileRequest: {
             /** Profileid */
             profileId: string | null;
+        };
+        /**
+         * SetScoreIn
+         * @description ``0 ≤ score ≤ maxScore``、0.5 的整数倍（否则 422）。``comment`` 不给就不改单题评语。
+         */
+        SetScoreIn: {
+            /** Comment */
+            comment?: string | null;
+            /** Score */
+            score: number;
         };
         /** SmartFillAdditionOut */
         SmartFillAdditionOut: {
@@ -6298,6 +6760,62 @@ export interface components {
             stem: string;
             type: components["schemas"]["QuestionType"];
         };
+        /** SubmissionReviewOut */
+        SubmissionReviewOut: {
+            /** Classname */
+            className: string;
+            grading: components["schemas"]["GradingStatusOut"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["ReviewItemOut"][];
+            status: components["schemas"]["SubmissionStatus"];
+            student: components["schemas"]["ReviewStudentOut"];
+            /** Teachercomment */
+            teacherComment: string;
+            /** Totalscore */
+            totalScore: number | null;
+        };
+        /** SubmissionRowOut */
+        SubmissionRowOut: {
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Classname */
+            className: string;
+            /** Gradingfailed */
+            gradingFailed: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lowconfidencecount */
+            lowConfidenceCount: number;
+            /** Pendingcount */
+            pendingCount: number;
+            status: components["schemas"]["SubmissionStatus"];
+            student: components["schemas"]["ReviewStudentOut"];
+            /** Submittedat */
+            submittedAt: string | null;
+            /** Totalscore */
+            totalScore: number | null;
+        };
+        /**
+         * SubmissionStatus
+         * @description docs/plan/13 R1：规格的 7 态。旧系统只有 assigned/graded，04 阶段加过一个 submitted；
+         *     ``graded`` 删掉（库里没有行；15 阶段导入旧数据时 ``graded → published``）。
+         *
+         *     ``submitted`` 只在提交事务内短暂存在——同一事务判完客观题，有要自动给分的题转 ``ai_grading``，
+         *     没有转 ``ai_graded``（界面文案「待复核」）。学生侧折叠成 4 个（``teaching.submission_state``）。
+         * @enum {string}
+         */
+        SubmissionStatus: "assigned" | "in_progress" | "submitted" | "ai_grading" | "ai_graded" | "reviewed" | "published";
         /** SubmitResultOut */
         SubmitResultOut: {
             /** Autoscoredcount */
@@ -6426,6 +6944,11 @@ export interface components {
         TenantSettingsOut: {
             /** Teachermode */
             teacherMode: string;
+        };
+        /** UpdateSubmissionCommentIn */
+        UpdateSubmissionCommentIn: {
+            /** Teachercomment */
+            teacherComment: string;
         };
         /** UploadTicket */
         UploadTicket: {
@@ -7043,6 +7566,116 @@ export interface operations {
             };
         };
     };
+    publishAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoptQuestionAiScores: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listQuestionAnswers: {
+        parameters: {
+            query?: {
+                classId?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAnswersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reopenAssignment: {
         parameters: {
             query?: never;
@@ -7064,6 +7697,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssignmentSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAssignmentReport: {
+        parameters: {
+            query?: {
+                classId?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listAssignmentSubmissions: {
+        parameters: {
+            query?: {
+                classId?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionRowOut"][];
                 };
             };
             /** @description Validation Error */
@@ -11297,6 +12002,254 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubmitResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSubmissionForReview: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionReviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateSubmissionComment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSubmissionCommentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionReviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoptAllAiScores: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retrySubmissionGrading: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryGradingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rejectAiScores: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setSubmissionScore: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetScoreIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoptAiScore: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreOut"];
                 };
             };
             /** @description Validation Error */

@@ -48,10 +48,15 @@
   学校管理员看全部）
 
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
-``submissions``、``practice``（13 其余任务）。
+``practice``（13 其余任务）。
 
 - ``/assignments``（13 Task 4：布置作业——``previewAssignment``/``listAssignments``/``createAssignment``/
-  ``getAssignment``/``closeAssignment``/``reopenAssignment``，见 ``assignments.py``）
+  ``getAssignment``/``closeAssignment``/``reopenAssignment``，见 ``assignments.py``；13 Task 7 追加
+  ``getAssignmentReport``/``listAssignmentSubmissions``/``listQuestionAnswers``/``adoptQuestionAiScores``/
+  ``publishAssignment``）
+- ``/submissions``（13 Task 7：批改台按学生视图——``getSubmissionForReview``/``setSubmissionScore``/
+  ``adoptAiScore``/``adoptAllAiScores``/``rejectAiScores``/``updateSubmissionComment``/
+  ``retrySubmissionGrading``，见 ``submissions.py``）
 - ``/student``（13 Task 5：学生作答与交卷——``listMyAssignments``/``startMySubmission``/``getMySubmission``/
   ``saveMyAnswers``/``confirmAnswerImage``/``removeAnswerImage``/``submitMySubmission``/``getMyResult``，见
   ``student.py``）
@@ -82,6 +87,7 @@ from jianti_api.routers import (
     queue,
     student,
     student_learning,
+    submissions,
     tags,
     tenant,
     usage,
@@ -132,6 +138,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 与作答 / 结果的 ``routers/student.py``（Task 5/7）同一个 ``/student`` 前缀、路径互不重叠；
     # 模块内字面量路径 ``/student/practice/options`` 声明在 ``/student/practice/{session_id}`` 之前。
     student_learning.router,
+    # 13 阶段 Task 7：教师批改台·按学生（``/submissions``，独立前缀；按题目视图、发布与报表
+    # 在 ``assignments.py``）。
+    submissions.router,
 )
 
 __all__ = [
@@ -154,6 +163,7 @@ __all__ = [
     "queue",
     "student",
     "student_learning",
+    "submissions",
     "tags",
     "tenant",
     "usage",
