@@ -3,31 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clampSheetWidth, Sheet } from "./Sheet";
-import { $body, clickEl, createUiMount, flushMotion, keyOn, type UiMounted } from "./test-utils";
-
-// dialogByTitle / queryDialog 镜像 test-utils/dialog.ts（T4 实现）：查找 [role=dialog]，
-// 其 aria-label 或 aria-labelledby 指向的文本包含给定标题。
-function dialogByTitle(title: string): HTMLElement {
-  const found = queryDialog(title);
-  if (!found) throw new Error(`dialogByTitle: 找不到标题为「${title}」的对话框`);
-  return found;
-}
-
-function queryDialog(title: string): HTMLElement | null {
-  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')];
-  return (
-    dialogs.find((dialog) => {
-      const label = dialog.getAttribute("aria-label");
-      if (label?.includes(title)) return true;
-      const labelledBy = dialog.getAttribute("aria-labelledby");
-      if (labelledBy) {
-        const labelEl = document.getElementById(labelledBy);
-        if (labelEl?.textContent?.includes(title)) return true;
-      }
-      return false;
-    }) ?? null
-  );
-}
+import { $body, clickEl, createUiMount, dialogByTitle, flushMotion, keyOn, queryDialog, type UiMounted } from "./test-utils";
 
 let view: UiMounted | null = null;
 beforeEach(() => {
