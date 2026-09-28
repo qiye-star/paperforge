@@ -18,6 +18,9 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Final
+
 import jwt
 from pydantic import ValidationError
 
@@ -28,6 +31,16 @@ from jianti_core.errors import UnauthenticatedError
 
 _ALGORITHMS = ["RS256"]
 _REQUIRED_CLAIMS = ["exp", "iat", "sub", "iss", "aud"]
+
+#: 时钟偏差容差（秒），作用于 ``iat``/``nbf``/``exp``。Casdoor 与本机不在同一台机器上，两边时钟差一两秒
+#: 很常见：13 阶段真实栈验收时 Casdoor 快约 1 秒，刚签出的 token 的 ``iat`` 比本机「现在」晚，PyJWT 默认
+#: 零容差判 ``ImmatureSignatureError``，登录回调时好时坏地 401。60 秒是 OIDC 实现的常见取值；它只放宽时间
+#: 边界，不影响签名 / ``iss`` / ``aud`` 这三道闸门。
+CLOCK_SKEW_LEEWAY_SECONDS: Final[int] = 60
+
+#: 验签失败的原因只记在服务端（给客户端的一律是同一个 ``unauthenticated``，见 ``verify_token``）。
+#: 只记异常类型与 PyJWT 的说明文字，**不记 token 本身**。
+logger = logging.getLogger("jianti.auth")
 
 
 async def verify_token(token: str, *, cache: JwksCache | None = None) -> TokenClaims:
@@ -50,9 +63,11 @@ async def verify_token(token: str, *, cache: JwksCache | None = None) -> TokenCl
         raise UnauthenticatedError() from exc
 
     if header.get("alg") not in _ALGORITHMS:
+        logger.warning("token 验签失败：不接受的算法 %r", header.get("alg"))
         raise UnauthenticatedError()
     kid = header.get("kid")
     if not kid:
+        logger.warning("token 验签失败：header 缺 kid")
         raise UnauthenticatedError()
 
     key = await (cache or get_jwks_cache()).get_key(kid)
@@ -65,14 +80,17 @@ async def verify_token(token: str, *, cache: JwksCache | None = None) -> TokenCl
             issuer=settings.casdoor_issuer,
             audience=list(audiences),
             options={"require": _REQUIRED_CLAIMS},
+            leeway=CLOCK_SKEW_LEEWAY_SECONDS,
         )
     except jwt.PyJWTError as exc:
+        logger.warning("token 验签失败：%s: %s", type(exc).__name__, exc)
         raise UnauthenticatedError() from exc
 
     try:
         return TokenClaims.model_validate(payload)
     except ValidationError as exc:
         # 验签过了但缺 organization 这类字段——多半是 Casdoor 的 tokenFormat 被改了。
+        logger.warning("token 验签通过但 claim 结构不符：%s", [e["loc"] for e in exc.errors()])
         raise UnauthenticatedError() from exc
 
 

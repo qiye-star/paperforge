@@ -168,3 +168,52 @@ async def test_is_ops_organization() -> None:
     claims = await verify_token(ops_token, cache=cache)
 
     assert is_ops_organization(claims) is True
+
+
+# ── 时钟偏差容差（13 阶段真实栈验收）────────────────────────────────────────────────
+# Casdoor 与本机时钟差约 1 秒：Casdoor 刚签的 token 的 iat 常常比本机「现在」晚一秒，PyJWT 零容差时判
+# ImmatureSignatureError（"not yet valid (iat)"）→ 登录回调 401「请先登录」，时好时坏。
+
+
+async def test_token_issued_slightly_in_the_future_is_accepted() -> None:
+    cache = _preloaded_cache()
+    issued = int(time.time()) + 2
+    token = sign(_valid_claims(iat=issued, exp=issued + 3600))
+
+    claims = await verify_token(token, cache=cache)
+
+    assert claims.sub == "u-teacher-demo"
+
+
+async def test_token_issued_far_in_the_future_is_still_rejected() -> None:
+    cache = _preloaded_cache()
+    issued = int(time.time()) + 600
+    token = sign(_valid_claims(iat=issued, exp=issued + 3600))
+
+    with pytest.raises(UnauthenticatedError):
+        await verify_token(token, cache=cache)
+
+
+async def test_token_expired_beyond_leeway_is_still_rejected() -> None:
+    cache = _preloaded_cache()
+    issued = int(time.time()) - 3600
+    token = sign(_valid_claims(iat=issued, exp=int(time.time()) - 120))
+
+    with pytest.raises(UnauthenticatedError):
+        await verify_token(token, cache=cache)
+
+
+async def test_rejection_reason_is_logged_server_side_without_the_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache = _preloaded_cache()
+    token = sign(_valid_claims(aud="some-other-app"))
+
+    with caplog.at_level("WARNING", logger="jianti.auth"), pytest.raises(UnauthenticatedError):
+        await verify_token(token, cache=cache)
+
+    records = [record for record in caplog.records if record.name == "jianti.auth"]
+    assert records, "验签失败要在服务端留一条原因"
+    message = records[-1].getMessage()
+    assert "InvalidAudienceError" in message
+    assert token not in message
