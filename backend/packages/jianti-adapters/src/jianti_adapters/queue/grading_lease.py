@@ -22,8 +22,7 @@ SQL 都写死了 ``document_jobs``/``tenant_settings.extraction_*``，参数化�
 
 与 08 的差异（都是 ``grading_runs`` 的形状决定的）：没有 ``priority``/``stream_phase``/
 ``question_total``；``renew`` 的租约长度固定取 ``settings.grading_lease_seconds``（签名里没有
-``lease_seconds``——批改只有一种租约）；``release`` 不返回行数（重复释放本来就是 0 行的无害
-no-op，调用方不需要区分）。
+``lease_seconds``——批改只有一种租约）；``release`` 返回 bool（是否真的释放了一行）而不是行数。
 """
 
 from __future__ import annotations
@@ -212,15 +211,17 @@ _RELEASE_LEASE_SQL = text(
 
 async def release_grading_lease(
     session: AsyncSession, *, run_id: UUID, worker_id: str, now: datetime
-) -> None:
+) -> bool:
     """优雅退出（SIGTERM 后 ``on_shutdown`` 调）：``running → queued``、清租约、``attempt - 1``（不小于 0）。
 
     同 08 的两点：回 ``queued`` 不回 ``retry_wait``——下一跳分发就能接管，这是优雅退出相对「等租约自然过期」
     的好处；``attempt`` 退回去——计划内重启不该吃掉一次重试机会（``GRADING_MAX_ATTEMPTS`` 只有 5 次）。
     不看 ``lease_expires_at``：自己名下、仍是 running 的行就还给队列，哪怕租约刚好过期（回收器还没来）。
-    重复释放、或已不归自己：``WHERE`` 让它变成 0 行的 no-op。
+    重复释放、或已不归自己：``WHERE`` 让它变成 0 行的 no-op。返回是否真的释放了一行（``on_shutdown``
+    据此计「已释放 N 个」）。
     """
-    await session.execute(_RELEASE_LEASE_SQL, {"run_id": run_id, "worker_id": worker_id, "now": now})
+    result = await session.execute(_RELEASE_LEASE_SQL, {"run_id": run_id, "worker_id": worker_id, "now": now})
+    return _rowcount(result) > 0
 
 
 __all__ = [

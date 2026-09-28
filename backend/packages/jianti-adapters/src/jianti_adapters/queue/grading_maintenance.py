@@ -39,6 +39,7 @@
 from __future__ import annotations
 
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, cast
 from uuid import UUID
@@ -46,6 +47,7 @@ from uuid import UUID
 from sqlalchemy import CursorResult, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.db.enums import ExtractionRunStatus
 from jianti_adapters.queue.circuit import (
     GRADING_CIRCUIT,
     clear_circuit_pause,
@@ -63,6 +65,21 @@ GRADING_MAX_ATTEMPTS_EXCEEDED_MESSAGE: Final = "批改进程反复中断，已�
 
 #: ``grading_runs.error`` 的截断长度——与熔断文案同一上限，模型报错偶尔会带一整段响应体。
 _ERROR_MAX_CHARS: Final = 1000
+
+
+@dataclass(frozen=True, slots=True)
+class ReapedGradingRun:
+    """一条被回收的运行（控制者裁定，6a 修复轮）。``status`` 是回收后的 ``retry_wait`` 或 ``failed``。
+
+    调用方（``grading_dispatch_tick``，Task 6c）拿它做两件回收 SQL 做不了的事：给变成 ``failed`` 的提交调
+    ``recompute_submission``（总分与 R3 复核态），以及清掉 ``grade:{run_id}`` 残留的 arq 键（worker 被 SIGKILL
+    时 arq 自己的清理跑不到，同 08 的 ``clear_stale_dispatch_keys``）。
+    """
+
+    run_id: UUID
+    tenant_id: UUID
+    submission_id: UUID
+    status: ExtractionRunStatus
 
 
 # ── reap_grading_leases ──────────────────────────────────────────────
@@ -94,7 +111,7 @@ _REAP_SQL = text(
                updated_at = :now
           FROM candidates AS c
          WHERE r.id = c.id
-        RETURNING r.id, r.submission_id, r.status
+        RETURNING r.id, r.tenant_id, r.submission_id, r.status
     ),
     graded AS (
         UPDATE submissions AS s
@@ -106,7 +123,7 @@ _REAP_SQL = text(
            AND s.status = 'ai_grading'
         RETURNING s.id
     )
-    SELECT count(*) AS reaped FROM reaped
+    SELECT id, tenant_id, submission_id, status FROM reaped ORDER BY id
     """
 )
 
@@ -121,10 +138,10 @@ def _backoff_due_times(now: datetime) -> list[datetime]:
 
 async def reap_grading_leases(
     session: AsyncSession, *, now: datetime, max_attempts: int, batch: int = 500
-) -> int:
+) -> list[ReapedGradingRun]:
     """过期的 running 租约：``attempt < max_attempts`` → ``retry_wait``（``next_attempt_at``
     按退避表第 attempt 档）；否则 → ``failed``，并把 ai_grading 的提交转 ai_graded（R20）。
-    返回这一跳回收的运行数。
+    返回这一跳回收的运行（按 run_id 排序，见 ``ReapedGradingRun``）。
 
     ``attempt`` 不再加一（claim 时已经加过）——回收只是承认这次尝试没有结果。
     ``lease_expires_at == now`` 算过期（``assert``/``renew`` 判 ``>``，这里判 ``<=``，两边互补、没有缝）。
@@ -142,7 +159,15 @@ async def reap_grading_leases(
             "failed_message": GRADING_MAX_ATTEMPTS_EXCEEDED_MESSAGE,
         },
     )
-    return int(result.scalar_one())
+    return [
+        ReapedGradingRun(
+            run_id=row.id,
+            tenant_id=row.tenant_id,
+            submission_id=row.submission_id,
+            status=ExtractionRunStatus(row.status),
+        )
+        for row in result
+    ]
 
 
 # ── promote_due_grading_runs ─────────────────────────────────────────
@@ -311,7 +336,7 @@ async def record_grading_failure(
     error: JiantiError,
     now: datetime,
     max_attempts: int,
-) -> None:
+) -> ExtractionRunStatus:
     """一次批改尝试失败的唯一落点：退避重试 / 判失败 / 记熔断。租约已不归 ``worker_id`` →
     ``LeaseLostError``、什么都不写。
 
@@ -328,6 +353,9 @@ async def record_grading_failure(
     ``worker_id`` 不在 4.4 冻结签名里——是本任务加的必填参数：没有它就做不了租约断言，僵尸 worker
     会改写别人正在跑的运行（08 的失败路径同样先断言租约：``reconcile_document → repo.finalize``
     第一句是 ``assert_lease``）。
+
+    返回运行的新状态（``RETRY_WAIT`` / ``FAILED``）：调用方据此在 ``FAILED`` 时调 ``recompute_submission``
+    （本函数只把提交转 ai_graded，不重算总分与复核态）。
     """
     held = (
         await session.execute(_LOCK_HELD_RUN_SQL, {"run_id": run_id, "worker_id": worker_id, "now": now})
@@ -341,6 +369,7 @@ async def record_grading_failure(
 
     if not error.retryable or attempt >= max_attempts:
         await session.execute(_FAIL_SQL, params)
+        new_status = ExtractionRunStatus.FAILED
     else:
         delay = retry_delay_seconds(
             attempt,
@@ -348,10 +377,12 @@ async def record_grading_failure(
             rnd=secrets.randbelow(1_000_000) / 1_000_000,
         )
         await session.execute(_RETRY_SQL, {**params, "next_attempt_at": now + timedelta(seconds=delay)})
+        new_status = ExtractionRunStatus.RETRY_WAIT
 
     await record_circuit_failure(
         session, held.tenant_id, columns=GRADING_CIRCUIT, last_error=message, now=now
     )
+    return new_status
 
 
 async def reset_grading_failure_streak(session: AsyncSession, *, tenant_id: UUID, now: datetime) -> None:
@@ -374,6 +405,7 @@ async def resume_grading(session: AsyncSession, *, tenant_id: UUID) -> None:
 __all__ = [
     "GRADING_INTERRUPTED_MESSAGE",
     "GRADING_MAX_ATTEMPTS_EXCEEDED_MESSAGE",
+    "ReapedGradingRun",
     "promote_due_grading_runs",
     "reap_grading_leases",
     "record_grading_failure",

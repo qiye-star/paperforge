@@ -25,8 +25,8 @@
 条目因此可以带一个 ``release(session, now)`` 回调（通常包着
 ``grading_lease.release_grading_lease``），``on_shutdown`` 有回调就调回调，没有就照 08 用
 ``document_id`` 调 ``lease.release_lease``。同样的所有权规则适用于批改任务：只有
-``asyncio.CancelledError`` 时保留条目交给 ``on_shutdown``，其余退出路径自己 pop。回调没有行数
-可报，「已释放 N 个」对它计的是「回调正常返回」的次数（重复释放在 SQL 层本来就是无害的 0 行）。
+``asyncio.CancelledError`` 时保留条目交给 ``on_shutdown``，其余退出路径自己 pop。回调返回
+是否真的释放了一行（``release_grading_lease`` 的返回值），「已释放 N 个」按实际释放数计。
 """
 
 from __future__ import annotations
@@ -52,8 +52,9 @@ from jianti_core.time import now
 logger = logging.getLogger("jianti.worker")
 
 
-#: ``release(session, now)``：优雅退出时把这把租约还给队列。必须对重复调用无害。
-ReleaseCallback = Callable[[AsyncSession, datetime], Awaitable[None]]
+#: ``release(session, now) -> 是否真的释放了一行``：优雅退出时把这把租约还给队列。必须对重复调用
+#: 无害（第二次返回 False）。
+ReleaseCallback = Callable[[AsyncSession, datetime], Awaitable[bool]]
 
 
 @dataclass(slots=True)
@@ -137,8 +138,7 @@ async def on_shutdown(ctx: dict[str, Any]) -> None:
         try:
             async with session_scope() as session:
                 if lease_info.release is not None:
-                    await lease_info.release(session, now())
-                    rowcount = 1
+                    rowcount = 1 if await lease_info.release(session, now()) else 0
                 elif lease_info.document_id is not None:
                     rowcount = await release_lease(session, lease_info.document_id, worker_id, now=now())
                 else:  # pragma: no cover - __post_init__ 已经挡住

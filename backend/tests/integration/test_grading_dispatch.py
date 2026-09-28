@@ -21,12 +21,14 @@ from arq.connections import RedisSettings
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.db.enums import ExtractionRunStatus
 from jianti_adapters.db.models import GradingRun, TenantSettings
 from jianti_adapters.queue.circuit import record_extraction_failure
 from jianti_adapters.queue.grading_lease import assert_grading_lease
 from jianti_adapters.queue.grading_maintenance import (
     GRADING_INTERRUPTED_MESSAGE,
     GRADING_MAX_ATTEMPTS_EXCEEDED_MESSAGE,
+    ReapedGradingRun,
     promote_due_grading_runs,
     reap_grading_leases,
     record_grading_failure,
@@ -72,7 +74,14 @@ async def test_reap_expired_running_goes_to_retry_wait_with_backoff(db_session, 
 
     reaped = await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS)
 
-    assert reaped == 1
+    assert reaped == [
+        ReapedGradingRun(
+            run_id=seeded.run.id,
+            tenant_id=tenant.id,
+            submission_id=seeded.submission.id,
+            status=ExtractionRunStatus.RETRY_WAIT,
+        )
+    ]
     run = seeded.run
     await db_session.refresh(run)
     assert run.status == "retry_wait"
@@ -100,7 +109,10 @@ async def test_reap_backoff_follows_the_table_per_attempt(db_session, seed) -> N
         for attempt in (1, 3, 4)
     ]
 
-    assert await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS) == 3
+    reaped = await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS)
+    assert sorted(r.run_id for r in reaped) == sorted(s.run.id for s in runs)  # 按 run_id 排序返回
+    assert [r.run_id for r in reaped] == sorted(r.run_id for r in reaped)
+    assert {r.status for r in reaped} == {ExtractionRunStatus.RETRY_WAIT}
 
     for seeded, attempt in zip(runs, (1, 3, 4), strict=True):
         await db_session.refresh(seeded.run)
@@ -114,7 +126,8 @@ async def test_reap_lease_expiring_exactly_now_is_reaped(db_session, seed) -> No
         db_session, tenant, status="running", lease_owner="w-1", lease_expires_at=T0, attempt=1
     )
 
-    assert await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS) == 1
+    reaped = await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS)
+    assert [r.run_id for r in reaped] == [seeded.run.id]
     await db_session.refresh(seeded.run)
     assert seeded.run.status == "retry_wait"
 
@@ -130,8 +143,17 @@ async def test_reap_fifth_attempt_fails_run_and_moves_submission_to_ai_graded(db
         attempt=MAX_ATTEMPTS,
     )
 
-    assert await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS) == 1
+    reaped = await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS)
 
+    # 6c 靠这份清单给变成 failed 的提交调 recompute_submission、清 grade:{run_id} 的残留 arq 键。
+    assert reaped == [
+        ReapedGradingRun(
+            run_id=seeded.run.id,
+            tenant_id=tenant.id,
+            submission_id=seeded.submission.id,
+            status=ExtractionRunStatus.FAILED,
+        )
+    ]
     run = seeded.run
     await db_session.refresh(run)
     assert run.status == "failed"
@@ -173,7 +195,7 @@ async def test_reap_ignores_live_leases_and_other_states(db_session, seed) -> No
     )
     queued = await grading_run(db_session, tenant)
 
-    assert await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS) == 0
+    assert await reap_grading_leases(db_session, now=T0, max_attempts=MAX_ATTEMPTS) == []
     await db_session.refresh(live.run)
     await db_session.refresh(queued.run)
     assert live.run.status == "running"
@@ -206,7 +228,7 @@ async def test_reaper_skips_a_row_locked_by_a_healthy_worker(committed_engine, c
                     ),
                     timeout=5,
                 )
-            assert reaped == 0
+            assert reaped == []
 
         async with AsyncSession(committed_engine) as session:
             status = await session.scalar(select(GradingRun.status).where(GradingRun.id == run_id))
@@ -344,7 +366,7 @@ async def test_record_retryable_failure_backs_off(db_session, seed) -> None:
     tenant = await seed.tenant(kind="school")
     seeded = await _held(db_session, tenant, attempt=1)
 
-    await record_grading_failure(
+    status = await record_grading_failure(
         db_session,
         run_id=seeded.run.id,
         worker_id="w-1",
@@ -353,6 +375,7 @@ async def test_record_retryable_failure_backs_off(db_session, seed) -> None:
         max_attempts=MAX_ATTEMPTS,
     )
 
+    assert status == ExtractionRunStatus.RETRY_WAIT
     run = seeded.run
     await db_session.refresh(run)
     assert run.status == "retry_wait"
@@ -389,7 +412,7 @@ async def test_record_failure_at_max_attempts_fails_and_submission_ai_graded(db_
     tenant = await seed.tenant(kind="school")
     seeded = await _held(db_session, tenant, attempt=MAX_ATTEMPTS)
 
-    await record_grading_failure(
+    status = await record_grading_failure(
         db_session,
         run_id=seeded.run.id,
         worker_id="w-1",
@@ -398,6 +421,7 @@ async def test_record_failure_at_max_attempts_fails_and_submission_ai_graded(db_
         max_attempts=MAX_ATTEMPTS,
     )
 
+    assert status == ExtractionRunStatus.FAILED
     run = seeded.run
     await db_session.refresh(run)
     assert run.status == "failed"

@@ -59,8 +59,9 @@ async def test_on_shutdown_calls_injected_release_and_legacy_release(
     monkeypatch.setattr(lifecycle_module, "release_lease", _fake_release_lease)
     injected_calls: list[tuple[object, datetime]] = []
 
-    async def _release(session: Any, at: datetime) -> None:
+    async def _release(session: Any, at: datetime) -> bool:
         injected_calls.append((session, at))
+        return True
 
     document_id = uuid4()
     run_id = uuid4()
@@ -88,11 +89,12 @@ async def test_on_shutdown_keeps_going_when_one_release_fails(
 ) -> None:
     released: list[str] = []
 
-    async def _boom(session: Any, at: datetime) -> None:
+    async def _boom(session: Any, at: datetime) -> bool:
         raise RuntimeError("数据库抖动")
 
-    async def _ok(session: Any, at: datetime) -> None:
+    async def _ok(session: Any, at: datetime) -> bool:
         released.append("ok")
+        return True
 
     ctx: dict[str, Any] = {
         "worker_id": "w-1",
@@ -110,3 +112,25 @@ def test_active_lease_needs_a_release_path() -> None:
     """既没有 ``release`` 回调也没有 ``document_id`` 的条目 on_shutdown 无从释放——构造时就拒绝。"""
     with pytest.raises(TypeError):
         ActiveLease(tenant_id=uuid4())
+
+
+async def test_on_shutdown_counts_only_leases_actually_released(
+    engine: _FakeEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """审查 Minor 1：回调返回 False（重复释放 / 租约已被回收，0 行）不计入「已释放 N 个」。"""
+
+    async def _released(session: Any, at: datetime) -> bool:
+        return True
+
+    async def _already_gone(session: Any, at: datetime) -> bool:
+        return False
+
+    ctx: dict[str, Any] = {
+        "worker_id": "w-1",
+        "active": {uuid4(): ActiveLease(release=_released), uuid4(): ActiveLease(release=_already_gone)},
+    }
+
+    with caplog.at_level(logging.INFO, logger="jianti.worker"):
+        await on_shutdown(ctx)
+
+    assert "worker 已释放 1 个租约" in caplog.text

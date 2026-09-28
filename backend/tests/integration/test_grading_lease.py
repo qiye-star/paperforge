@@ -257,7 +257,7 @@ async def test_release_requeues_and_decrements_attempt(db_session, seed) -> None
     run = await _running(db_session, seed, owner="w-1", attempt=3)
     released_at = T0 + timedelta(seconds=5)
 
-    await release_grading_lease(db_session, run_id=run.id, worker_id="w-1", now=released_at)
+    assert await release_grading_lease(db_session, run_id=run.id, worker_id="w-1", now=released_at) is True
 
     await db_session.refresh(run)
     assert run.status == "queued"
@@ -279,8 +279,8 @@ async def test_release_attempt_never_goes_negative(db_session, seed) -> None:
 async def test_double_release_is_harmless(db_session, seed) -> None:
     run = await _running(db_session, seed, owner="w-1", attempt=2)
 
-    await release_grading_lease(db_session, run_id=run.id, worker_id="w-1", now=T0)
-    await release_grading_lease(db_session, run_id=run.id, worker_id="w-1", now=T0)
+    assert await release_grading_lease(db_session, run_id=run.id, worker_id="w-1", now=T0) is True
+    assert await release_grading_lease(db_session, run_id=run.id, worker_id="w-1", now=T0) is False
 
     await db_session.refresh(run)
     assert run.status == "queued"
@@ -290,7 +290,7 @@ async def test_double_release_is_harmless(db_session, seed) -> None:
 async def test_release_by_non_owner_is_noop(db_session, seed) -> None:
     run = await _running(db_session, seed, owner="w-1", attempt=2)
 
-    await release_grading_lease(db_session, run_id=run.id, worker_id="w-other", now=T0)
+    assert await release_grading_lease(db_session, run_id=run.id, worker_id="w-other", now=T0) is False
 
     await db_session.refresh(run)
     assert run.status == "running"
@@ -405,3 +405,36 @@ async def test_grading_claim_lock_does_not_block_extraction_claim_lock(
         async with committed_engine.connect() as connection:
             await connection.execution_options(isolation_level="AUTOCOMMIT")
             await delete_teaching_rows(connection, [tenant.id])
+
+
+async def test_concurrent_claims_across_tenants_do_not_block_each_other(
+    committed_engine, committed_tenant
+) -> None:
+    """审查 Minor 3：两个租户各设上限 1，同时领取各自的一条运行——咨询锁与容量都按租户算，两个都成功。"""
+    tenants = [await committed_tenant.tenant(kind="school") for _ in range(2)]
+    tenant_ids = [tenant.id for tenant in tenants]
+    try:
+        async with AsyncSession(committed_engine) as session, session.begin():
+            await session.execute(
+                update(TenantSettings)
+                .where(TenantSettings.tenant_id.in_(tenant_ids))
+                .values(grading_concurrency=1)
+            )
+        run_ids = [(await _committed_runs(committed_engine, tenant, 1))[0] for tenant in tenants]
+        barrier = asyncio.Barrier(2)
+
+        async def worker(index: int) -> UUID | None:
+            async with AsyncSession(committed_engine) as session, session.begin():
+                await barrier.wait()
+                claimed = await claim_grading_run(
+                    session, run_id=run_ids[index], worker_id=f"w{index}", now=now()
+                )
+            return claimed.run_id if claimed is not None else None
+
+        results = await asyncio.wait_for(asyncio.gather(*(worker(i) for i in range(2))), timeout=10)
+
+        assert sorted(r for r in results if r is not None) == sorted(run_ids)
+    finally:
+        async with committed_engine.connect() as connection:
+            await connection.execution_options(isolation_level="AUTOCOMMIT")
+            await delete_teaching_rows(connection, tenant_ids)
