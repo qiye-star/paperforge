@@ -931,11 +931,14 @@ export interface paths {
         put?: never;
         /**
          * 签发上传票据（预签名 POST，不是 PUT——见 jianti_domains.ports.PresignedUpload）
-         * @description 本阶段的鉴权只到"这个文档/提交属于我的租户，且我确实是这个提交的学生本人"——
+         * @description 两道门：
          *
-         *     ``jianti_api.files_acl.authorize_key`` 的谓词。更细的"这个用途我这个角色能不能用"
-         *     （比如学生不该能签发 ``purpose=original`` 的票据）留给 10/13 阶段真正的上传流程
-         *     在自己的业务端点上用 ``require(action)`` 补上；这个端点是共享原语，不预设调用者。
+         *     1. **角色门**（docs/plan/13 §4.1「上传票据（改）」）：学生只许申请 ``purpose=submission``（答题卡照片），
+         *        非学生不许申请 ``purpose=submission``——照片只由学生本人上传。不满足一律 404（同全系统「无权与不存在
+         *        同一响应」）。
+         *     2. **对象门**：``jianti_api.files_acl.authorize_key``——文档属于本租户；提交是我自己的，且可写
+         *        （作业进行中、未过截止时间、还没交卷，否则 409 ``assignment_closed``/``assignment_past_due``/
+         *        ``resource_not_writable``）。
          */
         post: operations["createUploadTicket"];
         delete?: never;
@@ -2169,6 +2172,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/student/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的作业（按截止时间升序，没有截止时间的排后）
+         * @description 只含自己的提交；没关联学生档案返回空列表。分数只在 ``published`` 时给（R1）。
+         */
+        get: operations["listMyAssignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/student/mistakes": {
         parameters: {
             query?: never;
@@ -2314,6 +2337,141 @@ export interface paths {
          *     ``resource_not_writable``。练习不计入成绩。
          */
         post: operations["submitPractice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 作答视图（题目已剥离答案与解析）
+         * @description 题目经白名单剥离（没有答案、解析、答案图），题图与作答照片签成 300 秒的 URL。
+         */
+        get: operations["getMySubmission"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/submissions/{submission_id}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 保存作答草稿（只写变了的题）
+         * @description 每题的 ``choiceKeys``/``text`` 没给就不改、给 ``null``/空值就清空。
+         *
+         *     关闭 409 ``assignment_closed``、过期 409 ``assignment_past_due``、已交卷 409 ``resource_not_writable``；
+         *     拍照作答的作业存点选 / 文字 422 ``validation_failed``；题不在这份作业里、选项不存在、
+         *     单选多于一个选项 422。
+         */
+        put: operations["saveMyAnswers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/submissions/{submission_id}/answers/{question_id}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认一张作答照片的上传（每题最多 3 张）
+         * @description 照 ``confirmPageUpload``：key 必须是这份提交、这道题的作答照片（否则 422 ``invalid_storage_key``）。
+         *
+         *     对象 ``stat`` 不到 409 ``upload_not_completed``；超过 10 MB 413、不是图片 / 格式与声明不符 /
+         *     宽高与声明不符 422——这几种都会先删掉对象。在线作答的作业 422 ``validation_failed``；
+         *     第 4 张 422 ``answer_image_limit``。
+         *     同一个 key 重复确认幂等。
+         */
+        post: operations["confirmAnswerImage"];
+        /**
+         * 去掉一张作答照片
+         * @description 只去掉引用（没附过就原样返回，幂等）；对象由 ``jianti-admin gc-objects`` 回收。可写判定同保存草稿。
+         */
+        delete: operations["removeAnswerImage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/submissions/{submission_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的成绩（教师发布后可见）
+         * @description 没发布一律 404（与别人的 / 不存在的提交同一个响应）。含标准答案、解析、每题得分与评语；
+         *     无标准答案的题不含答案。
+         */
+        get: operations["getMyResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/submissions/{submission_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开始作答（未开始 → 作答中，幂等）
+         * @description ``assigned → in_progress`` 并记下 ``startedAt``；已经开始 / 已交卷的原样返回作答视图。
+         *     还没开始的作业已关闭或已过截止时间 → 409（``assignment_closed`` / ``assignment_past_due``）。
+         */
+        post: operations["startMySubmission"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/student/submissions/{submission_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 交卷：客观题立即判分，其余题进入自动给分
+         * @description 不强制每题都答（空白按 0 分处理，R11）。重复交卷 409 ``resource_not_writable``；关闭 / 过期 409。
+         */
+        post: operations["submitMySubmission"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2545,6 +2703,28 @@ export interface components {
             studentNo: string;
         };
         /**
+         * AnswerDraftIn
+         * @description 一道题的草稿。字段**没给**表示这次不改这一项；给了 ``null`` / 空列表 / 空串表示清空。
+         */
+        AnswerDraftIn: {
+            /** Choicekeys */
+            choiceKeys?: string[] | null;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Text */
+            text?: string | null;
+        };
+        /** AnswerImageOut */
+        AnswerImageOut: {
+            /** Key */
+            key: string;
+            /** Url */
+            url: string;
+        };
+        /**
          * AnswerImportBatchRequest
          * @description ``POST .../batches`` 的请求体。
          *
@@ -2650,6 +2830,20 @@ export interface components {
          * @enum {string}
          */
         AnswerMode: "online" | "photo" | "both";
+        /**
+         * AnswerOut
+         * @description 一道题的作答。没作答过的题四个字段都是空（``answeredAt = null``）。
+         */
+        AnswerOut: {
+            /** Answeredat */
+            answeredAt: string | null;
+            /** Choicekeys */
+            choiceKeys: string[] | null;
+            /** Images */
+            images: components["schemas"]["AnswerImageOut"][];
+            /** Text */
+            text: string | null;
+        };
         /**
          * AnswerRegionOut
          * @description 一道题的答案区（正确答案 + 答案解析）。10e（决策 35）起读 ``question_regions`` 的 ``part = answer``
@@ -3330,6 +3524,20 @@ export interface components {
             subject?: string | null;
         };
         /**
+         * ConfirmAnswerImageIn
+         * @description 上传票据签发时服务端拼出的 key 原样带回；宽高必须**等于**实际像素（前端按压缩后的画布尺寸声明）。
+         */
+        ConfirmAnswerImageIn: {
+            /** Contenttype */
+            contentType: string;
+            /** Height */
+            height: number;
+            /** Key */
+            key: string;
+            /** Width */
+            width: number;
+        };
+        /**
          * ConfirmOriginalUploadRequest
          * @description ``POST /documents/{id}/confirm-upload`` 的请求体。
          *
@@ -3869,6 +4077,13 @@ export interface components {
             /** Numbers */
             numbers: (number | string)[];
         };
+        /** KeyPointOut */
+        KeyPointOut: {
+            /** Earned */
+            earned: boolean;
+            /** Point */
+            point: string;
+        };
         /**
          * LinkStudentAccountRequest
          * @description ``userId: null`` 解除关联，非空则关联到该账号（须为本租户 ``role=student`` 且未关联
@@ -4396,6 +4611,110 @@ export interface components {
             /** Moved */
             moved: number;
         };
+        /** MyAssignmentOut */
+        MyAssignmentOut: {
+            answerMode: components["schemas"]["AnswerMode"];
+            /**
+             * Assignmentid
+             * Format: uuid
+             */
+            assignmentId: string;
+            /** Closed */
+            closed: boolean;
+            /** Dueat */
+            dueAt: string | null;
+            /** Maxscore */
+            maxScore: number;
+            /** Pastdue */
+            pastDue: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "assigned" | "in_progress" | "grading" | "published";
+            /**
+             * Submissionid
+             * Format: uuid
+             */
+            submissionId: string;
+            /** Submittedat */
+            submittedAt: string | null;
+            /** Title */
+            title: string;
+            /** Totalscore */
+            totalScore: number | null;
+        };
+        /** MyResultItemOut */
+        MyResultItemOut: {
+            answer: components["schemas"]["AnswerOut"];
+            /** Comment */
+            comment: string | null;
+            /** Keypoints */
+            keyPoints: components["schemas"]["KeyPointOut"][] | null;
+            /** Maxscore */
+            maxScore: number;
+            /** Position */
+            position: number;
+            question: components["schemas"]["ResultQuestionOut"];
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Score */
+            score: number | null;
+        };
+        /** MyResultOut */
+        MyResultOut: {
+            /** Items */
+            items: components["schemas"]["MyResultItemOut"][];
+            /** Maxscore */
+            maxScore: number;
+            /** Teachercomment */
+            teacherComment: string;
+            /** Title */
+            title: string;
+            /** Totalscore */
+            totalScore: number | null;
+        };
+        /** MySubmissionItemOut */
+        MySubmissionItemOut: {
+            answer: components["schemas"]["AnswerOut"];
+            /** Maxscore */
+            maxScore: number;
+            /** Position */
+            position: number;
+            question: components["schemas"]["jianti_api__student_schemas__StudentQuestionOut"];
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+        };
+        /** MySubmissionOut */
+        MySubmissionOut: {
+            answerMode: components["schemas"]["AnswerMode"];
+            /** Closed */
+            closed: boolean;
+            /** Dueat */
+            dueAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["MySubmissionItemOut"][];
+            /** Pastdue */
+            pastDue: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "assigned" | "in_progress" | "grading" | "published";
+            /** Title */
+            title: string;
+        };
         /** Page[AssignmentSummaryOut] */
         Page_AssignmentSummaryOut_: {
             /** Items */
@@ -4823,7 +5142,7 @@ export interface components {
         PracticeItemOut: {
             /** Position */
             position: number;
-            question: components["schemas"]["StudentQuestionOut"];
+            question: components["schemas"]["jianti_api__student_learning_schemas__StudentQuestionOut"];
             /**
              * Questionid
              * Format: uuid
@@ -5687,6 +6006,26 @@ export interface components {
             rowCount: number;
         };
         /**
+         * ResultQuestionOut
+         * @description 成绩页的题目（发布之后）：多出标准答案与解析；无标准答案的题 ``answer`` 为 ``null``。
+         */
+        ResultQuestionOut: {
+            /** Analysis */
+            analysis: string | null;
+            /** Answer */
+            answer: string | null;
+            /** Assets */
+            assets: components["schemas"]["jianti_api__student_schemas__StudentAssetOut"][];
+            material: components["schemas"]["jianti_api__student_schemas__StudentMaterialOut"] | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["StudentOptionOut"][];
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
+        };
+        /**
          * ReviewDiagnosticOut
          * @description 审核台「漏题检查」的一条（docs/rebuild/10d §1.3）。前端按 ``kind`` 组织文案，``text`` 是证据原文。
          */
@@ -5730,6 +6069,19 @@ export interface components {
             status: string;
             /** Width */
             width: number;
+        };
+        /** SaveAnswersIn */
+        SaveAnswersIn: {
+            /** Answers */
+            answers: components["schemas"]["AnswerDraftIn"][];
+        };
+        /** SaveAnswersOut */
+        SaveAnswersOut: {
+            /**
+             * Savedat
+             * Format: date-time
+             */
+            savedAt: string;
         };
         /**
          * SectionGapOut
@@ -5868,18 +6220,6 @@ export interface components {
              */
             userId: string;
         };
-        /** StudentAssetOut */
-        StudentAssetOut: {
-            /** Height */
-            height: number | null;
-            /** Optionkey */
-            optionKey: string | null;
-            role: components["schemas"]["AssetRole"];
-            /** Url */
-            url: string;
-            /** Width */
-            width: number | null;
-        };
         /** StudentMaterialAssetOut */
         StudentMaterialAssetOut: {
             /** Height */
@@ -5889,37 +6229,12 @@ export interface components {
             /** Width */
             width: number | null;
         };
-        /** StudentMaterialOut */
-        StudentMaterialOut: {
-            /** Assets */
-            assets: components["schemas"]["StudentMaterialAssetOut"][];
-            /** Content */
-            content: string | null;
-            /** Title */
-            title: string;
-        };
         /** StudentOptionOut */
         StudentOptionOut: {
             /** Content */
             content: string;
             /** Key */
             key: string;
-        };
-        /**
-         * StudentQuestionOut
-         * @description 学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。
-         */
-        StudentQuestionOut: {
-            /** Assets */
-            assets: components["schemas"]["StudentAssetOut"][];
-            material: components["schemas"]["StudentMaterialOut"] | null;
-            /** Number */
-            number: string;
-            /** Options */
-            options: components["schemas"]["StudentOptionOut"][];
-            /** Stem */
-            stem: string;
-            type: components["schemas"]["QuestionType"];
         };
         /**
          * StudentRevealedQuestionOut
@@ -5933,8 +6248,8 @@ export interface components {
             /** Answer */
             answer: string | null;
             /** Assets */
-            assets: components["schemas"]["StudentAssetOut"][];
-            material: components["schemas"]["StudentMaterialOut"] | null;
+            assets: components["schemas"]["jianti_api__student_learning_schemas__StudentAssetOut"][];
+            material: components["schemas"]["jianti_api__student_learning_schemas__StudentMaterialOut"] | null;
             /** Number */
             number: string;
             /** Options */
@@ -5942,6 +6257,18 @@ export interface components {
             /** Stem */
             stem: string;
             type: components["schemas"]["QuestionType"];
+        };
+        /** SubmitResultOut */
+        SubmitResultOut: {
+            /** Autoscoredcount */
+            autoScoredCount: number;
+            /** Pendingcount */
+            pendingCount: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "assigned" | "in_progress" | "grading" | "published";
         };
         /**
          * TagOut
@@ -6491,6 +6818,83 @@ export interface components {
         jianti_api__routers__platform__ModelProfileListOut: {
             /** Items */
             items: components["schemas"]["ModelProfileOut"][];
+        };
+        /** StudentAssetOut */
+        jianti_api__student_learning_schemas__StudentAssetOut: {
+            /** Height */
+            height: number | null;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+            /** Url */
+            url: string;
+            /** Width */
+            width: number | null;
+        };
+        /** StudentMaterialOut */
+        jianti_api__student_learning_schemas__StudentMaterialOut: {
+            /** Assets */
+            assets: components["schemas"]["StudentMaterialAssetOut"][];
+            /** Content */
+            content: string | null;
+            /** Title */
+            title: string;
+        };
+        /**
+         * StudentQuestionOut
+         * @description 学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。
+         */
+        jianti_api__student_learning_schemas__StudentQuestionOut: {
+            /** Assets */
+            assets: components["schemas"]["jianti_api__student_learning_schemas__StudentAssetOut"][];
+            material: components["schemas"]["jianti_api__student_learning_schemas__StudentMaterialOut"] | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["StudentOptionOut"][];
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
+        };
+        /**
+         * StudentAssetOut
+         * @description 作答视图里只有 ``question``/``option`` 两种；成绩页（``ResultQuestionOut``）还可能有 ``answer``。
+         */
+        jianti_api__student_schemas__StudentAssetOut: {
+            /** Height */
+            height: number | null;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+            /** Url */
+            url: string;
+            /** Width */
+            width: number | null;
+        };
+        /** StudentMaterialOut */
+        jianti_api__student_schemas__StudentMaterialOut: {
+            /** Assets */
+            assets: components["schemas"]["StudentMaterialAssetOut"][];
+            /** Content */
+            content: string | null;
+            /** Title */
+            title: string | null;
+        };
+        /**
+         * StudentQuestionOut
+         * @description 作答视图的题目：**不含** ``answer``/``analysis``/``answerStatus``/答案图（§4.1）。
+         */
+        jianti_api__student_schemas__StudentQuestionOut: {
+            /** Assets */
+            assets: components["schemas"]["jianti_api__student_schemas__StudentAssetOut"][];
+            material: components["schemas"]["jianti_api__student_schemas__StudentMaterialOut"] | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["StudentOptionOut"][];
+            /** Stem */
+            stem: string;
+            type: components["schemas"]["QuestionType"];
         };
     };
     responses: never;
@@ -10389,6 +10793,38 @@ export interface operations {
             };
         };
     };
+    listMyAssignments: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAssignmentOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listMyMistakes: {
         parameters: {
             query?: {
@@ -10648,6 +11084,256 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PracticeResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMySubmission: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySubmissionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    saveMyAnswers: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAnswersIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveAnswersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmAnswerImage: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmAnswerImageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    removeAnswerImage: {
+        parameters: {
+            query: {
+                key: string;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMyResult: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    startMySubmission: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySubmissionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitMySubmission: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResultOut"];
                 };
             };
             /** @description Validation Error */

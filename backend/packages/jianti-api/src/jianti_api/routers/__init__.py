@@ -52,6 +52,9 @@
 
 - ``/assignments``（13 Task 4：布置作业——``previewAssignment``/``listAssignments``/``createAssignment``/
   ``getAssignment``/``closeAssignment``/``reopenAssignment``，见 ``assignments.py``）
+- ``/student``（13 Task 5：学生作答与交卷——``listMyAssignments``/``startMySubmission``/``getMySubmission``/
+  ``saveMyAnswers``/``confirmAnswerImage``/``removeAnswerImage``/``submitMySubmission``/``getMyResult``，见
+  ``student.py``）
 - ``/student/mistakes*``、``/student/practice*``（13 Task 8：错题本与自主练习——``listMyMistakes``/
   ``removeMyMistake``/``markMistakeMastered``/``getPracticeOptions``/``listMyPractice``/
   ``createPracticeSession``/``getPracticeSession``/``submitPractice``，见 ``student_learning.py``；
@@ -77,6 +80,7 @@ from jianti_api.routers import (
     question_folders,
     questions,
     queue,
+    student,
     student_learning,
     tags,
     tenant,
@@ -122,6 +126,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 13 阶段 Task 4：布置作业（``/assignments``，独立前缀；模块内 ``/assignments/preview``
     # 字面量路径声明在 ``/assignments/{id}`` 之前）。
     assignments.router,
+    # 13 阶段 Task 5：学生作答与交卷（``/student``，独立前缀；``/student/assignments`` 字面量路径在前）。
+    student.router,
     # 13 阶段 Task 8：学生端错题本与自主练习（``/student/mistakes*``、``/student/practice*``）。
     # 与作答 / 结果的 ``routers/student.py``（Task 5/7）同一个 ``/student`` 前缀、路径互不重叠；
     # 模块内字面量路径 ``/student/practice/options`` 声明在 ``/student/practice/{session_id}`` 之前。
@@ -146,6 +152,7 @@ __all__ = [
     "question_folders",
     "questions",
     "queue",
+    "student",
     "student_learning",
     "tags",
     "tenant",

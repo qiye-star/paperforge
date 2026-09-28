@@ -199,31 +199,71 @@ async def build_assignment_items(
     return drafts
 
 
+def _project(value: Any, fields: Sequence[str]) -> dict[str, Any]:
+    """一个嵌套对象投影到固定键（缺的键给 ``None``）。快照是 JSONB，元素不是字典（脏数据）时当作空对象。"""
+    source = value if isinstance(value, Mapping) else {}
+    return {field: copy.deepcopy(source.get(field)) for field in fields}
+
+
+def _items(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list | tuple) else []
+
+
+#: 学生视图里嵌套对象各自的白名单（``StudentQuestionOut``，§4.1）。签名之后 ``key`` 会换成 ``url``。
+_STUDENT_OPTION_FIELDS: Final = ("key", "content")
+_STUDENT_ASSET_FIELDS: Final = ("role", "optionKey", "key", "width", "height")
+_STUDENT_MATERIAL_ASSET_FIELDS: Final = ("key", "width", "height")
+
+
 def strip_snapshot_for_student(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     """学生作答视图（``StudentQuestionOut`` 的字段，白名单）：去掉 ``answer``/``analysis``/``answerStatus``、
     ``role = answer`` 的题图、``tags``/``sectionId`` 与材料 id。返回新字典，输入不被修改。
+
+    白名单一直投影到嵌套的每一项：选项只留 ``{key, content}``、题图只留
+    ``{role, optionKey, key, width, height}``、材料只留 ``{title, content, assets}``、材料图只留
+    ``{key, width, height}``——快照里某个选项哪天多了一个 ``correct`` 之类的字段，也不会整块拷给学生。
     """
     material = snapshot.get("material")
     return {
         "number": snapshot.get("number"),
         "type": snapshot.get("type"),
         "stem": snapshot.get("stem"),
-        "options": copy.deepcopy(list(snapshot.get("options") or ())),
+        "options": [_project(option, _STUDENT_OPTION_FIELDS) for option in _items(snapshot.get("options"))],
         "assets": [
-            copy.deepcopy(dict(asset))
-            for asset in snapshot.get("assets") or ()
-            if asset.get("role") != AssetRole.ANSWER.value
+            _project(asset, _STUDENT_ASSET_FIELDS)
+            for asset in _items(snapshot.get("assets"))
+            if isinstance(asset, Mapping) and asset.get("role") != AssetRole.ANSWER.value
         ],
         "material": (
             None
-            if not material
+            if not isinstance(material, Mapping) or not material
             else {
                 "title": material.get("title"),
                 "content": material.get("content"),
-                "assets": copy.deepcopy(list(material.get("assets") or ())),
+                "assets": [
+                    _project(asset, _STUDENT_MATERIAL_ASSET_FIELDS)
+                    for asset in _items(material.get("assets"))
+                ],
             }
         ),
     }
+
+
+def result_snapshot_for_student(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    """学生成绩页的题目（发布之后才用，``getMyResult``）：作答视图的白名单再加 ``answer``/``analysis`` 与
+    ``role = answer`` 的题图。无标准答案的题（``answerStatus = missing``）不给答案、也不给答案图——那道题
+    的「答案」是识题时就缺的，给出来的只可能是脏数据。``tags``/``sectionId``/材料 id 仍不给。
+    """
+    missing = snapshot.get("answerStatus") == AnswerStatus.MISSING.value
+    projected = strip_snapshot_for_student(snapshot)
+    projected["assets"] = [
+        _project(asset, _STUDENT_ASSET_FIELDS)
+        for asset in _items(snapshot.get("assets"))
+        if isinstance(asset, Mapping) and not (missing and asset.get("role") == AssetRole.ANSWER.value)
+    ]
+    projected["answer"] = None if missing else snapshot.get("answer")
+    projected["analysis"] = snapshot.get("analysis")
+    return projected
 
 
 def _bucket(key: str) -> Bucket | None:
@@ -282,6 +322,7 @@ __all__ = [
     "build_assignment_items",
     "item_max_score",
     "material_title",
+    "result_snapshot_for_student",
     "sign_snapshot_assets",
     "strip_snapshot_for_student",
 ]

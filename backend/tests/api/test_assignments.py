@@ -924,3 +924,54 @@ async def test_strip_snapshot_for_student_removes_answers_and_answer_images(
         ],
     }
     assert len((await sign_snapshot_assets(storage, dirty, expires=300))["assets"]) == 1
+
+
+def test_strip_snapshot_for_student_projects_nested_items_to_fixed_keys() -> None:
+    """嵌套的选项 / 题图 / 材料 / 材料图也逐项投影到固定键（Task 4 审查遗留）：快照里多出来的字段——
+    哪怕是 ``correct: true`` 这种直接泄题的——不会整块拷进学生视图。
+    """
+    snapshot: dict[str, Any] = {
+        "number": "1",
+        "type": "single",
+        "stem": "题干",
+        "options": [
+            {"key": "A", "content": "甲", "correct": False},
+            {"key": "B", "content": "乙", "correct": True, "explanation": "因为乙对"},
+        ],
+        "answer": "B",
+        "analysis": "解析",
+        "answerStatus": "present",
+        "tags": ["方程"],
+        "sectionId": "choice",
+        "assets": [
+            {
+                "role": "question",
+                "optionKey": None,
+                "key": "k1",
+                "width": 1,
+                "height": 2,
+                "label": "答案在图里",
+            },
+            {"role": "answer", "optionKey": None, "key": "k2", "width": 1, "height": 2},
+        ],
+        "material": {
+            "id": str(uuid4()),
+            "title": "阅读材料（第 1 题）",
+            "content": "材料",
+            "answerHint": "B",
+            "assets": [{"key": "k3", "width": 3, "height": 4, "role": "answer", "note": "隐藏"}],
+        },
+    }
+    stripped = strip_snapshot_for_student(snapshot)
+    assert stripped["options"] == [{"key": "A", "content": "甲"}, {"key": "B", "content": "乙"}]
+    assert stripped["assets"] == [
+        {"role": "question", "optionKey": None, "key": "k1", "width": 1, "height": 2}
+    ]
+    assert stripped["material"] == {
+        "title": "阅读材料（第 1 题）",
+        "content": "材料",
+        "assets": [{"key": "k3", "width": 3, "height": 4}],
+    }
+    text = repr(stripped)
+    for secret in ("correct", "explanation", "因为乙对", "答案在图里", "answerHint", "隐藏", "k2"):
+        assert secret not in text

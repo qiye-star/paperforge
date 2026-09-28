@@ -57,6 +57,69 @@
         "title": "AddClassStudentRequest",
         "type": "object"
       },
+      "AnswerDraftIn": {
+        "additionalProperties": false,
+        "description": "一道题的草稿。字段**没给**表示这次不改这一项；给了 ``null`` / 空列表 / 空串表示清空。",
+        "properties": {
+          "choiceKeys": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 8,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 26,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choicekeys"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "questionId"
+        ],
+        "title": "AnswerDraftIn",
+        "type": "object"
+      },
+      "AnswerImageOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "url"
+        ],
+        "title": "AnswerImageOut",
+        "type": "object"
+      },
       "AnswerImportBatchRequest": {
         "additionalProperties": false,
         "description": "``POST .../batches`` 的请求体。\n\n``import_id`` 缺省时新建一行导入并返回它的 id；带上时必须是**本目标卷**的既有导入\n（否则 404）。``extra=\"forbid\"`` 是这里一条实打实的防线：旧实现往这个 body 里塞\nbase64 dataURL 的 ``images`` 数组，多传一个键就 422，不给那条反模式留回头的路。",
@@ -250,6 +313,63 @@
         ],
         "title": "AnswerMode",
         "type": "string"
+      },
+      "AnswerOut": {
+        "description": "一道题的作答。没作答过的题四个字段都是空（``answeredAt = null``）。",
+        "properties": {
+          "answeredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answeredat"
+          },
+          "choiceKeys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choicekeys"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerImageOut"
+            },
+            "title": "Images",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "choiceKeys",
+          "text",
+          "images",
+          "answeredAt"
+        ],
+        "title": "AnswerOut",
+        "type": "object"
       },
       "AnswerRegionOut": {
         "description": "一道题的答案区（正确答案 + 答案解析）。10e（决策 35）起读 ``question_regions`` 的 ``part = answer``\n（可拖动、``manual`` 永不被重新识别覆盖）；还没有这种行的旧文档回退到 10d 的变体载荷 ``spans``\n（``source = auto_text``），见 ``_answer_regions_by_question``。",
@@ -2138,6 +2258,38 @@
         "title": "ClassUpdateRequest",
         "type": "object"
       },
+      "ConfirmAnswerImageIn": {
+        "additionalProperties": false,
+        "description": "上传票据签发时服务端拼出的 key 原样带回；宽高必须**等于**实际像素（前端按压缩后的画布尺寸声明）。",
+        "properties": {
+          "contentType": {
+            "title": "Contenttype",
+            "type": "string"
+          },
+          "height": {
+            "exclusiveMinimum": 0.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "width": {
+            "exclusiveMinimum": 0.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "contentType",
+          "width",
+          "height"
+        ],
+        "title": "ConfirmAnswerImageIn",
+        "type": "object"
+      },
       "ConfirmOriginalUploadRequest": {
         "additionalProperties": false,
         "description": "``POST /documents/{id}/confirm-upload`` 的请求体。\n\n``key`` 是上传票据签发时服务端拼出的 ``documents/{id}/original/source.pdf``\n（``jianti_domains.storage_keys.original_key``），客户端原样带回来——不是自己构造的，\n也不是\"声明\"给服务端一个新 key。服务端只把它解析、校验归属、核对对象真的落地。",
@@ -3677,6 +3829,24 @@
         "title": "IntegrityFailureOut",
         "type": "object"
       },
+      "KeyPointOut": {
+        "properties": {
+          "earned": {
+            "title": "Earned",
+            "type": "boolean"
+          },
+          "point": {
+            "title": "Point",
+            "type": "string"
+          }
+        },
+        "required": [
+          "point",
+          "earned"
+        ],
+        "title": "KeyPointOut",
+        "type": "object"
+      },
       "LinkStudentAccountRequest": {
         "additionalProperties": false,
         "description": "``userId: null`` 解除关联，非空则关联到该账号（须为本租户 ``role=student`` 且未关联\n\n其他学生行）。",
@@ -5025,6 +5195,310 @@
         "title": "MoveQuestionsResult",
         "type": "object"
       },
+      "MyAssignmentOut": {
+        "properties": {
+          "answerMode": {
+            "$ref": "#/components/schemas/AnswerMode"
+          },
+          "assignmentId": {
+            "format": "uuid",
+            "title": "Assignmentid",
+            "type": "string"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "maxScore": {
+            "title": "Maxscore",
+            "type": "number"
+          },
+          "pastDue": {
+            "title": "Pastdue",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "assigned",
+              "in_progress",
+              "grading",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submissionId": {
+            "format": "uuid",
+            "title": "Submissionid",
+            "type": "string"
+          },
+          "submittedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submittedat"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "totalScore": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalscore"
+          }
+        },
+        "required": [
+          "submissionId",
+          "assignmentId",
+          "title",
+          "dueAt",
+          "answerMode",
+          "status",
+          "totalScore",
+          "maxScore",
+          "submittedAt",
+          "closed",
+          "pastDue"
+        ],
+        "title": "MyAssignmentOut",
+        "type": "object"
+      },
+      "MyResultItemOut": {
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/AnswerOut"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "keyPoints": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KeyPointOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keypoints"
+          },
+          "maxScore": {
+            "title": "Maxscore",
+            "type": "number"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "question": {
+            "$ref": "#/components/schemas/ResultQuestionOut"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "questionId",
+          "position",
+          "maxScore",
+          "question",
+          "answer",
+          "score",
+          "comment",
+          "keyPoints"
+        ],
+        "title": "MyResultItemOut",
+        "type": "object"
+      },
+      "MyResultOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyResultItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "maxScore": {
+            "title": "Maxscore",
+            "type": "number"
+          },
+          "teacherComment": {
+            "title": "Teachercomment",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "totalScore": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalscore"
+          }
+        },
+        "required": [
+          "title",
+          "totalScore",
+          "maxScore",
+          "teacherComment",
+          "items"
+        ],
+        "title": "MyResultOut",
+        "type": "object"
+      },
+      "MySubmissionItemOut": {
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/AnswerOut"
+          },
+          "maxScore": {
+            "title": "Maxscore",
+            "type": "number"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "question": {
+            "$ref": "#/components/schemas/jianti_api__student_schemas__StudentQuestionOut"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "position",
+          "maxScore",
+          "question",
+          "answer"
+        ],
+        "title": "MySubmissionItemOut",
+        "type": "object"
+      },
+      "MySubmissionOut": {
+        "properties": {
+          "answerMode": {
+            "$ref": "#/components/schemas/AnswerMode"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MySubmissionItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pastDue": {
+            "title": "Pastdue",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "assigned",
+              "in_progress",
+              "grading",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "title",
+          "answerMode",
+          "dueAt",
+          "pastDue",
+          "closed",
+          "items"
+        ],
+        "title": "MySubmissionOut",
+        "type": "object"
+      },
       "Page_AssignmentSummaryOut_": {
         "properties": {
           "items": {
@@ -6169,7 +6643,7 @@
             "type": "integer"
           },
           "question": {
-            "$ref": "#/components/schemas/StudentQuestionOut"
+            "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentQuestionOut"
           },
           "questionId": {
             "format": "uuid",
@@ -8447,6 +8921,80 @@
         "title": "RepriceResultOut",
         "type": "object"
       },
+      "ResultQuestionOut": {
+        "description": "成绩页的题目（发布之后）：多出标准答案与解析；无标准答案的题 ``answer`` 为 ``null``。",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/jianti_api__student_schemas__StudentAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/jianti_api__student_schemas__StudentMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/StudentOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "number",
+          "type",
+          "stem",
+          "options",
+          "assets",
+          "material",
+          "answer",
+          "analysis"
+        ],
+        "title": "ResultQuestionOut",
+        "type": "object"
+      },
       "ReviewDiagnosticOut": {
         "description": "审核台「漏题检查」的一条（docs/rebuild/10d §1.3）。前端按 ``kind`` 组织文案，``text`` 是证据原文。",
         "properties": {
@@ -8589,6 +9137,39 @@
           "imageUrl"
         ],
         "title": "ReviewPageOut",
+        "type": "object"
+      },
+      "SaveAnswersIn": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerDraftIn"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Answers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answers"
+        ],
+        "title": "SaveAnswersIn",
+        "type": "object"
+      },
+      "SaveAnswersOut": {
+        "properties": {
+          "savedAt": {
+            "format": "date-time",
+            "title": "Savedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "savedAt"
+        ],
+        "title": "SaveAnswersOut",
         "type": "object"
       },
       "SectionGapOut": {
@@ -8999,59 +9580,6 @@
         "title": "StudentAccountOut",
         "type": "object"
       },
-      "StudentAssetOut": {
-        "properties": {
-          "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Height"
-          },
-          "optionKey": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Optionkey"
-          },
-          "role": {
-            "$ref": "#/components/schemas/AssetRole"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          },
-          "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Width"
-          }
-        },
-        "required": [
-          "role",
-          "optionKey",
-          "url",
-          "width",
-          "height"
-        ],
-        "title": "StudentAssetOut",
-        "type": "object"
-      },
       "StudentMaterialAssetOut": {
         "properties": {
           "height": {
@@ -9089,39 +9617,6 @@
         "title": "StudentMaterialAssetOut",
         "type": "object"
       },
-      "StudentMaterialOut": {
-        "properties": {
-          "assets": {
-            "items": {
-              "$ref": "#/components/schemas/StudentMaterialAssetOut"
-            },
-            "title": "Assets",
-            "type": "array"
-          },
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "content",
-          "assets"
-        ],
-        "title": "StudentMaterialOut",
-        "type": "object"
-      },
       "StudentOptionOut": {
         "properties": {
           "content": {
@@ -9138,56 +9633,6 @@
           "content"
         ],
         "title": "StudentOptionOut",
-        "type": "object"
-      },
-      "StudentQuestionOut": {
-        "description": "学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。",
-        "properties": {
-          "assets": {
-            "items": {
-              "$ref": "#/components/schemas/StudentAssetOut"
-            },
-            "title": "Assets",
-            "type": "array"
-          },
-          "material": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/StudentMaterialOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "number": {
-            "title": "Number",
-            "type": "string"
-          },
-          "options": {
-            "items": {
-              "$ref": "#/components/schemas/StudentOptionOut"
-            },
-            "title": "Options",
-            "type": "array"
-          },
-          "stem": {
-            "title": "Stem",
-            "type": "string"
-          },
-          "type": {
-            "$ref": "#/components/schemas/QuestionType"
-          }
-        },
-        "required": [
-          "number",
-          "type",
-          "stem",
-          "options",
-          "assets",
-          "material"
-        ],
-        "title": "StudentQuestionOut",
         "type": "object"
       },
       "StudentRevealedQuestionOut": {
@@ -9217,7 +9662,7 @@
           },
           "assets": {
             "items": {
-              "$ref": "#/components/schemas/StudentAssetOut"
+              "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentAssetOut"
             },
             "title": "Assets",
             "type": "array"
@@ -9225,7 +9670,7 @@
           "material": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/StudentMaterialOut"
+                "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentMaterialOut"
               },
               {
                 "type": "null"
@@ -9262,6 +9707,35 @@
           "analysis"
         ],
         "title": "StudentRevealedQuestionOut",
+        "type": "object"
+      },
+      "SubmitResultOut": {
+        "properties": {
+          "autoScoredCount": {
+            "title": "Autoscoredcount",
+            "type": "integer"
+          },
+          "pendingCount": {
+            "title": "Pendingcount",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "assigned",
+              "in_progress",
+              "grading",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "autoScoredCount",
+          "pendingCount"
+        ],
+        "title": "SubmitResultOut",
         "type": "object"
       },
       "TagOut": {
@@ -10863,6 +11337,286 @@
           "items"
         ],
         "title": "ModelProfileListOut",
+        "type": "object"
+      },
+      "jianti_api__student_learning_schemas__StudentAssetOut": {
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "role",
+          "optionKey",
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "StudentAssetOut",
+        "type": "object"
+      },
+      "jianti_api__student_learning_schemas__StudentMaterialOut": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/StudentMaterialAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "assets"
+        ],
+        "title": "StudentMaterialOut",
+        "type": "object"
+      },
+      "jianti_api__student_learning_schemas__StudentQuestionOut": {
+        "description": "学生作答 / 练习视图（§4.1）：没有答案、解析、``answerStatus`` 与答案图。",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/jianti_api__student_learning_schemas__StudentMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/StudentOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "number",
+          "type",
+          "stem",
+          "options",
+          "assets",
+          "material"
+        ],
+        "title": "StudentQuestionOut",
+        "type": "object"
+      },
+      "jianti_api__student_schemas__StudentAssetOut": {
+        "description": "作答视图里只有 ``question``/``option`` 两种；成绩页（``ResultQuestionOut``）还可能有 ``answer``。",
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "optionKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionkey"
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssetRole"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "role",
+          "optionKey",
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "StudentAssetOut",
+        "type": "object"
+      },
+      "jianti_api__student_schemas__StudentMaterialOut": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/StudentMaterialAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "assets"
+        ],
+        "title": "StudentMaterialOut",
+        "type": "object"
+      },
+      "jianti_api__student_schemas__StudentQuestionOut": {
+        "description": "作答视图的题目：**不含** ``answer``/``analysis``/``answerStatus``/答案图（§4.1）。",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/jianti_api__student_schemas__StudentAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/jianti_api__student_schemas__StudentMaterialOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/StudentOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "number",
+          "type",
+          "stem",
+          "options",
+          "assets",
+          "material"
+        ],
+        "title": "StudentQuestionOut",
         "type": "object"
       }
     }
@@ -14716,7 +15470,7 @@
     },
     "/files/upload-url": {
       "post": {
-        "description": "本阶段的鉴权只到\"这个文档/提交属于我的租户，且我确实是这个提交的学生本人\"——\n\n``jianti_api.files_acl.authorize_key`` 的谓词。更细的\"这个用途我这个角色能不能用\"\n（比如学生不该能签发 ``purpose=original`` 的票据）留给 10/13 阶段真正的上传流程\n在自己的业务端点上用 ``require(action)`` 补上；这个端点是共享原语，不预设调用者。",
+        "description": "两道门：\n\n1. **角色门**（docs/plan/13 §4.1「上传票据（改）」）：学生只许申请 ``purpose=submission``（答题卡照片），\n   非学生不许申请 ``purpose=submission``——照片只由学生本人上传。不满足一律 404（同全系统「无权与不存在\n   同一响应」）。\n2. **对象门**：``jianti_api.files_acl.authorize_key``——文档属于本租户；提交是我自己的，且可写\n   （作业进行中、未过截止时间、还没交卷，否则 409 ``assignment_closed``/``assignment_past_due``/\n   ``resource_not_writable``）。",
         "operationId": "createUploadTicket",
         "parameters": [
           {
@@ -19677,6 +20431,77 @@
         ]
       }
     },
+    "/student/assignments": {
+      "get": {
+        "description": "只含自己的提交；没关联学生档案返回空列表。分数只在 ``published`` 时给（R1）。",
+        "operationId": "listMyAssignments",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MyAssignmentOut"
+                  },
+                  "title": "Response Listmyassignments",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "我的作业（按截止时间升序，没有截止时间的排后）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
     "/student/mistakes": {
       "get": {
         "description": "题目带答案与解析（学生此刻已经看过得分）。``practicable`` 为假的错题（来自教师私人题、\n无标准答案、解答题……）只能在这里看，不能进「错题重做」。没关联学生档案返回空列表。",
@@ -20277,6 +21102,592 @@
           }
         },
         "summary": "交练习：选择题与填空自动判，判不出的填空看标准答案自判",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/submissions/{submission_id}": {
+      "get": {
+        "description": "题目经白名单剥离（没有答案、解析、答案图），题图与作答照片签成 300 秒的 URL。",
+        "operationId": "getMySubmission",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySubmissionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "作答视图（题目已剥离答案与解析）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/submissions/{submission_id}/answers": {
+      "put": {
+        "description": "每题的 ``choiceKeys``/``text`` 没给就不改、给 ``null``/空值就清空。\n\n关闭 409 ``assignment_closed``、过期 409 ``assignment_past_due``、已交卷 409 ``resource_not_writable``；\n拍照作答的作业存点选 / 文字 422 ``validation_failed``；题不在这份作业里、选项不存在、\n单选多于一个选项 422。",
+        "operationId": "saveMyAnswers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAnswersIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveAnswersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "保存作答草稿（只写变了的题）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/submissions/{submission_id}/answers/{question_id}/images": {
+      "delete": {
+        "description": "只去掉引用（没附过就原样返回，幂等）；对象由 ``jianti-admin gc-objects`` 回收。可写判定同保存草稿。",
+        "operationId": "removeAnswerImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "去掉一张作答照片",
+        "tags": [
+          "student"
+        ]
+      },
+      "post": {
+        "description": "照 ``confirmPageUpload``：key 必须是这份提交、这道题的作答照片（否则 422 ``invalid_storage_key``）。\n\n对象 ``stat`` 不到 409 ``upload_not_completed``；超过 10 MB 413、不是图片 / 格式与声明不符 /\n宽高与声明不符 422——这几种都会先删掉对象。在线作答的作业 422 ``validation_failed``；\n第 4 张 422 ``answer_image_limit``。\n同一个 key 重复确认幂等。",
+        "operationId": "confirmAnswerImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAnswerImageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "确认一张作答照片的上传（每题最多 3 张）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/submissions/{submission_id}/result": {
+      "get": {
+        "description": "没发布一律 404（与别人的 / 不存在的提交同一个响应）。含标准答案、解析、每题得分与评语；\n无标准答案的题不含答案。",
+        "operationId": "getMyResult",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "我的成绩（教师发布后可见）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/submissions/{submission_id}/start": {
+      "post": {
+        "description": "``assigned → in_progress`` 并记下 ``startedAt``；已经开始 / 已交卷的原样返回作答视图。\n还没开始的作业已关闭或已过截止时间 → 409（``assignment_closed`` / ``assignment_past_due``）。",
+        "operationId": "startMySubmission",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySubmissionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "开始作答（未开始 → 作答中，幂等）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/submissions/{submission_id}/submit": {
+      "post": {
+        "description": "不强制每题都答（空白按 0 分处理，R11）。重复交卷 409 ``resource_not_writable``；关闭 / 过期 409。",
+        "operationId": "submitMySubmission",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "交卷：客观题立即判分，其余题进入自动给分",
         "tags": [
           "student"
         ]

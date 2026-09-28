@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.db.enums import SubmissionStatus
 from jianti_adapters.db.models.ingestion import Document
-from jianti_adapters.db.models.teaching import Student, Submission
+from jianti_adapters.db.models.teaching import Assignment, Student, Submission, SubmissionAnswer
+from jianti_adapters.teaching.students import taught_class_ids
 from jianti_core.errors import NotFoundError, ResourceNotWritableError
+from jianti_core.time import now
 from jianti_core.types import Role, TenantContext
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import (
@@ -32,11 +34,10 @@ from jianti_domains.storage_keys import (
     SubmissionKey,
     bucket_for,
     parse_key,
+    submission_image_key,
 )
-
-#: 提交处于这两个状态时学生还能继续上传答题卡照片——交卷（``submitted`` 及之后）就不能再写
-#: （docs/plan/13 R1 的学生可写状态）。
-_SUBMISSION_WRITABLE_STATUSES = frozenset({SubmissionStatus.ASSIGNED, SubmissionStatus.IN_PROGRESS})
+from jianti_domains.teaching.access import can_grade_submission
+from jianti_domains.teaching.submission_state import ensure_student_can_write
 
 
 async def authorize_key(
@@ -44,8 +45,9 @@ async def authorize_key(
 ) -> Bucket:
     """校验通过时返回该对象归属的桶（判定本身来自同一次归属行读取，不是拍脑袋的规则）；
 
-    不通过时抛 ``NotFoundError``（跨租户/不存在）或 ``ResourceNotWritableError``
-    （资源存在但当前状态不允许写入）。
+    不通过时抛 ``NotFoundError``（跨租户/不存在/无权）或 ``ResourceNotWritableError``
+    （资源存在但当前状态不允许写入；答题卡照片的写还可能是 ``AssignmentClosedError``/
+    ``AssignmentPastDueError``）。
     """
     if isinstance(parsed, DocumentKey):
         return await _authorize_document_key(session, ctx, parsed, write=write)
@@ -55,6 +57,11 @@ async def authorize_key(
 async def _authorize_document_key(
     session: AsyncSession, ctx: TenantContext, parsed: DocumentKey, *, write: bool
 ) -> Bucket:
+    if ctx.role is Role.STUDENT:
+        # R18：学生无权读写 ``documents/`` 前缀（原卷带答案、页图、题图、答案图）。学生看题图只走服务端
+        # 按提交归属签好的 URL（``sign_snapshot_assets``）；作答视图的题图 URL 里带着 documentId，而原卷
+        # key 是固定路径——这里不拦，学生就能在发布前拿 ``/files/url`` 签出整份带答案的原卷。
+        raise NotFoundError()
     document = (
         await session.execute(
             select(Document).where(
@@ -74,28 +81,84 @@ async def _authorize_document_key(
 async def _authorize_submission_key(
     session: AsyncSession, ctx: TenantContext, parsed: SubmissionKey, *, write: bool
 ) -> Bucket:
+    """答题卡照片（docs/plan/13 R13/R21）：
+
+    - **学生**：只能碰自己的提交；写（申请上传票据）还要求提交可写——作业关闭 409 ``assignment_closed``、
+      过期 409 ``assignment_past_due``、已交卷 409 ``resource_not_writable``（``ensure_student_can_write``，
+      与保存草稿 / 确认照片同一个判定、同一个顺序）。
+    - **教师**：只能**读**自己任教（``class_teachers``）班级的提交；写一律 404（照片只由学生本人上传）。
+    - 其余角色（学校管理员本阶段不开放答卷，R21）一律 404。
+    """
     row = (
         await session.execute(
-            select(Submission.status, Student.user_id)
+            select(
+                Submission.status,
+                Submission.class_id,
+                Student.user_id,
+                Assignment.status,
+                Assignment.due_at,
+            )
             .join(Student, Student.id == Submission.student_id)
+            # 外连接：读路径只看提交与学生的归属，不因为作业行缺失（纯测试数据）就变成 404；
+            # 写路径下面单独要求作业存在。
+            .outerjoin(Assignment, Assignment.id == Submission.assignment_id)
             .where(Submission.id == parsed.submission_id, Submission.tenant_id == ctx.tenant_id)
         )
     ).first()
     if row is None:
         raise NotFoundError()
-    status, student_user_id = row
+    status, class_id, student_user_id, assignment_status, due_at = row
 
-    if ctx.role is Role.STUDENT and student_user_id != ctx.user_id:
-        # 这是 deps.py 文档字符串里点名"留给各领域端点自己做"的资源级判断：粗粒度
-        # require(action) 只挡到"学生能不能作答"，挡不到"这份提交是不是他自己的"。
+    if ctx.role is Role.STUDENT:
+        if student_user_id != ctx.user_id:
+            # 这是 deps.py 文档字符串里点名"留给各领域端点自己做"的资源级判断：粗粒度
+            # require(action) 只挡到"学生能不能作答"，挡不到"这份提交是不是他自己的"。
+            raise NotFoundError()
+        if write:
+            if assignment_status is None:
+                raise NotFoundError()
+            ensure_student_can_write(
+                status=status, assignment_status=assignment_status, due_at=_aware(due_at), now=now()
+            )
+            await _ensure_slot_free(session, parsed)
+        return bucket_for(parsed, tenant_id=ctx.tenant_id)
+
+    if write or not can_grade_submission(
+        ctx, taught_class_ids=await taught_class_ids(session, ctx), class_id=class_id
+    ):
         raise NotFoundError()
-    if write and status not in _SUBMISSION_WRITABLE_STATUSES:
-        raise ResourceNotWritableError("作业已批改，不能再修改作答")
     return bucket_for(parsed, tenant_id=ctx.tenant_id)
 
 
+def _aware(value: datetime | None) -> datetime | None:
+    """PostgreSQL 返回带时区的时间；测试用的 SQLite 返回 naive 的（存的是 UTC）。"""
+    return value if value is None or value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def _ensure_slot_free(session: AsyncSession, parsed: SubmissionKey) -> None:
+    """已经挂在作答上的照片槽位不再签写票据（409 ``resource_not_writable``）：槽位 key 是固定的
+    （``submissions/{sid}/{qid}/{n}``），重签一张就能在不经确认（像素 / 格式 / 尺寸校验）的情况下把已确认的
+    照片悄悄换掉。要换图先删除再传。确认端点在「已挂上 → 幂等返回」之后才调这里，不受影响。
+    """
+    image_keys = (
+        await session.execute(
+            select(SubmissionAnswer.image_keys).where(
+                SubmissionAnswer.submission_id == parsed.submission_id,
+                SubmissionAnswer.question_id == parsed.question_id,
+            )
+        )
+    ).scalar_one_or_none()
+    key = submission_image_key(parsed.submission_id, parsed.question_id, parsed.index, parsed.extension)
+    if image_keys and key in image_keys:
+        raise ResourceNotWritableError("这张照片已经提交，请先删除再重新上传")
+
+
 async def _authorize_document_reads(
-    session: AsyncSession, *, tenant_id: UUID, parsed: Mapping[str, DocumentKey]
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    parsed: Mapping[str, DocumentKey],
+    role: Role | None = None,
 ) -> dict[str, Bucket]:
     """一批 ``DocumentKey`` 的读授权：**一条**查询核对它们引用的文档都属于本租户（任一不属于 → 404）。
 
@@ -106,6 +169,8 @@ async def _authorize_document_reads(
     document_ids = {key.document_id for key in parsed.values()}
     if not document_ids:
         return {}
+    if role is Role.STUDENT:
+        raise NotFoundError()  # 同 ``_authorize_document_key``：学生无权读 ``documents/`` 前缀（R18）
     found = set(
         (
             await session.execute(
@@ -163,6 +228,7 @@ async def sign_download_urls(
         session,
         tenant_id=ctx.tenant_id,
         parsed={key: value for key, value in parsed.items() if isinstance(value, DocumentKey)},
+        role=ctx.role,
     )
     for key, value in parsed.items():
         if not isinstance(value, DocumentKey):
