@@ -49,6 +49,42 @@ def test_all_14_doc_codes_are_covered() -> None:
     assert len(_DOC_CODE_TABLE) == 14
 
 
+# docs/plan/13 §4.3：13 阶段（学生端·作业闭环）新增的 8 个错误码——code / status / retryable 照抄冻结接口。
+_STAGE13_CODE_TABLE: dict[str, tuple[type[JiantiError], int, bool]] = {
+    "assignment_past_due": (errors_module.AssignmentPastDueError, 409, False),
+    "assignment_missing_answers": (errors_module.AssignmentMissingAnswersError, 409, False),
+    "answer_image_limit": (errors_module.AnswerImageLimitError, 422, False),
+    "student_not_linked": (errors_module.StudentNotLinkedError, 404, False),
+    "student_account_linked": (errors_module.StudentAccountLinkedError, 409, False),
+    "practice_no_questions": (errors_module.PracticeNoQuestionsError, 422, False),
+    "grading_output_invalid": (errors_module.GradingOutputInvalidError, 502, True),
+    "assignment_code_exhausted": (errors_module.AssignmentCodeExhaustedError, 503, True),
+}
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"), _STAGE13_CODE_TABLE.items(), ids=list(_STAGE13_CODE_TABLE)
+)
+def test_stage13_error_code_maps_to_expected_class_status_and_retryable(
+    code: str, expected: tuple[type[JiantiError], int, bool]
+) -> None:
+    cls, status, retryable = expected
+    assert cls.code == code
+    assert cls.status == status
+    assert cls.retryable is retryable
+
+
+def test_assignment_missing_answers_carries_count_in_extra() -> None:
+    """``extra.missingAnswerCount`` 是布置确认框的数据来源（响应层把键转成 camelCase）。"""
+    exc = errors_module.AssignmentMissingAnswersError(missing_answer_count=2)
+    assert exc.extra == {"missing_answer_count": 2}
+
+
+def test_student_not_linked_is_a_not_found() -> None:
+    """学生端「还没关联学生档案」对单个资源就是 404——前端按 code 区分提示，状态码与越权同一档。"""
+    assert issubclass(errors_module.StudentNotLinkedError, errors_module.NotFoundError)
+
+
 def test_model_error_family_is_retryable() -> None:
     assert errors_module.ModelError.retryable is True
     assert errors_module.ModelTimeoutError.retryable is True

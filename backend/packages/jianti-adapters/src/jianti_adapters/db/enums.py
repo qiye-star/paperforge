@@ -16,25 +16,31 @@ from enum import StrEnum
 
 from jianti_domains.billing.quota import QuotaOnExceed as QuotaOnExceed
 from jianti_domains.billing.quota import QuotaPeriod as QuotaPeriod
+from jianti_domains.enums import AnswerMode as AnswerMode
 from jianti_domains.enums import AnswerSource as AnswerSource
 from jianti_domains.enums import AnswerStatus as AnswerStatus
 from jianti_domains.enums import AssetKind as AssetKind
 from jianti_domains.enums import AssetRole as AssetRole
 from jianti_domains.enums import AssetSource as AssetSource
+from jianti_domains.enums import AssignmentStatus as AssignmentStatus
 from jianti_domains.enums import ContentKind as ContentKind
 from jianti_domains.enums import DocumentJobStatus as DocumentJobStatus
 from jianti_domains.enums import DocumentStatus as DocumentStatus
 from jianti_domains.enums import ExtractionAgreement as ExtractionAgreement
 from jianti_domains.enums import ExtractionRunStatus as ExtractionRunStatus
 from jianti_domains.enums import ExtractionVariantSource as ExtractionVariantSource
+from jianti_domains.enums import GradedBy as GradedBy
 from jianti_domains.enums import LooseImageReason as LooseImageReason
 from jianti_domains.enums import LooseImageStatus as LooseImageStatus
 from jianti_domains.enums import MaterialOrigin as MaterialOrigin
+from jianti_domains.enums import MistakeSource as MistakeSource
+from jianti_domains.enums import PracticeMode as PracticeMode
 from jianti_domains.enums import QuestionStatus as QuestionStatus
 from jianti_domains.enums import QuestionType as QuestionType
 from jianti_domains.enums import QuestionVisibility as QuestionVisibility
 from jianti_domains.enums import RegionPart as RegionPart
 from jianti_domains.enums import RegionSource as RegionSource
+from jianti_domains.enums import SubmissionStatus as SubmissionStatus
 from jianti_domains.enums import TagSource as TagSource
 from jianti_domains.enums import VariationCandidateStatus as VariationCandidateStatus
 from jianti_domains.enums import VariationDiagramMode as VariationDiagramMode
@@ -107,44 +113,14 @@ class PaperTemplateKind(StrEnum):
 
 
 # ── teaching ────────────────────────────────────────────────────────────
+#
+# AssignmentStatus / AnswerMode / SubmissionStatus / GradedBy / MistakeSource / PracticeMode
+# 在 docs/plan/13 上提到 jianti_domains.enums（teaching/ 的规则层要引用），文件顶部 re-export。
 class ClassTeacherRole(StrEnum):
     """docs/rebuild/04 新增 class_teachers（多教师任教同一班级）。"""
 
     LEAD = "lead"
     ASSISTANT = "assistant"
-
-
-class AssignmentStatus(StrEnum):
-    """lib/school-workflow.ts 实测取值（draft/active/closed）。"""
-
-    DRAFT = "draft"
-    ACTIVE = "active"
-    CLOSED = "closed"
-
-
-class AnswerMode(StrEnum):
-    """docs/rebuild/04 §2.5 新增字段，对应决策 5 的四选项之三（在线作答/拍照上传/两者）。"""
-
-    ONLINE = "online"
-    PHOTO = "photo"
-    BOTH = "both"
-
-
-class SubmissionStatus(StrEnum):
-    """lib/school-workflow.ts 实测 assigned/graded；submitted 是本阶段为决策 5 的在线作答/
-    拍照上传新增的中间态（学生已交、AI/教师尚未评分），13 阶段可能进一步扩展。"""
-
-    ASSIGNED = "assigned"
-    SUBMITTED = "submitted"
-    GRADED = "graded"
-
-
-class GradedBy(StrEnum):
-    """docs/rebuild/04 §2.5 新增字段：谁给的这个分数。"""
-
-    AUTO = "auto"
-    AI = "ai"
-    TEACHER = "teacher"
 
 
 # ── billing ─────────────────────────────────────────────────────────────

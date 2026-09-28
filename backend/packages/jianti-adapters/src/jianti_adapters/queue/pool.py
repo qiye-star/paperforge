@@ -126,6 +126,12 @@ class ArqTaskQueue:
         job = await enqueue_extraction_signal(self._pool, document_id, delay_seconds=delay_seconds)
         return job is not None
 
+    async def enqueue_grading(self, *, tenant_id: UUID, run_id: UUID) -> bool:
+        """``TaskQueuePort.enqueue_grading`` 的占位：签名先随协议落地（docs/plan/13 Task 1），
+        真正的 ``enqueue_grading_signal``（``jianti:grade`` 队列）由 Task 6a 补实。
+        """
+        raise NotImplementedError("enqueue_grading 由 docs/plan/13 Task 6a 实现")
+
 
 #: arq 0.28.0 真实使用的三个 key 前缀——对着 ``.venv`` 里的 ``arq/constants.py`` 核实过
 #: （``job_key_prefix``/``in_progress_key_prefix``/``result_key_prefix``），不是从文档抄

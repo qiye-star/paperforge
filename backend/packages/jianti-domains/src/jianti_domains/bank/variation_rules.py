@@ -24,13 +24,14 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from jianti_domains.bank.diagrams import DiagramError, parse_question_diagram
-from jianti_domains.bank.text_rules import FIGURE_REFERENCE, balanced_math, js_length
+from jianti_domains.bank.text_rules import FIGURE_REFERENCE, balanced_math
+from jianti_domains.json_output import bounded_text as shared_bounded_text
+from jianti_domains.json_output import strip_fence
 from jianti_domains.text_compare import normalize_text
 
 #: 规格 §2.2 + 全局约束的长度上限（旧 lib/question-variations.ts 逐个字面量）。
@@ -49,10 +50,6 @@ MAX_ISSUES = 5
 REVIEW_PASS_SCORE = 75
 
 _DEFAULT_CHANGE_NOTE = "调整题目条件与设问方式"
-#: 孤立代理项（不成对的 U+D800–U+DFFF）：``text_rules.js_length`` 用 ``surrogatepass`` 故意放行
-#: 它们参与计数（JS ``String.length`` 对孤立代理项一样宽容），但落库字段仍要拒绝——UTF-8 无法
-#: 编码孤立代理项，放它们过关会在持久化时才崩溃。与空字节一样，在 ``bounded_text`` 里当无效字符处理。
-_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class VariationRuleError(Exception):
@@ -66,31 +63,35 @@ class VariationRuleError(Exception):
 
 
 def bounded_text(value: object, limit: int, *, required: bool = False) -> str:
-    """旧 ``boundedText``：非字符串一律视为空串；必填校验、长度上限（``js_length``）、空字节、
-    孤立代理项一起查。孤立代理项是本移植特有的加固（旧 JS 字符串本就不可能出现孤立代理项，
-    这里的输入是 ``json.loads`` 解出来的 Python ``str``，模型输出可能带 ``\\ud800`` 这类值——
-    ``js_length`` 用 ``surrogatepass`` 放行它们参与计数，但它们不是合法字符，落库前必须挡住。
+    """旧 ``boundedText``：非字符串一律视为空串；必填校验、长度上限（UTF-16 码元，同 ``js_length``）、
+    空字节、孤立代理项一起查——规则本体在 ``jianti_domains.json_output.bounded_text``（docs/plan/13 R4 上提），
+    这里只把它的「无效」翻译成变式自己的 ``field_invalid``。孤立代理项是本移植特有的加固（旧 JS 字符串
+    本就不可能出现孤立代理项，这里的输入是 ``json.loads`` 解出来的 Python ``str``，模型输出可能带
+    ``\\ud800`` 这类值，落库前必须挡住）。
     """
-    text = value.strip() if isinstance(value, str) else ""
-    if (required and not text) or js_length(text) > limit or "\x00" in text or _LONE_SURROGATE.search(text):
+    text = shared_bounded_text(value, limit, required=required)
+    if text is None:
         raise VariationRuleError("field_invalid", "变式题字段不完整、包含无效字符或长度超限")
     return text
 
 
-def _strip_fence(content: str) -> str:
-    """剥掉可能包裹 JSON 的 ```/```json 代码围栏（旧实现对模型输出的容错）。"""
-    return re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", content.strip(), flags=re.IGNORECASE))
+#: 去围栏回导出自 ``jianti_domains.json_output``（docs/plan/13 R4），名字保留下划线前缀——
+#: 本模块与测试沿用旧名。
+_strip_fence = strip_fence
 
 
 def _parse_json_object(content: str, *, invalid_message: str) -> dict[str, Any] | None:
-    stripped = _strip_fence(content)
+    """顶层对象 → dict；顶层不是对象 → ``None``（由调用方按「字段缺失」处理）；解析失败 → ``invalid_json``。
+
+    共享的 ``json_output.parse_json_object`` 把「解析失败」与「不是对象」都收成 ``None``；变式要把前者
+    单独报成 ``invalid_json``，所以这里先用同一个 ``strip_fence`` 自己解析一次。旧 JS
+    ``try { JSON.parse(...) } catch { throw ... }`` 把**任何**解析失败都收成同一个 invalid_json；
+    `json.loads` 在数字字面量超过 4300 位时抛纯 `ValueError`，深度嵌套时抛 `RecursionError`，两者都不是
+    `JSONDecodeError` 子类，裸接只会让它们冒出去变成未分类的 500，而不是 Task 5 `_rules_or_reject`
+    能识别的 422 variation_rejected。
+    """
     try:
-        parsed = json.loads(stripped)
-    # 旧 JS `try { JSON.parse(...) } catch { throw ... }` 把**任何**解析失败都收成同一个
-    # invalid_json；`json.JSONDecodeError` 只覆盖语法错误——`json.loads` 在数字字面量超过
-    # 4300 位（Python 整数-字符串转换的位数上限）时抛纯 `ValueError`，深度嵌套时抛
-    # `RecursionError`，两者都不是 `JSONDecodeError` 子类，裸接只会让它们冒出去变成未分类的
-    # 500，而不是 Task 5 `_rules_or_reject` 能识别的 422 variation_rejected。
+        parsed = json.loads(_strip_fence(content))
     except (ValueError, RecursionError) as err:
         raise VariationRuleError("invalid_json", invalid_message) from err
     return parsed if isinstance(parsed, dict) else None

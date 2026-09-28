@@ -246,3 +246,11 @@ class TaskQueuePort(Protocol):
         无需重复入队）。
         """
         ...
+
+    async def enqueue_grading(self, *, tenant_id: UUID, run_id: UUID) -> bool:
+        """入队一次批改任务信号（docs/plan/13 R6：队列 ``jianti:grade``，job id ``grade:{run_id}``）。
+
+        返回值语义同 ``enqueue_extraction``：``False`` 只表示同一运行的信号已在队列里，不是失败——
+        真正的派发由 ``grading_runs`` 的租约状态机与周期性 ``grading_dispatch_tick`` 兜底。
+        """
+        ...

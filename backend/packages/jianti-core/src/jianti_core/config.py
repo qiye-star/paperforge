@@ -128,6 +128,17 @@ class Settings(BaseSettings):
     #: docs/rebuild/10d §四（决策 27）：识题成功后是否再跑一次「学科判定 + 标签分类」纯文本调用。
     #: 失败不影响识题结果；关掉即回滚到「节学科只来自路径 A、题目没有自动标签」。
     extraction_classification_enabled: bool = True
+    #: docs/plan/13 R6：批改队列（``jianti:grade``、独立 worker 服务 ``grading-worker``）的六个参数，
+    #: 与识题队列各自独立——批改失败不暂停识题。默认并发 4 是新租户
+    #: ``tenant_settings.grading_concurrency`` 的初值；单题批改是一次小请求，
+    #: 租约 120 秒 / 心跳 30 秒足够；连续 3 次运行失败熔断本租户批改队列；
+    #: 关闭等待必须严格小于 compose 的 ``stop_grace_period: 120s``（与识题同一条约束）。
+    grading_default_concurrency: int = 4
+    grading_lease_seconds: int = 120
+    grading_heartbeat_seconds: int = 30
+    grading_circuit_threshold: int = 3
+    grading_worker_max_jobs: int = 4
+    grading_shutdown_wait_seconds: int = 100
 
 
 settings = Settings()

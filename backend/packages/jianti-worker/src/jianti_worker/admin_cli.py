@@ -98,9 +98,12 @@ from jianti_adapters.admin.seed_demo import (
     DEMO_ROLES,
     TENANT_HOME_NAME,
     ensure_demo_account,
+    ensure_demo_student,
     ensure_demo_tenants,
+    ensure_school_mode,
 )
 from jianti_adapters.admin.seed_tag_catalog import preset_catalog_rows, seed_tag_catalog
+from jianti_adapters.db.enums import MembershipRole
 from jianti_adapters.db.models.ingestion import Document, DocumentJob
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.ingestion.classification_repository import SqlClassificationRepository
@@ -221,6 +224,8 @@ async def _run_seed_demo(casdoor_ids: dict[str, str]) -> int:
         print(f"租户就绪：{', '.join(tenants)}")
 
         home_tenant = tenants[TENANT_HOME_NAME]
+        await ensure_school_mode(session, home_tenant)
+        print(f"[已设置] {home_tenant.name}：teacher_mode=school")
         seeded = 0
         for role in DEMO_ROLES:
             casdoor_id = casdoor_ids.get(role.flag_name)
@@ -230,6 +235,9 @@ async def _run_seed_demo(casdoor_ids: dict[str, str]) -> int:
             user = await ensure_demo_account(session, role, casdoor_id, home_tenant)
             membership = f"member of {home_tenant.name}" if role.membership_role else "no tenant (ops)"
             print(f"[已同步] {role.flag_name} -> user_id={user.id} pool={role.pool.value} {membership}")
+            if role.membership_role is MembershipRole.STUDENT:
+                student = await ensure_demo_student(session, home_tenant, user)
+                print(f"[已关联] 学生档案 {student.student_no}「{student.name}」 -> student_id={student.id}")
             seeded += 1
 
     if seeded == 0:

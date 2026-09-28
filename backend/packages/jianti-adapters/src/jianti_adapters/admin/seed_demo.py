@@ -10,6 +10,11 @@ teacher-demo / student-demo），但 Casdoor 是身份的唯一真相源（docs/
 走过一次 OIDC 登录（或用 backend/scripts/dev_login.py 无头拿一次 token），从 token 的
 ``sub`` claim 里读出真实 casdoor_id，再传给这里。缺了某个 sub 就跳过对应用户，不报错——
 允许每次只补齐手头已经登录过的那几个账号。
+
+13 阶段（docs/plan/13 R19）追加两件事，供作业闭环的 localhost 验收：把 ``示例一中`` 的
+``tenant_settings.teacher_mode`` 设为 ``school``（教师端「作业批改」「班级学生」两个导航只在学校模式下出现，
+而 14 之前没有切换模式的写接口），并给 ``student-demo`` 建一条学生档案（``S0001``「演示学生」）并关联账号——
+学生端的一切查询都经 ``students.user_id`` 解析「当前学生」，没有这条档案学生端就是空的。
 """
 
 from __future__ import annotations
@@ -20,13 +25,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.auth.sync import upsert_user_row
-from jianti_adapters.db.enums import MembershipRole, MembershipStatus, TenantKind, TenantStatus, UserPool
+from jianti_adapters.db.enums import (
+    MembershipRole,
+    MembershipStatus,
+    TeacherMode,
+    TenantKind,
+    TenantStatus,
+    UserPool,
+)
+from jianti_adapters.db.models.billing import TenantSettings
 from jianti_adapters.db.models.identity import Tenant, TenantMember, User
+from jianti_adapters.db.models.teaching import Student
 
 #: 与 deploy/casdoor/init_data.json 的两个 organization 隔离演示保持同名，仅供人类辨认。
 TENANT_HOME_NAME = "示例一中"
 #: 只用来证明跨租户 404——teacher-demo **不会**被挂到这个租户下。
 TENANT_OTHER_NAME = "示例二中"
+#: R19：``student-demo`` 的学生档案。学号是 ``(tenant_id, student_no)`` 唯一键，按它幂等。
+DEMO_STUDENT_NO = "S0001"
+DEMO_STUDENT_NAME = "演示学生"
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,3 +131,37 @@ async def ensure_demo_account(
             )
             await session.flush()
     return user
+
+
+async def ensure_school_mode(session: AsyncSession, tenant: Tenant) -> TenantSettings:
+    """把租户切到学校模式（R19）。没有设置行就建一行（其余列取默认值），有就只改 ``teacher_mode``。"""
+    row = (
+        await session.execute(select(TenantSettings).where(TenantSettings.tenant_id == tenant.id))
+    ).scalar_one_or_none()
+    if row is None:
+        row = TenantSettings(tenant_id=tenant.id, teacher_mode=TeacherMode.SCHOOL)
+        session.add(row)
+    else:
+        row.teacher_mode = TeacherMode.SCHOOL
+    await session.flush()
+    return row
+
+
+async def ensure_demo_student(session: AsyncSession, tenant: Tenant, user: User) -> Student:
+    """``DEMO_STUDENT_NO`` 的学生档案并关联 ``user``（R19）。按学号幂等：已有这一行（比如教师先在花名册里
+    手工建了）就只补关联、不改名字、不新建第二行。
+    """
+    student = (
+        await session.execute(
+            select(Student).where(Student.tenant_id == tenant.id, Student.student_no == DEMO_STUDENT_NO)
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        student = Student(
+            tenant_id=tenant.id, student_no=DEMO_STUDENT_NO, name=DEMO_STUDENT_NAME, user_id=user.id
+        )
+        session.add(student)
+    else:
+        student.user_id = user.id
+    await session.flush()
+    return student

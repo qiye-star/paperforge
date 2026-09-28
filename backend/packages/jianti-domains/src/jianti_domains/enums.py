@@ -263,3 +263,64 @@ class VariationDifficulty(StrEnum):
     SIMILAR = "similar"
     HARDER = "harder"
     MIXED = "mixed"
+
+
+# ── teaching（docs/plan/13 §4.2：从 jianti_adapters.db.enums 上提——teaching/ 的判分、提交状态机、
+# 错题入本都要引用它们，不再只是 ORM 列类型；后两个是本阶段新增）──────────────────────────
+
+
+class AssignmentStatus(StrEnum):
+    """lib/school-workflow.ts 实测取值（draft/active/closed）。"""
+
+    DRAFT = "draft"
+    ACTIVE = "active"
+    CLOSED = "closed"
+
+
+class AnswerMode(StrEnum):
+    """docs/rebuild/04 §2.5 新增字段，对应决策 5 的四选项之三（在线作答/拍照上传/两者）。"""
+
+    ONLINE = "online"
+    PHOTO = "photo"
+    BOTH = "both"
+
+
+class SubmissionStatus(StrEnum):
+    """docs/plan/13 R1：规格的 7 态。旧系统只有 assigned/graded，04 阶段加过一个 submitted；
+    ``graded`` 删掉（库里没有行；15 阶段导入旧数据时 ``graded → published``）。
+
+    ``submitted`` 只在提交事务内短暂存在——同一事务判完客观题，有要自动给分的题转 ``ai_grading``，
+    没有转 ``ai_graded``（界面文案「待复核」）。学生侧折叠成 4 个（``teaching.submission_state``）。
+    """
+
+    ASSIGNED = "assigned"
+    IN_PROGRESS = "in_progress"
+    SUBMITTED = "submitted"
+    AI_GRADING = "ai_grading"
+    AI_GRADED = "ai_graded"
+    REVIEWED = "reviewed"
+    PUBLISHED = "published"
+
+
+class GradedBy(StrEnum):
+    """docs/rebuild/04 §2.5 新增字段：谁给的这个分数。``auto`` 客观题判分，``ai`` 自动给分初评
+    （采纳后仍是 ``ai``），``teacher`` 教师改过分（docs/plan/13 R2）。"""
+
+    AUTO = "auto"
+    AI = "ai"
+    TEACHER = "teacher"
+
+
+class MistakeSource(StrEnum):
+    """docs/rebuild/13 §1.4：错题最近一次来自作业还是自主练习。"""
+
+    ASSIGNMENT = "assignment"
+    PRACTICE = "practice"
+
+
+class PracticeMode(StrEnum):
+    """docs/rebuild/13 §1.4：自主练习的三种出题方式——按知识点、按错题、按学段学科随机。"""
+
+    BY_TAG = "by_tag"
+    BY_MISTAKE = "by_mistake"
+    RANDOM = "random"

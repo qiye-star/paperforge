@@ -29,6 +29,7 @@ from jianti_adapters.auth import jwks as jwks_module
 from jianti_adapters.auth.jwks import _CachedKeys
 from jianti_adapters.db.base import Base
 from jianti_adapters.db.enums import (
+    ClassTeacherRole,
     MembershipRole,
     MembershipStatus,
     QuestionStatus,
@@ -66,7 +67,21 @@ from jianti_adapters.db.models.ingestion import (
     Page,
 )
 from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem, PaperTemplate
-from jianti_adapters.db.models.teaching import Assignment, Student, Submission, SubmissionAnswer
+from jianti_adapters.db.models.teaching import (
+    Assignment,
+    AssignmentClass,
+    AssignmentItem,
+    ClassStudent,
+    ClassTeacher,
+    GradingRun,
+    MistakeBook,
+    PracticeSession,
+    Student,
+    Submission,
+    SubmissionAnswer,
+    SubmissionScore,
+    TeachingClass,
+)
 from jianti_adapters.models.config import load_model_gateway_config
 from jianti_adapters.storage.memory import InMemoryStorage
 from jianti_api.deps import get_session, storage
@@ -309,6 +324,21 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     paper_items_table = cast(Table, PaperItem.__table__)
     paper_templates_table = cast(Table, PaperTemplate.__table__)
     assignments_table = cast(Table, Assignment.__table__)
+    # 13 阶段 Task 1：作业闭环的其余九张表（班级 / 任教 / 在班 / 作业班级 / 作业题目快照 / 评分 /
+    # 批改运行 / 错题本 / 练习）。约束都是无条件的普通唯一 / 复合主键 / 普通 CHECK，外加两条
+    # ``postgresql_where`` 部分索引：``ix_grading_runs_lease_expires_at_running`` 非唯一，降级成普通索引无害；
+    # ``students`` 的 ``uq_students_tenant_id_user_id``（``WHERE user_id IS NOT NULL``）降级成无条件唯一索引后
+    # 语义仍然等价——SQLite 的唯一索引把 NULL 视为互不相同，多条未关联账号的学生照样插得进去，
+    # 所以两条都不需要进 _SQLITE_INCOMPATIBLE_INDEXES。
+    teaching_classes_table = cast(Table, TeachingClass.__table__)
+    class_teachers_table = cast(Table, ClassTeacher.__table__)
+    class_students_table = cast(Table, ClassStudent.__table__)
+    assignment_classes_table = cast(Table, AssignmentClass.__table__)
+    assignment_items_table = cast(Table, AssignmentItem.__table__)
+    submission_scores_table = cast(Table, SubmissionScore.__table__)
+    grading_runs_table = cast(Table, GradingRun.__table__)
+    mistake_book_table = cast(Table, MistakeBook.__table__)
+    practice_sessions_table = cast(Table, PracticeSession.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -365,6 +395,15 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     paper_items_table,
                     paper_templates_table,
                     assignments_table,
+                    teaching_classes_table,
+                    class_teachers_table,
+                    class_students_table,
+                    assignment_classes_table,
+                    assignment_items_table,
+                    submission_scores_table,
+                    grading_runs_table,
+                    mistake_book_table,
+                    practice_sessions_table,
                 ],
             )
         yield engine
@@ -537,6 +576,125 @@ async def seeded_second_teacher(
         )
         await session.commit()
         return teacher
+
+
+class SeededStudent(NamedTuple):
+    user: User
+    student: Student
+    #: 这名学生的 Bearer token（``mint_token(sub=user.casdoor_id)``），调学生端端点直接用。
+    token: str
+
+
+async def _seed_student(
+    session_factory: async_sessionmaker[AsyncSession],
+    tenant: Tenant,
+    *,
+    casdoor_id: str,
+    email: str,
+    display_name: str,
+    student_no: str,
+    name: str,
+    mint_token: MintTokenFn,
+) -> SeededStudent:
+    async with session_factory() as session:
+        user = User(
+            casdoor_id=casdoor_id,
+            email=email,
+            display_name=display_name,
+            pool=UserPool.BIZ,
+            status=UserStatus.ACTIVE,
+        )
+        session.add(user)
+        await session.flush()
+        session.add(
+            TenantMember(
+                tenant_id=tenant.id,
+                user_id=user.id,
+                role=MembershipRole.STUDENT,
+                status=MembershipStatus.ACTIVE,
+            )
+        )
+        student = Student(tenant_id=tenant.id, student_no=student_no, name=name, user_id=user.id)
+        session.add(student)
+        await session.commit()
+        return SeededStudent(user=user, student=student, token=mint_token(sub=casdoor_id))
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def seeded_student(
+    session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher, mint_token: MintTokenFn
+) -> SeededStudent:
+    """``seeded_teacher.home_tenant`` 里的一名学生：``role=student`` 的成员 + 已关联账号的 ``students`` 行
+    （docs/plan/13 R17：学生端一切查询都经 ``students.user_id`` 解析「当前学生」）。
+    """
+    return await _seed_student(
+        session_factory,
+        seeded_teacher.home_tenant,
+        casdoor_id="u-student-demo",
+        email="student@example.com",
+        display_name="示例学生",
+        student_no="S0001",
+        name="演示学生",
+        mint_token=mint_token,
+    )
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def seeded_second_student(
+    session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher, mint_token: MintTokenFn
+) -> SeededStudent:
+    """同一租户的另一名已关联账号的学生——越权测试用（拿别人的提交 id 调学生端端点应当 404）。
+
+    **不在** ``seeded_class`` 里：布置给 ``seeded_class`` 只会给 ``seeded_student`` 建提交，数量断言保持简单；
+    要测「同班两个学生互不可见」时由测试自己把他加进班。
+    """
+    return await _seed_student(
+        session_factory,
+        seeded_teacher.home_tenant,
+        casdoor_id="u-student-second-demo",
+        email="student2@example.com",
+        display_name="示例学生二",
+        student_no="S0002",
+        name="演示学生二",
+        mint_token=mint_token,
+    )
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def seeded_class(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+) -> TeachingClass:
+    """``seeded_teacher`` 任教（``class_teachers.role = lead``）的一个班，班里只有 ``seeded_student``。"""
+    async with session_factory() as session:
+        klass = TeachingClass(
+            tenant_id=seeded_teacher.home_tenant.id,
+            name="七年级一班",
+            grade="七年级",
+            subject="数学",
+            school_year="2026",
+        )
+        session.add(klass)
+        await session.flush()
+        session.add(
+            ClassTeacher(
+                tenant_id=seeded_teacher.home_tenant.id,
+                class_id=klass.id,
+                user_id=seeded_teacher.user.id,
+                role=ClassTeacherRole.LEAD,
+            )
+        )
+        session.add(
+            ClassStudent(
+                tenant_id=seeded_teacher.home_tenant.id,
+                class_id=klass.id,
+                student_id=seeded_student.student.id,
+                seat_number="1",
+            )
+        )
+        await session.commit()
+        return klass
 
 
 class SeededQuestions(NamedTuple):

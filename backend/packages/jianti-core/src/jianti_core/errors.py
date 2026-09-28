@@ -625,6 +625,77 @@ class VariationRunStateConflictError(ConflictError):
     default_message = "这批候选题当前不可操作"
 
 
+# ── 学生端·作业闭环（docs/plan/13 §4.3）─────────────────────────────
+#
+# 八个新错误码。``assignment_closed`` 06 就登记了，本阶段才第一次有人抛；截止与关闭分成两个 code
+# （R13）——前端对「已截止」只提示，对「已关闭」还要告诉教师「先重新开放」。
+
+
+class AssignmentPastDueError(ConflictError):
+    """已过截止时间（``now > due_at``）：学生不能再保存草稿、上传照片或提交（R13）。"""
+
+    code = "assignment_past_due"
+    default_message = "作业已过截止时间"
+
+
+class AssignmentMissingAnswersError(ConflictError):
+    """试卷里有题缺标准答案，布置前要教师确认（``acknowledgeMissingAnswers``）；缺答案的题不能
+    自动判分，只能等教师手工打分。``extra.missing_answer_count`` 给确认框显示数量。
+    """
+
+    code = "assignment_missing_answers"
+    default_message = "试卷中有题目缺少标准答案"
+
+
+class AnswerImageLimitError(ValidationError):
+    """每题最多 3 张作答照片（``teaching.scoring.MAX_IMAGES_PER_ANSWER``，D6）。"""
+
+    code = "answer_image_limit"
+    default_message = "每道题最多上传 3 张照片"
+
+
+class StudentNotLinkedError(NotFoundError):
+    """当前学生账号没有关联任何学生档案（``students.user_id``，R17）。继承 404：单个资源找不到
+    与越权同一档，前端按 code 提示「请联系老师关联账号」。
+    """
+
+    code = "student_not_linked"
+    default_message = "当前账号还没有关联学生档案"
+
+
+class StudentAccountLinkedError(ConflictError):
+    """这个学生账号已经关联了另一条学生档案（部分唯一索引 ``uq_students_tenant_id_user_id``，R17）。"""
+
+    code = "student_account_linked"
+    default_message = "该学生账号已关联其他学生"
+
+
+class PracticeNoQuestionsError(ValidationError):
+    """按所选条件在校本题库里找不到可练习的题（R14：只出有标准答案的选择 / 填空题）。"""
+
+    code = "practice_no_questions"
+    default_message = "没有符合条件的练习题"
+
+
+class GradingOutputInvalidError(ModelError):
+    """自动给分的模型输出没有通过校验（R9：不是 JSON 对象、分数越界、要点缺失……）。与
+    ``ExtractionProtocolError`` 同一个定位：模型这次没守输出协议，重试多半能好——``status=502`` /
+    ``retryable=True`` 从 ``ModelError`` 继承，按运行级退避重试。
+    """
+
+    code = "grading_output_invalid"
+    default_message = "自动给分结果无效"
+
+
+class AssignmentCodeExhaustedError(JiantiError):
+    """作业码连撞 10 次唯一约束。8 位 32 进制约 1.1×10¹² 种，实际不可达——存在只是为了不冒
+    裸 500；``retryable = True``：重试一次几乎必然成功。
+    """
+
+    code, status, retryable = "assignment_code_exhausted", 503, True
+    default_message = "暂时无法生成作业码，请重试"
+
+
 # ── 存储层专用（docs/rebuild/06 §4，jianti_adapters/storage 使用）──────
 
 

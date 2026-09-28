@@ -72,9 +72,14 @@ class FakeTaskQueue:
     def __init__(self, *, queued: bool = True) -> None:
         self.queued = queued
         self.calls: list[tuple[UUID, UUID, float]] = []
+        self.grading_calls: list[tuple[UUID, UUID]] = []
 
     async def enqueue_extraction(
         self, *, tenant_id: UUID, document_id: UUID, delay_seconds: float = 0.0
     ) -> bool:
         self.calls.append((tenant_id, document_id, delay_seconds))
+        return self.queued
+
+    async def enqueue_grading(self, *, tenant_id: UUID, run_id: UUID) -> bool:
+        self.grading_calls.append((tenant_id, run_id))
         return self.queued
