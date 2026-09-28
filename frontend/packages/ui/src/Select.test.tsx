@@ -168,4 +168,12 @@ describe("Select", () => {
     await pickOption("学科", "语文");
     expectSelectValue("学科", "数学"); // 非受控测试：值由调用方决定，这里没改
   });
+
+  it("data 里的 data-* 属性挂到按钮上", async () => {
+    view = createUiMount();
+    await view.render(<Controlled data={{ "data-asset-role-select": "", "data-kind": "role" }} />);
+    const trigger = findSelect("题型");
+    expect(trigger.hasAttribute("data-asset-role-select")).toBe(true);
+    expect(trigger.dataset.kind).toBe("role");
+  });
 });
