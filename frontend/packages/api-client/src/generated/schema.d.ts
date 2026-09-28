@@ -4,6 +4,113 @@
  */
 
 export interface paths {
+    "/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的作业列表（进行中 → 草稿 → 已结束，再按更新时间降序）
+         * @description 只含至少一个班是自己任教的作业；班级与各状态计数只算任教班级（R21）。排序固定，不接受 ``sort``。
+         */
+        get: operations["listAssignments"];
+        put?: never;
+        /**
+         * 把试卷布置给任教班级（每名学生一份提交）
+         * @description 班级必须都是自己任教且未归档的（否则整批 404）；空卷 422 ``validation_failed``；有缺标准答案的题且
+         *     ``acknowledgeMissingAnswers`` 为假 → 409 ``assignment_missing_answers``（``extra.missingAnswerCount``）；
+         *     作业码连撞 10 次 → 503 ``assignment_code_exhausted``。同时在几个被选班里的学生只在 ``classIds`` 最靠前的
+         *     班下建一份提交（R16）。
+         */
+        post: operations["createAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 布置前预览：题数、总分、缺标准答案的题号、解答题数
+         * @description 与布置时写入的快照同一套取数（卷面题序、0 分题按 1 分计）。试卷不存在 / 跨租户 404。
+         */
+        get: operations["previewAssignment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 作业详情：摘要 + 题目快照（含答案与解析，题图已签名）
+         * @description 至少任教其中一个班才可见，否则 404（R21）。
+         */
+        get: operations["getAssignment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 结束作业（学生不能再作答，教师不能再改分；仍可发布）
+         * @description 重复调用幂等。至少任教其中一个班，否则 404。
+         */
+        post: operations["closeAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重新开放已结束的作业
+         * @description ``→ active``，重复调用幂等。至少任教其中一个班，否则 404。
+         */
+        post: operations["reopenAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/config": {
         parameters: {
             query?: never;
@@ -2387,6 +2494,12 @@ export interface components {
          */
         AnswerImportStatus: "processing" | "complete" | "failed";
         /**
+         * AnswerMode
+         * @description docs/rebuild/04 §2.5 新增字段，对应决策 5 的四选项之三（在线作答/拍照上传/两者）。
+         * @enum {string}
+         */
+        AnswerMode: "online" | "photo" | "both";
+        /**
          * AnswerRegionOut
          * @description 一道题的答案区（正确答案 + 答案解析）。10e（决策 35）起读 ``question_regions`` 的 ``part = answer``
          *     （可拖动、``manual`` 永不被重新识别覆盖）；还没有这种行的旧文档回退到 10d 的变体载荷 ``spans``
@@ -2448,6 +2561,165 @@ export interface components {
          * @enum {string}
          */
         AssetSource: "pdf_xobject" | "rendered_crop";
+        /** AssignmentClassOut */
+        AssignmentClassOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * AssignmentCountsOut
+         * @description 任教班级下的提交按教师视角折叠（R1）：``grading`` = 已交 + 自动给分中，
+         *     ``toReview`` = 待复核（``ai_graded``）。
+         */
+        AssignmentCountsOut: {
+            /** Assigned */
+            assigned: number;
+            /** Grading */
+            grading: number;
+            /** Inprogress */
+            inProgress: number;
+            /** Published */
+            published: number;
+            /** Reviewed */
+            reviewed: number;
+            /** Toreview */
+            toReview: number;
+        };
+        /** AssignmentCreateIn */
+        AssignmentCreateIn: {
+            /**
+             * Acknowledgemissinganswers
+             * @default false
+             */
+            acknowledgeMissingAnswers: boolean;
+            answerMode: components["schemas"]["AnswerMode"];
+            /** Classids */
+            classIds: string[];
+            /** Dueat */
+            dueAt?: string | null;
+            /**
+             * Paperid
+             * Format: uuid
+             */
+            paperId: string;
+            /**
+             * Partialcreditmultiple
+             * @default false
+             */
+            partialCreditMultiple: boolean;
+            /** Title */
+            title: string;
+        };
+        /** AssignmentDetailOut */
+        AssignmentDetailOut: {
+            answerMode: components["schemas"]["AnswerMode"];
+            /** Classes */
+            classes: components["schemas"]["AssignmentClassOut"][];
+            /** Code */
+            code: string;
+            counts: components["schemas"]["AssignmentCountsOut"];
+            /** Dueat */
+            dueAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["AssignmentItemOut"][];
+            /** Partialcreditmultiple */
+            partialCreditMultiple: boolean;
+            status: components["schemas"]["AssignmentStatus"];
+            /** Title */
+            title: string;
+            /** Totalscore */
+            totalScore: number;
+        };
+        /** AssignmentItemOut */
+        AssignmentItemOut: {
+            /** Maxscore */
+            maxScore: number;
+            /** Position */
+            position: number;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            snapshot: components["schemas"]["AssignmentSnapshotOut"];
+        };
+        /** AssignmentPreviewOut */
+        AssignmentPreviewOut: {
+            /** Missinganswercount */
+            missingAnswerCount: number;
+            /** Missinganswernumbers */
+            missingAnswerNumbers: string[];
+            /** Questioncount */
+            questionCount: number;
+            /** Subjectivecount */
+            subjectiveCount: number;
+            /** Totalscore */
+            totalScore: number;
+        };
+        /**
+         * AssignmentSnapshotOut
+         * @description 布置时刻的题目快照（含答案 / 解析，教师视图；R18）。
+         */
+        AssignmentSnapshotOut: {
+            /** Analysis */
+            analysis: string | null;
+            /** Answer */
+            answer: string | null;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets: components["schemas"]["SnapshotAssetOut"][];
+            material: components["schemas"]["SnapshotMaterialOut"] | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["SnapshotOptionOut"][];
+            /** Sectionid */
+            sectionId: string;
+            /** Stem */
+            stem: string;
+            /** Tags */
+            tags: string[];
+            type: components["schemas"]["QuestionType"];
+        };
+        /**
+         * AssignmentStatus
+         * @description lib/school-workflow.ts 实测取值（draft/active/closed）。
+         * @enum {string}
+         */
+        AssignmentStatus: "draft" | "active" | "closed";
+        /** AssignmentSummaryOut */
+        AssignmentSummaryOut: {
+            answerMode: components["schemas"]["AnswerMode"];
+            /** Classes */
+            classes: components["schemas"]["AssignmentClassOut"][];
+            /** Code */
+            code: string;
+            counts: components["schemas"]["AssignmentCountsOut"];
+            /** Dueat */
+            dueAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Partialcreditmultiple */
+            partialCreditMultiple: boolean;
+            status: components["schemas"]["AssignmentStatus"];
+            /** Title */
+            title: string;
+            /** Totalscore */
+            totalScore: number;
+        };
         /** AuthConfigApp */
         AuthConfigApp: {
             app: components["schemas"]["AppKey"];
@@ -3941,6 +4213,12 @@ export interface components {
             /** Moved */
             moved: number;
         };
+        /** Page[AssignmentSummaryOut] */
+        Page_AssignmentSummaryOut_: {
+            /** Items */
+            items: components["schemas"]["AssignmentSummaryOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
         /** Page[DocumentListItemOut] */
         Page_DocumentListItemOut_: {
             /** Items */
@@ -5212,6 +5490,48 @@ export interface components {
             /** Scoresequence */
             scoreSequence?: number[];
         };
+        /** SnapshotAssetOut */
+        SnapshotAssetOut: {
+            /** Height */
+            height: number | null;
+            /** Optionkey */
+            optionKey: string | null;
+            role: components["schemas"]["AssetRole"];
+            /** Url */
+            url: string;
+            /** Width */
+            width: number | null;
+        };
+        /** SnapshotMaterialAssetOut */
+        SnapshotMaterialAssetOut: {
+            /** Height */
+            height: number | null;
+            /** Url */
+            url: string;
+            /** Width */
+            width: number | null;
+        };
+        /** SnapshotMaterialOut */
+        SnapshotMaterialOut: {
+            /** Assets */
+            assets: components["schemas"]["SnapshotMaterialAssetOut"][];
+            /** Content */
+            content: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /** SnapshotOptionOut */
+        SnapshotOptionOut: {
+            /** Content */
+            content: string;
+            /** Key */
+            key: string;
+        };
         /**
          * StudentAccountOut
          * @description ``GET /classes/student-accounts``：本租户 ``role=student`` 的成员，供教师挑选来关联
@@ -5790,6 +6110,215 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listAssignments: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                status?: components["schemas"]["AssignmentStatus"] | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AssignmentSummaryOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    previewAssignment: {
+        parameters: {
+            query: {
+                paperId: string;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    closeAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopenAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getAuthConfig: {
         parameters: {
             query?: never;

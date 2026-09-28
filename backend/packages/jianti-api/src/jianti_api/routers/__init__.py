@@ -48,13 +48,17 @@
   学校管理员看全部）
 
 **预留但本阶段不建文件**，对应功能阶段落地时再加对应模块并在这里注册：
-``assignments``、``submissions``、``practice``（13 其余任务）。
+``submissions``、``practice``（13 其余任务）。
+
+- ``/assignments``（13 Task 4：布置作业——``previewAssignment``/``listAssignments``/``createAssignment``/
+  ``getAssignment``/``closeAssignment``/``reopenAssignment``，见 ``assignments.py``）
 """
 
 from fastapi import APIRouter
 
 from jianti_api.routers import (
     answer_imports,
+    assignments,
     auth,
     bank,
     classes,
@@ -110,11 +114,15 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     queue.router,
     # 13 阶段 Task 3：教师班级管理（``/classes``，独立前缀，与其余 router 无冲突）。
     classes.router,
+    # 13 阶段 Task 4：布置作业（``/assignments``，独立前缀；模块内 ``/assignments/preview``
+    # 字面量路径声明在 ``/assignments/{id}`` 之前）。
+    assignments.router,
 )
 
 __all__ = [
     "ALL_ROUTERS",
     "answer_imports",
+    "assignments",
     "auth",
     "bank",
     "classes",
