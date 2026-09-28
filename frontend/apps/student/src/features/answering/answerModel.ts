@@ -59,6 +59,20 @@ export function countBlanks(stem: string): number {
   return Math.min(MAX_BLANKS, Math.max(1, found));
 }
 
+/**
+ * 多空时单空里的全角「；」一律换成半角「;」（I2 串位修复，二选一里选了「输入时替换」而不是「本地按数组存」）：
+ * 全角「；」是多空的分隔符，学生在某一空里打「x=1；y=2」如果原样拼接，回填时就会被拆到下一空（串位）。
+ * 换成半角后语义不变——后端 `normalize_answer` 本来就把「；」归一成「;」再比对，自动判分结果与原样一致；
+ * 本地草稿形状也不用改（仍是一串 text，autosave / diff / 回填的口径全都不动）。不给提示：输入框里直接显示「;」。
+ * 只有一空时不替换（没有分隔的必要，学生写什么存什么）。
+ */
+export function sanitizeBlank(value: string): string {
+  return value.replaceAll(BLANK_SEPARATOR, ";");
+}
+
+/**
+ * 服务端字符串 → 每空的值。服务端文本里分隔符多于空数（旧数据、或别的端存的）时按空数截断，多余部分并入最后一空。
+ */
 export function splitBlanks(text: string, count: number): string[] {
   if (count <= 1) return [text];
   const parts = text === "" ? [] : text.split(BLANK_SEPARATOR);
@@ -69,10 +83,11 @@ export function splitBlanks(text: string, count: number): string[] {
   return values.slice(0, count);
 }
 
-/** 全部空都没填 → 空串（不建作答行）；否则按位置拼，空着的空保留位置。 */
+/** 全部空都没填 → 空串（不建作答行）；否则按位置拼，空着的空保留位置。多空时每空先过 `sanitizeBlank`。 */
 export function joinBlanks(values: readonly string[]): string {
   if (values.every((value) => value.trim() === "")) return "";
-  return values.join(BLANK_SEPARATOR);
+  if (values.length <= 1) return values.join(BLANK_SEPARATOR);
+  return values.map(sanitizeBlank).join(BLANK_SEPARATOR);
 }
 
 const CIRCLED = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"];

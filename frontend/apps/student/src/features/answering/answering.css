@@ -24,7 +24,8 @@
 .ans-prog { display: flex; align-items: center; gap: 10px; width: 200px; color: var(--text-3); font-size: var(--st-fs-xs); white-space: nowrap; }
 .ans-prog b { color: var(--text); font-weight: 600; }
 .ans-bar-track { position: relative; flex: 1; height: 6px; overflow: hidden; border-radius: 3px; background: var(--surface-3); }
-.ans-bar-track > i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--c-sky); transition: width var(--dur-3) var(--ease-out); }
+/* 进度只动 transform（不动 width，避免每帧重排）：条铺满轨道，按比例 scaleX，原点在左。 */
+.ans-bar-track > i { position: absolute; inset: 0; border-radius: inherit; background: var(--c-sky); transform-origin: left center; transition: transform var(--dur-3) var(--ease-out); }
 .ans-saved { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--st-fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ans-saved svg { color: var(--success); }
 .ans-saved.failed { color: var(--notice); }
@@ -165,6 +166,7 @@
 .ui-dialog .btn-act:hover { border-color: var(--act-fill-hover); background: var(--act-fill-hover); color: var(--on-primary); }
 .ans-dialog-text { margin: 0; color: var(--text-2); font-size: 14px; line-height: 1.7; }
 .ans-leftlist { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.ans-failed-photos { margin-top: 14px; }
 .ans-chip { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text-2); font-size: 13px; cursor: pointer; }
 .ans-chip:hover { border-color: var(--c-sky); color: var(--c-sky); }
 

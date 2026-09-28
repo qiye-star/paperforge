@@ -22,10 +22,10 @@
 
 /* ---------- 学生端主操作按钮：天青实底（令牌 --act-fill，深色下白字 ≥ 4.5:1） ---------- */
 .student-stage .btn-act {
-  border-color: var(--act-fill); background: var(--act-fill); color: var(--on-primary, #fff);
+  border-color: var(--act-fill); background: var(--act-fill); color: var(--on-primary);
 }
 .student-stage .btn-act:hover {
-  border-color: var(--act-fill-hover); background: var(--act-fill-hover); color: var(--on-primary, #fff);
+  border-color: var(--act-fill-hover); background: var(--act-fill-hover); color: var(--on-primary);
 }
 .student-stage .btn-act:focus-visible { box-shadow: 0 0 0 3px var(--act-ring); }
 

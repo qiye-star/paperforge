@@ -7,7 +7,9 @@
  *   （确认步校验失败时服务端已经删掉对象，重试同一个 key 没有意义）；断网、5xx 等可重试的失败显示「重试」——
  *   `extra.step === "confirm"` 且 `extra.uploaded === true` 时对象已经在存储里，只重做确认（`confirmAnswerImage`），
  *   不重新走票据 + 直传；确认时发现对象不在（`upload_not_completed`）则整张重传。
- * 满 3 张（`MAX_IMAGES_PER_ANSWER`）后按钮禁用并说明。显示压缩前后的体积（只对本次会话里传的图有数）。
+ * 满 3 张（`MAX_IMAGES_PER_ANSWER`）后按钮禁用并说明——名额按「已传上的 + 正在传的 + 失败的」算：失败的那张一直占位，
+ * 直到重试成功（变成已传上的）或被移除；「满了」与「还能加 N 张」用同一个口径（M5）。失败张数经 `onFailed` 报给页面，
+ * 交卷前提示「第 N 题有 M 张照片没传上去」。显示压缩前后的体积（只对本次会话里传的图有数）。
  *
  * 上传是 `fetch` 直传，拿不到字节级进度——进度只分「正在压缩 / 正在上传」两段，配一个循环的圈题。
  */
@@ -114,9 +116,11 @@ export interface PhotoAreaProps {
   onReadonly: (code: ReadonlyCode) => void;
   /** 有照片正在压缩 / 上传时为 true：交卷前要等它传完。 */
   onBusy?: (questionId: string, uploading: boolean) => void;
+  /** 这道题上传失败、还没重试成功也没移除的照片张数（交卷前提示）。 */
+  onFailed?: (questionId: string, count: number) => void;
 }
 
-export function PhotoArea({ submissionId, questionId, images, disabled, onImages, onReadonly, onBusy }: PhotoAreaProps) {
+export function PhotoArea({ submissionId, questionId, images, disabled, onImages, onReadonly, onBusy, onFailed }: PhotoAreaProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<PendingUpload[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -128,12 +132,18 @@ export function PhotoArea({ submissionId, questionId, images, disabled, onImages
 
   useEffect(() => () => pendingRef.current.forEach((item) => revokePreview(item.previewUrl)), []);
 
-  const active = pending.filter((item) => item.stage !== "failed").length;
+  const failed = pending.filter((item) => item.stage === "failed").length;
+  const active = pending.length - failed;
   useEffect(() => {
     onBusy?.(questionId, active > 0);
   }, [onBusy, questionId, active]);
-  const full = images.length + active >= MAX_IMAGES_PER_ANSWER;
-  const left = Math.max(0, MAX_IMAGES_PER_ANSWER - images.length - pending.length);
+  useEffect(() => {
+    onFailed?.(questionId, failed);
+  }, [onFailed, questionId, failed]);
+  // 同一个口径：已传上的 + 正在传的 + 失败的（失败的占位到重试成功或移除）。
+  const used = images.length + pending.length;
+  const full = used >= MAX_IMAGES_PER_ANSWER;
+  const left = Math.max(0, MAX_IMAGES_PER_ANSWER - used);
 
   function patch(localId: string, next: Partial<PendingUpload>) {
     setPending((list) => list.map((item) => (item.localId === localId ? { ...item, ...next } : item)));

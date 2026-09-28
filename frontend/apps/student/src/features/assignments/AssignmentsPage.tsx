@@ -84,7 +84,7 @@ function RowProgress({ assignment }: { assignment: MyAssignment }) {
   return (
     <span className="sa-prog" data-row-progress>
       <span className="sa-prog-track" aria-hidden="true">
-        <i style={{ width: `${Math.round(answeredRate(assignment) * 100)}%` }} />
+        <i style={{ transform: `scaleX(${answeredRate(assignment)})` }} />
       </span>
       <span>已答 {assignment.answeredCount} / {assignment.questionCount}</span>
     </span>

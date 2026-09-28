@@ -204,6 +204,25 @@ describe("作答页：草稿", () => {
     const puts = stub.callsTo("PUT", `${SUB}/answers`);
     expect(puts.at(-1)?.body).toEqual({ answers: [{ questionId: "q-fill", text: "2；$\\pi $" }] });
   });
+
+  it("多空填空：第一空输入「x=1；y=2」不串位（全角分号换成半角）", async () => {
+    const submission = makeSubmission({
+      items: [makeItem({ questionId: "q-fill", type: "fill", question: { number: "7", type: "fill", stem: "k = ____，b = ____。", assets: [], material: null, options: [] } })],
+    });
+    page = await openPage(submission);
+    await settle();
+
+    const inputs = () => $$("[data-blank]") as HTMLInputElement[];
+    await typeValue(inputs()[1], "3");
+    await typeValue(inputs()[0], "x=1；y=2");
+    expect(inputs().map((input) => input.value)).toEqual(["x=1;y=2", "3"]);
+    await act(async () => {
+      inputs()[0]?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      inputs()[0]?.blur();
+    });
+    await settle();
+    expect(stub.callsTo("PUT", `${SUB}/answers`).at(-1)?.body).toEqual({ answers: [{ questionId: "q-fill", text: "x=1;y=2；3" }] });
+  });
 });
 
 describe("作答页：拍照", () => {
@@ -414,6 +433,67 @@ describe("作答页：拍照", () => {
 });
 
 describe("作答页：交卷", () => {
+  it("有照片没传上去：失败的那张占名额直到移除；交卷对话框列出「第 N 题有 M 张照片没传上去」，可回去或仍然交卷", async () => {
+    const submission = makeSubmission({
+      answerMode: "both",
+      items: [
+        makeItem({ questionId: "q-single", type: "single", position: 0 }),
+        makeItem({
+          questionId: "q-answer",
+          type: "answer",
+          position: 1,
+          answer: {
+            answeredAt: null,
+            choiceKeys: null,
+            text: null,
+            images: [0, 1].map((i) => ({ key: `submissions/s-1/q-answer/${i}.jpg`, url: `http://img.test/${i}.jpg` })),
+          },
+        }),
+      ],
+    });
+    page = await openPage(submission);
+    stub.on("POST", "/api/files/upload-url", () => problem(503, "internal_error"));
+    await settle();
+    await goTo(1);
+
+    const add = () => visibleCard().querySelector<HTMLButtonElement>("[data-photo-add]");
+    expect(add()?.textContent).toContain("还能加 1 张");
+    await chooseFile(visibleCard(), fakeFile("photo.jpg", 1024 * 1024));
+    await settle(10);
+    expect(visibleCard().querySelector('[data-photo="failed"]')).not.toBeNull();
+    // 失败的占位：满了（与「还能加」同一口径）。
+    expect(add()?.disabled).toBe(true);
+    expect(add()?.textContent).toContain("已经满了");
+
+    await click($("[data-submit-open]"));
+    const failed = $$("[data-failed-jump]", $('[role="dialog"]')!);
+    expect(failed.map((button) => button.textContent)).toEqual(["第 2 题有 1 张照片没传上去"]);
+    expect($('[role="dialog"] [data-dialog-confirm]')?.textContent).toContain("仍然交卷");
+    // 回去重试：关掉对话框、跳到那道题。
+    await click(failed[0]!);
+    expect(visibleCard().querySelector("[data-question-card]")?.getAttribute("data-question-card")).toBe("q-answer");
+
+    // 移除失败的那张：名额回来，交卷不再提示。
+    await click(buttonByText("移除", visibleCard()));
+    expect(add()?.disabled).toBe(false);
+    expect(add()?.textContent).toContain("还能加 1 张");
+    await click($("[data-submit-open]"));
+    expect($("[data-failed-photos]")).toBeNull();
+    expect($('[role="dialog"] [data-dialog-confirm]')?.textContent).toContain("确认交卷");
+  });
+
+  it("有失败照片时仍然交卷：照常交", async () => {
+    page = await openPage(makeSubmission({ items: [makeItem({ questionId: "q-answer", type: "answer" })] }));
+    stub.on("POST", "/api/files/upload-url", () => problem(503, "internal_error"));
+    await settle();
+    await chooseFile(visibleCard(), fakeFile("photo.jpg", 1024 * 1024));
+    await settle(10);
+    await click($("[data-submit-open]"));
+    await click($('[role="dialog"] [data-dialog-confirm]'));
+    await settle(5);
+    expect(stub.callsTo("POST", `${SUB}/submit`)).toHaveLength(1);
+  });
+
   it("交卷对话框列出未答题，点题号跳过去", async () => {
     page = await openPage();
     await settle();
@@ -495,6 +575,55 @@ describe("作答页：只读", () => {
     page = await openPage(makeSubmission({ status: "assigned" }));
     await settle();
     expect(stub.callsTo("POST", `${SUB}/start`)).toHaveLength(1);
+  });
+});
+
+describe("作答页：倒计时到点（以服务端为准）", () => {
+  it("本机到点：先 flush 草稿、再重取；服务端还收（时钟比本机慢）就不锁死，显示「已到截止时间」，交卷照常发", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: false });
+    const dueAt = new Date(Date.now() + 5_000).toISOString();
+    page = await openPage(makeSubmission({ dueAt }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await click(visibleCard().querySelector('[data-option="B"]'));
+    const gets = stub.callsTo("GET", SUB).length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    // 到点：没等 10 秒自动保存，先存了一次；随后重取作答视图问服务端。
+    expect(stub.callsTo("PUT", `${SUB}/answers`)).toHaveLength(1);
+    expect(stub.callsTo("GET", SUB).length).toBeGreaterThan(gets);
+    expect($("[data-countdown]")?.textContent).toContain("已到截止时间");
+    expect($("[data-due-notice]")).not.toBeNull();
+    expect($("[data-readonly-reason]")).toBeNull();
+    expect(visibleCard().querySelector<HTMLButtonElement>('[data-option="A"]')?.disabled).toBe(false);
+
+    vi.useRealTimers();
+    await click($("[data-submit-open]"));
+    await click($('[role="dialog"] [data-dialog-confirm]'));
+    await settle(5);
+    expect(stub.callsTo("POST", `${SUB}/submit`)).toHaveLength(1);
+  });
+
+  it("本机到点、服务端回 assignment_past_due：切只读", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: false });
+    const dueAt = new Date(Date.now() + 5_000).toISOString();
+    page = await openPage(makeSubmission({ dueAt }));
+    stub.on("PUT", `${SUB}/answers`, () => problem(409, "assignment_past_due"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await click(visibleCard().querySelector('[data-option="B"]'));
+    // 还没到点：不锁。
+    expect($("[data-readonly-reason]")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(stub.callsTo("PUT", `${SUB}/answers`)).toHaveLength(1);
+    expect($("[data-readonly-reason]")?.getAttribute("data-readonly-reason")).toBe("assignment_past_due");
+    expect($("[data-submit-open]")).toBeNull();
   });
 });
 

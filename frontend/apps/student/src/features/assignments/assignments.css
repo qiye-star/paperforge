@@ -75,7 +75,7 @@
 .sa-row-state { display: grid; justify-items: start; gap: 6px; font-size: var(--st-fs-sm); color: var(--text-2); }
 .sa-prog { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 240px; color: var(--text-3); font-size: var(--st-fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sa-prog-track { position: relative; flex: 1; height: 6px; overflow: hidden; border-radius: 3px; background: var(--surface-3); }
-.sa-prog-track > i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--c-sky); transition: width var(--dur-3) var(--ease-out); }
+.sa-prog-track > i { position: absolute; inset: 0; border-radius: inherit; background: var(--c-sky); transform-origin: left center; transition: transform var(--dur-3) var(--ease-out); }
 .sa-state { display: inline-flex; align-items: center; gap: 8px; }
 .sa-state.soon { color: var(--notice); font-weight: 500; }
 .sa-flag { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--text-2); font-size: 12px; }

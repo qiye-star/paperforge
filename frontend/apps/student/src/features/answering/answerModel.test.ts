@@ -28,6 +28,12 @@ describe("填空多空", () => {
     expect(splitBlanks("a；b；c", 2)).toEqual(["a", "b；c"]);
     expect(splitBlanks("整串", 1)).toEqual(["整串"]);
   });
+  it("多空时单空里的全角分号换成半角，拼接后再拆不串位；一空时原样", () => {
+    const joined = joinBlanks(["x=1；y=2", "3"]);
+    expect(joined).toBe("x=1;y=2；3");
+    expect(splitBlanks(joined, 2)).toEqual(["x=1;y=2", "3"]);
+    expect(joinBlanks(["a；b"])).toBe("a；b");
+  });
 });
 
 describe("是否已答", () => {

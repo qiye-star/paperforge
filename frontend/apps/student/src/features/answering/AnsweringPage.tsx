@@ -8,12 +8,18 @@
  *         ├─ FocusBar（磨砂顶栏）：退出作答、标题、已答 x / N、SaveStatus「已自动保存 hh:mm:ss」、Countdown 剩余时间、交卷
  *         ├─ AnswerSheet（左侧答题卡）：按题型分组的题号格子（已答 / 未答 / 当前 / 标记）
  *         ├─ 中间：只读提示条 + QuestionCard（逐题）；交卷成功后换成 SubmittedView（圈题绿勾一笔画出）
- *         └─ SubmitDialog（09c Dialog）：列出未答题（点了跳过去）；先 await flush()，reject 就提示「保存失败，请重试」并中止
+ *         └─ SubmitDialog（09c Dialog）：列出未答题（点了跳过去）与「第 N 题有 M 张照片没传上去」（可回去重试或仍然交卷）；
+ *            先 await flush()，reject 就提示「保存失败，请重试」并中止
  *
  * 只读：作业关闭 / 过了截止 / 已交卷（进来时由 `closed`/`pastDue`/`status` 判断，写接口回 409 时按 `error.code` 切换）。
+ *
+ * 倒计时到点（M6）：本机时钟可能快于服务端，**不在本机直接锁死**。到点时先 flush 草稿，再重取作答视图
+ * （`pastDue` 按服务端时钟算）；这期间显示「已到截止时间」提示，保存 / 交卷请求照常发——服务端回
+ * `assignment_past_due`（或重取到 `pastDue = true`）才切只读。
  */
 import {
   ApiError,
+  invalidateMySubmission,
   useMySubmission,
   useStartMySubmission,
   useSubmitMySubmission,
@@ -23,6 +29,7 @@ import {
 } from "@jianti/api-client";
 import { BRAND_LOOP_PATH, Dialog, EmptyState, LoopMark } from "@jianti/ui";
 import { ArrowLeft, Check, Clock } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -261,6 +268,31 @@ function AnswerWorkspace({ submission }: { submission: MySubmission }) {
     });
   }, []);
 
+  /** 每题上传失败（还没重试成功、也没移除）的照片张数。 */
+  const [failedPhotos, setFailedPhotos] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const onFailed = useCallback((questionId: string, count: number) => {
+    setFailedPhotos((map) => {
+      if ((map.get(questionId) ?? 0) === count) return map;
+      const next = new Map(map);
+      if (count > 0) next.set(questionId, count);
+      else next.delete(questionId);
+      return next;
+    });
+  }, []);
+  const failedList = items
+    .map((entry, index) => ({ index, count: failedPhotos.get(entry.questionId) ?? 0 }))
+    .filter((entry) => entry.count > 0);
+
+  // M6：本机倒计时到点只是「提示 + 先存 + 问服务端」，是否截止以服务端为准（见文件头）。
+  const queryClient = useQueryClient();
+  const [dueReached, setDueReached] = useState(false);
+  const onDue = useCallback(() => {
+    setDueReached(true);
+    void flush()
+      .catch(() => undefined)
+      .finally(() => invalidateMySubmission(queryClient, submissionId));
+  }, [flush, queryClient, submissionId]);
+
   const onChange = useCallback((questionId: string, next: LocalDraft) => update(questionId, next), [update]);
   const onBlurField = useCallback(() => {
     void flush().catch(() => undefined);
@@ -336,12 +368,12 @@ function AnswerWorkspace({ submission }: { submission: MySubmission }) {
         <span className="ans-prog" data-progress>
           <span>已答 <b className="num">{answeredCount}</b> / {items.length}</span>
           <span className="ans-bar-track" aria-hidden="true">
-            <i style={{ width: `${items.length ? Math.round((answeredCount / items.length) * 100) : 0}%` }} />
+            <i style={{ transform: `scaleX(${items.length ? answeredCount / items.length : 0})` }} />
           </span>
         </span>
         {readonly ? null : <SaveStatus state={saveState} fallback={fallbackSavedAt} />}
         {submission.dueAt && !submitted && readonlyCode !== "resource_not_writable" && readonlyCode !== "assignment_closed" ? (
-          <Countdown dueAt={submission.dueAt} onExpire={() => onReadonly("assignment_past_due")} />
+          <Countdown dueAt={submission.dueAt} onExpire={onDue} />
         ) : null}
         {readonly || submitted ? null : (
           <button
@@ -372,6 +404,10 @@ function AnswerWorkspace({ submission }: { submission: MySubmission }) {
                   <Link className="ans-link" to={`/assignments/${encodeURIComponent(submissionId)}/result`}>查看结果</Link>
                 ) : null}
               </div>
+            ) : dueReached ? (
+              <div className="ans-readonly" role="status" data-due-notice>
+                已到截止时间。是否还能保存、交卷以服务器时间为准，还能交的话请尽快交卷。
+              </div>
             ) : null}
             {/* 每题一张卡都挂着、只显示当前这张：换题时拍照区的上传进度 / 失败重试不丢。 */}
             {items.map((entry, index) => (
@@ -394,6 +430,7 @@ function AnswerWorkspace({ submission }: { submission: MySubmission }) {
                   onImages={onImages}
                   onReadonly={onReadonly}
                   onBusy={onBusy}
+                  onFailed={onFailed}
                 />
               </div>
             ))}
@@ -418,7 +455,7 @@ function AnswerWorkspace({ submission }: { submission: MySubmission }) {
             </button>
             <button type="button" className="btn btn-act" data-dialog-confirm disabled={submitting} onClick={() => void confirmSubmit()}>
               {submitting ? <LoopMark size={16} animated tone="current" /> : null}
-              确认交卷
+              {failedList.length ? "仍然交卷" : "确认交卷"}
             </button>
           </>
         }
@@ -443,6 +480,27 @@ function AnswerWorkspace({ submission }: { submission: MySubmission }) {
                 第 {index + 1} 题
               </button>
             ))}
+          </div>
+        ) : null}
+        {failedList.length ? (
+          <div className="ans-failed-photos" data-failed-photos>
+            <p className="ans-dialog-text">有照片没传上去，交卷后这些照片不会给老师看到。可以回去点「重试」，也可以仍然交卷。</p>
+            <div className="ans-leftlist">
+              {failedList.map(({ index, count }) => (
+                <button
+                  key={index}
+                  type="button"
+                  className="ans-chip"
+                  data-failed-jump={index}
+                  onClick={() => {
+                    go(index);
+                    setSubmitOpen(false);
+                  }}
+                >
+                  第 {index + 1} 题有 {count} 张照片没传上去
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
         {submitError ? <p className="ans-notice" role="alert" data-submit-error>{submitError}</p> : null}

@@ -133,7 +133,7 @@ describe("作业首页", () => {
     await settle();
     const progress = (id: string) => row(id).querySelector<HTMLElement>("[data-row-progress]");
     expect(progress("s-soon")?.textContent).toContain("已答 3 / 12");
-    expect(progress("s-soon")?.querySelector<HTMLElement>(".sa-prog-track > i")?.style.width).toBe("25%");
+    expect(progress("s-soon")?.querySelector<HTMLElement>(".sa-prog-track > i")?.style.transform).toBe("scaleX(0.25)");
     expect(progress("s-later")?.textContent).toContain("已答 0 / 10");
     expect(progress("s-past")?.textContent).toContain("已答 0 / 10");
     expect(progress("s-grading")).toBeNull();

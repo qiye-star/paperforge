@@ -48,6 +48,7 @@ export interface QuestionCardProps {
   onImages: PhotoAreaProps["onImages"];
   onReadonly: PhotoAreaProps["onReadonly"];
   onBusy: PhotoAreaProps["onBusy"];
+  onFailed?: PhotoAreaProps["onFailed"];
 }
 
 function SymbolPalette({ disabled, onPick }: { disabled: boolean; onPick: (sym: MathSymbol) => void }) {
@@ -284,6 +285,7 @@ export function QuestionCard(props: QuestionCardProps) {
             onImages={props.onImages}
             onReadonly={props.onReadonly}
             onBusy={props.onBusy}
+            onFailed={props.onFailed}
           />
         </>
       ) : null}
