@@ -1,8 +1,13 @@
+/// <reference types="vitest/config" />
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// 端口约定见 docs/rebuild/02：teacher 5173 / student 5174 / admin 5175（避开旧 Next 的 3050）
-export default defineConfig({
+// vitest@2.1.9 自己的 dependencies 写死 vite ^5.0.0，与本仓库的 vite ^6.0.1 是两份不同的模块
+// 实例；`vitest/config` 给 `vite` 的 `UserConfig` 做的 `test?:` 声明合并因此打不到这里实际用的
+// vite@6 类型上，直接在 defineConfig({ …, test: {…} }) 字面量里加 `test` 会被当成多余属性拒绝。
+// 先赋给一个不带显式类型标注的变量再传进 defineConfig()：赋值时的类型是从字面量推断出来的
+// （带 `test`），传参时不再是「新鲜」对象字面量，TS 不对它做多余属性检查，只做结构兼容检查。
+const config = {
   plugins: [react()],
   // 教师端是默认 SPA，挂在域名根上（docs/rebuild/03 的 Nginx 路由表）。
   // 显式写出来是为了让「另外两个 app 为什么要设 base」在三份配置里对称可读；
@@ -29,4 +34,10 @@ export default defineConfig({
   resolve: {
     dedupe: ["react", "react-dom", "react-router"],
   },
-});
+  test: {
+    // 44 个 DOM 测试文件各自用 `// @vitest-environment happy-dom` 声明环境，这里只加 motion 的开关。
+    setupFiles: ["./src/test-setup.ts"],
+  },
+};
+
+export default defineConfig(config);
