@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * 错题本（Task 18）：待巩固 / 已掌握切换与计数、移除要先确认（确认前不发 DELETE）、标记已掌握、
- * 「重做」按 practicable 显示并以该题发起 by_mistake 练习、「今天先复习」叠放翻页、全页不含「AI」与朱红类。
+ * 「重做」按 practicable 显示并以该题发起 by_mistake 练习、筛选与排序、全页不含「AI」与朱红类。
  */
 import { cancelIn, confirmIn, dialogByTitle, type UiMounted } from "@jianti/ui/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +53,7 @@ async function open(): Promise<HTMLElement> {
 }
 
 function card(container: HTMLElement, id: string): HTMLElement {
-  const element = container.querySelector<HTMLElement>(`.sm-grid [data-mistake="${id}"]`);
+  const element = container.querySelector<HTMLElement>(`.sm-list [data-mistake="${id}"]`);
   if (!element) throw new Error(`找不到错题卡 ${id}`);
   return element;
 }
@@ -62,7 +62,7 @@ describe("MistakesPage", () => {
   it("一次取全部（含已掌握），按掌握与否分两组并切换", async () => {
     const container = await open();
     expect(stub.callsTo("GET", LIST)[0]?.url.search).toBe("?includeMastered=true");
-    const ids = () => [...container.querySelectorAll(".sm-grid [data-mistake]")].map((element) => element.getAttribute("data-mistake"));
+    const ids = () => [...container.querySelectorAll(".sm-list [data-mistake]")].map((element) => element.getAttribute("data-mistake"));
     expect(ids()).toEqual(["m-1", "m-2"]);
     expect(container.querySelector(".sl-sum")?.textContent).toContain("2 道待巩固");
     expect(container.querySelector(".sl-sum")?.textContent).toContain("已经掌握 1 道");
@@ -76,7 +76,8 @@ describe("MistakesPage", () => {
 
   it("错几次、最近一次、来源", async () => {
     const container = await open();
-    expect(card(container, "m-1").textContent).toContain("错 3 次 · 最近一次 9 月 22 日");
+    expect(card(container, "m-1").textContent).toContain("错 3 次");
+    expect(card(container, "m-1").textContent).toContain("最近一次 9 月 22 日");
     expect(card(container, "m-1").textContent).toContain("来自作业");
     expect(card(container, "m-2").textContent).toContain("来自练习");
   });
@@ -122,25 +123,50 @@ describe("MistakesPage", () => {
     expect(stub.callsTo("GET", LIST).length).toBeGreaterThan(before);
   });
 
-  it("今天先复习：未掌握前几道叠放，「先看下一道」整叠挪一位", async () => {
+  it("侧栏：掌握进度（已掌握 / 全部）；按题型、来源筛选，计数与列表对得上，可清除", async () => {
     const container = await open();
-    const layers = () =>
-      Object.fromEntries(
-        [...container.querySelectorAll(".sm-stack [data-mistake], .sm-stack .sm-sc")].map((element) => [
-          element.querySelector(".sm-sc-stem .sl-stem")?.textContent,
-          element.getAttribute("data-stack-layer"),
-        ]),
-      );
-    expect(layers()).toEqual({ "化简 √(a²)": "l0", 证明题: "l1" });
-    await click(container.querySelector("[data-stack-next]"));
-    // 只有两张时，看过的那张回到叠底（l1）；三张以上时它向左滑出（out）。
-    expect(layers()).toEqual({ "化简 √(a²)": "l1", 证明题: "l0" });
+    const ids = () => [...container.querySelectorAll(".sm-list [data-mistake]")].map((element) => element.getAttribute("data-mistake"));
+    expect(container.querySelector("[data-progress]")?.textContent).toContain("1 / 3 道");
+    const filters = container.querySelector("[data-filters]") as HTMLElement;
+    expect(filters.textContent).toContain("单选题1");
+    expect(filters.textContent).toContain("解答题1");
+
+    await click(buttonByText(filters, "解答题"));
+    expect(ids()).toEqual(["m-2"]);
+    // 解答题里没有来自作业的错题：这一项灰掉，不会点出空列表
+    expect(buttonByText(filters, "来自作业")?.disabled).toBe(true);
+    await click(buttonByText(filters, "来自练习"));
+    expect(ids()).toEqual(["m-2"]);
+    await click(container.querySelector("[data-clear-filter]"));
+    expect(ids()).toEqual(["m-1", "m-2"]);
   });
 
-  it("空错题本显示空状态，不显示叠放卡", async () => {
+  it("排序：默认最近做错在前，「错得最多」按次数", async () => {
+    stub.on("GET", LIST, () =>
+      jsonResponse([
+        makeMistake({ questionId: "a", wrongCount: 1, lastWrongAt: "2026-09-25T08:00:00Z" }),
+        makeMistake({ questionId: "b", wrongCount: 5, lastWrongAt: "2026-09-20T08:00:00Z" }),
+        makeMistake({ questionId: "c", wrongCount: 2, lastWrongAt: "2026-09-27T08:00:00Z" }),
+      ]),
+    );
+    const container = await open();
+    const ids = () => [...container.querySelectorAll(".sm-list [data-mistake]")].map((element) => element.getAttribute("data-mistake"));
+    expect(ids()).toEqual(["c", "a", "b"]);
+    await click(buttonByText(container, "错得最多"));
+    expect(ids()).toEqual(["b", "c", "a"]);
+  });
+
+  it("每条带序号与「错几次」，序号按当前列表从 01 起", async () => {
+    const container = await open();
+    expect(card(container, "m-1").querySelector(".sm-no")?.textContent).toBe("01");
+    expect(card(container, "m-2").querySelector(".sm-no")?.textContent).toBe("02");
+    expect(card(container, "m-1").querySelector(".sm-badge")?.textContent).toBe("错 3 次");
+  });
+
+  it("空错题本显示空状态，没有侧栏筛选", async () => {
     stub.on("GET", LIST, () => jsonResponse([]));
     const container = await open();
-    expect(container.querySelector(".sm-review")).toBeNull();
+    expect(container.querySelector("[data-filters]")).toBeNull();
     expect(container.textContent).toContain("错题本是空的");
   });
 });
