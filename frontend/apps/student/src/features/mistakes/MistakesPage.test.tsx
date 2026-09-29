@@ -127,7 +127,7 @@ describe("MistakesPage", () => {
     const layers = () =>
       Object.fromEntries(
         [...container.querySelectorAll(".sm-stack [data-mistake], .sm-stack .sm-sc")].map((element) => [
-          element.querySelector(".sm-sc-stem")?.textContent,
+          element.querySelector(".sm-sc-stem .sl-stem")?.textContent,
           element.getAttribute("data-stack-layer"),
         ]),
       );

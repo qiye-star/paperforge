@@ -66,7 +66,7 @@ export function practiceErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
       case "practice_no_questions":
-        return "按这个范围没找到能练的题。换几个知识点、换个学科，或者少选几道再试试。";
+        return "按这个范围没找到能练的题。换几个知识点、换个学科再试试；如果哪个范围都没有，是老师还没把题放进学校题库。";
       case "validation_failed":
         return "练习设置不太对，检查一下题量和范围再开始。";
       case "resource_not_writable":

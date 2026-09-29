@@ -4,10 +4,9 @@
  * 类名，CSS 只过渡 transform 与 opacity。
  */
 import type { Mistake } from "@jianti/api-client";
-import { MathText } from "@jianti/ui";
 import { useState } from "react";
 
-import { TypeTag } from "../results/QuestionView";
+import { OptionList, QuestionStem, TypeTag } from "../results/QuestionView";
 import { formatDay } from "../results/resultKind";
 import { SOURCE_LABEL } from "./labels";
 
@@ -46,9 +45,10 @@ export function ReviewStack({
                   第 {index + 1} / {length} 道
                 </small>
               </div>
-              <p className="sm-sc-stem">
-                <MathText text={item.question.stem} />
-              </p>
+              <div className="sm-sc-stem">
+                <QuestionStem question={item.question} />
+                <OptionList question={item.question} />
+              </div>
               <p className="sm-why">
                 <b>错过 {item.wrongCount} 次</b>
                 <span>最近一次 {formatDay(item.lastWrongAt)}</span>

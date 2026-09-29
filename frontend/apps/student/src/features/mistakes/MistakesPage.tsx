@@ -20,7 +20,7 @@ import { useMemo, useState } from "react";
 import { buildMistakeRedoBody } from "../practice/practiceModel";
 import { useStartPractice } from "../practice/useStartPractice";
 import "../results/learning.css";
-import { TypeTag } from "../results/QuestionView";
+import { OptionList, QuestionStem, TypeTag } from "../results/QuestionView";
 import { formatDay } from "../results/resultKind";
 import { SOURCE_LABEL } from "./labels";
 import "./mistakes.css";
@@ -206,23 +206,13 @@ function MistakeCard({
         <TypeTag type={question.type} />
         <span className="tag sl-sky">{SOURCE_LABEL[item.source]}</span>
       </div>
-      <p className="sm-stem">
-        <MathText text={question.stem} />
-      </p>
+      <QuestionStem question={question} className="sm-stem" />
+      <OptionList question={question} />
       <button type="button" className="sl-link sm-toggle" aria-expanded={showAnswer} aria-controls={detailId} onClick={() => setShowAnswer((value) => !value)}>
         {showAnswer ? "收起答案" : "看答案和解析"}
       </button>
       <Collapse open={showAnswer} id={detailId}>
         <div className="sm-answer">
-          {question.options.length > 0 ? (
-            <ul className="sm-options">
-              {question.options.map((option) => (
-                <li key={option.key}>
-                  <b>{option.key}.</b> <MathText text={option.content} />
-                </li>
-              ))}
-            </ul>
-          ) : null}
           <p>
             <small>正确答案</small>
             {question.answer ? <MathText text={question.answer} /> : <span className="sl-muted">这道题没有标准答案</span>}
