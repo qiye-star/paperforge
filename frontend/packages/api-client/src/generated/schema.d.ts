@@ -463,6 +463,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/comment-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 评语模板列表：先本人的，后内置预设（与本人同文字的预设不重复列） */
+        get: operations["listCommentTemplates"];
+        put?: never;
+        /** 新建一条评语模板（排在本人同类模板末尾） */
+        post: operations["createCommentTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comment-templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除本人一条评语模板 */
+        delete: operations["deleteCommentTemplate"];
+        options?: never;
+        head?: never;
+        /** 修改本人一条评语模板的文字 */
+        patch: operations["updateCommentTemplate"];
+        trace?: never;
+    };
     "/documents": {
         parameters: {
             query?: never;
@@ -3838,6 +3874,41 @@ export interface components {
             schoolYear?: string | null;
             /** Subject */
             subject?: string | null;
+        };
+        /** CommentTemplateCreateIn */
+        CommentTemplateCreateIn: {
+            kind: components["schemas"]["CommentTemplateKind"];
+            /** Text */
+            text: string;
+        };
+        /**
+         * CommentTemplateKind
+         * @description 13 追加需求「评语模板」：教师常用评语分两类——逐题评语与整份提交的总评。
+         * @enum {string}
+         */
+        CommentTemplateKind: "question" | "submission";
+        /** CommentTemplateListOut */
+        CommentTemplateListOut: {
+            /** Items */
+            items: components["schemas"]["CommentTemplateOut"][];
+        };
+        /**
+         * CommentTemplateOut
+         * @description 一条评语模板。内置预设 ``id = null``、``builtin = true``；本人的 ``builtin = false``。
+         */
+        CommentTemplateOut: {
+            /** Builtin */
+            builtin: boolean;
+            /** Id */
+            id: string | null;
+            kind: components["schemas"]["CommentTemplateKind"];
+            /** Text */
+            text: string;
+        };
+        /** CommentTemplateUpdateIn */
+        CommentTemplateUpdateIn: {
+            /** Text */
+            text: string;
         };
         /**
          * ConfirmAnswerImageIn
@@ -8380,6 +8451,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClassStudentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listCommentTemplates: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["CommentTemplateKind"];
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentTemplateListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createCommentTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentTemplateCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentTemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteCommentTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateCommentTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentTemplateUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentTemplateOut"];
                 };
             };
             /** @description Validation Error */

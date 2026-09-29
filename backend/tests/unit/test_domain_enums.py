@@ -11,6 +11,8 @@ _MOVED = (
     "VariationReviewStatus", "VariationQualityMode", "VariationRunStatus", "VariationCandidateStatus",
     # docs/plan/13 §4.2：作业闭环的枚举上提（规则层 teaching/ 要用），后两个是新枚举。
     "AssignmentStatus", "AnswerMode", "SubmissionStatus", "GradedBy", "MistakeSource", "PracticeMode",
+    # 13 追加需求「评语模板」。
+    "CommentTemplateKind",
 )
 
 

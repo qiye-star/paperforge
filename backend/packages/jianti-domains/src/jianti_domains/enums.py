@@ -324,3 +324,10 @@ class PracticeMode(StrEnum):
     BY_TAG = "by_tag"
     BY_MISTAKE = "by_mistake"
     RANDOM = "random"
+
+
+class CommentTemplateKind(StrEnum):
+    """13 追加需求「评语模板」：教师常用评语分两类——逐题评语与整份提交的总评。"""
+
+    QUESTION = "question"
+    SUBMISSION = "submission"

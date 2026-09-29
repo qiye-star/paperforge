@@ -23,6 +23,7 @@ from jianti_domains.enums import AssetKind as AssetKind
 from jianti_domains.enums import AssetRole as AssetRole
 from jianti_domains.enums import AssetSource as AssetSource
 from jianti_domains.enums import AssignmentStatus as AssignmentStatus
+from jianti_domains.enums import CommentTemplateKind as CommentTemplateKind
 from jianti_domains.enums import ContentKind as ContentKind
 from jianti_domains.enums import DocumentJobStatus as DocumentJobStatus
 from jianti_domains.enums import DocumentStatus as DocumentStatus

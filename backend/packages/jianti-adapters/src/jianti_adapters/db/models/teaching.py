@@ -18,7 +18,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
@@ -26,6 +26,7 @@ from jianti_adapters.db.enums import (
     AnswerMode,
     AssignmentStatus,
     ClassTeacherRole,
+    CommentTemplateKind,
     ExtractionRunStatus,
     GradedBy,
     MistakeSource,
@@ -382,3 +383,31 @@ class PracticeSession(UUIDPrimaryKey, TenantScoped, Base):
     finished_at: Mapped[datetime | None]
 
     __table_args__ = (Index("ix_practice_sessions_student_id_started_at", "student_id", "started_at"),)
+
+
+class CommentTemplate(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """新表（13 追加需求「评语模板」，迁移 0018）：教师自建的常用评语，按类别（逐题 / 总评）分组。
+
+    只属于建它的教师本人——同校其他教师看不到；教师账号被删，模板随之删除（CASCADE）。
+    ``text`` 存规范化之后的文字（``jianti_domains.teaching.comment_templates.normalize_template_text``），
+    唯一约束 ``(owner_id, kind, text)`` 兜住重名；``position`` 是本人同类模板里的排序位，新建取末尾。
+    内置预设不落库。
+    """
+
+    __tablename__ = "comment_templates"
+
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[CommentTemplateKind] = mapped_column(enum_col(CommentTemplateKind, "comment_templates_kind"))
+    text: Mapped[str] = mapped_column(String(200))
+    position: Mapped[int]
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "kind", "text"),
+        Index(
+            "ix_comment_templates_tenant_id_owner_id_kind_position",
+            "tenant_id",
+            "owner_id",
+            "kind",
+            "position",
+        ),
+    )

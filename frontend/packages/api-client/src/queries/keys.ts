@@ -9,6 +9,10 @@
  * 工厂写查询，不要另起一套 key 命名。`tenantSettings` 是本阶段唯一真正被使用的 key
  * （见 `tenantSettings.ts`）。
  */
+import type { components } from "../generated/schema";
+
+type CommentTemplateKind = components["schemas"]["CommentTemplateKind"];
+
 export const qk = {
   documents: () => ["documents"] as const,
   document: (id: string) => ["documents", id] as const,
@@ -73,4 +77,7 @@ export const qk = {
   practiceOptions: () => ["student", "practice", "options"] as const,
   myPractice: () => ["student", "practice"] as const,
   practiceSession: (id: string) => ["student", "practice", id] as const,
+  // 13 追加需求「评语模板」：按类别（逐题 / 总评）分条目缓存；不传 kind 是两类共用的前缀。
+  commentTemplates: (kind?: CommentTemplateKind) =>
+    kind ? (["commentTemplates", kind] as const) : (["commentTemplates"] as const),
 } as const;

@@ -52,6 +52,10 @@
 > `queries/paperTemplates.ts`（我的模板 CRUD，重名 409 `duplicate_name`）；`queries/bank.ts::fetchApprovedQuestions`
 > 改按 100 个一批分批调用、按首次出现顺序合并去重（R18，组卷页从题库 `?ids=` 交接大量勾选时避免单次请求行过长）；
 > `MIGRATION_CHECKLIST.md` 剩余 5 处 `refresh()` 全部打勾。
+>
+> **13 追加需求「评语模板」**：`queries/commentTemplates.ts`（`fetchCommentTemplates`/`useCommentTemplates(kind)`，
+> 建 / 改 / 删三个 mutation；新建按请求体 `kind`、修改按回执 `kind` 失效 `qk.commentTemplates(kind)`，删除失效前缀
+> `qk.commentTemplates()`）。
 
 ## 结构
 

@@ -41,6 +41,7 @@ from jianti_domains.enums import (
     AnswerStatus,
     AssetRole,
     AssignmentStatus,
+    CommentTemplateKind,
     ExtractionRunStatus,
     GradedBy,
     QuestionType,
@@ -696,6 +697,38 @@ def report_out(report: AssignmentReport) -> AssignmentReportOut:
     )
 
 
+# ── 评语模板（``routers/comment_templates.py``，13 追加需求）─────────────────────────────────
+#
+# 文字的规范化与长度 / 控制字符校验在 ``jianti_domains.teaching.comment_templates.normalize_template_text``
+# （业务 422 ``validation_failed``）；这里只挡明显的超大载荷，不重复一份规则。
+
+
+class CommentTemplateOut(CamelModel):
+    """一条评语模板。内置预设 ``id = null``、``builtin = true``；本人的 ``builtin = false``。"""
+
+    id: UUID | None
+    kind: CommentTemplateKind
+    text: str
+    builtin: bool
+
+
+class CommentTemplateListOut(CamelModel):
+    items: list[CommentTemplateOut]
+
+
+class CommentTemplateCreateIn(CamelModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: CommentTemplateKind
+    text: str = Field(max_length=1000)
+
+
+class CommentTemplateUpdateIn(CamelModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(max_length=1000)
+
+
 __all__ = [
     "MAX_ASSIGNMENT_CLASSES",
     "MAX_TEACHER_COMMENT",
@@ -711,6 +744,10 @@ __all__ = [
     "AssignmentReportOut",
     "AssignmentSnapshotOut",
     "AssignmentSummaryOut",
+    "CommentTemplateCreateIn",
+    "CommentTemplateListOut",
+    "CommentTemplateOut",
+    "CommentTemplateUpdateIn",
     "GradingStatusOut",
     "PublishIn",
     "PublishOut",

@@ -66,6 +66,9 @@
   ``removeMyMistake``/``markMistakeMastered``/``getPracticeOptions``/``listMyPractice``/
   ``createPracticeSession``/``getPracticeSession``/``submitPractice``，见 ``student_learning.py``；
   只出本校校本库有标准答案、已入库的单选 / 多选 / 填空题）
+- ``/comment-templates``（13 追加需求「评语模板」：``listCommentTemplates``/``createCommentTemplate``/
+  ``updateCommentTemplate``/``deleteCommentTemplate``，见 ``comment_templates.py``；
+  只有教师能用，只能动自己的）
 """
 
 from fastapi import APIRouter
@@ -76,6 +79,7 @@ from jianti_api.routers import (
     auth,
     bank,
     classes,
+    comment_templates,
     documents,
     files,
     grading_queue,
@@ -147,6 +151,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 13 阶段 Task 7：教师批改台·按学生（``/submissions``，独立前缀；按题目视图、发布与报表
     # 在 ``assignments.py``）。
     submissions.router,
+    # 13 追加需求：评语模板（``/comment-templates``，独立前缀，与其余 router 无冲突）。
+    comment_templates.router,
 )
 
 __all__ = [
@@ -156,6 +162,7 @@ __all__ = [
     "auth",
     "bank",
     "classes",
+    "comment_templates",
     "documents",
     "files",
     "grading_queue",

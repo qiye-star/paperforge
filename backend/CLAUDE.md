@@ -134,6 +134,9 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > student,student_learning}.py`。**并行测试库注意事项**：宿主 `jianti_test`/`jianti_test_ddl` 已升级到 `0017`，仍在
 > `0016` 的并行分支需要先 `uv run alembic downgrade 0016` 才能跑集成测试（R37，13 合入 `main` 后失效）。
 > 前端纯逻辑与查询层（无界面）落地见 `frontend/CLAUDE.md`。
+> 13 追加需求「评语模板」：迁移 `0018`（`comment_templates`，唯一 `(owner_id, kind, text)`，owner CASCADE）；
+> `jianti_domains/teaching/comment_templates.py`（规范化、每类 50 条、内置预设）、`jianti_adapters/teaching/
+> comment_templates_repository.py`、`routers/comment_templates.py`（四个端点，`SUBMISSION_GRADE`，只能动自己的）。
 
 ## 依赖方向（由工具强制，不靠自觉）
 

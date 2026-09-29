@@ -73,6 +73,7 @@ from jianti_adapters.db.models.teaching import (
     AssignmentItem,
     ClassStudent,
     ClassTeacher,
+    CommentTemplate,
     GradingRun,
     MistakeBook,
     PracticeSession,
@@ -339,6 +340,9 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     grading_runs_table = cast(Table, GradingRun.__table__)
     mistake_book_table = cast(Table, MistakeBook.__table__)
     practice_sessions_table = cast(Table, PracticeSession.__table__)
+    # 13 追加需求「评语模板」：``/comment-templates``。唯一约束 ``(owner_id, kind, text)`` 与索引
+    # 都是无条件的，不需要进 _SQLITE_INCOMPATIBLE_INDEXES。
+    comment_templates_table = cast(Table, CommentTemplate.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -404,6 +408,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     grading_runs_table,
                     mistake_book_table,
                     practice_sessions_table,
+                    comment_templates_table,
                 ],
             )
         yield engine
