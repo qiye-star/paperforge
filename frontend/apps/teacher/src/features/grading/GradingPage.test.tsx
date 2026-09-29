@@ -587,6 +587,8 @@ describe("GradingPage · 顶部动作与提示", () => {
     await waitFor(() => q(".grading-student-view .grading-answer-card") !== null, "整卷");
     expect(q('[data-action="retry-grading"]')).toBeNull();
     expect(q('.grading-rail-item[data-submission-id="s-02"]')!.textContent).not.toContain("自动给分失败");
+    await clickEl(q('.grading-rail-group'));
+    await flushMotion();
     expect(q('.grading-rail-item[data-submission-id="s-01"]')!.textContent).not.toContain("自动给分失败");
     expect(q('[data-notice="grading-failed"]')).toBeNull();
     expect(callsTo("POST", "/api/submissions/s-02/grading/retry")).toHaveLength(0);
@@ -656,6 +658,28 @@ describe("GradingPage · 按学生批改", () => {
     await clickEl(q('[data-action="save-comment"]'));
     await waitFor(() => callsTo("PATCH", "/api/submissions/s-01").length === 1, "评语请求");
     expect(callsTo("PATCH", "/api/submissions/s-01")[0]!.body).toEqual({ teacherComment: "继续加油" });
+  });
+});
+
+describe("GradingPage · 已批改分组", () => {
+  it("已发布的学生不在待批改里，收进折叠的「已批改」组；展开后点选可复查，默认选中仍落在待批改", async () => {
+    on("GET", "/api/assignments/a-1/submissions", () => jsonResponse(rows({ "s-02": { status: "published" } })));
+    on("GET", "/api/submissions/s-02", () => jsonResponse(makeReview({ id: "s-02", totalScore: 14 })));
+    await renderPage("/assignments/a-1?view=students");
+    await waitFor(() => q(".grading-student-view .grading-rail-item") !== null, "学生列表");
+    const todoIds = qa(".grading-rail-list > .grading-rail-item").map((el) => el.getAttribute("data-submission-id"));
+    expect(todoIds).toEqual(["s-01", "s-03"]);
+    const group = q<HTMLButtonElement>('.grading-rail-group')!;
+    expect(group.textContent).toContain("已批改");
+    expect(group.textContent).toContain("1");
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(q('.grading-rail-item[data-submission-id="s-02"]')).toBeNull();
+
+    await clickEl(group);
+    await flushMotion();
+    expect(group.getAttribute("aria-expanded")).toBe("true");
+    await clickEl(q('.grading-rail-item[data-submission-id="s-02"]'));
+    await waitFor(() => q('.grading-rail-item[data-submission-id="s-02"]')?.getAttribute("aria-current") === "true", "复查选中");
   });
 });
 

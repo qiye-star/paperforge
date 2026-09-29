@@ -252,3 +252,14 @@
 .grading-template-row .input { min-width: 0; }
 .grading-template-row-actions { display: inline-flex; gap: 4px; grid-column: -2; }
 .grading-template-row > .grading-template-error { grid-column: 1 / -1; }
+
+/* 学生视图左栏：已发布的学生收进「已批改」组，默认折叠，随时展开复查 */
+.grading-rail-done { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 4px; }
+.grading-rail-group {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px;
+  border: 0; background: none; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; text-align: left;
+}
+.grading-rail-group:disabled { cursor: default; }
+.grading-rail-group .chev { transition: transform var(--dur-2) var(--ease-out); }
+.grading-rail-group .chev.is-open { transform: rotate(90deg); }
+.grading-rail-empty { padding: 8px 10px; margin: 0; }
