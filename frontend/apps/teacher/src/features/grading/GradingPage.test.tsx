@@ -492,7 +492,29 @@ describe("GradingPage · 顶部动作与提示", () => {
     await flushMotion();
     await confirmIn("批量发布成绩");
     await waitFor(() => callsTo("POST", "/api/assignments/a-1/publish").length === 1, "发布请求");
-    await waitFor(() => (document.body.textContent ?? "").includes("已发布 1 份，跳过 1 份未复核"), "发布结果提示");
+    await waitFor(() => (document.body.textContent ?? "").includes("已发布 1 份，另有 1 份还没复核，未发布"), "发布结果提示");
+  });
+
+  it("发布提示把「还没复核」和「还没交」分开说，与确认弹窗同口径", async () => {
+    // 服务端 skipped 里还有一个没交卷的（弹窗预估只算已交未复核的）。
+    on("POST", "/api/assignments/a-1/publish", () =>
+      jsonResponse({
+        published: 1,
+        skipped: [
+          { submissionId: "s-01", reason: "not_reviewed" },
+          { submissionId: "s-09", reason: "not_reviewed" },
+        ],
+      }),
+    );
+    await renderPage();
+    await waitFor(() => q(".grading-publish-plan")?.textContent === "将发布 1 份 · 跳过 1 份", "发布预估");
+    await clickEl(q<HTMLButtonElement>('[data-action="publish"]')!);
+    await flushMotion();
+    await confirmIn("批量发布成绩");
+    await waitFor(
+      () => (document.body.textContent ?? "").includes("已发布 1 份，另有 1 份还没复核、1 份还没交，未发布"),
+      "发布结果提示",
+    );
   });
 
   it("没有 reviewed 时「批量发布」禁用", async () => {

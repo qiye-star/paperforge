@@ -25,10 +25,11 @@
 .sa-hero { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--st-gap); }
 .sa-hero.no-due { grid-template-columns: minmax(0, 1fr); }
 .sa-hero.no-due .sa-side { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.card.sa-due { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px; padding: 26px 28px; border-radius: var(--st-rc); }
+/* 文字列至少 260px，放不下时进度环自己掉到下面——两列网格里倒计时小条（不换行）会溢出、从环下面压过去（13 真实栈验收）。 */
+.card.sa-due { position: relative; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; padding: 26px 28px; border-radius: var(--st-rc); }
 .sa-due::after { content: ""; position: absolute; right: -60px; top: -80px; width: 260px; height: 260px; border-radius: 50%; background: var(--c-sky-soft); opacity: .7; pointer-events: none; }
-.sa-due-main { position: relative; z-index: 1; display: grid; justify-items: start; gap: 2px; }
-.sa-due-ring { position: relative; z-index: 1; display: grid; justify-items: center; gap: 8px; }
+.sa-due-main { position: relative; z-index: 1; display: grid; flex: 1 1 260px; min-width: 0; justify-items: start; gap: 2px; }
+.sa-due-ring { position: relative; z-index: 1; display: grid; flex: 0 0 auto; justify-items: center; gap: 8px; }
 .sa-due-ring .st-ring .in b { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sa-due-ring .st-ring .in span { margin-top: 4px; color: var(--text-3); font-size: var(--st-fs-xs); }
 .sa-due-ring small { color: var(--text-3); font-size: var(--st-fs-xs); font-variant-numeric: tabular-nums; }

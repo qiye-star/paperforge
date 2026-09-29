@@ -167,10 +167,19 @@ export function GradingPage() {
   async function confirmPublish() {
     setActionError(null);
     try {
+      const unreviewed = plan.skip; // 与确认弹窗同口径：已交卷但还没复核完的
       const result = await publish.mutateAsync({ assignmentId });
       setConfirming(null);
-      const skipped = result.skipped.length;
-      toast({ kind: "done", text: skipped > 0 ? `已发布 ${result.published} 份，跳过 ${skipped} 份未复核` : `已发布 ${result.published} 份` });
+      // 服务端的 skipped 还包括没交卷的提交；分开说，避免弹窗写「跳过 0 份」、提示条却写「跳过 1 份未复核」。
+      const notSubmitted = Math.max(result.skipped.length - unreviewed, 0);
+      const notes = [
+        unreviewed > 0 ? `${unreviewed} 份还没复核` : null,
+        notSubmitted > 0 ? `${notSubmitted} 份还没交` : null,
+      ].filter(Boolean);
+      toast({
+        kind: "done",
+        text: notes.length > 0 ? `已发布 ${result.published} 份，另有 ${notes.join("、")}，未发布` : `已发布 ${result.published} 份`,
+      });
     } catch (error) {
       setActionError(describeGradingError(error));
     }
