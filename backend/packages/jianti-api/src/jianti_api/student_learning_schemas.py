@@ -261,6 +261,8 @@ def practice_status(row: PracticeSession) -> PracticeStatus:
 class PracticeSessionOut(CamelModel):
     id: UUID
     mode: PracticeMode
+    #: 交后重练（``mode = assignment_retry``）所属的作业，自主练习为 ``null``。
+    assignment_id: UUID | None
     status: PracticeStatus
     started_at: datetime
     finished_at: datetime | None
@@ -313,6 +315,7 @@ async def session_out(
     return PracticeSessionOut(
         id=row.id,
         mode=row.mode,
+        assignment_id=row.assignment_id,
         status=practice_status(row),
         started_at=row.started_at,
         finished_at=row.finished_at,

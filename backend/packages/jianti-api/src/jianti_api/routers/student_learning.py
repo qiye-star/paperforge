@@ -25,10 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.models.teaching import MistakeBook
 from jianti_adapters.teaching import mistakes_repository, practice_repository
+from jianti_adapters.teaching import retry_repository as retries
+from jianti_adapters.teaching.answers_repository import load_my_submission
 from jianti_adapters.teaching.practice_repository import PracticeAnswer, PracticeFilters
 from jianti_adapters.teaching.question_snapshots import load_question_snapshots
 from jianti_adapters.teaching.students import require_current_student, resolve_current_student
 from jianti_api.deps import get_session, require, storage
+from jianti_api.retry_schemas import RetryOverviewOut, overview_out
 from jianti_api.student_learning_schemas import (
     MistakeListParams,
     MistakeOut,
@@ -261,6 +264,15 @@ async def submit_practice(
     ``resource_not_writable``。练习不计入成绩。
     """
     student = await require_current_student(session, ctx)
+    opened = await practice_repository.get_session(
+        session, tenant_id=ctx.tenant_id, student_id=student.id, session_id=session_id
+    )
+    if opened.assignment_id is not None:
+        # 13c R6：交后重练在交卷处再查一次解锁（老师中途收紧策略时不让交）。
+        record = await retries.record_for_assignment(
+            session, tenant_id=ctx.tenant_id, student_id=student.id, assignment_id=opened.assignment_id
+        )
+        retries.ensure_unlocked(retries.state_for(record, now()))
     _, outcome = await practice_repository.submit_practice(
         session,
         tenant_id=ctx.tenant_id,
@@ -278,3 +290,51 @@ async def submit_practice(
         now=now(),
     )
     return result_out(outcome)
+
+
+# ── 交后重练（13c）──────────────────────────────────────────────────────────
+
+
+@router.get(
+    "/assignments/{submission_id}/retries",
+    response_model=RetryOverviewOut,
+    operation_id="getMyRetries",
+    summary="这份作业的重练记录与是否已解锁",
+)
+async def get_my_retries(submission_id: UUID, ctx: PracticeCtx, session: Session) -> RetryOverviewOut:
+    """别人的提交 / 不存在 → 404。未解锁也能看到设置和历史（历史可能为空）。"""
+    student = await require_current_student(session, ctx)
+    record = await load_my_submission(
+        session, tenant_id=ctx.tenant_id, student_id=student.id, submission_id=submission_id
+    )
+    rows = await retries.list_attempts(
+        session, tenant_id=ctx.tenant_id, student_id=student.id, assignment_id=record.assignment.id
+    )
+    return overview_out(record.assignment, retries.state_for(record, now()), rows)
+
+
+@router.post(
+    "/assignments/{submission_id}/retries",
+    response_model=PracticeSessionOut,
+    operation_id="startMyRetry",
+    summary="开始一次重练（有没交完的就续做）",
+)
+async def start_my_retry(
+    submission_id: UUID, ctx: PracticeCtx, session: Session, store: Store
+) -> PracticeSessionOut:
+    """要求：老师开着重练 ∧ 已交卷 ∧ 答案已公布，否则 409 ``retry_unavailable``（``extra.reason``）。
+    题目不含答案；交卷后才带结果。
+    """
+    student = await require_current_student(session, ctx)
+    record = await load_my_submission(
+        session,
+        tenant_id=ctx.tenant_id,
+        student_id=student.id,
+        submission_id=submission_id,
+        for_update=True,
+    )
+    current = now()
+    retries.ensure_unlocked(retries.state_for(record, current))
+    row = await retries.open_or_resume(session, record=record, now=current)
+    snapshots = await practice_repository.load_session_snapshots(session, tenant_id=ctx.tenant_id, row=row)
+    return await session_out(store, row, snapshots)

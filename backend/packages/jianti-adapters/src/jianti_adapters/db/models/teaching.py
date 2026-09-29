@@ -31,6 +31,8 @@ from jianti_adapters.db.enums import (
     GradedBy,
     MistakeSource,
     PracticeMode,
+    RetryQuestionMode,
+    RetryReveal,
     SubmissionStatus,
 )
 from jianti_adapters.db.mixins import TenantScoped, TimestampMixin, UUIDPrimaryKey
@@ -140,6 +142,14 @@ class Assignment(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
     #: 迁移 0019：学生能否凭作业码自己领这份作业（只拿这一份，不进班级）。新布置的默认开，教师随时可关；
     #: 迁移前已有的作业默认关。
     join_code_enabled: Mapped[bool] = mapped_column(default=False)
+    #: 迁移 0020（13c）：交卷且答案公布后可以重练。新布置的默认开，迁移前的作业默认关。
+    retry_enabled: Mapped[bool] = mapped_column(default=False)
+    retry_reveal: Mapped[RetryReveal] = mapped_column(
+        enum_col(RetryReveal, "assignments_retry_reveal"), default=RetryReveal.AFTER_PUBLISHED
+    )
+    retry_question_mode: Mapped[RetryQuestionMode] = mapped_column(
+        enum_col(RetryQuestionMode, "assignments_retry_question_mode"), default=RetryQuestionMode.ORIGINAL
+    )
 
     __table_args__ = (
         Index("ix_assignments_tenant_id_status_updated_at", "tenant_id", "status", "updated_at"),
@@ -378,6 +388,8 @@ class PracticeSession(UUIDPrimaryKey, TenantScoped, Base):
     student_id: Mapped[UUID] = mapped_column(ForeignKey("students.id", ondelete="RESTRICT"))
     mode: Mapped[PracticeMode] = mapped_column(enum_col(PracticeMode, "practice_sessions_mode"))
     filters_json: Mapped[dict[str, Any] | None]
+    #: 迁移 0020（13c）：重练会话所属的作业；自主练习为空。
+    assignment_id: Mapped[UUID | None] = mapped_column(ForeignKey("assignments.id", ondelete="SET NULL"))
     question_ids: Mapped[list[Any]] = mapped_column(default=list)
     answers: Mapped[list[Any] | None] = mapped_column(JSONB_)
     results: Mapped[list[Any] | None] = mapped_column(JSONB_)
@@ -385,7 +397,15 @@ class PracticeSession(UUIDPrimaryKey, TenantScoped, Base):
     started_at: Mapped[datetime] = mapped_column(default=now)
     finished_at: Mapped[datetime | None]
 
-    __table_args__ = (Index("ix_practice_sessions_student_id_started_at", "student_id", "started_at"),)
+    __table_args__ = (
+        Index("ix_practice_sessions_student_id_started_at", "student_id", "started_at"),
+        Index(
+            "ix_practice_sessions_student_id_assignment_id_started_at",
+            "student_id",
+            "assignment_id",
+            "started_at",
+        ),
+    )
 
 
 class CommentTemplate(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):

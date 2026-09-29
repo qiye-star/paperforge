@@ -324,6 +324,23 @@ class PracticeMode(StrEnum):
     BY_TAG = "by_tag"
     BY_MISTAKE = "by_mistake"
     RANDOM = "random"
+    #: 13c：学生交卷后对同一份作业的重练（不计入成绩，不进自主练习列表）。
+    ASSIGNMENT_RETRY = "assignment_retry"
+
+
+class RetryReveal(StrEnum):
+    """13c D2：重练解锁、答案对学生可见的时刻（老师按作业选）。"""
+
+    AFTER_SUBMIT = "after_submit"
+    AFTER_DUE = "after_due"
+    AFTER_PUBLISHED = "after_published"
+
+
+class RetryQuestionMode(StrEnum):
+    """13c D4：重练用原题还是换题。"""
+
+    ORIGINAL = "original"
+    SWAP = "swap"
 
 
 class CommentTemplateKind(StrEnum):

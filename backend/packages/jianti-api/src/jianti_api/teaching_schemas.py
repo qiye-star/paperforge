@@ -45,6 +45,8 @@ from jianti_domains.enums import (
     ExtractionRunStatus,
     GradedBy,
     QuestionType,
+    RetryQuestionMode,
+    RetryReveal,
     SubmissionStatus,
 )
 from jianti_domains.ports import StoragePort
@@ -175,6 +177,10 @@ class AssignmentCreateIn(CamelModel):
     partial_credit_multiple: bool = False
     #: 试卷里有缺标准答案的题时必须显式确认，否则 409 ``assignment_missing_answers``。
     acknowledge_missing_answers: bool = False
+    #: 13c：交卷且答案公布后能否重练；缺省开、发布后公布答案、用原题。
+    retry_enabled: bool = True
+    retry_reveal: RetryReveal = RetryReveal.AFTER_PUBLISHED
+    retry_question_mode: RetryQuestionMode = RetryQuestionMode.ORIGINAL
 
 
 class AssignmentListParams(PageParams):
@@ -230,6 +236,10 @@ class AssignmentSummaryOut(CamelModel):
     partial_credit_multiple: bool
     #: 学生能否凭作业码自己领这份作业（教师可随时关）。
     join_code_enabled: bool
+    #: 13c：交后重练的设置。
+    retry_enabled: bool
+    retry_reveal: RetryReveal
+    retry_question_mode: RetryQuestionMode
     #: 只列自己任教的班（R21），按班名排序。
     classes: list[AssignmentClassOut]
     counts: AssignmentCountsOut
@@ -326,6 +336,9 @@ def _summary_fields(summary: AssignmentSummary) -> dict[str, Any]:
         "total_score": float(assignment.total_score),
         "partial_credit_multiple": assignment.partial_credit_multiple,
         "join_code_enabled": assignment.join_code_enabled,
+        "retry_enabled": assignment.retry_enabled,
+        "retry_reveal": assignment.retry_reveal,
+        "retry_question_mode": assignment.retry_question_mode,
         "classes": [AssignmentClassOut(id=class_id, name=name) for class_id, name in summary.classes],
         "counts": counts_out(summary.counts),
     }

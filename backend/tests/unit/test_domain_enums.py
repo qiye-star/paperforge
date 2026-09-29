@@ -33,4 +33,6 @@ def test_submission_status_is_the_seven_state_machine() -> None:
         "assigned", "in_progress", "submitted", "ai_grading", "ai_graded", "reviewed", "published",
     ]
     assert [m.value for m in domain_enums.MistakeSource] == ["assignment", "practice"]
-    assert [m.value for m in domain_enums.PracticeMode] == ["by_tag", "by_mistake", "random"]
+    assert [m.value for m in domain_enums.PracticeMode] == [
+        "by_tag", "by_mistake", "random", "assignment_retry",
+    ]

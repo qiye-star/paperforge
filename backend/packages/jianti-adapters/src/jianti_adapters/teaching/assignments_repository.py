@@ -47,7 +47,15 @@ from jianti_adapters.db.models.teaching import (
 )
 from jianti_adapters.teaching.snapshots import AssignmentItemDraft
 from jianti_core.errors import AssignmentCodeExhaustedError, NotFoundError
-from jianti_domains.enums import AnswerMode, AnswerStatus, AssignmentStatus, QuestionType, SubmissionStatus
+from jianti_domains.enums import (
+    AnswerMode,
+    AnswerStatus,
+    AssignmentStatus,
+    QuestionType,
+    RetryQuestionMode,
+    RetryReveal,
+    SubmissionStatus,
+)
 from jianti_domains.teaching.codes import generate_assignment_code
 
 #: 作业码撞唯一约束时的最多尝试次数（docs/plan/13 全局约束「冲突重试 10 次」）。
@@ -165,6 +173,9 @@ async def create_assignment(
     partial_credit_multiple: bool,
     items: Sequence[AssignmentItemDraft],
     now: datetime,
+    retry_enabled: bool = True,
+    retry_reveal: RetryReveal = RetryReveal.AFTER_PUBLISHED,
+    retry_question_mode: RetryQuestionMode = RetryQuestionMode.ORIGINAL,
 ) -> UUID:
     """写入一份作业的全部行（模块文档 1~3 步），返回作业 id。校验由调用方先做完。"""
     assignment_id = uuid4()
@@ -181,6 +192,9 @@ async def create_assignment(
             "total_score": sum((item.max_score for item in items), Decimal(0)),
             "partial_credit_multiple": partial_credit_multiple,
             "join_code_enabled": True,
+            "retry_enabled": retry_enabled,
+            "retry_reveal": retry_reveal,
+            "retry_question_mode": retry_question_mode,
             "created_by": created_by,
             "created_at": now,
             "updated_at": now,
@@ -373,6 +387,23 @@ async def set_assignment_status(
     await session.flush()
 
 
+async def set_retry_settings(
+    session: AsyncSession,
+    *,
+    assignment: Assignment,
+    enabled: bool,
+    reveal: RetryReveal,
+    question_mode: RetryQuestionMode,
+    now: datetime,
+) -> None:
+    """改交后重练的三项设置（幂等）。调用方先锁行。已开始的重练只受之后的读取影响。"""
+    assignment.retry_enabled = enabled
+    assignment.retry_reveal = reveal
+    assignment.retry_question_mode = question_mode
+    assignment.updated_at = now
+    await session.flush()
+
+
 async def set_join_code_enabled(
     session: AsyncSession, *, assignment: Assignment, enabled: bool, now: datetime
 ) -> None:
@@ -394,5 +425,6 @@ __all__ = [
     "preview_items",
     "set_assignment_status",
     "set_join_code_enabled",
+    "set_retry_settings",
     "summarize_assignments",
 ]

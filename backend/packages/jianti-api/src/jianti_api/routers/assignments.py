@@ -27,12 +27,22 @@ from jianti_adapters.db.models.teaching import Assignment
 from jianti_adapters.teaching import answers_repository as answers_repo
 from jianti_adapters.teaching import assignments_repository as repo
 from jianti_adapters.teaching import report_repository as report_repo
+from jianti_adapters.teaching import retry_repository as retries
 from jianti_adapters.teaching import review_repository as review
 from jianti_adapters.teaching.snapshots import build_assignment_items
 from jianti_adapters.teaching.students import taught_class_ids
 from jianti_api.deps import get_session, require, storage
 from jianti_api.pagination import Page as PageResult
 from jianti_api.pagination import Pagination, parse_sort
+from jianti_api.retry_schemas import (
+    RetryQuestionStatOut,
+    RetrySettingsIn,
+    RetryStudentDetailOut,
+    RetryStudentRowOut,
+    attempt_detail_out,
+    question_stat_out,
+    student_row_out,
+)
 from jianti_api.student_schemas import answer_out
 from jianti_api.teaching_schemas import (
     AdoptedOut,
@@ -157,6 +167,9 @@ async def create_assignment(
         partial_credit_multiple=payload.partial_credit_multiple,
         items=items,
         now=now(),
+        retry_enabled=payload.retry_enabled,
+        retry_reveal=payload.retry_reveal,
+        retry_question_mode=payload.retry_question_mode,
     )
     assignment = await repo.load_visible_assignment(
         session, tenant_id=ctx.tenant_id, taught=taught, assignment_id=assignment_id
@@ -242,6 +255,34 @@ async def set_join_code(
         session, tenant_id=ctx.tenant_id, taught=taught, assignment_id=assignment_id, for_update=True
     )
     await repo.set_join_code_enabled(session, assignment=assignment, enabled=body.enabled, now=now())
+    [summary] = await repo.summarize_assignments(
+        session, tenant_id=ctx.tenant_id, taught=taught, assignments=[assignment]
+    )
+    return summary_out(summary)
+
+
+@router.put(
+    "/{assignment_id}/retry-settings",
+    response_model=AssignmentSummaryOut,
+    operation_id="setAssignmentRetrySettings",
+    summary="改交后重练的设置：开关、答案何时公布、原题 / 换题",
+)
+async def set_retry_settings(
+    assignment_id: UUID, body: RetrySettingsIn, ctx: TeacherCtx, session: Session
+) -> AssignmentSummaryOut:
+    """幂等。至少任教其中一个班，否则 404。已开始的重练只受之后的读取影响（公布时刻是读时算的）。"""
+    taught = await taught_class_ids(session, ctx)
+    assignment = await repo.load_visible_assignment(
+        session, tenant_id=ctx.tenant_id, taught=taught, assignment_id=assignment_id, for_update=True
+    )
+    await repo.set_retry_settings(
+        session,
+        assignment=assignment,
+        enabled=body.enabled,
+        reveal=body.reveal,
+        question_mode=body.question_mode,
+        now=now(),
+    )
     [summary] = await repo.summarize_assignments(
         session, tenant_id=ctx.tenant_id, taught=taught, assignments=[assignment]
     )
@@ -417,3 +458,85 @@ async def publish_assignment(
         submissions = [item for item in submissions if item.status is not SubmissionStatus.PUBLISHED]
     result = await review.publish(session, assignment=assignment, submissions=submissions, now=now())
     return publish_out(result)
+
+
+# ── 交后重练：教师只读视图（13c，不受答案公布策略限制）──────────────────────────────
+
+
+async def _retry_scope(
+    session: AsyncSession, ctx: TenantContext, assignment_id: UUID, class_id: UUID | None
+) -> tuple[Assignment, frozenset[UUID]]:
+    """同报表：教师 = 作业的班 ∩ 任教班级，学校管理员 = 作业的全部班；``classId`` 不在范围 404。"""
+    assignment, assignment_classes = await report_repo.load_assignment_classes(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment_id
+    )
+    taught = await taught_class_ids(session, ctx)
+    if not can_view_report(ctx, taught_class_ids=taught, assignment_class_ids=assignment_classes):
+        raise NotFoundError()
+    scope = assignment_classes & taught if ctx.role is Role.TEACHER else assignment_classes
+    return assignment, _narrow(scope, class_id)
+
+
+@router.get(
+    "/{assignment_id}/retries",
+    response_model=list[RetryStudentRowOut],
+    operation_id="listAssignmentRetries",
+    summary="重练汇总：范围内每名学生的重练次数与成绩（只读，练习成绩不计入作业成绩）",
+)
+async def list_assignment_retries(
+    assignment_id: UUID, ctx: ReportCtx, session: Session, class_id: ClassFilter = None
+) -> list[RetryStudentRowOut]:
+    assignment, scope = await _retry_scope(session, ctx, assignment_id, class_id)
+    rows = await retries.teacher_summary(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id, class_ids=sorted(scope)
+    )
+    return [student_row_out(row) for row in rows]
+
+
+@router.get(
+    "/{assignment_id}/retries/questions",
+    response_model=list[RetryQuestionStatOut],
+    operation_id="listAssignmentRetryQuestionStats",
+    summary="重练每题正确率（按原题位置汇总）",
+)
+async def list_assignment_retry_question_stats(
+    assignment_id: UUID, ctx: ReportCtx, session: Session, class_id: ClassFilter = None
+) -> list[RetryQuestionStatOut]:
+    assignment, scope = await _retry_scope(session, ctx, assignment_id, class_id)
+    stats = await retries.teacher_question_stats(
+        session, tenant_id=ctx.tenant_id, assignment=assignment, class_ids=sorted(scope)
+    )
+    return [question_stat_out(stat) for stat in stats]
+
+
+@router.get(
+    "/{assignment_id}/retries/students/{student_id}",
+    response_model=RetryStudentDetailOut,
+    operation_id="getAssignmentStudentRetries",
+    summary="某名学生的全部重练：逐题作答、对错、标准答案与解析",
+)
+async def get_assignment_student_retries(
+    assignment_id: UUID,
+    student_id: UUID,
+    ctx: ReportCtx,
+    session: Session,
+    store: Annotated[StoragePort, Depends(storage)],
+) -> RetryStudentDetailOut:
+    """学生不在范围内的班级里（或没有这份作业的提交）→ 404。"""
+    assignment, scope = await _retry_scope(session, ctx, assignment_id, None)
+    student = await retries.in_scope_student(
+        session,
+        tenant_id=ctx.tenant_id,
+        assignment_id=assignment.id,
+        student_id=student_id,
+        class_ids=sorted(scope),
+    )
+    details = []
+    for row in await retries.teacher_student_attempts(
+        session, tenant_id=ctx.tenant_id, assignment_id=assignment.id, student_id=student.id
+    ):
+        snapshots = await retries.load_retry_snapshots(
+            session, tenant_id=ctx.tenant_id, row=row, enforce_visible=False
+        )
+        details.append(await attempt_detail_out(store, row, snapshots))
+    return RetryStudentDetailOut(student_id=student.id, name=student.name, attempts=details)

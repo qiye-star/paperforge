@@ -41,6 +41,8 @@ from jianti_domains.enums import QuestionType as QuestionType
 from jianti_domains.enums import QuestionVisibility as QuestionVisibility
 from jianti_domains.enums import RegionPart as RegionPart
 from jianti_domains.enums import RegionSource as RegionSource
+from jianti_domains.enums import RetryQuestionMode as RetryQuestionMode
+from jianti_domains.enums import RetryReveal as RetryReveal
 from jianti_domains.enums import SubmissionStatus as SubmissionStatus
 from jianti_domains.enums import TagSource as TagSource
 from jianti_domains.enums import VariationCandidateStatus as VariationCandidateStatus

@@ -55,6 +55,7 @@ _STAGE13_CODE_TABLE: dict[str, tuple[type[JiantiError], int, bool]] = {
     "assignment_missing_answers": (errors_module.AssignmentMissingAnswersError, 409, False),
     "answer_image_limit": (errors_module.AnswerImageLimitError, 422, False),
     "student_not_linked": (errors_module.StudentNotLinkedError, 404, False),
+    "retry_unavailable": (errors_module.RetryUnavailableError, 409, False),
     "assignment_code_invalid": (errors_module.AssignmentCodeInvalidError, 404, False),
     "student_account_linked": (errors_module.StudentAccountLinkedError, 409, False),
     "practice_no_questions": (errors_module.PracticeNoQuestionsError, 422, False),

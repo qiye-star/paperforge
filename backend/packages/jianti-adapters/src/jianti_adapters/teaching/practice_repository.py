@@ -328,7 +328,11 @@ async def list_sessions(session: AsyncSession, *, tenant_id: UUID, student_id: U
     """最近开始的在前，至多 ``PRACTICE_HISTORY_LIMIT`` 条。"""
     rows = await session.execute(
         select(PracticeSession)
-        .where(PracticeSession.tenant_id == tenant_id, PracticeSession.student_id == student_id)
+        .where(
+            PracticeSession.tenant_id == tenant_id,
+            PracticeSession.student_id == student_id,
+            PracticeSession.mode != PracticeMode.ASSIGNMENT_RETRY,
+        )
         .order_by(PracticeSession.started_at.desc(), PracticeSession.id.desc())
         .limit(PRACTICE_HISTORY_LIMIT)
     )
@@ -346,6 +350,11 @@ async def load_session_snapshots(
 
     出题之后才被布置进这名学生未发布作业的题也在这里消失（A-I1）：读题不显示、交卷不判、不返回答案。
     """
+    if row.mode is PracticeMode.ASSIGNMENT_RETRY:
+        # 13c：交后重练的题来源不同（原题读作业快照），读法在 retry_repository（惰性 import 避开循环）。
+        from jianti_adapters.teaching.retry_repository import load_retry_snapshots
+
+        return await load_retry_snapshots(session, tenant_id=tenant_id, row=row, enforce_visible=True)
     ids = session_question_ids(row)
     visible = await practicable_question_ids(
         session, tenant_id=tenant_id, student_id=row.student_id, question_ids=ids

@@ -663,6 +663,15 @@ class StudentNotLinkedError(NotFoundError):
     default_message = "当前账号还没有关联学生档案"
 
 
+class RetryUnavailableError(ConflictError):
+    """交后重练现在不可用（13c）。``extra.reason``：``disabled``（老师没开）/ ``not_submitted``（还没交卷）/
+    ``not_revealed``（答案还没公布，``extra.reveal_at`` 可能给出预计时刻）。
+    """
+
+    code = "retry_unavailable"
+    default_message = "现在还不能重练这份作业"
+
+
 class AssignmentCodeInvalidError(NotFoundError):
     """作业码不存在、已被教师关闭、作业已结束，或不属于本校——一律同一个 404，不告诉学生具体是哪一种
     （码只有 8 位随机字符，不能给猜码的人多余的线索）。
