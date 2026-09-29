@@ -10,7 +10,8 @@
  *   ├─ StudentView（学生列表 → 整卷 AnswerCard × N + 整卷评语）
  *   └─ ReportView（班级报表）
  *
- * - 页签与选中项进 URL（`?view=students&student=…`、`?question=…`），刷新 / 前进后退复现同一视图。
+ * - 页签与选中项进 URL（`?view=students&student=…`、`?question=…`），刷新 / 前进后退复现同一视图；两个视图的默认选中
+ *   （第一道「需要批改」的题 / 排序第一名学生）都由视图自己 `replace` 进 URL。
  * - 批量发布：将发布 = `reviewed`、跳过 = 已交未复核（`publishPlan`）；没有 `reviewed` 时禁用；
  *   **作业关闭不禁用**（R13：关闭后仍可发布）。
  * - 作业关闭（13 审查 I3）：除批量发布外的写操作入口（驳回全部、重新自动给分、各视图的改分 / 采纳 / 整题采纳 /
@@ -46,6 +47,7 @@ import {
   parseView,
   publishPlan,
   rejectableSubmissions,
+  retryableSubmissions,
   submittedCount,
   type GradingView,
 } from "./gradingModel";
@@ -119,6 +121,10 @@ export function GradingPage() {
     (submissionId: string, options?: { replace?: boolean }) => patchParams({ student: submissionId }, options),
     [patchParams],
   );
+  const selectQuestion = useCallback(
+    (questionId: string, options?: { replace?: boolean }) => patchParams({ question: questionId }, options),
+    [patchParams],
+  );
 
   if (assignmentQuery.isError) {
     const notFound = assignmentQuery.error instanceof ApiError && assignmentQuery.error.code === "not_found";
@@ -142,10 +148,10 @@ export function GradingPage() {
 
   const plan = publishPlan(rows);
   const rejectable = rejectableSubmissions(rows);
-  const failedRows = rows.filter((row) => row.gradingFailed);
+  // 只统计还能重试的（`ai_graded`）；已复核 / 已发布的失败提交不再提示（后端对它们重试是 409）。
+  const failedRows = retryableSubmissions(rows);
   const queue = queueQuery.data;
   const closed = assignment.status === "closed";
-  const selectedQuestionId = searchParams.get("question") ?? items[0]?.questionId ?? "";
 
   async function confirmPublish() {
     setActionError(null);
@@ -317,9 +323,9 @@ export function GradingPage() {
           items={items}
           answersByQuestion={answersByQuestion}
           report={reportQuery.data}
-          selectedQuestionId={selectedQuestionId}
+          selectedQuestionId={searchParams.get("question")}
           closed={closed}
-          onSelectQuestion={(questionId) => patchParams({ question: questionId })}
+          onSelectQuestion={selectQuestion}
         />
       ) : view === "students" ? (
         <StudentView

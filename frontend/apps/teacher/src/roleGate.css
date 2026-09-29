@@ -1,0 +1,2 @@
+/* 教师端角色门（roleGate.tsx）：只有布局，无颜色。 */
+.not-teacher-actions { display: flex; gap: 8px; justify-content: center; }
