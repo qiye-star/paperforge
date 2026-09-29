@@ -256,6 +256,7 @@ async def open_or_resume(
         assignment_id=assignment.id,
         filters_json={
             "assignmentId": str(assignment.id),
+            "submissionId": str(submission.id),
             "questionMode": assignment.retry_question_mode.value,
             "items": meta,
         },

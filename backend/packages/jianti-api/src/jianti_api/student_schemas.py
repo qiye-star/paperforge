@@ -138,6 +138,8 @@ class MyAssignmentOut(CamelModel):
     question_count: int
     #: 自己已有作答内容的题数（选项非空 / 文字非空白 / 有照片，任一即算；与交卷时的判定同一口径）。
     answered_count: int
+    #: 老师开着「交后重练」；是否已解锁（已交且答案已公布）要问重练记录接口。
+    retry_enabled: bool
 
 
 class MySubmissionItemOut(CamelModel):
@@ -271,6 +273,7 @@ def my_assignment_out(row: MySubmissionSummary, *, now: datetime) -> MyAssignmen
         past_due=record.past_due(now),
         question_count=row.question_count,
         answered_count=row.answered_count,
+        retry_enabled=assignment.retry_enabled,
     )
 
 

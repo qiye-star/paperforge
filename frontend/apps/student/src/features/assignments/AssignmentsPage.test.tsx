@@ -225,6 +225,21 @@ describe("作业首页", () => {
     expect(($("[data-join-by-code] button[type=submit]") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("重练入口：老师开着且已交卷（批改中 / 已出分）才有「重练」；未交的、老师没开的没有", async () => {
+    page = await openPage([
+      makeAssignment({ submissionId: "s-open", status: "published", retryEnabled: true, totalScore: 8, maxScore: 10 }),
+      makeAssignment({ submissionId: "s-grading", status: "grading", retryEnabled: true }),
+      makeAssignment({ submissionId: "s-off", status: "published", retryEnabled: false }),
+      makeAssignment({ submissionId: "s-todo", status: "assigned", retryEnabled: true }),
+    ]);
+    await settle();
+    const link = (id: string) => row(id).querySelector<HTMLAnchorElement>("[data-retry-link]");
+    expect(link("s-open")?.getAttribute("href")).toBe("/assignments/s-open/retries");
+    expect(link("s-grading")?.getAttribute("href")).toBe("/assignments/s-grading/retries");
+    expect(link("s-off")).toBeNull();
+    expect(link("s-todo")).toBeNull();
+  });
+
   it("文本不含「AI」；DOM 不出现朱红令牌类（attention）", async () => {
     page = await openPage(LIST);
     await settle();

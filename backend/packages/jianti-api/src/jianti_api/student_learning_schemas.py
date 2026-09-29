@@ -174,6 +174,8 @@ class PracticeCreateIn(CamelModel):
 
     @model_validator(mode="after")
     def _mode_fields(self) -> Self:
+        if self.mode is PracticeMode.ASSIGNMENT_RETRY:
+            raise ValueError("作业重练要从作业页开始，不能当成自主练习创建")
         if self.mode is PracticeMode.BY_TAG and not self.tags:
             raise ValueError("按知识点练习要选至少一个标签")
         if self.question_ids is not None and self.mode is not PracticeMode.BY_MISTAKE:
@@ -214,6 +216,11 @@ class PracticeResultOut(CamelModel):
     #: 做对的题数 / 总题数 × 100（两位小数）；还有待自判的题时为 ``null``。练习不计入成绩。
     score: float | None
     items: list[PracticeResultItemOut]
+
+
+def _retry_submission_id(row: PracticeSession) -> UUID | None:
+    raw = (row.filters_json or {}).get("submissionId") if row.assignment_id is not None else None
+    return None if raw is None else UUID(str(raw))
 
 
 def _score(value: Any) -> float | None:
@@ -263,6 +270,8 @@ class PracticeSessionOut(CamelModel):
     mode: PracticeMode
     #: 交后重练（``mode = assignment_retry``）所属的作业，自主练习为 ``null``。
     assignment_id: UUID | None
+    #: 重练会话对应的那份提交（前端回到重练记录页要用），自主练习为 ``null``。
+    retry_submission_id: UUID | None
     status: PracticeStatus
     started_at: datetime
     finished_at: datetime | None
@@ -316,6 +325,7 @@ async def session_out(
         id=row.id,
         mode=row.mode,
         assignment_id=row.assignment_id,
+        retry_submission_id=_retry_submission_id(row),
         status=practice_status(row),
         started_at=row.started_at,
         finished_at=row.finished_at,

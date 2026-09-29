@@ -28,7 +28,7 @@ import {
   buildSelfJudgeBody,
   echoedAnswers,
   isAnswered,
-  MODE_LABEL,
+  sessionModeLabel,
   practiceErrorMessage,
   sessionPhase,
   type LocalAnswer,
@@ -90,6 +90,12 @@ function SessionView({ session }: { session: PracticeSession }) {
     submit.mutate({ sessionId: session.id, body }, { onError: (reason) => setError(practiceErrorMessage(reason)) });
   }
 
+  // 作业重练：返回去向是那份作业的重练记录页，不是自主练习。
+  const backTo = session.retrySubmissionId
+    ? `/assignments/${encodeURIComponent(session.retrySubmissionId)}/retries`
+    : "/practice";
+  const backLabel = session.retrySubmissionId ? "回到重练记录" : "回到自主练习";
+
   if (questions.length === 0) {
     return (
       <div className="sl-page">
@@ -98,8 +104,8 @@ function SessionView({ session }: { session: PracticeSession }) {
             title="这组练习里没有题了"
             description="题目可能刚被老师收回。回到自主练习重新开一组吧。"
             action={
-              <Link className="btn" to="/practice">
-                回到自主练习
+              <Link className="btn" to={backTo}>
+                {backLabel}
               </Link>
             }
           />
@@ -108,7 +114,7 @@ function SessionView({ session }: { session: PracticeSession }) {
     );
   }
 
-  const title = MODE_LABEL[session.mode];
+  const title = sessionModeLabel(session.mode);
 
   if (phase === "answering") {
     const safeIndex = Math.min(index, questions.length - 1);
@@ -192,7 +198,7 @@ function SessionView({ session }: { session: PracticeSession }) {
       <div className="sl-page sp-review-page" data-phase="confirming">
         <section className="sl-card sp-confirm" aria-live="polite">
           <span className="tag sl-sky">等你确认</span>
-          <h2>有 {pendingIds.length} 道填空题需要你自己判断</h2>
+          <h2>有 {pendingIds.length} 道题需要你自己判断</h2>
           <p>你的写法和标准答案不完全一样。对照标准答案，告诉我们这道题你做对了没有；全部确认完，这次练习才算完成。</p>
         </section>
         <ReviewList
@@ -224,7 +230,7 @@ function SessionView({ session }: { session: PracticeSession }) {
     );
   }
 
-  return <FinishedView session={session} questions={questions} items={items} resultById={resultById} answers={shownAnswers} />;
+  return <FinishedView session={session} backTo={backTo} questions={questions} items={items} resultById={resultById} answers={shownAnswers} />;
 }
 
 function AnswerControl({ item, value, onChange }: { item: Item; value: LocalAnswer | undefined; onChange: (next: LocalAnswer) => void }) {
@@ -273,14 +279,25 @@ function AnswerControl({ item, value, onChange }: { item: Item; value: LocalAnsw
     <div className="sp-fill">
       <label>
         <span>你的答案</span>
-        <input
-          type="text"
-          value={text}
-          maxLength={5000}
-          placeholder="填在这里；公式可以写成 $x^2$"
-          data-fill-input
-          onChange={(event) => onChange({ text: event.target.value })}
-        />
+        {question.type === "answer" ? (
+          <textarea
+            value={text}
+            rows={6}
+            maxLength={5000}
+            placeholder="把解答写在这里；公式可以写成 $x^2$。交卷后对照标准答案，自己判断对不对"
+            data-fill-input
+            onChange={(event) => onChange({ text: event.target.value })}
+          />
+        ) : (
+          <input
+            type="text"
+            value={text}
+            maxLength={5000}
+            placeholder="填在这里；公式可以写成 $x^2$"
+            data-fill-input
+            onChange={(event) => onChange({ text: event.target.value })}
+          />
+        )}
       </label>
       {text.includes("$") ? (
         <p className="sp-preview">
@@ -381,12 +398,14 @@ function ReviewList({
 
 function FinishedView({
   session,
+  backTo,
   questions,
   items,
   resultById,
   answers,
 }: {
   session: PracticeSession;
+  backTo: string;
   questions: Item[];
   items: ResultItem[];
   resultById: Map<string, ResultItem>;
@@ -408,8 +427,8 @@ function FinishedView({
         <h2>练完了，这次做对 {right} 道</h2>
         {wrong > 0 ? <p className="sl-muted">没做对的 {wrong} 道已经放进错题本，之后可以在错题本里重做。</p> : <p className="sl-muted">全部做对了！</p>}
         <div className="sp-fin-acts">
-          <Link className="btn btn-act" to="/practice">
-            再练一组
+          <Link className="btn btn-act" to={backTo}>
+            {session.retrySubmissionId ? "回到重练记录" : "再练一组"}
           </Link>
           <Link className="btn" to="/mistakes">
             看错题本

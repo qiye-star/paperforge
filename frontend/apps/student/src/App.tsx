@@ -41,6 +41,10 @@ const router = createBrowserRouter(
           path: "assignments/:submissionId/result",
           lazy: async () => ({ Component: (await import("./features/results")).ResultPage }),
         },
+        {
+          path: "assignments/:submissionId/retries",
+          lazy: async () => ({ Component: (await import("./features/retry")).RetryPage }),
+        },
         { path: "mistakes", lazy: async () => ({ Component: (await import("./features/mistakes")).MistakesPage }) },
         { path: "practice", lazy: async () => ({ Component: (await import("./features/practice")).PracticePage }) },
         {

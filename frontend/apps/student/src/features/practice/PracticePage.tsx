@@ -21,6 +21,7 @@ import "./practice.css";
 import {
   buildCreateBody,
   MODE_LABEL,
+  sessionModeLabel,
   PRACTICE_COUNTS,
   PRACTICE_DEFAULT,
   STAGE_LABEL,
@@ -287,7 +288,7 @@ function PracticeHistory({ items, pending, failed }: { items: PracticeSummary[] 
               <span className="sp-unfinished" aria-hidden="true" />
             )}
             <div className="sp-history-main">
-              <b>{MODE_LABEL[item.mode]}</b>
+              <b>{sessionModeLabel(item.mode)}</b>
               <small>
                 {formatDay(item.startedAt)} · {item.questionCount} 道
                 {finished ? ` · 得分 ${formatScore(item.score)}` : ""}

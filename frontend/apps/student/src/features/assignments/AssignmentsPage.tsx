@@ -50,6 +50,10 @@ function answerPath(a: MyAssignment): string {
   return `/assignments/${encodeURIComponent(a.submissionId)}`;
 }
 
+function retryPath(a: MyAssignment): string {
+  return `${answerPath(a)}/retries`;
+}
+
 function resultPath(a: MyAssignment): string {
   return `${answerPath(a)}/result`;
 }
@@ -204,11 +208,26 @@ function RowStatus({ assignment, now }: { assignment: MyAssignment; now: Date })
   );
 }
 
+/** 已交卷、老师开着重练：进重练记录页（解锁与否在那里说明）。 */
+function RetryLink({ assignment }: { assignment: MyAssignment }) {
+  if (!assignment.retryEnabled || (assignment.status !== "grading" && assignment.status !== "published")) return null;
+  return (
+    <Link className="btn btn-ghost" to={retryPath(assignment)} data-retry-link>
+      重练
+    </Link>
+  );
+}
+
 function RowAction({ assignment }: { assignment: MyAssignment }) {
   if (assignment.status === "published") {
-    return <Link className="btn btn-ghost" to={resultPath(assignment)}>查看结果</Link>;
+    return (
+      <>
+        <RetryLink assignment={assignment} />
+        <Link className="btn btn-ghost" to={resultPath(assignment)}>查看结果</Link>
+      </>
+    );
   }
-  if (assignment.status === "grading") return null;
+  if (assignment.status === "grading") return <RetryLink assignment={assignment} />;
   if (!isWritable(assignment)) return <Link className="btn btn-ghost" to={answerPath(assignment)}>查看</Link>;
   return assignment.status === "in_progress" ? (
     <Link className="btn btn-act" to={answerPath(assignment)}>继续作答</Link>

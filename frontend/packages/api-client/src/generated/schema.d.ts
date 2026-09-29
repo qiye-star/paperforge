@@ -5247,6 +5247,8 @@ export interface components {
             pastDue: boolean;
             /** Questioncount */
             questionCount: number;
+            /** Retryenabled */
+            retryEnabled: boolean;
             /**
              * Status
              * @enum {string}
@@ -5843,6 +5845,8 @@ export interface components {
             /** Questions */
             questions: components["schemas"]["PracticeItemOut"][];
             results: components["schemas"]["PracticeResultOut"] | null;
+            /** Retrysubmissionid */
+            retrySubmissionId: string | null;
             /**
              * Startedat
              * Format: date-time

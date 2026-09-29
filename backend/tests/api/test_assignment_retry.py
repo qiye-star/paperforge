@@ -193,6 +193,7 @@ async def test_original_mode_session_shape_resume_and_submit(
     assert started.status_code == 200, started.text
     body = started.json()
     assert body["mode"] == "assignment_retry" and body["assignmentId"] == str(hw.assignment_id)
+    assert body["retrySubmissionId"] == str(hw.submission_id)
     assert [item["questionId"] for item in body["questions"]] == [str(q.id) for q in QUESTIONS]
     assert body["results"] is None
     assert "解析" not in started.text  # 出题时不含解析
@@ -506,3 +507,12 @@ async def test_teacher_cannot_read_another_tenants_or_untaught_assignment(
     for suffix in ("", "/questions", f"/students/{seeded_student.student.id}"):
         response = await client.get(f"/assignments/{hw.assignment_id}/retries{suffix}", headers=stranger)
         assert response.status_code == 404, suffix
+
+
+async def test_retry_mode_cannot_be_created_as_free_practice(
+    client: AsyncClient, seeded_student: SeededStudent
+) -> None:
+    response = await client.post(
+        "/student/practice", json={"mode": "assignment_retry", "count": 5}, headers=auth(seeded_student.token)
+    )
+    assert response.status_code == 422

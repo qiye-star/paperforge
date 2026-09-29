@@ -212,4 +212,39 @@ describe("PracticeSessionPage", () => {
     expect(container.textContent).toContain("相反数只变符号");
     expect(container.textContent).toContain("没做对的 1 道已经放进错题本");
   });
+  it("作业重练的会话：模式名是「作业重练」，小结的去向是重练记录页；解答题用多行输入", async () => {
+    server = makeSession({
+      mode: "assignment_retry",
+      assignmentId: "a-1",
+      retrySubmissionId: "sub-1",
+      status: "completed",
+      finishedAt: "2026-09-28T08:30:00Z",
+      questions: QUESTIONS,
+      results: ROUND_ONE,
+      answers: null,
+    });
+    const container = await open();
+    expect(phase(container)).toBe("finished");
+    const back = container.querySelector<HTMLAnchorElement>(".sp-fin-acts a.btn-act");
+    expect(back?.getAttribute("href")).toBe("/assignments/sub-1/retries");
+    expect(back?.textContent).toContain("回到重练记录");
+  });
+
+  it("解答题在作答中是多行输入框", async () => {
+    server = makeSession({
+      mode: "assignment_retry",
+      assignmentId: "a-1",
+      retrySubmissionId: "sub-1",
+      questions: [
+        {
+          questionId: "q-s",
+          position: 1,
+          question: { number: "1", type: "answer", stem: "解方程 x + 1 = 3", options: [], assets: [], material: null },
+        },
+      ],
+    });
+    const container = await open();
+    expect(container.querySelector("textarea[data-fill-input]")).not.toBeNull();
+    expect(container.querySelector("input[data-fill-input]")).toBeNull();
+  });
 });

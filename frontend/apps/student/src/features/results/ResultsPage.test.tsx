@@ -24,6 +24,7 @@ function assignment(over: Partial<MyAssignment>): MyAssignment {
     pastDue: false,
     questionCount: 10,
     answeredCount: 0,
+    retryEnabled: false,
     ...over,
   };
 }

@@ -5646,6 +5646,10 @@
             "title": "Questioncount",
             "type": "integer"
           },
+          "retryEnabled": {
+            "title": "Retryenabled",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "assigned",
@@ -5702,7 +5706,8 @@
           "closed",
           "pastDue",
           "questionCount",
-          "answeredCount"
+          "answeredCount",
+          "retryEnabled"
         ],
         "title": "MyAssignmentOut",
         "type": "object"
@@ -7333,6 +7338,18 @@
               }
             ]
           },
+          "retrySubmissionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrysubmissionid"
+          },
           "startedAt": {
             "format": "date-time",
             "title": "Startedat",
@@ -7352,6 +7369,7 @@
           "id",
           "mode",
           "assignmentId",
+          "retrySubmissionId",
           "status",
           "startedAt",
           "finishedAt",

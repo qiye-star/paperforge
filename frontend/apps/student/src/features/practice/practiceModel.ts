@@ -16,7 +16,8 @@ import {
   type PracticeSummary,
 } from "@jianti/api-client";
 
-export type PracticeMode = PracticeCreateRequest["mode"];
+/** 自主练习能选的三种方式（`assignment_retry` 只能从作业页的重练入口开始，创建接口不收）。 */
+export type PracticeMode = Exclude<PracticeCreateRequest["mode"], "assignment_retry">;
 export type PracticeStage = NonNullable<PracticeCreateRequest["stage"]>;
 
 export const PRACTICE_MIN = 5;
@@ -29,6 +30,11 @@ export const MODE_LABEL: Record<PracticeMode, string> = {
   by_mistake: "错题重做",
   random: "随机练习",
 };
+
+/** 任何一次练习会话（含作业重练）的方式名。 */
+export function sessionModeLabel(mode: PracticeMode | "assignment_retry"): string {
+  return mode === "assignment_retry" ? "作业重练" : MODE_LABEL[mode];
+}
 
 export const STAGE_LABEL: Record<PracticeStage, string> = { primary: "小学", middle: "初中", high: "高中" };
 

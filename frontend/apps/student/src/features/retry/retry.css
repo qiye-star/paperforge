@@ -1,0 +1,14 @@
+/* 作业重练记录页（docs/plan/13c）。令牌沿用学生端 --st-* 与 learning.css。 */
+.sr-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; color: var(--text-3); font-size: var(--st-fs-sm); text-decoration: none; }
+.sr-back:hover { color: var(--text); }
+.sr-locked, .sr-start { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 20px 24px; margin-bottom: 22px; }
+.sr-locked > svg { color: var(--text-3); flex: 0 0 auto; }
+.sr-locked > div, .sr-start > div { flex: 1 1 260px; min-width: 0; }
+.sr-locked p, .sr-start p { margin: 4px 0 0; font-size: var(--st-fs-sm); line-height: 1.7; }
+.sr-start .sl-error { flex-basis: 100%; margin: 0; }
+.sr-list { list-style: none; margin: 0; padding: 0; }
+.sr-list li { display: flex; align-items: center; gap: 12px; padding: 14px 20px; }
+.sr-list li + li { border-top: 1px solid var(--line); }
+.sr-grow { flex: 1; }
+.sr-score { font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 960px) { .sr-locked, .sr-start { padding: 16px; } }

@@ -72,6 +72,8 @@
 .sp-opt-text img { max-width: 240px; height: auto; border-radius: var(--st-r); }
 .sp-fill { display: grid; gap: 10px; }
 .sp-fill label { display: grid; gap: 6px; }
+.sp-fill textarea { padding: 12px 14px; border: 1.5px solid var(--line-strong); border-radius: var(--st-rc); background: var(--surface); color: var(--text); font-family: var(--font-paper); font-size: var(--st-q-fs); line-height: 1.8; resize: vertical; }
+.sp-fill textarea:focus-visible, .sp-fill input:focus-visible { outline: 2px solid var(--act-fill); outline-offset: 1px; }
 .sp-fill label > span { color: var(--text-3); font-size: var(--st-fs-xs); }
 .sp-fill input { height: calc(var(--st-opt-h) - 8px); padding: 0 14px; border: 1.5px solid var(--line-strong); border-radius: var(--st-rc); background: var(--surface); color: var(--text); font-family: var(--font-paper); font-size: var(--st-q-fs); }
 .sp-fill input:focus { outline: none; border-color: var(--c-sky); box-shadow: 0 0 0 3px var(--act-ring); }
