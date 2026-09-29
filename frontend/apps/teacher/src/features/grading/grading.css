@@ -263,3 +263,5 @@
 .grading-rail-group .chev { transition: transform var(--dur-2) var(--ease-out); }
 .grading-rail-group .chev.is-open { transform: rotate(90deg); }
 .grading-rail-empty { padding: 8px 10px; margin: 0; }
+.grading-rail-unsubmitted { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 4px; }
+.grading-rail-group.is-static { margin: 0; padding-left: 14px; cursor: default; color: var(--text-3); }
