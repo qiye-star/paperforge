@@ -54,6 +54,31 @@
   background: var(--surface-3); color: var(--text-2);
   font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
+.grading-rail-group-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 14px 6px; border-bottom: 1px solid var(--line-2); background: var(--surface-2);
+  color: var(--text-2); font-size: 12px; font-weight: 600;
+}
+.grading-rail-group-count { color: var(--text-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.grading-rail-empty { margin: 0; padding: 10px 14px; font-size: 12px; border-bottom: 1px solid var(--line-2); }
+.grading-rail-group, .grading-objective-toggle {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; column-gap: 8px;
+  width: 100%; min-height: 44px; padding: 6px 14px;
+  border: 0; border-bottom: 1px solid var(--line-2);
+  background: var(--surface-2); color: var(--text-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.grading-rail-group:hover, .grading-objective-toggle:hover { background: var(--row-hover); }
+.grading-rail-group:focus-visible, .grading-objective-toggle:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--primary-ring); }
+.grading-rail-group-chevron { color: var(--text-3); transition: transform var(--dur-2) var(--ease-out); }
+.grading-rail-group[aria-expanded="true"] .grading-rail-group-chevron,
+.grading-objective-toggle[aria-expanded="true"] .grading-rail-group-chevron { transform: rotate(90deg); }
+.grading-objective-group { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius-card); overflow: hidden; }
+.grading-objective-toggle { grid-template-columns: 16px auto minmax(0, 1fr); border-bottom: 0; }
+.grading-objective-toggle .muted { font-size: 12px; justify-self: end; font-variant-numeric: tabular-nums; }
+.grading-objective-body { display: flex; flex-direction: column; gap: 12px; }
+.grading-objective-body > .grading-answer-card:first-child { margin-top: 12px; }
+.grading-objective-group .grading-answer-card { margin: 0 12px; }
+.grading-objective-group .grading-answer-card:last-child { margin-bottom: 12px; }
 .grading-pending-count.is-attention { border-color: var(--attention); background: var(--surface); color: var(--attention); }
 
 /* ---- 中栏 ---- */
@@ -103,14 +128,45 @@
 .grading-key-points li[data-earned="true"] svg { color: var(--success); }
 .grading-key-points li[data-earned="false"] svg { color: var(--text-3); }
 .grading-score-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.grading-score-input, .grading-comment-input {
-  height: 28px; box-sizing: border-box; padding: 0 8px;
+.grading-comment-input {
+  flex: 1; min-width: 120px; height: 28px; box-sizing: border-box; padding: 0 8px;
   border: 1px solid var(--line-strong); border-radius: var(--radius);
   background: var(--surface); color: var(--text); font: inherit; font-size: 13px;
 }
-.grading-score-input { width: 72px; }
-.grading-comment-input { flex: 1; min-width: 120px; }
-.grading-score-input:focus, .grading-comment-input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px var(--primary-ring); }
+.grading-comment-input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px var(--primary-ring); }
+.grading-comment-tools { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 分数按钮排（追加需求 2）：选中 = 藏青实底；自动给分 = 按钮底部一个小点（中性藏青，不是朱红）。 */
+.grading-score-picker { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; }
+.grading-score-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.grading-score-buttons.is-two-rows { display: grid; grid-template-columns: repeat(var(--score-cols), minmax(30px, 1fr)); }
+.grading-score-btn {
+  position: relative; min-width: 30px; height: 30px; box-sizing: border-box; padding: 0 6px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: transform var(--dur-1) var(--ease-out);
+}
+.grading-score-btn:hover:not(:disabled) { border-color: var(--line-hover); background: var(--row-hover); }
+.grading-score-btn:active:not(:disabled) { transform: scale(.94); }
+.grading-score-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--primary-ring); }
+.grading-score-btn[aria-pressed="true"],
+.grading-score-btn[aria-pressed="true"]:hover:not(:disabled) { border-color: var(--primary-fill); background: var(--primary-fill); color: var(--on-primary); font-weight: 600; }
+.grading-score-btn:disabled { cursor: not-allowed; opacity: .45; }
+.grading-score-half { min-width: 40px; }
+.grading-score-auto-dot {
+  position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: var(--primary);
+}
+.grading-score-btn[aria-pressed="true"] .grading-score-auto-dot { background: var(--on-primary); }
+.grading-score-auto-dot.is-legend { position: static; display: inline-block; margin: 0 4px 0 0; vertical-align: middle; }
+.grading-score-legend { align-self: center; font-size: 12px; white-space: nowrap; }
+
+/* 选择题的只读给分栏（追加需求 1） */
+.grading-choice-compare { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; }
+.grading-choice-compare b { font-weight: 600; margin-right: 8px; }
+.grading-score-readonly { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.grading-auto-line { color: var(--text-2); }
 .grading-score-error { margin: 0; color: var(--attention-text); font-size: 12px; }
 
 /* ---- 右栏：本题统计 ---- */
@@ -125,6 +181,7 @@
 /* ---- 整卷评语 ---- */
 .grading-paper-comment { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 16px; }
 .grading-paper-comment-label { font-size: 13px; font-weight: 600; }
+.grading-paper-comment-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .grading-paper-comment textarea {
   box-sizing: border-box; width: 100%; padding: 8px 10px; resize: vertical;
   border: 1px solid var(--line-strong); border-radius: var(--radius);

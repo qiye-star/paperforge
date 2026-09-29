@@ -1,17 +1,47 @@
 /**
- * 给分栏（按题目 / 按学生两个视图共用）：当前分数、「自动给分 N 分」原始分、评语、要点勾选状态、「采纳」、改分输入。
+ * 给分栏（按题目 / 按学生两个视图共用）：当前分数、「自动给分 N 分」原始分、评语、要点勾选状态、「采纳」、分数按钮排。
  *
  * - 红圈（朱红）只给「需要老师处理」：`needsReview` 的作答分数圈、置信度低且还没确认的标签（决策 46）。
  *   采纳 / 改分之后 `needsReview` 变假，红圈随之消失，「置信度低」退成中性标签（仍提示这条分是怎么来的）。
  * - 改分后 `gradedBy = teacher`，`aiScore` 保留（R2）——「自动给分 N 分」这一行照样显示原始分。
- * - 改分输入 0～满分、0.5 步长；校验在前端先做一遍（`validateScoreInput`），服务端 422 兜底。
- * - `locked`（作业已关闭，13 审查 I3）：改分、评语、「采纳」全部禁用并带 `title` 说明，改分框里的 Enter 也不提交。
+ * - **分数按钮排**（追加需求 2，替换原来的数字输入框）：0、1 … 满分的整数部分，超过 10 个折成两行；「+½」切换在所选整数上
+ *   加 0.5（不超过满分；满分是 x.5 时开着半分按 x 就是满分）。**点一个分数即提交**（连同评语框里的内容），不再有「改分」确认键；
+ *   开着半分时的按钮、数字键同样叠加 0.5。当前分高亮（`aria-pressed`），自动给分的那个数带一个下划点（`data-auto`，
+ *   `aria-label` 写明「自动给分」）。提交中先高亮所选分数；失败时回到服务端值（`busy` 结束即丢弃草稿），错误就地显示。
+ * - 切换半分时若已有分数，立即按「整数部分 + 0.5 / 去掉 0.5」提交；超过满分则只切换开关、不提交。
+ * - 键盘（`active` 时）：数字键 / `.` / `h`，见 `useScoreKeys`；Enter 仍是「采纳」（`useGradingKeys`）。
+ * - 评语框：回车或「保存评语」按当前分数连同评语一起提交（接口只有一个改分端点）；`renderCommentTools` 是评语模板的预留插槽，
+ *   拿到一个 `insert(text)`，往评语框里插一段文字（本身不实现模板逻辑）。
+ * - **选择题**（`objective`，追加需求 1）：已自动判分、不需要老师处理时默认只读——「自动判分 N 分」+ 学生选项 / 正确答案对照
+ *   +「改分」按钮，点开才出现分数按钮排（改分后照常 `graded_by = teacher`，重取后收回只读）。需要处理的选择题直接给按钮排。
+ * - `locked`（作业已关闭，13 审查 I3）：分数按钮、半分、评语、「采纳」「改分」全部禁用并带 `title` 说明，键盘也不打分。
  */
 import type { ScoreResult } from "@jianti/api-client";
 import { Check, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
-import { CLOSED_WRITE_HINT, formatScore, SCORE_STEP, scoreStateLabel, validateScoreInput } from "./gradingModel";
+import {
+  appendComment,
+  autoScoreOf,
+  CLOSED_WRITE_HINT,
+  composeScore,
+  formatChoiceKeys,
+  formatScore,
+  hasHalf,
+  SCORE_BUTTONS_PER_ROW,
+  scoreButtonValues,
+  scoreStateLabel,
+} from "./gradingModel";
+import { useScoreKeys } from "./useScoreKeys";
+
+/** 选择题的只读对照所需的信息。 */
+export interface ObjectiveInfo {
+  choiceKeys: readonly string[] | null;
+  correctAnswer: string | null;
+}
+
+/** 评语模板插槽：拿到往评语框里插文字的函数，返回要放在评语框旁边的控件。 */
+export type CommentToolsRenderer = (insert: (text: string) => void) => ReactNode;
 
 export interface ScorePanelProps {
   score: ScoreResult;
@@ -22,43 +52,79 @@ export interface ScorePanelProps {
   error?: string | null;
   /** 学生交了没有：没交时不亮「待复核」、状态词显示「未交」（老师仍可给纸质作业打分）。 */
   submitted?: boolean;
+  /** 键盘当前卡片：数字键打分只作用在这一份上。 */
+  active?: boolean;
+  /** 选择题：默认只读，「改分」展开。 */
+  objective?: ObjectiveInfo | null;
+  renderCommentTools?: CommentToolsRenderer;
   onAdopt: () => void;
   onSetScore: (score: number, comment: string | null) => void;
 }
 
 export function ScorePanel({
-  score, maxScore, busy = false, locked = false, error = null, submitted = true, onAdopt, onSetScore,
+  score, maxScore, busy = false, locked = false, error = null, submitted = true, active = false, objective = null,
+  renderCommentTools, onAdopt, onSetScore,
 }: ScorePanelProps) {
-  const inputId = useId();
-  const [draft, setDraft] = useState(score.score === null ? "" : String(score.score));
   const [comment, setComment] = useState(score.comment ?? "");
-  const [inputError, setInputError] = useState<string | null>(null);
+  const [half, setHalf] = useState(hasHalf(score.score));
+  /** 提交中的所选分数（只在 `busy` 期间显示；失败 / 成功后都回到服务端值）。 */
+  const [draft, setDraft] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
 
-  // 服务端值变了（采纳 / 改分 / 驳回之后重取）→ 输入框跟上。
-  useEffect(() => {
-    setDraft(score.score === null ? "" : String(score.score));
-    setInputError(null);
-  }, [score.score]);
+  // 服务端值变了（采纳 / 改分 / 驳回之后重取）→ 评语框、半分开关跟上，选择题收回只读。
   useEffect(() => {
     setComment(score.comment ?? "");
   }, [score.comment]);
+  useEffect(() => {
+    setHalf(hasHalf(score.score));
+    setEditing(false);
+  }, [score.score, score.gradedBy]);
+  // 请求结束（成功已重取 / 失败）→ 丢弃草稿，半分开关回到服务端值（失败回滚）。
+  useEffect(() => {
+    if (busy) return;
+    setDraft(null);
+    setHalf(hasHalf(score.score));
+  }, [busy, score.score]);
 
   const attention = submitted && score.needsReview;
   const canAdopt = score.aiScore !== null && !score.confirmed;
   const disabled = busy || locked;
   const lockTitle = locked ? CLOSED_WRITE_HINT : undefined;
+  const readOnly = objective !== null && !attention && !editing;
+  const selected = busy && draft !== null ? draft : score.score;
+  const autoValue = autoScoreOf(score);
+  const values = scoreButtonValues(maxScore);
+  const twoRows = values.length > SCORE_BUTTONS_PER_ROW;
+  const trimmedComment = comment.trim();
+  const commentChanged = trimmedComment !== (score.comment ?? "").trim();
 
-  function submitScore() {
-    if (locked) return;
-    const parsed = validateScoreInput(draft, maxScore);
-    if ("error" in parsed) {
-      setInputError(parsed.error);
-      return;
-    }
-    setInputError(null);
-    const trimmed = comment.trim();
-    onSetScore(parsed.score, trimmed === "" ? null : trimmed);
+  function submit(value: number) {
+    if (disabled) return;
+    setDraft(value);
+    onSetScore(value, trimmedComment === "" ? null : trimmedComment);
   }
+
+  function pick(integer: number) {
+    const value = composeScore(integer, half, maxScore);
+    if (value === null) return;
+    submit(value);
+  }
+
+  function toggleHalf() {
+    if (disabled) return;
+    const next = !half;
+    setHalf(next);
+    if (selected === null) return;
+    const value = composeScore(Math.floor(selected), next, maxScore);
+    if (value !== null && value !== selected) submit(value);
+  }
+
+  function saveComment() {
+    if (disabled || score.score === null || !commentChanged) return;
+    submit(score.score);
+  }
+
+  useScoreKeys({ enabled: active && !disabled && !readOnly, maxScore, onPick: pick, onToggleHalf: toggleHalf });
 
   return (
     <div
@@ -66,6 +132,7 @@ export function ScorePanel({
       data-needs-review={score.needsReview ? "true" : "false"}
       data-low-confidence={score.lowConfidence ? "true" : "false"}
       data-graded-by={score.gradedBy ?? ""}
+      data-readonly={readOnly ? "true" : "false"}
     >
       <div className="grading-score-head">
         <span className={attention ? "grading-score-value is-attention" : "grading-score-value"} aria-label={`当前 ${formatScore(score.score)} 分`}>
@@ -101,57 +168,129 @@ export function ScorePanel({
         </ul>
       ) : null}
 
-      <div className="grading-score-actions">
-        <label className="sr-only" htmlFor={inputId}>改分</label>
-        <input
-          id={inputId}
-          className="grading-score-input"
-          type="number"
-          inputMode="decimal"
-          min={0}
-          max={maxScore}
-          step={SCORE_STEP}
-          value={draft}
-          aria-label="改分"
-          aria-invalid={inputError ? true : undefined}
-          disabled={disabled}
-          title={lockTitle}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              submitScore();
-            }
-          }}
-        />
-        <input
-          className="grading-comment-input"
-          type="text"
-          maxLength={1000}
-          placeholder="本题评语（选填）"
-          aria-label="本题评语"
-          value={comment}
-          disabled={disabled}
-          title={lockTitle}
-          onChange={(event) => setComment(event.target.value)}
-        />
-        <button type="button" className="btn btn-sm" data-action="set-score" disabled={disabled} title={lockTitle} onClick={submitScore}>
-          改分
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          data-action="adopt"
-          disabled={disabled || !canAdopt}
-          title={lockTitle}
-          onClick={onAdopt}
-        >
-          采纳
-        </button>
-      </div>
-      {inputError || error ? (
+      {objective ? (
+        <p className="grading-choice-compare">
+          <span className="muted">学生选项</span> <b>{formatChoiceKeys(objective.choiceKeys) || "未作答"}</b>
+          <span className="muted">正确答案</span> <b>{objective.correctAnswer?.trim() || "无标准答案"}</b>
+        </p>
+      ) : null}
+
+      {readOnly ? (
+        <div className="grading-score-readonly">
+          <span className="grading-auto-line">
+            {score.gradedBy === "auto"
+              ? `自动判分 ${formatScore(score.score)} 分`
+              : `${scoreStateLabel(score, submitted)} ${formatScore(score.score)} 分`}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-action="edit-score"
+            disabled={locked}
+            title={lockTitle}
+            onClick={() => setEditing(true)}
+          >
+            改分
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="grading-score-picker">
+            <div
+              className={twoRows ? "grading-score-buttons is-two-rows" : "grading-score-buttons"}
+              role="group"
+              aria-label="选择分数"
+              style={twoRows ? ({ "--score-cols": Math.ceil(values.length / 2) } as CSSProperties) : undefined}
+            >
+              {values.map((integer) => {
+                const target = composeScore(integer, half, maxScore);
+                const isAuto = autoValue !== null && Math.floor(autoValue) === integer;
+                const pressed = selected !== null && Math.floor(selected) === integer;
+                return (
+                  <button
+                    key={integer}
+                    type="button"
+                    className="grading-score-btn"
+                    data-score={integer}
+                    data-auto={isAuto ? "true" : undefined}
+                    aria-pressed={pressed}
+                    aria-label={`${integer} 分${isAuto ? `（自动给分 ${formatScore(autoValue)} 分）` : ""}`}
+                    disabled={disabled || target === null}
+                    title={lockTitle}
+                    onClick={() => pick(integer)}
+                  >
+                    {integer}
+                    {isAuto ? <span className="grading-score-auto-dot" aria-hidden="true" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className="grading-score-btn grading-score-half"
+              data-action="half"
+              aria-pressed={half}
+              aria-label="加半分"
+              disabled={disabled || maxScore < 0.5}
+              title={lockTitle ?? "在所选分数上加 0.5（快捷键 . 或 H）"}
+              onClick={toggleHalf}
+            >
+              +½
+            </button>
+            {autoValue !== null ? (
+              <span className="grading-score-legend muted">
+                <span className="grading-score-auto-dot is-legend" aria-hidden="true" />
+                自动给分
+              </span>
+            ) : null}
+          </div>
+          <div className="grading-score-actions">
+            <input
+              className="grading-comment-input"
+              type="text"
+              maxLength={1000}
+              placeholder="本题评语（选填）"
+              aria-label="本题评语"
+              value={comment}
+              disabled={disabled}
+              title={lockTitle}
+              onChange={(event) => setComment(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  saveComment();
+                }
+              }}
+            />
+            {renderCommentTools ? (
+              <span className="grading-comment-tools">{renderCommentTools((text) => setComment((current) => appendComment(current, text)))}</span>
+            ) : null}
+            {commentChanged && score.score !== null ? (
+              <button type="button" className="btn btn-sm" data-action="save-question-comment" disabled={disabled} title={lockTitle} onClick={saveComment}>
+                保存评语
+              </button>
+            ) : null}
+            {objective && editing ? (
+              <button type="button" className="btn btn-sm btn-ghost" data-action="cancel-edit" onClick={() => setEditing(false)}>
+                收起
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-action="adopt"
+              disabled={disabled || !canAdopt}
+              title={lockTitle}
+              onClick={onAdopt}
+            >
+              采纳
+            </button>
+          </div>
+        </>
+      )}
+      {error ? (
         <p className="grading-score-error" role="alert">
-          {inputError ?? error}
+          {error}
         </p>
       ) : null}
     </div>

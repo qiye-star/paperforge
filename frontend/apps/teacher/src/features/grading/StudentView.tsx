@@ -8,6 +8,9 @@
  * - 13 审查 I1：URL 没有 `?student=`（或指向已不存在的提交）时默认选排序第一名，并立刻用 `replace` 把这名学生写进
  *   URL——列表按待复核数降序，整卷采纳后该生会排到后面，若只按排序回退，右侧整卷会自己换人。
  * - 13 审查 I3：`closed`（作业已关闭）时整卷采纳、重新自动给分、整卷评语、逐题改分 / 采纳全部禁用，Enter 不采纳。
+ * - 追加需求 1：整卷逐题列表把「客观题 · 已自动判分」（选择题且不需要老师处理）折成一组放在最后，默认收起（09c `Collapse`，
+ *   组头显示题数与这名学生在这组的得分）；J/K 只在看得见的题之间移动（收起时跳过这组）。选择题的给分栏默认只读。
+ * - 评语模板的预留插槽：逐题 `renderCommentTools`、整卷 `renderPaperCommentTools`（都拿到 `insert(text)`）。
  */
 import {
   useAdoptAllAiScores,
@@ -15,15 +18,20 @@ import {
   useSubmissionForReview,
   useUpdateSubmissionComment,
 } from "@jianti/api-client";
-import type { SubmissionRow } from "@jianti/api-client";
-import { EmptyState, SkeletonRows } from "@jianti/ui";
-import { useEffect, useMemo, useState } from "react";
+import type { SubmissionReview, SubmissionRow } from "@jianti/api-client";
+import { Collapse, EmptyState, SkeletonRows } from "@jianti/ui";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 
 import { AnswerCard } from "./AnswerCard";
+import type { CommentToolsRenderer } from "./ScorePanel";
 import {
+  appendComment,
   CLOSED_WRITE_HINT,
   describeGradingError,
   formatScore,
+  isObjectiveType,
+  isRetryableFailure,
   isSubmittedStatus,
   QUESTION_TYPE_LABELS,
   rowPendingCount,
@@ -33,6 +41,8 @@ import {
 import { useGradingKeys } from "./useGradingKeys";
 import { useScoreActions } from "./useScoreActions";
 
+type ReviewItem = SubmissionReview["items"][number];
+
 export interface StudentViewProps {
   assignmentId: string;
   rows: readonly SubmissionRow[];
@@ -41,10 +51,14 @@ export interface StudentViewProps {
   closed?: boolean;
   /** `replace: true` 用于默认选中——不新增历史记录。 */
   onSelectSubmission: (submissionId: string, options?: { replace?: boolean }) => void;
+  /** 评语模板插槽（预留）：逐题评语框旁。 */
+  renderCommentTools?: CommentToolsRenderer;
+  /** 评语模板插槽（预留）：整卷评语框旁。 */
+  renderPaperCommentTools?: CommentToolsRenderer;
 }
 
 export function StudentView({
-  assignmentId, rows, selectedSubmissionId, closed = false, onSelectSubmission,
+  assignmentId, rows, selectedSubmissionId, closed = false, onSelectSubmission, renderCommentTools, renderPaperCommentTools,
 }: StudentViewProps) {
   const sorted = useMemo(() => sortSubmissionRows(rows), [rows]);
   const selectedRow = sorted.find((row) => row.id === selectedSubmissionId) ?? sorted[0] ?? null;
@@ -88,7 +102,7 @@ export function StudentView({
                   </span>
                   <small>
                     {SUBMISSION_STATUS_LABELS[row.status]}
-                    {row.gradingFailed ? " · 自动给分失败" : ""}
+                    {isRetryableFailure(row) ? " · 自动给分失败" : ""}
                     {row.lowConfidenceCount > 0 ? ` · 置信度低 ${row.lowConfidenceCount}` : ""}
                   </small>
                 </span>
@@ -99,7 +113,14 @@ export function StudentView({
         </div>
       </nav>
       {selectedRow ? (
-        <SubmissionPanel key={selectedRow.id} assignmentId={assignmentId} row={selectedRow} closed={closed} />
+        <SubmissionPanel
+          key={selectedRow.id}
+          assignmentId={assignmentId}
+          row={selectedRow}
+          closed={closed}
+          renderCommentTools={renderCommentTools}
+          renderPaperCommentTools={renderPaperCommentTools}
+        />
       ) : (
         <section className="card grading-main" aria-label="整卷">
           <EmptyState title="选择一名学生查看整卷" />
@@ -109,7 +130,15 @@ export function StudentView({
   );
 }
 
-function SubmissionPanel({ assignmentId, row, closed }: { assignmentId: string; row: SubmissionRow; closed: boolean }) {
+interface SubmissionPanelProps {
+  assignmentId: string;
+  row: SubmissionRow;
+  closed: boolean;
+  renderCommentTools?: CommentToolsRenderer;
+  renderPaperCommentTools?: CommentToolsRenderer;
+}
+
+function SubmissionPanel({ assignmentId, row, closed, renderCommentTools, renderPaperCommentTools }: SubmissionPanelProps) {
   const lockTitle = closed ? CLOSED_WRITE_HINT : undefined;
   const query = useSubmissionForReview(row.id);
   const review = query.data;
@@ -127,15 +156,29 @@ function SubmissionPanel({ assignmentId, row, closed }: { assignmentId: string; 
   }, [review?.teacherComment]);
 
   const items = useMemo(() => review?.items ?? [], [review]);
-  const clampedIndex = Math.min(activeIndex, Math.max(items.length - 1, 0));
+  const submitted = isSubmittedStatus(row.status);
+  // 客观题组：选择题且不需要老师处理（已交且 needsReview 的选择题留在上面）。
+  const { grading, objective } = useMemo(() => {
+    const needs: ReviewItem[] = [];
+    const auto: ReviewItem[] = [];
+    for (const item of items) {
+      (isObjectiveType(item.snapshot.type) && !(submitted && item.score.needsReview) ? auto : needs).push(item);
+    }
+    return { grading: needs, objective: auto };
+  }, [items, submitted]);
+  const [objectiveOpen, setObjectiveOpen] = useState(false);
+  const objectiveGroupId = useId();
+  // 键盘可达的题：需要批改的 + 展开时的客观题组。
+  const navigable = useMemo(() => (objectiveOpen ? [...grading, ...objective] : grading), [grading, objective, objectiveOpen]);
+  const clampedIndex = Math.min(activeIndex, Math.max(navigable.length - 1, 0));
 
   useGradingKeys({
     enabled: Boolean(review),
-    count: items.length,
+    count: navigable.length,
     activeIndex: clampedIndex,
     onMove: setActiveIndex,
     onAdopt: (index) => {
-      const item = items[index];
+      const item = navigable[index];
       if (closed || !item || item.score.aiScore === null || item.score.confirmed) return;
       void actions.adopt(row.id, item.questionId);
     },
@@ -151,8 +194,45 @@ function SubmissionPanel({ assignmentId, row, closed }: { assignmentId: string; 
   }
 
   const adoptable = items.filter((item) => item.score.aiScore !== null && !item.score.confirmed).length;
-  const failed = row.gradingFailed || review?.grading?.status === "failed";
-  const submitted = row.status !== "assigned" && row.status !== "in_progress";
+  // 「重新自动给分」只给还处于 ai_graded 的失败提交（已复核 / 已发布的重试会 409）。
+  const failed = row.status === "ai_graded" && (row.gradingFailed || review?.grading?.status === "failed");
+  const objectiveEarned = objective.reduce((sum, item) => sum + (item.score.score ?? 0), 0);
+  const objectiveMax = objective.reduce((sum, item) => sum + item.maxScore, 0);
+
+  function renderItem(item: ReviewItem, index: number): ReactNode {
+    return (
+      <AnswerCard
+        key={item.questionId}
+        cardKey={item.questionId}
+        studentName={row.student.name}
+        heading={
+          <>
+            <b>第 {item.snapshot.number || item.position} 题</b>
+            <span className="muted">
+              {QUESTION_TYPE_LABELS[item.snapshot.type]} · {formatScore(item.maxScore)} 分
+            </span>
+          </>
+        }
+        answer={item.answer}
+        score={item.score}
+        maxScore={item.maxScore}
+        active={index === clampedIndex}
+        busy={actions.isBusy(row.id, item.questionId)}
+        locked={closed}
+        submitted={submitted}
+        error={actions.errorOf(row.id, item.questionId)}
+        objective={
+          isObjectiveType(item.snapshot.type)
+            ? { choiceKeys: item.answer.choiceKeys, correctAnswer: item.snapshot.answer }
+            : null
+        }
+        renderCommentTools={renderCommentTools}
+        onActivate={() => setActiveIndex(index)}
+        onAdopt={() => void actions.adopt(row.id, item.questionId)}
+        onSetScore={(score, text) => void actions.setScore(row.id, item.questionId, score, text)}
+      />
+    );
+  }
 
   return (
     <section className="card grading-main" aria-label="整卷">
@@ -195,35 +275,41 @@ function SubmissionPanel({ assignmentId, row, closed }: { assignmentId: string; 
       ) : (
         <>
           <div className="grading-answer-list">
-            {items.map((item, index) => (
-              <AnswerCard
-                key={item.questionId}
-                cardKey={item.questionId}
-                studentName={row.student.name}
-                heading={
-                  <>
-                    <b>第 {item.snapshot.number || item.position} 题</b>
-                    <span className="muted">
-                      {QUESTION_TYPE_LABELS[item.snapshot.type]} · {formatScore(item.maxScore)} 分
-                    </span>
-                  </>
-                }
-                answer={item.answer}
-                score={item.score}
-                maxScore={item.maxScore}
-                active={index === clampedIndex}
-                busy={actions.isBusy(row.id, item.questionId)}
-                locked={closed}
-                submitted={isSubmittedStatus(row.status)}
-                error={actions.errorOf(row.id, item.questionId)}
-                onActivate={() => setActiveIndex(index)}
-                onAdopt={() => void actions.adopt(row.id, item.questionId)}
-                onSetScore={(score, text) => void actions.setScore(row.id, item.questionId, score, text)}
-              />
-            ))}
+            {grading.map((item, index) => renderItem(item, index))}
+            {objective.length > 0 ? (
+              <div className="grading-objective-group">
+                <button
+                  type="button"
+                  className="grading-objective-toggle"
+                  data-group="objective"
+                  aria-expanded={objectiveOpen}
+                  aria-controls={objectiveGroupId}
+                  onClick={() => setObjectiveOpen((open) => !open)}
+                >
+                  <ChevronRight size={14} aria-hidden="true" className="grading-rail-group-chevron" />
+                  <span>客观题 · 已自动判分</span>
+                  <span className="muted">
+                    {objective.length} 题 · 得分 {formatScore(objectiveEarned)} / {formatScore(objectiveMax)}
+                  </span>
+                </button>
+                <Collapse open={objectiveOpen} id={objectiveGroupId} className="grading-objective-body">
+                  {objective.map((item, index) => renderItem(item, grading.length + index))}
+                </Collapse>
+              </div>
+            ) : null}
           </div>
           <div className="grading-paper-comment">
-            <label htmlFor="grading-paper-comment" className="grading-paper-comment-label">整卷评语</label>
+            <div className="grading-paper-comment-head">
+              <label htmlFor="grading-paper-comment" className="grading-paper-comment-label">整卷评语</label>
+              {renderPaperCommentTools ? (
+                <span className="grading-comment-tools">
+                  {renderPaperCommentTools((text) => {
+                    setComment((current) => appendComment(current, text));
+                    setCommentSaved(false);
+                  })}
+                </span>
+              ) : null}
+            </div>
             <textarea
               id="grading-paper-comment"
               maxLength={1000}

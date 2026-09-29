@@ -1,12 +1,13 @@
 /**
  * 一份作答卡片（按题目视图的一格 / 按学生视图的一题）：头部（学生或题号）+ 作答内容 + 给分栏。
- * `active` 是键盘 J/K 的当前项（藏青描边，不是红圈）；需要老师处理的卡片描边用朱红浅线（决策 46）。
+ * `active` 是键盘 J/K 的当前项（藏青描边，不是红圈），数字键打分也只作用在这一份上；需要老师处理的卡片描边用朱红浅线（决策 46）。
+ * `objective`（选择题）与 `renderCommentTools`（评语模板插槽）原样转给 ScorePanel。
  */
 import type { QuestionAnswers, ScoreResult } from "@jianti/api-client";
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { AnswerContent } from "./AnswerContent";
-import { ScorePanel } from "./ScorePanel";
+import { ScorePanel, type CommentToolsRenderer, type ObjectiveInfo } from "./ScorePanel";
 
 type Answer = QuestionAnswers["answers"][number]["answer"];
 
@@ -27,12 +28,15 @@ export interface AnswerCardProps {
   onActivate: () => void;
   onAdopt: () => void;
   onSetScore: (score: number, comment: string | null) => void;
+  /** 选择题：给分栏默认只读（追加需求 1）。 */
+  objective?: ObjectiveInfo | null;
+  renderCommentTools?: CommentToolsRenderer;
   children?: ReactNode;
 }
 
 export function AnswerCard({
   cardKey, heading, studentName, answer, score, maxScore, active, busy, locked = false, submitted = true, error, onActivate, onAdopt, onSetScore,
-  children,
+  objective = null, renderCommentTools, children,
 }: AnswerCardProps) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -63,6 +67,9 @@ export function AnswerCard({
         locked={locked}
         submitted={submitted}
         error={error}
+        active={active}
+        objective={objective}
+        renderCommentTools={renderCommentTools}
         onAdopt={onAdopt}
         onSetScore={onSetScore}
       />

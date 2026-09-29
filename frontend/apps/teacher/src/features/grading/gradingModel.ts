@@ -152,6 +152,19 @@ export function submittedCount(rows: readonly SubmissionRow[]): number {
   return rows.filter((row) => !NOT_SUBMITTED.has(row.status)).length;
 }
 
+/**
+ * 还能「重新自动给分」的失败提交：后端只允许 run 失败且提交仍处于 `ai_graded` 时重试
+ * （`backend/.../teaching/review_repository.py::retry_grading`，其余状态 409）。已复核 / 已发布的失败提交老师已经处理过，
+ * 不再出现在失败提示与重试按钮里。
+ */
+export function isRetryableFailure(row: Pick<SubmissionRow, "gradingFailed" | "status">): boolean {
+  return row.gradingFailed && row.status === "ai_graded";
+}
+
+export function retryableSubmissions(rows: readonly SubmissionRow[]): SubmissionRow[] {
+  return rows.filter(isRetryableFailure);
+}
+
 /** 可以「驳回全部自动给分」的提交：已交、未发布、还有待复核的题。 */
 export function rejectableSubmissions(rows: readonly SubmissionRow[]): SubmissionRow[] {
   return rows.filter((row) => row.status === "ai_graded" && row.pendingCount > 0);
@@ -197,4 +210,111 @@ export function describeGradingError(error: unknown): string {
 /** 选择题作答的显示（`A、C`）。 */
 export function formatChoiceKeys(keys: readonly string[] | null): string {
   return keys && keys.length > 0 ? keys.join("、") : "";
+}
+
+// ---------------------------------------------------------------------------
+// 13 批改台追加需求：客观题折叠、分数按钮排、数字键打分
+// ---------------------------------------------------------------------------
+
+/** 选择题（单选 / 多选）：交卷时服务端已自动判分（`gradedBy: "auto"`、`needsReview: false`）。 */
+export function isObjectiveType(type: AssignmentItem["snapshot"]["type"]): boolean {
+  return type === "single" || type === "multiple";
+}
+
+/**
+ * 这道题放不放进「需要批改」组：填空 / 解答题一律放；选择题只有出现待复核作答时才放（例如被驳回自动给分）。
+ * 作答还没加载时选择题先算「已自动判分」，加载后若有待复核再挪上来。
+ */
+export function itemNeedsGrading(item: AssignmentItem, rows: readonly AnswerRow[] | undefined): boolean {
+  if (!isObjectiveType(item.snapshot.type)) return true;
+  return rows !== undefined && pendingCount(rows) > 0;
+}
+
+/** 按题目视图左栏的两组：需要批改（在上）/ 客观题 · 已自动判分（默认折叠）；组内保持题目原顺序。 */
+export function groupItems(
+  items: readonly AssignmentItem[],
+  answersByQuestion: ReadonlyMap<string, QuestionAnswers | undefined>,
+): { grading: AssignmentItem[]; objective: AssignmentItem[] } {
+  const grading: AssignmentItem[] = [];
+  const objective: AssignmentItem[] = [];
+  for (const item of items) {
+    (itemNeedsGrading(item, answersByQuestion.get(item.questionId)?.answers) ? grading : objective).push(item);
+  }
+  return { grading, objective };
+}
+
+/** 默认选中的题：第一道「需要批改」的题，没有就第一题。 */
+export function defaultQuestionId(
+  items: readonly AssignmentItem[],
+  answersByQuestion: ReadonlyMap<string, QuestionAnswers | undefined>,
+): string {
+  return groupItems(items, answersByQuestion).grading[0]?.questionId ?? items[0]?.questionId ?? "";
+}
+
+/** 平均得分率：忽略 `null`（R33：没有已评提交），全都没有时返回 `null`。 */
+export function averageRate(rates: ReadonlyArray<number | null | undefined>): number | null {
+  const known = rates.filter((rate): rate is number => rate !== null && rate !== undefined);
+  if (known.length === 0) return null;
+  return known.reduce((sum, rate) => sum + rate, 0) / known.length;
+}
+
+/** 分数按钮排：0、1、2 … 满分的整数部分。 */
+export function scoreButtonValues(maxScore: number): number[] {
+  const top = Math.max(0, Math.floor(maxScore));
+  return Array.from({ length: top + 1 }, (_, index) => index);
+}
+
+/** 超过 10 个按钮折成两行。 */
+export const SCORE_BUTTONS_PER_ROW = 10;
+
+/** 所选整数 + 半分开关 → 目标分数；超过满分返回 `null`（该按钮不可选）。 */
+export function composeScore(integer: number, half: boolean, maxScore: number): number | null {
+  const value = integer + (half ? SCORE_STEP : 0);
+  return value > maxScore ? null : value;
+}
+
+/** 分数有没有半分（`7.5` → true）。 */
+export function hasHalf(value: number | null | undefined): boolean {
+  return value !== null && value !== undefined && !Number.isInteger(value);
+}
+
+/** 按钮上「自动给分」标记对应的分数：主观题看 `aiScore`，客观题看服务端自动判的 `score`。 */
+export function autoScoreOf(score: ScoreResult): number | null {
+  if (score.aiScore !== null) return score.aiScore;
+  return score.gradedBy === "auto" ? score.score : null;
+}
+
+/**
+ * 数字键打分的两位数规则（选定：**先按 1 再按 0，600ms 内算 10**，常见实现；不用 Shift+数字）：
+ *
+ * - 没有待定位时按下 d：若 d ≥ 1 且 d×10 ≤ 满分（例如满分 12 时的 1），先记为待定位，等 600ms；
+ *   否则 d ≤ 满分就立即选 d，超过满分忽略。0 永远立即选。
+ * - 有待定位 p 时按下 d：p×10+d ≤ 满分 → 立即选这个两位数；否则丢掉 p，把 d 当作新的一次按键处理
+ *   （只落一次分，不连发两次请求）。
+ * - 600ms 到了还没有第二位 → 选 p（由调用方计时后调 `flushDigit`）。
+ *
+ * 返回 `commit`（要选的整数，没有则 `null`）与新的待定位。半分开关在调用方叠加（`composeScore`）。
+ */
+export const DIGIT_CHORD_MS = 600;
+
+export function stepDigit(
+  pending: number | null,
+  digit: number,
+  maxScore: number,
+): { commit: number | null; pending: number | null } {
+  const top = Math.floor(maxScore);
+  if (pending !== null) {
+    const combined = pending * 10 + digit;
+    if (combined <= top) return { commit: combined, pending: null };
+    return stepDigit(null, digit, maxScore);
+  }
+  if (digit >= 1 && digit * 10 <= top) return { commit: null, pending: digit };
+  if (digit <= top) return { commit: digit, pending: null };
+  return { commit: null, pending: null };
+}
+
+/** 往评语里插一段文字（评语模板插槽用）：已有内容时空一格接在后面，总长不超过 1000。 */
+export function appendComment(current: string, text: string): string {
+  const base = current.trimEnd();
+  return (base === "" ? text : `${base} ${text}`).slice(0, 1000);
 }

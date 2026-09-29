@@ -3,6 +3,8 @@ import { AppShell, type NavItem } from "@jianti/ui";
 import { Archive, ChartColumn, ClipboardCheck, FilePen, LayoutDashboard, Library, SlidersHorizontal, Users } from "lucide-react";
 import { Outlet } from "react-router";
 
+import { activeRole, isBlockedFromTeacher, NotTeacherNotice } from "./roleGate";
+
 // 09c §5.2：图标见规格表
 const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "工作台", icon: LayoutDashboard },
@@ -17,10 +19,13 @@ const NAV_ITEMS: NavItem[] = [
 
 export function ShellLayout() {
   const session = useShellSession();
+  const role = activeRole(session.tenants, session.activeTenantId);
+  const blocked = isBlockedFromTeacher(role);
 
   return (
     <AppShell
       navItems={NAV_ITEMS}
+      teacherContext={!blocked}
       teacherMode={session.teacherMode}
       accountMenu={{
         userName: session.user?.displayName ?? "",
@@ -32,7 +37,12 @@ export function ShellLayout() {
         teacherMode: session.teacherMode,
       }}
     >
-      <Outlet />
+      {blocked ? (
+        // 学生账号：不渲染任何教师页（它们的请求对学生必然 404），只说明原因、给出路。
+        <NotTeacherNotice role={role ?? ""} userName={session.user?.displayName ?? ""} onLogout={session.onLogout} />
+      ) : (
+        <Outlet />
+      )}
     </AppShell>
   );
 }

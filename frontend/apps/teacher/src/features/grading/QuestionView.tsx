@@ -6,21 +6,31 @@
  * - 中栏筛选「全部 / 待复核 / 已确认」；「整题一键采纳」走 `POST /assignments/{id}/questions/{qid}/adopt`。
  * - 键盘 J/K/Enter 在当前筛选后的作答里移动 / 采纳（`useGradingKeys`）。
  * - `closed`（作业已关闭，13 审查 I3）：改分 / 采纳 / 整题采纳全部禁用，Enter 不采纳；J/K 照常移动。
- * - 默认选中第一题（URL 无 `?question=`）是安全的：题目按 `position` 固定排序，不随批改进度重排（审查 I1 已核对）。
+ * - 追加需求 1：左栏分两组——「需要批改」（填空、解答，以及有待复核作答的选择题）在上；「客观题 · 已自动判分」一组默认
+ *   折叠（09c `Collapse`，组头显示题数与平均得分率），点开才列出各题；选中的题在折叠组里时自动展开。组内保持 `position` 顺序。
+ * - 默认选中（URL 无 `?question=` 或指向不存在的题）= 第一道「需要批改」的题，没有就第一题；等全部作答加载完后用
+ *   `replace` 把它写进 URL——此后某道选择题因采纳 / 驳回在两组之间挪动，右侧也不会自己换题（同审查 I1 的思路）。
+ * - 选择题的给分栏默认只读（`objective`，见 ScorePanel）。
  */
 import { useAdoptQuestionAiScores } from "@jianti/api-client";
 import type { AssignmentReport, QuestionAnswers } from "@jianti/api-client";
-import { EmptyState, MathText, QuestionNumber, SegmentedControl, SkeletonRows } from "@jianti/ui";
-import { useEffect, useMemo, useState } from "react";
+import { Collapse, EmptyState, MathText, QuestionNumber, SegmentedControl, SkeletonRows } from "@jianti/ui";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { AnswerCard } from "./AnswerCard";
+import type { CommentToolsRenderer } from "./ScorePanel";
 import {
   adoptableCount,
+  averageRate,
   CLOSED_WRITE_HINT,
+  defaultQuestionId,
   describeGradingError,
   filterAnswers,
   formatRate,
   formatScore,
+  groupItems,
+  isObjectiveType,
   isWeakRate,
   isSubmittedStatus,
   pendingCount,
@@ -36,16 +46,37 @@ export interface QuestionViewProps {
   items: readonly AssignmentItem[];
   answersByQuestion: ReadonlyMap<string, QuestionAnswers | undefined>;
   report: AssignmentReport | undefined;
-  selectedQuestionId: string;
+  /** URL 里的 `?question=`；没有时由本视图选默认题并 `replace` 进 URL。 */
+  selectedQuestionId: string | null;
   /** 作业已关闭：写操作全部禁用。 */
   closed?: boolean;
-  onSelectQuestion: (questionId: string) => void;
+  /** 评语模板插槽（预留，见 ScorePanel）。 */
+  renderCommentTools?: CommentToolsRenderer;
+  onSelectQuestion: (questionId: string, options?: { replace?: boolean }) => void;
 }
 
 export function QuestionView({
-  assignmentId, items, answersByQuestion, report, selectedQuestionId, closed = false, onSelectQuestion,
+  assignmentId, items, answersByQuestion, report, selectedQuestionId, closed = false, renderCommentTools, onSelectQuestion,
 }: QuestionViewProps) {
-  const item = items.find((candidate) => candidate.questionId === selectedQuestionId) ?? items[0];
+  const groups = useMemo(() => groupItems(items, answersByQuestion), [items, answersByQuestion]);
+  const requested = items.find((candidate) => candidate.questionId === selectedQuestionId);
+  const fallbackId = defaultQuestionId(items, answersByQuestion);
+  const item = requested ?? items.find((candidate) => candidate.questionId === fallbackId) ?? items[0];
+  const allLoaded = items.every((candidate) => answersByQuestion.get(candidate.questionId) !== undefined);
+  const pinId = !requested && allLoaded && fallbackId !== "" ? fallbackId : null;
+
+  // 默认选中的题等作答都到齐后固定进 URL（replace，不新增历史记录）。
+  useEffect(() => {
+    if (pinId) onSelectQuestion(pinId, { replace: true });
+  }, [pinId, onSelectQuestion]);
+
+  const objectiveGroupId = useId();
+  const selectedIsObjective = item ? groups.objective.some((candidate) => candidate.questionId === item.questionId) : false;
+  const [objectiveOpen, setObjectiveOpen] = useState(selectedIsObjective);
+  useEffect(() => {
+    if (selectedIsObjective) setObjectiveOpen(true);
+  }, [selectedIsObjective, item?.questionId]);
+
   const data = item ? answersByQuestion.get(item.questionId) : undefined;
   const [filter, setFilter] = useState<AnswerFilter>("all");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -95,6 +126,46 @@ export function QuestionView({
     }
   }
 
+  function renderRailItem(candidate: AssignmentItem) {
+    const rows = answersByQuestion.get(candidate.questionId)?.answers;
+    const candidatePending = rows ? pendingCount(rows) : 0;
+    const confirmed = rows ? rows.length - candidatePending : 0;
+    const rate = reportByQuestion.get(candidate.questionId)?.rate ?? null;
+    const selected = candidate.questionId === item?.questionId;
+    return (
+      <button
+        key={candidate.questionId}
+        type="button"
+        className={selected ? "grading-rail-item is-selected" : "grading-rail-item"}
+        aria-current={selected ? "true" : undefined}
+        data-question-id={candidate.questionId}
+        data-pending={candidatePending}
+        onClick={() => onSelectQuestion(candidate.questionId)}
+      >
+        <QuestionNumber
+          value={candidate.snapshot.number || candidate.position}
+          tone={candidatePending > 0 ? "attention" : "neutral"}
+          selected={selected}
+        />
+        <span className="grading-rail-text">
+          <span className="grading-rail-type">{QUESTION_TYPE_LABELS[candidate.snapshot.type]}</span>
+          <small>
+            {rows === undefined
+              ? "加载中…"
+              : candidatePending > 0
+                ? `待复核 ${candidatePending} · 已确认 ${confirmed}`
+                : `已确认 ${confirmed}`}
+          </small>
+        </span>
+        <span className={isWeakRate(rate) ? "grading-rail-rate is-weak" : "grading-rail-rate"}>
+          {rate === null ? "—" : formatRate(rate)}
+        </span>
+      </button>
+    );
+  }
+
+  const objective = isObjectiveType(item.snapshot.type);
+
   return (
     <div className="grading-columns grading-question-view">
       <nav className="card grading-rail" aria-label="题目">
@@ -103,43 +174,36 @@ export function QuestionView({
           <span className="muted">红圈 = 有待复核</span>
         </div>
         <div className="grading-rail-list">
-          {items.map((candidate) => {
-            const rows = answersByQuestion.get(candidate.questionId)?.answers;
-            const candidatePending = rows ? pendingCount(rows) : 0;
-            const confirmed = rows ? rows.length - candidatePending : 0;
-            const rate = reportByQuestion.get(candidate.questionId)?.rate ?? null;
-            const selected = candidate.questionId === item.questionId;
-            return (
+          <div className="grading-rail-group-head" data-group="grading">
+            <span>需要批改</span>
+            <span className="grading-rail-group-count">{groups.grading.length} 题</span>
+          </div>
+          {groups.grading.length === 0 ? <p className="grading-rail-empty muted">没有需要批改的题</p> : null}
+          {groups.grading.map(renderRailItem)}
+          {groups.objective.length > 0 ? (
+            <>
               <button
-                key={candidate.questionId}
                 type="button"
-                className={selected ? "grading-rail-item is-selected" : "grading-rail-item"}
-                aria-current={selected ? "true" : undefined}
-                data-question-id={candidate.questionId}
-                data-pending={candidatePending}
-                onClick={() => onSelectQuestion(candidate.questionId)}
+                className="grading-rail-group"
+                data-group="objective"
+                aria-expanded={objectiveOpen}
+                aria-controls={objectiveGroupId}
+                onClick={() => setObjectiveOpen((open) => !open)}
               >
-                <QuestionNumber
-                  value={candidate.snapshot.number || candidate.position}
-                  tone={candidatePending > 0 ? "attention" : "neutral"}
-                  selected={selected}
-                />
+                <ChevronRight size={14} aria-hidden="true" className="grading-rail-group-chevron" />
                 <span className="grading-rail-text">
-                  <span className="grading-rail-type">{QUESTION_TYPE_LABELS[candidate.snapshot.type]}</span>
+                  <span className="grading-rail-type">客观题 · 已自动判分</span>
                   <small>
-                    {rows === undefined
-                      ? "加载中…"
-                      : candidatePending > 0
-                        ? `待复核 ${candidatePending} · 已确认 ${confirmed}`
-                        : `已确认 ${confirmed}`}
+                    {groups.objective.length} 题 · 平均得分率{" "}
+                    {formatRate(averageRate(groups.objective.map((candidate) => reportByQuestion.get(candidate.questionId)?.rate)))}
                   </small>
                 </span>
-                <span className={isWeakRate(rate) ? "grading-rail-rate is-weak" : "grading-rail-rate"}>
-                  {rate === null ? "—" : formatRate(rate)}
-                </span>
               </button>
-            );
-          })}
+              <Collapse open={objectiveOpen} id={objectiveGroupId} className="grading-rail-group-body">
+                {groups.objective.map(renderRailItem)}
+              </Collapse>
+            </>
+          ) : null}
         </div>
       </nav>
 
@@ -218,6 +282,8 @@ export function QuestionView({
                 onActivate={() => setActiveIndex(index)}
                 onAdopt={() => void actions.adopt(row.submissionId, item.questionId)}
                 onSetScore={(score, comment) => void actions.setScore(row.submissionId, item.questionId, score, comment)}
+                objective={objective ? { choiceKeys: row.answer.choiceKeys, correctAnswer: item.snapshot.answer } : null}
+                renderCommentTools={renderCommentTools}
               />
             ))
           )}
@@ -245,7 +311,7 @@ export function QuestionView({
             </div>
           </div>
           <p className="muted grading-aside-note">
-            {pending > 0 ? `本题还有 ${pending} 份待复核。` : "本题的作答都已确认。"}按 J / K 切换上一份、下一份，Enter 采纳。
+            {pending > 0 ? `本题还有 ${pending} 份待复核。` : "本题的作答都已确认。"}按 J / K 切换上一份、下一份，数字键直接打分（先按 1 再按 0 是 10 分，. 或 H 切半分），Enter 采纳。
           </p>
         </div>
       </aside>
