@@ -1,15 +1,19 @@
 /* 09c §4.8 Dialog / ConfirmDialog / PromptDialog（样张「对话框、侧拉面板」一节） */
 .ui-layer { position: fixed; inset: 0; z-index: 65; display: grid; place-items: center; padding: 24px; }
 .ui-scrim { position: absolute; inset: 0; background: var(--scrim); }
-.ui-dialog { position: relative; display: flex; flex-direction: column; max-width: 100%; max-height: calc(100vh - 48px); overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); outline: none; }
+/* flex column + overflow: hidden 在容器本体上；.ui-dialog-body 是唯一的滚动区（flex: 1;
+   min-height: 0; overflow: auto;），head/desc/foot 都是 flex: none——内容超出 max-height 时，
+   标题和底栏（操作按钮）常驻可见，只有中间内容区滚动。09c final-review：原来 .ui-dialog 自己
+   overflow: auto，内容一多标题和按钮会被一起卷走，长表单/候选列表尤其明显。 */
+.ui-dialog { position: relative; display: flex; flex-direction: column; max-width: 100%; max-height: calc(100vh - 48px); overflow: hidden; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); outline: none; }
 .ui-dialog-sm { width: 440px; }
 .ui-dialog-md { width: 560px; }
 .ui-dialog-lg { width: 820px; }
-.ui-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.ui-dialog-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .ui-dialog-head h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.5; }
-.ui-dialog-desc { margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
-.ui-dialog-body { min-height: 0; }
-.ui-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.ui-dialog-desc { flex: none; margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.ui-dialog-body { flex: 1; min-height: 0; overflow: auto; }
+.ui-dialog-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .ui-confirm-message { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.7; white-space: pre-line; }
 .ui-confirm-note { margin-top: 12px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .ui-dialog .error { margin: 12px 0 0; color: var(--attention-text); font-size: 13px; }

@@ -152,6 +152,8 @@
 
 /* ---- 09c §9.1：原状态条并进顶栏——左边标题下的小字（.review-status-meta），右边一组操作（.review-status-actions） ---- */
 .review-title .review-title-meta span { display: inline; margin: 0; overflow: visible; }
+.review-title > .icon-btn { flex: 0 0 auto; }
+.review-title-text { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .review-title-meta .review-status-meta > span::before { content: " · "; color: var(--muted); font-weight: 400; }
 .status-doc-kind { color: var(--ink); font-size: 12px; font-weight: 600; }
 .status-parse-mode { color: var(--primary); font-size: 12px; font-weight: 600; }

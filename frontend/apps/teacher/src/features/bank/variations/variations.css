@@ -3,7 +3,6 @@
  * 旧版进度三步全部点亮（进程内同步跑完，没有真实阶段），这里按轮询到的阶段分 done / active / pending；
  * 摘要行多了可展开的「规则层淘汰 M 道」。
  */
-.variation-dialog:focus { outline: none; }
 .variation-workflow-loading li.pending { color: var(--text-3); }
 .variation-workflow-loading li.pending span { background: var(--bg); color: var(--text-3); }
 .variation-workflow-loading li.active { color: var(--primary-hover); font-weight: 600; }

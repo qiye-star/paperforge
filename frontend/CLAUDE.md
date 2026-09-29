@@ -67,6 +67,18 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > `ApiError("upload_failed")`（带 `extra.step`/`uploaded`/`key`，供重试只重做未完成的一步）。`apps/student` 新增
 > `vitest.config.ts` 与 `features/answering/compressImage.ts`（拍照压缩，透明 PNG 背景变黑、缺 10MB 二次预检等
 > 已知问题见 `docs/rebuild/13` 文末）。页面（`/classes`、`/assignments`、学生端作答/结果/错题本/练习）待 09c。
+>
+> **09c（2026-09-28，`docs/rebuild/09c`，决策 45、46 修订、48~52 新增）**：组件、动效与深色模式——
+> `@jianti/ui` 新增 17 个共用组件（`Select`/`Checkbox`/`Dialog`/`ConfirmDialog`/`PromptDialog`/`DialogProvider`/`Toast`/`Sheet`/
+> `FloatingBar`/`DropOverlay`/`EmptyState`/`SkeletonRows`/`PageHeader`/`ThemeToggle`/`SegmentedControl`/`CountUp`/`Collapse`/
+> `AnimatedList`），全部经 `LazyMotion strict` 只用 `m.*`（`motion.*` 会直接抛错），动画特性 `domMax` 从 `motionFeatures.ts`
+> 异步分包加载；`tokens.css` 换成浅色 / 深色两套同名变量 + `theme.ts`/`useTheme` 外部 store，深色偏好与「跟随系统」/磨砂开关/
+> 侧栏固定等本机偏好读写都在 `packages/ui/src/storage.ts`（try/catch，失败只在本次会话生效）；三个应用的主内容滚动容器统一是
+> `<main class="app-main">`（`AppShell` 内部，路由变化时滚回顶部，纯查询参数变化不动）。教师端工作台、题库重排（新增就地编辑
+> 面板 + 原卷对照，不改契约）、审核台/模型配置/用量页精修；全站原生 `<select>` 与 `window.prompt/confirm/alert` 已替换为共用
+> 组件，根 `eslint.config` 新增拦截规则。测试改用 `@jianti/ui/test-utils`（`createUiMount`/`flushMotion`/`findSelect`/
+> `dialogByTitle`/`submitPrompt` 等），组件挂载在 `document.body` 的（`Select` 列表、`Dialog`、`Sheet`、`Toast`）走 portal，测试查
+> `document`/`$body` 而不是 `mounted.container`。执行记录见 `docs/rebuild/09c` 文末。
 
 ## 结构与端口
 

@@ -130,6 +130,18 @@ async function submit() {
   await flushMotion();
 }
 
+describe("页头", () => {
+  it("用共用 PageHeader：图标块 + 标题 + 说明摘要，操作按钮在右侧，没有「设置 /」面包屑", async () => {
+    await renderPage();
+    const header = $(".ui-page-header")!;
+    expect(header.querySelector("h1")?.textContent).toBe("模型配置");
+    expect(header.querySelector(".ui-page-tile svg")).not.toBeNull();
+    expect(header.querySelector(".ui-page-summary")?.textContent).toContain("API Key 加密保存");
+    expect(header.querySelector(".ui-page-actions")?.textContent).toContain("添加模型");
+    expect(document.querySelector(".eyebrow")).toBeNull();
+  });
+});
+
 describe("按角色显示", () => {
   it("教师：没有全校默认控件，新增时也没有「使用范围」", async () => {
     await renderPage();

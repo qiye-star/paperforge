@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useConfirm, usePrompt } from "./DialogProvider";
@@ -78,5 +79,27 @@ describe("DialogProvider", () => {
     expect(second.querySelector<HTMLInputElement>("[data-dialog-input]")!.value).toBe("八年级");
     await cancelIn("重命名文件夹");
     expect(results).toEqual([null, null]);
+  });
+
+  it("双击确认键：连续两次点击不会连带吞掉下一个排队请求", async () => {
+    results.length = 0;
+    view = createUiMount();
+    await view.render(<TwoPrompts />);
+    await clickEl(view.container.querySelector("#p1"));
+    // 第二个请求排进队列，等第一个被回答后才轮到它。
+    await clickEl(view.container.querySelector("#p2"));
+    const first = dialogByTitle("重命名文件夹");
+    const confirmButton = first.querySelector<HTMLButtonElement>("[data-dialog-confirm]")!;
+    // 同一个 act() 里连续点两次：两次 click 事件在同一轮事件循环里先后触发，之间来不及重渲染，
+    // 复现"两次 settle() 都看到同一个 current、切掉队首两项"的场景。
+    await act(async () => {
+      confirmButton.click();
+      confirmButton.click();
+    });
+    // 修复前：第二个请求被那多出来的一次 slice(1) 连带丢弃，队列直接清空、对话框不再出现。
+    const second = dialogByTitle("重命名文件夹");
+    expect(second.querySelector<HTMLInputElement>("[data-dialog-input]")!.value).toBe("八年级");
+    await cancelIn("重命名文件夹");
+    expect(results).toEqual(["七年级", null]);
   });
 });

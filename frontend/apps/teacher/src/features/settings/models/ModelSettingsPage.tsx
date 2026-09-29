@@ -6,10 +6,10 @@
  * 权限的权威判断在服务端，越权照样按错误码提示。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, LoaderCircle, Plus } from "lucide-react";
+import { BarChart3, LoaderCircle, Plus, SlidersHorizontal } from "lucide-react";
 import { Link } from "react-router";
 
-import { ConfirmDialog, Sheet, useConfirm, useToast } from "@jianti/ui";
+import { ConfirmDialog, PageHeader, Sheet, useConfirm, useToast } from "@jianti/ui";
 import {
   useActiveTenantRole,
   useDeleteModelProfile,
@@ -182,24 +182,27 @@ export function ModelSettingsPage() {
 
   return (
     <div className="page-shell model-settings-page">
-      <header className="page-header model-settings-header">
-        <div>
-          <span className="eyebrow">设置 / 模型配置</span>
-          <h1>模型配置</h1>
-          <p>
+      <PageHeader
+        className="model-settings-header"
+        title="模型配置"
+        icon={<SlidersHorizontal />}
+        summary={
+          <span>
             从主流服务商模板添加识题模型：填 API Key、一键获取模型列表、选中即可使用。API Key 加密保存，接口只回传掩码；
             价格按每百万 Token 填写，全部选填。
-          </p>
-        </div>
-        <div className="model-page-actions">
-          <button className="btn btn-primary" type="button" onClick={startCreate}>
-            <Plus size={15} /> 添加模型
-          </button>
-          <Link className="btn" to="/settings/usage">
-            <BarChart3 size={15} /> 查看用量
-          </Link>
-        </div>
-      </header>
+          </span>
+        }
+        actions={
+          <>
+            <button className="btn btn-primary" type="button" onClick={startCreate}>
+              <Plus size={15} /> 添加模型
+            </button>
+            <Link className="btn" to="/settings/usage">
+              <BarChart3 size={15} /> 查看用量
+            </Link>
+          </>
+        }
+      />
 
       {notice &&
         (notice.tone === "success" ? (
