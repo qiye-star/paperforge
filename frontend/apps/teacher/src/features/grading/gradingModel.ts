@@ -184,6 +184,15 @@ export function sortSubmissionRows(rows: readonly SubmissionRow[]): SubmissionRo
   );
 }
 
+/** 学生列表分两组：已发布的进「已批改」（按学号，等着复查），其余仍是「待批改」（排序同 `sortSubmissionRows`）。 */
+export function splitSubmissionRows(rows: readonly SubmissionRow[]): { todo: SubmissionRow[]; done: SubmissionRow[] } {
+  const todo = sortSubmissionRows(rows.filter((row) => row.status !== "published"));
+  const done = rows
+    .filter((row) => row.status === "published")
+    .sort((a, b) => zhCollator.compare(a.student.studentNo, b.student.studentNo));
+  return { todo, done };
+}
+
 /** 知识点「去题库找题」：11 阶段 `/bank` 的标签参数名是 `tag`（`bankFilters.ts::parseBankUrl`）。 */
 export function bankLinkForTag(tag: string): string {
   return `/bank?${toSearchParams({ q: "", tag, page: 1, view: "list" }).toString()}`;

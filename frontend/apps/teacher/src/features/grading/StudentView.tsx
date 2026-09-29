@@ -35,7 +35,7 @@ import {
   isSubmittedStatus,
   QUESTION_TYPE_LABELS,
   rowPendingCount,
-  sortSubmissionRows,
+  splitSubmissionRows,
   SUBMISSION_STATUS_LABELS,
 } from "./gradingModel";
 import { useGradingKeys } from "./useGradingKeys";
@@ -60,14 +60,51 @@ export interface StudentViewProps {
 export function StudentView({
   assignmentId, rows, selectedSubmissionId, closed = false, onSelectSubmission, renderCommentTools, renderPaperCommentTools,
 }: StudentViewProps) {
-  const sorted = useMemo(() => sortSubmissionRows(rows), [rows]);
-  const selectedRow = sorted.find((row) => row.id === selectedSubmissionId) ?? sorted[0] ?? null;
+  const { todo, done } = useMemo(() => splitSubmissionRows(rows), [rows]);
+  const selectedRow =
+    [...todo, ...done].find((row) => row.id === selectedSubmissionId) ?? todo[0] ?? done[0] ?? null;
+  // 选中的是已批改的学生（复查）时，已批改一组自动展开；老师也可以自己点开 / 收起。
+  const [doneOpen, setDoneOpen] = useState(false);
+  const doneExpanded = doneOpen || done.some((row) => row.id === selectedRow?.id);
   const fallbackId = selectedRow && selectedRow.id !== selectedSubmissionId ? selectedRow.id : null;
 
   // 默认选中的学生立刻固定进 URL；此后重取数据、排序变化都不会让右侧换人（审查 I1）。
   useEffect(() => {
     if (fallbackId) onSelectSubmission(fallbackId, { replace: true });
   }, [fallbackId, onSelectSubmission]);
+
+  const renderRailItem = (row: SubmissionRow) => {
+    const selected = row.id === selectedRow?.id;
+    return (
+      <button
+        key={row.id}
+        type="button"
+        className={selected ? "grading-rail-item is-selected" : "grading-rail-item"}
+        aria-current={selected ? "true" : undefined}
+        data-submission-id={row.id}
+        onClick={() => onSelectSubmission(row.id)}
+      >
+        <span
+          className={rowPendingCount(row) > 0 ? "grading-pending-count is-attention" : "grading-pending-count"}
+          aria-label={`待复核 ${rowPendingCount(row)}`}
+        >
+          {rowPendingCount(row)}
+        </span>
+        <span className="grading-rail-text">
+          <span className="grading-rail-type">
+            {row.student.name}
+            <span className="muted"> {row.student.studentNo}</span>
+          </span>
+          <small>
+            {SUBMISSION_STATUS_LABELS[row.status]}
+            {isRetryableFailure(row) ? " · 自动给分失败" : ""}
+            {row.lowConfidenceCount > 0 ? ` · 置信度低 ${row.lowConfidenceCount}` : ""}
+          </small>
+        </span>
+        <span className="grading-rail-rate">{formatScore(row.totalScore)}</span>
+      </button>
+    );
+  };
 
   return (
     <div className="grading-columns grading-student-view">
@@ -77,39 +114,27 @@ export function StudentView({
           <span className="muted">红圈 = 有待复核</span>
         </div>
         <div className="grading-rail-list">
-          {sorted.length === 0 ? <EmptyState title="这份作业还没有学生" /> : null}
-          {sorted.map((row) => {
-            const selected = row.id === selectedRow?.id;
-            return (
+          {rows.length === 0 ? <EmptyState title="这份作业还没有学生" /> : null}
+          {todo.length === 0 && done.length > 0 ? <p className="muted grading-rail-empty">全部学生都已发布</p> : null}
+          {todo.map((row) => renderRailItem(row))}
+          {done.length > 0 ? (
+            <div className="grading-rail-done" data-group="done">
               <button
-                key={row.id}
                 type="button"
-                className={selected ? "grading-rail-item is-selected" : "grading-rail-item"}
-                aria-current={selected ? "true" : undefined}
-                data-submission-id={row.id}
-                onClick={() => onSelectSubmission(row.id)}
+                className="grading-rail-group"
+                aria-expanded={doneExpanded}
+                aria-controls="grading-rail-done-list"
+                disabled={done.some((row) => row.id === selectedRow?.id)}
+                onClick={() => setDoneOpen((open) => !open)}
               >
-                <span
-                  className={rowPendingCount(row) > 0 ? "grading-pending-count is-attention" : "grading-pending-count"}
-                  aria-label={`待复核 ${rowPendingCount(row)}`}
-                >
-                  {rowPendingCount(row)}
-                </span>
-                <span className="grading-rail-text">
-                  <span className="grading-rail-type">
-                    {row.student.name}
-                    <span className="muted"> {row.student.studentNo}</span>
-                  </span>
-                  <small>
-                    {SUBMISSION_STATUS_LABELS[row.status]}
-                    {isRetryableFailure(row) ? " · 自动给分失败" : ""}
-                    {row.lowConfidenceCount > 0 ? ` · 置信度低 ${row.lowConfidenceCount}` : ""}
-                  </small>
-                </span>
-                <span className="grading-rail-rate">{formatScore(row.totalScore)}</span>
+                <ChevronRight size={14} className={doneExpanded ? "chev is-open" : "chev"} aria-hidden="true" />
+                已批改 <span className="muted">{done.length}</span>
               </button>
-            );
-          })}
+              <Collapse open={doneExpanded} id="grading-rail-done-list">
+                {done.map((row) => renderRailItem(row))}
+              </Collapse>
+            </div>
+          ) : null}
         </div>
       </nav>
       {selectedRow ? (
