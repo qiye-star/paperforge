@@ -46,6 +46,7 @@ export type ConfirmAnswerImageRequest = Schemas["ConfirmAnswerImageIn"];
 export type AnswerResult = Schemas["AnswerOut"];
 export type SubmitResult = Schemas["SubmitResultOut"];
 export type MyResult = Schemas["MyResultOut"];
+export type JoinByCodeResult = Schemas["JoinByCodeOut"];
 
 function mySubmissionPath(submissionId: string): string {
   return `/student/submissions/${encodeURIComponent(submissionId)}`;
@@ -57,6 +58,11 @@ function myAnswerImagesPath(submissionId: string, questionId: string): string {
 
 export async function fetchMyAssignments(): Promise<MyAssignment[]> {
   return apiFetchJson<MyAssignment[]>("/student/assignments");
+}
+
+/** 凭作业码领一份作业（只拿这一份，不进班级）。码无效 / 已关闭 404 `assignment_code_invalid`；没关联学生档案 404 `student_not_linked`。 */
+export async function joinAssignmentByCode(code: string): Promise<JoinByCodeResult> {
+  return apiFetchJson<JoinByCodeResult>("/student/assignments/join", jsonRequest({ code }, "POST"));
 }
 
 /** 幂等：已经 `in_progress`（或更靠后）再调一次原样返回当前状态。 */
@@ -171,6 +177,14 @@ export function useMyResult(submissionId: string | null) {
 export function invalidateMySubmission(queryClient: QueryClient, submissionId: string): void {
   void queryClient.invalidateQueries({ queryKey: qk.myAssignments() });
   void queryClient.invalidateQueries({ queryKey: qk.mySubmission(submissionId) });
+}
+
+export function useJoinAssignmentByCode() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => joinAssignmentByCode(code),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.myAssignments() }),
+  });
 }
 
 export function useStartMySubmission() {

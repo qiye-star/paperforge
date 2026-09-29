@@ -21,3 +21,8 @@ def generate_assignment_code(rand: Callable[[int], bytes] = secrets.token_bytes)
         ASSIGNMENT_CODE_ALPHABET[byte % len(ASSIGNMENT_CODE_ALPHABET)]
         for byte in rand(ASSIGNMENT_CODE_LENGTH)
     )
+
+
+def normalize_assignment_code(raw: str) -> str:
+    """学生输入的码：去掉空白与连字符、转大写（码本身只有大写字母和数字）。"""
+    return "".join(ch for ch in raw if not ch.isspace() and ch not in "-－—").upper()

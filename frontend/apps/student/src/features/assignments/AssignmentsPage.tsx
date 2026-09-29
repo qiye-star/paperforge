@@ -24,6 +24,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
 import { ScoreRing as ProgressRing } from "../results/ScoreRing";
+import { JoinByCode } from "./JoinByCode";
 import "./assignments.css";
 import {
   ANSWER_MODE_LABEL,
@@ -257,6 +258,7 @@ export function AssignmentsPage() {
 
       {query.isSuccess ? (
         <>
+          <JoinByCode />
           {due || list.length > 0 ? (
             <div className={due ? "sa-hero" : "sa-hero no-due"}>
               {due ? <DueCard assignment={due} now={now} /> : null}
@@ -281,7 +283,7 @@ export function AssignmentsPage() {
               />
             </div>
             {list.length === 0 ? (
-              <EmptyState title="还没有作业" description="老师布置作业后会出现在这里。" />
+              <EmptyState title="还没有作业" description="老师布置作业后会出现在这里；有作业码的话，在上面输入就能领。" />
             ) : visible.length === 0 ? (
               <EmptyState title={`没有${FILTER_LABEL[filter]}的作业`} />
             ) : (

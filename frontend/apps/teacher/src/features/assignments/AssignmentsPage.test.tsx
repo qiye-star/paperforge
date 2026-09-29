@@ -113,7 +113,7 @@ describe("AssignmentsPage", () => {
     expect(mode).toBe("在线 + 拍照");
     const local = new Date("2026-10-08T10:30:00Z");
     expect(due).toContain(`10月8日 ${String(local.getHours()).padStart(2, "0")}:30`);
-    expect(code).toBe("7KQ2M9XA");
+    expect(code).toContain("7KQ2M9XA");
     expect(submitted).toBe("10 / 16");
     expect(toReview).toBe("3");
     expect(cells("a-2")[3]).toBe("不限");
@@ -139,6 +139,17 @@ describe("AssignmentsPage", () => {
     await clickEl(row("a-1").querySelector('[aria-label="复制作业码 7KQ2M9XA"]'));
     expect(writeText).toHaveBeenCalledWith("7KQ2M9XA");
     expect(document.body.querySelector(".ui-toasts")?.textContent).toContain("已复制作业码 7KQ2M9XA");
+  });
+
+  it("凭码领取开关：默认开；点一下 PUT join-code 关掉，Toast 说明已领到的学生不受影响", async () => {
+    on("PUT", "/api/assignments/a-1/join-code", () => jsonResponse({ ...ACTIVE, joinCodeEnabled: false }));
+    await renderPage();
+    const toggle = row("a-1").querySelector<HTMLButtonElement>("[data-join-toggle]");
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    await clickEl(toggle);
+    await waitFor(() => callsTo("PUT", "/api/assignments/a-1/join-code").length === 1, "PUT join-code");
+    expect(callsTo("PUT", "/api/assignments/a-1/join-code")[0]?.body).toEqual({ enabled: false });
+    expect(document.body.querySelector(".ui-toasts")?.textContent).toContain("已领到的学生不受影响");
   });
 
   it("关闭走确认对话框：取消不发请求；确认后 POST close、列表重新请求、Toast", async () => {

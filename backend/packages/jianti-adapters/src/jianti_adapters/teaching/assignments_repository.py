@@ -180,6 +180,7 @@ async def create_assignment(
             "due_at": due_at,
             "total_score": sum((item.max_score for item in items), Decimal(0)),
             "partial_credit_multiple": partial_credit_multiple,
+            "join_code_enabled": True,
             "created_by": created_by,
             "created_at": now,
             "updated_at": now,
@@ -372,6 +373,15 @@ async def set_assignment_status(
     await session.flush()
 
 
+async def set_join_code_enabled(
+    session: AsyncSession, *, assignment: Assignment, enabled: bool, now: datetime
+) -> None:
+    """开 / 关凭码领作业。已经领到的学生不受影响（他们的提交还在）。调用方先锁行。"""
+    assignment.join_code_enabled = enabled
+    assignment.updated_at = now
+    await session.flush()
+
+
 __all__ = [
     "ASSIGNMENT_CODE_MAX_ATTEMPTS",
     "AssignmentPreview",
@@ -383,5 +393,6 @@ __all__ = [
     "load_visible_assignment",
     "preview_items",
     "set_assignment_status",
+    "set_join_code_enabled",
     "summarize_assignments",
 ]

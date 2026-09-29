@@ -661,6 +661,10 @@
             "title": "Items",
             "type": "array"
           },
+          "joinCodeEnabled": {
+            "title": "Joincodeenabled",
+            "type": "boolean"
+          },
           "partialCreditMultiple": {
             "title": "Partialcreditmultiple",
             "type": "boolean"
@@ -686,6 +690,7 @@
           "dueAt",
           "totalScore",
           "partialCreditMultiple",
+          "joinCodeEnabled",
           "classes",
           "counts",
           "items"
@@ -958,6 +963,10 @@
             "title": "Id",
             "type": "string"
           },
+          "joinCodeEnabled": {
+            "title": "Joincodeenabled",
+            "type": "boolean"
+          },
           "partialCreditMultiple": {
             "title": "Partialcreditmultiple",
             "type": "boolean"
@@ -983,6 +992,7 @@
           "dueAt",
           "totalScore",
           "partialCreditMultiple",
+          "joinCodeEnabled",
           "classes",
           "counts"
         ],
@@ -4118,6 +4128,64 @@
           "numbers"
         ],
         "title": "IntegrityFailureOut",
+        "type": "object"
+      },
+      "JoinByCodeIn": {
+        "properties": {
+          "code": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "JoinByCodeIn",
+        "type": "object"
+      },
+      "JoinByCodeOut": {
+        "properties": {
+          "alreadyJoined": {
+            "title": "Alreadyjoined",
+            "type": "boolean"
+          },
+          "assignmentId": {
+            "format": "uuid",
+            "title": "Assignmentid",
+            "type": "string"
+          },
+          "submissionId": {
+            "format": "uuid",
+            "title": "Submissionid",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "assignmentId",
+          "title",
+          "alreadyJoined"
+        ],
+        "title": "JoinByCodeOut",
+        "type": "object"
+      },
+      "JoinCodeIn": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "JoinCodeIn",
         "type": "object"
       },
       "KeyPointOut": {
@@ -12929,6 +12997,93 @@
           }
         },
         "summary": "结束作业（学生不能再作答，教师不能再改分；仍可发布）",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/join-code": {
+      "put": {
+        "description": "幂等。至少任教其中一个班，否则 404。",
+        "operationId": "setAssignmentJoinCode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinCodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "开 / 关学生凭作业码领这份作业（已领到的学生不受影响）",
         "tags": [
           "assignments"
         ]
@@ -22280,6 +22435,83 @@
           }
         },
         "summary": "我的作业（按截止时间升序，没有截止时间的排后）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/assignments/join": {
+      "post": {
+        "description": "幂等：已经有这份作业就原样返回。没关联学生档案 404 ``student_not_linked``。",
+        "operationId": "joinAssignmentByCode",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinByCodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinByCodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "凭作业码领一份作业（只拿这一份，不进班级；码无效 / 已关闭一律 404）",
         "tags": [
           "student"
         ]

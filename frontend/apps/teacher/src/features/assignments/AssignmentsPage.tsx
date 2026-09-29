@@ -15,6 +15,7 @@ import {
   useAssignments,
   useCloseAssignment,
   useReopenAssignment,
+  useSetAssignmentJoinCode,
   type AssignmentSummary,
 } from "@jianti/api-client";
 
@@ -31,6 +32,7 @@ export function AssignmentsPage() {
   const query = useAssignments({ page, pageSize: PAGE_SIZE });
   const closeMutation = useCloseAssignment();
   const reopenMutation = useReopenAssignment();
+  const joinCodeMutation = useSetAssignmentJoinCode();
   const toast = useToast();
   // 对话框退场动画期间仍要显示同一份作业的文案：目标与开合分开记。
   const [target, setTarget] = useState<AssignmentSummary | null>(null);
@@ -61,6 +63,18 @@ export function AssignmentsPage() {
         setConfirmOpen(false);
       },
     });
+  }
+
+  function toggleJoinCode(assignment: AssignmentSummary) {
+    const enabled = !assignment.joinCodeEnabled;
+    joinCodeMutation.mutate(
+      { assignmentId: assignment.id, enabled },
+      {
+        onSuccess: () =>
+          toast({ kind: "done", text: enabled ? `学生现在可以凭作业码领取「${assignment.title}」` : "已关闭凭码领取，已领到的学生不受影响" }),
+        onError: (error) => toast({ kind: "notice", text: describeAssignmentError(error) }),
+      },
+    );
   }
 
   async function copyCode(code: string) {
@@ -122,10 +136,10 @@ export function AssignmentsPage() {
       ) : (
         <>
           {active.length > 0 && (
-            <AssignmentTable title="进行中" items={active} onCopyCode={copyCode} onToggleStatus={openConfirm} />
+            <AssignmentTable title="进行中" items={active} onCopyCode={copyCode} onToggleJoinCode={toggleJoinCode} onToggleStatus={openConfirm} />
           )}
           {closed.length > 0 && (
-            <AssignmentTable title="已关闭" items={closed} onCopyCode={copyCode} onToggleStatus={openConfirm} />
+            <AssignmentTable title="已关闭" items={closed} onCopyCode={copyCode} onToggleJoinCode={toggleJoinCode} onToggleStatus={openConfirm} />
           )}
           {pagination && pagination.pageCount > 1 && (
             <nav className="assignments-pager" aria-label="翻页">

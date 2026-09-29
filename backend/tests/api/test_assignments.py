@@ -438,6 +438,7 @@ async def test_create_builds_one_submission_per_student_under_first_class(
     assert created["partialCreditMultiple"] is True
     assert created["totalScore"] == 14
     assert len(created["code"]) == 8
+    assert created["joinCodeEnabled"] is True
     assert {klass["id"] for klass in created["classes"]} == {str(assign_env.class_a), str(assign_env.class_b)}
     assert created["counts"] == {
         "assigned": 5,

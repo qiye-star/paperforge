@@ -94,6 +94,7 @@ export function makeAssignment(over: Partial<AssignmentSummary> = {}): Assignmen
     dueAt: null,
     totalScore: 100,
     partialCreditMultiple: false,
+    joinCodeEnabled: true,
     classes: [{ id: "c-1", name: "初二(3)班" }],
     counts: { assigned: 0, inProgress: 0, grading: 0, toReview: 0, reviewed: 0, published: 0 },
     ...over,

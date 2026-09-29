@@ -42,6 +42,7 @@ from jianti_api.teaching_schemas import (
     AssignmentPreviewOut,
     AssignmentReportOut,
     AssignmentSummaryOut,
+    JoinCodeIn,
     PublishIn,
     PublishOut,
     QuestionAnswerOut,
@@ -224,6 +225,27 @@ async def close_assignment(assignment_id: UUID, ctx: TeacherCtx, session: Sessio
 async def reopen_assignment(assignment_id: UUID, ctx: TeacherCtx, session: Session) -> AssignmentSummaryOut:
     """``→ active``，重复调用幂等。至少任教其中一个班，否则 404。"""
     return await _set_status(session, ctx, assignment_id, AssignmentStatus.ACTIVE)
+
+
+@router.put(
+    "/{assignment_id}/join-code",
+    response_model=AssignmentSummaryOut,
+    operation_id="setAssignmentJoinCode",
+    summary="开 / 关学生凭作业码领这份作业（已领到的学生不受影响）",
+)
+async def set_join_code(
+    assignment_id: UUID, body: JoinCodeIn, ctx: TeacherCtx, session: Session
+) -> AssignmentSummaryOut:
+    """幂等。至少任教其中一个班，否则 404。"""
+    taught = await taught_class_ids(session, ctx)
+    assignment = await repo.load_visible_assignment(
+        session, tenant_id=ctx.tenant_id, taught=taught, assignment_id=assignment_id, for_update=True
+    )
+    await repo.set_join_code_enabled(session, assignment=assignment, enabled=body.enabled, now=now())
+    [summary] = await repo.summarize_assignments(
+        session, tenant_id=ctx.tenant_id, taught=taught, assignments=[assignment]
+    )
+    return summary_out(summary)
 
 
 # ── 批改台与报表（Task 7）────────────────────────────────────────────────────

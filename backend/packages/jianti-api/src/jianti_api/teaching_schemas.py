@@ -214,6 +214,10 @@ class AssignmentCountsOut(CamelModel):
     published: int
 
 
+class JoinCodeIn(CamelModel):
+    enabled: bool
+
+
 class AssignmentSummaryOut(CamelModel):
     id: UUID
     title: str
@@ -224,6 +228,8 @@ class AssignmentSummaryOut(CamelModel):
     due_at: datetime | None
     total_score: float
     partial_credit_multiple: bool
+    #: 学生能否凭作业码自己领这份作业（教师可随时关）。
+    join_code_enabled: bool
     #: 只列自己任教的班（R21），按班名排序。
     classes: list[AssignmentClassOut]
     counts: AssignmentCountsOut
@@ -319,6 +325,7 @@ def _summary_fields(summary: AssignmentSummary) -> dict[str, Any]:
         "due_at": assignment.due_at,
         "total_score": float(assignment.total_score),
         "partial_credit_multiple": assignment.partial_credit_multiple,
+        "join_code_enabled": assignment.join_code_enabled,
         "classes": [AssignmentClassOut(id=class_id, name=name) for class_id, name in summary.classes],
         "counts": counts_out(summary.counts),
     }

@@ -148,6 +148,19 @@ class MySubmissionItemOut(CamelModel):
     answer: AnswerOut
 
 
+class JoinByCodeIn(CamelModel):
+    code: Annotated[str, StringConstraints(min_length=1, max_length=32)]
+
+
+class JoinByCodeOut(CamelModel):
+    #: 领到（或本来就有）的那份提交，前端拿它跳到作答页。
+    submission_id: UUID
+    assignment_id: UUID
+    title: str
+    #: 之前已经有这份作业（教师按班级布置到、或早先领过）。
+    already_joined: bool
+
+
 class MySubmissionOut(CamelModel):
     id: UUID
     status: StudentStatus

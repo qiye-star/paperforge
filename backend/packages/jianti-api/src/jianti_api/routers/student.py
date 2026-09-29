@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jianti_adapters.db.models.teaching import SubmissionScore
 from jianti_adapters.storage.validation import confirm_uploaded_image
 from jianti_adapters.teaching import answers_repository as answers
+from jianti_adapters.teaching import join_code
 from jianti_adapters.teaching.students import require_current_student, resolve_current_student
 from jianti_adapters.teaching.submission_service import submit_submission
 from jianti_api.deps import get_session, require, storage, task_queue
@@ -39,6 +40,8 @@ from jianti_api.files_acl import authorize_key
 from jianti_api.student_schemas import (
     AnswerOut,
     ConfirmAnswerImageIn,
+    JoinByCodeIn,
+    JoinByCodeOut,
     MyAssignmentOut,
     MyResultOut,
     MySubmissionOut,
@@ -105,6 +108,26 @@ async def list_my_assignments(ctx: StudentCtx, session: Session) -> list[MyAssig
     rows = await answers.list_my_submissions(session, tenant_id=ctx.tenant_id, student_id=student.id)
     current = now()
     return [my_assignment_out(row, now=current) for row in rows]
+
+
+@router.post(
+    "/assignments/join",
+    response_model=JoinByCodeOut,
+    operation_id="joinAssignmentByCode",
+    summary="凭作业码领一份作业（只拿这一份，不进班级；码无效 / 已关闭一律 404）",
+)
+async def join_assignment_by_code(body: JoinByCodeIn, ctx: StudentCtx, session: Session) -> JoinByCodeOut:
+    """幂等：已经有这份作业就原样返回。没关联学生档案 404 ``student_not_linked``。"""
+    student = await require_current_student(session, ctx)
+    result = await join_code.join_by_code(
+        session, tenant_id=ctx.tenant_id, student_id=student.id, code=body.code
+    )
+    return JoinByCodeOut(
+        submission_id=result.submission_id,
+        assignment_id=result.assignment_id,
+        title=result.title,
+        already_joined=result.already_joined,
+    )
 
 
 @router.post(

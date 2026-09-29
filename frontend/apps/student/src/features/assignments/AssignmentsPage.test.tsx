@@ -185,6 +185,46 @@ describe("作业首页", () => {
     expect($('[aria-label="今天练一练"]')?.textContent).toContain("一次函数的图像");
   });
 
+  it("作业码：输入后 POST /student/assignments/join，成功直接进作答页", async () => {
+    stub.on("POST", "/api/student/assignments/join", () =>
+      jsonResponse({ submissionId: "s-new", assignmentId: "a-new", title: "新作业", alreadyJoined: false }),
+    );
+    page = await openPage(LIST);
+    await settle();
+    const input = $("#sa-join-code") as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, " ab23-cd45 ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click($("[data-join-by-code] button[type=submit]"));
+    await settle();
+    expect(stub.callsTo("POST", "/api/student/assignments/join")).toHaveLength(1);
+    expect(currentPath()).toBe("/assignments/s-new");
+  });
+
+  it("作业码无效或被关闭：留在首页，提示不区分原因", async () => {
+    stub.on("POST", "/api/student/assignments/join", () => problem(404, "assignment_code_invalid"));
+    page = await openPage(LIST);
+    await settle();
+    const input = $("#sa-join-code") as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "ZZZZZZZZ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click($("[data-join-by-code] button[type=submit]"));
+    await settle();
+    expect($("[data-join-error]")?.textContent).toContain("作业码不对");
+    expect(currentPath()).toBe("/");
+  });
+
+  it("没输入时领取按钮不可点", async () => {
+    page = await openPage(LIST);
+    await settle();
+    expect(($("[data-join-by-code] button[type=submit]") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("文本不含「AI」；DOM 不出现朱红令牌类（attention）", async () => {
     page = await openPage(LIST);
     await settle();

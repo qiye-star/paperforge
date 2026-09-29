@@ -30,6 +30,10 @@
 .assignment-code code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; letter-spacing: .06em; color: var(--text); }
 .assignment-copy { width: 24px; height: 24px; }
 .assignment-copy:hover { background: var(--surface-3); color: var(--primary); }
+.assignment-join { display: block; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--text-3); font-size: 12px; cursor: pointer; text-align: left; }
+.assignment-join.is-on { color: var(--success); }
+.assignment-join:hover { text-decoration: underline; }
+.assignment-join:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* 待复核红圈：朱红圈只表示「需要老师处理」（决策 46）；0 时中性灰字。 */
 .assignment-review-count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; box-sizing: border-box; border-radius: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }

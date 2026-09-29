@@ -3,7 +3,7 @@
  *
  * - 「待复核」> 0 用朱红红圈——这是「需要老师处理」（决策 46）；= 0 显示中性的「0」。口径只认 `counts.toReview`（R31）。
  * - 「提交」= 已交 / 应交（`assignmentModel.submittedCount` / `assignedCount`）。
- * - 作业码可复制（复制结果走 Toast）。
+ * - 作业码可复制（复制结果走 Toast）；码下面的小开关控制学生能否凭码自己领这份作业（关了新学生领不到，已领到的不受影响）。
  * - 关闭状态的作业**不做**任何反向限制：「进入批改」照常可点（R13：关闭后仍可发布，发布按钮在批改台）。
  */
 import { Copy } from "lucide-react";
@@ -16,10 +16,11 @@ export interface AssignmentTableProps {
   title: string;
   items: readonly AssignmentSummary[];
   onCopyCode: (code: string) => void;
+  onToggleJoinCode: (assignment: AssignmentSummary) => void;
   onToggleStatus: (assignment: AssignmentSummary) => void;
 }
 
-export function AssignmentTable({ title, items, onCopyCode, onToggleStatus }: AssignmentTableProps) {
+export function AssignmentTable({ title, items, onCopyCode, onToggleJoinCode, onToggleStatus }: AssignmentTableProps) {
   const headingId = `assignment-group-${title}`;
   return (
     <section className="card assignment-group" aria-labelledby={headingId}>
@@ -67,6 +68,16 @@ export function AssignmentTable({ title, items, onCopyCode, onToggleStatus }: As
                         <Copy size={14} aria-hidden="true" />
                       </button>
                     </span>
+                    <button
+                      type="button"
+                      className={assignment.joinCodeEnabled ? "assignment-join is-on" : "assignment-join"}
+                      role="switch"
+                      aria-checked={assignment.joinCodeEnabled}
+                      data-join-toggle
+                      onClick={() => onToggleJoinCode(assignment)}
+                    >
+                      {assignment.joinCodeEnabled ? "学生可凭码领取 · 点此关闭" : "凭码领取已关闭 · 点此开启"}
+                    </button>
                   </td>
                   <td className="num assignment-submitted">
                     {submittedCount(assignment.counts)} / {assignedCount(assignment.counts)}

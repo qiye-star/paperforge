@@ -663,6 +663,15 @@ class StudentNotLinkedError(NotFoundError):
     default_message = "当前账号还没有关联学生档案"
 
 
+class AssignmentCodeInvalidError(NotFoundError):
+    """作业码不存在、已被教师关闭、作业已结束，或不属于本校——一律同一个 404，不告诉学生具体是哪一种
+    （码只有 8 位随机字符，不能给猜码的人多余的线索）。
+    """
+
+    code = "assignment_code_invalid"
+    default_message = "作业码无效或已关闭"
+
+
 class StudentAccountLinkedError(ConflictError):
     """这个学生账号已经关联了另一条学生档案（部分唯一索引 ``uq_students_tenant_id_user_id``，R17）。"""
 

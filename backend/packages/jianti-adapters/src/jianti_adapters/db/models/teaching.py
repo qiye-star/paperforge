@@ -137,6 +137,9 @@ class Assignment(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
     partial_credit_multiple: Mapped[bool] = mapped_column(default=False)
     #: 迁移 0017：布置这份作业的教师。账号被删只置空，作业本身保留（同 ``CreatedByMixin`` 的语义）。
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    #: 迁移 0019：学生能否凭作业码自己领这份作业（只拿这一份，不进班级）。新布置的默认开，教师随时可关；
+    #: 迁移前已有的作业默认关。
+    join_code_enabled: Mapped[bool] = mapped_column(default=False)
 
     __table_args__ = (
         Index("ix_assignments_tenant_id_status_updated_at", "tenant_id", "status", "updated_at"),

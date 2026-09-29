@@ -91,6 +91,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assignments/{assignment_id}/join-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 开 / 关学生凭作业码领这份作业（已领到的学生不受影响）
+         * @description 幂等。至少任教其中一个班，否则 404。
+         */
+        put: operations["setAssignmentJoinCode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assignments/{assignment_id}/publish": {
         parameters: {
             query?: never;
@@ -2374,6 +2394,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/student/assignments/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 凭作业码领一份作业（只拿这一份，不进班级；码无效 / 已关闭一律 404）
+         * @description 幂等：已经有这份作业就原样返回。没关联学生档案 404 ``student_not_linked``。
+         */
+        post: operations["joinAssignmentByCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/student/mistakes": {
         parameters: {
             query?: never;
@@ -3305,6 +3345,8 @@ export interface components {
             id: string;
             /** Items */
             items: components["schemas"]["AssignmentItemOut"][];
+            /** Joincodeenabled */
+            joinCodeEnabled: boolean;
             /** Partialcreditmultiple */
             partialCreditMultiple: boolean;
             status: components["schemas"]["AssignmentStatus"];
@@ -3409,6 +3451,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Joincodeenabled */
+            joinCodeEnabled: boolean;
             /** Partialcreditmultiple */
             partialCreditMultiple: boolean;
             status: components["schemas"]["AssignmentStatus"];
@@ -4503,6 +4547,33 @@ export interface components {
             code: components["schemas"]["IntegrityCode"];
             /** Numbers */
             numbers: (number | string)[];
+        };
+        /** JoinByCodeIn */
+        JoinByCodeIn: {
+            /** Code */
+            code: string;
+        };
+        /** JoinByCodeOut */
+        JoinByCodeOut: {
+            /** Alreadyjoined */
+            alreadyJoined: boolean;
+            /**
+             * Assignmentid
+             * Format: uuid
+             */
+            assignmentId: string;
+            /**
+             * Submissionid
+             * Format: uuid
+             */
+            submissionId: string;
+            /** Title */
+            title: string;
+        };
+        /** JoinCodeIn */
+        JoinCodeIn: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** KeyPointOut */
         KeyPointOut: {
@@ -7711,6 +7782,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setAssignmentJoinCode: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinCodeIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -11850,6 +11959,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyAssignmentOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    joinAssignmentByCode: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinByCodeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinByCodeOut"];
                 };
             };
             /** @description Validation Error */

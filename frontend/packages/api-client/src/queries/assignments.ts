@@ -6,6 +6,7 @@
  *   `createAssignment(body)`                                     → POST /assignments                    布置；无答案题需 `acknowledgeMissingAnswers`
  *   `fetchAssignment(id)`/`useAssignment(id)`                     → GET  /assignments/{id}                详情（含题目快照）
  *   `closeAssignment(id)` / `reopenAssignment(id)`                → POST /assignments/{id}/close · /reopen
+ *   `setAssignmentJoinCode(id, enabled)`                          → PUT  /assignments/{id}/join-code      开 / 关学生凭作业码领作业
  *   `fetchAssignmentReport(id, classId?)`/`useAssignmentReport`   → GET  /assignments/{id}/report         班级报表
  *   `fetchAssignmentSubmissions(id, classId?)`/`useAssignmentSubmissions` → GET /assignments/{id}/submissions   提交列表
  *   `fetchQuestionAnswers(id, questionId, classId?)`/`useQuestionAnswers` → GET /assignments/{id}/questions/{questionId}/answers   按题目视图
@@ -80,6 +81,10 @@ export async function closeAssignment(assignmentId: string): Promise<AssignmentS
 
 export async function reopenAssignment(assignmentId: string): Promise<AssignmentSummary> {
   return apiFetchJson<AssignmentSummary>(`${assignmentPath(assignmentId)}/reopen`, { method: "POST" });
+}
+
+export async function setAssignmentJoinCode(assignmentId: string, enabled: boolean): Promise<AssignmentSummary> {
+  return apiFetchJson<AssignmentSummary>(`${assignmentPath(assignmentId)}/join-code`, jsonRequest({ enabled }, "PUT"));
 }
 
 export async function fetchAssignmentReport(assignmentId: string, classId?: string | null): Promise<AssignmentReport> {
@@ -191,6 +196,15 @@ export function useReopenAssignment() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (assignmentId: string) => reopenAssignment(assignmentId),
+    onSuccess: () => invalidateAssignments(queryClient),
+  });
+}
+
+export function useSetAssignmentJoinCode() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { assignmentId: string; enabled: boolean }) =>
+      setAssignmentJoinCode(input.assignmentId, input.enabled),
     onSuccess: () => invalidateAssignments(queryClient),
   });
 }

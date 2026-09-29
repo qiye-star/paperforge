@@ -62,6 +62,7 @@ export function makeAssignment(over: Partial<AssignmentDetail> = {}): Assignment
     dueAt: "2026-09-28T10:00:00Z",
     totalScore: 20,
     partialCreditMultiple: false,
+    joinCodeEnabled: true,
     classes: [{ id: "c-1", name: "九年级(2)班" }],
     counts: { assigned: 3, inProgress: 1, grading: 0, toReview: 1, reviewed: 1, published: 0 },
     items: [],
