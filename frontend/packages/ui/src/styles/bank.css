@@ -330,7 +330,7 @@
 /* 页图不反色：深色模式下也不加 filter（原卷就是白纸黑字）。 */
 .scan-page img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .scan-boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.scan-box { fill: var(--primary-soft); stroke: var(--primary); stroke-width: 2; }
+.scan-box { fill: var(--primary); fill-opacity: .08; stroke: var(--primary); stroke-width: 2; }
 .scan-label { position: absolute; transform: translateY(-100%); padding: 0 7px; border-radius: 3px 3px 0 0; background: var(--primary-fill); color: var(--on-primary); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; pointer-events: none; }
 
 @media (max-width: 650px) {
