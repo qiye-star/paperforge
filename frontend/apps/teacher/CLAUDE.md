@@ -94,6 +94,9 @@
 > J/K/数字键/Enter）。`src/roleGate.tsx`：学生身份登进教师端时说明原因、给出退出 / 去学生端。批改台的 mutation 要手传
 > `assignmentId`（失效逻辑见 `api-client/queries/grading.ts`）。
 
+> **13c（2026-09-29）**：`AssignDialog` 新增「交后重练」分组（开关 / 答案何时可见 / 原题·换题）；批改台新增「重练」页签
+> （`grading/RetryView.tsx`：设置保存、每名学生的次数与成绩、逐次逐题回顾、每题正确率；只读，标注不计入作业成绩）。
+
 ## 登录壳
 
 `src/auth/CallbackPage.tsx` 是 `/auth/callback` 的路由组件，`App.tsx` 用

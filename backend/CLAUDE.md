@@ -142,6 +142,11 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 没有返回 `null`；`select_profile`/`resolve_profile` 新增 `personal_fallback_owner_id`（全校默认 → 本人个人配置 → 平台池，批改 worker
 > 传布置老师）；`set_score` 分数未变且原来源 auto / ai 时保留 `graded_by`。
 
+> **13c（2026-09-29，`docs/plan/13c`）**：作业交后重练。迁移 `0020`；`jianti_domains/teaching/retry.py`；
+> `jianti_adapters/teaching/retry_repository.py`；`jianti_api/retry_schemas.py`；重练会话是 `practice_sessions`
+> （`mode = assignment_retry` + `assignment_id`），判题 / 错题 / 两轮自判复用自主练习；解锁 = 老师开着 ∧ 已交卷 ∧ 答案已公布
+> （按策略读时计算）；教师端三个只读视图不受公布策略限制。
+
 ## 依赖方向（由工具强制，不靠自觉）
 
 ```
