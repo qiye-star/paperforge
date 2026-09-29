@@ -602,6 +602,19 @@
             "title": "Partialcreditmultiple",
             "type": "boolean"
           },
+          "retryEnabled": {
+            "default": true,
+            "title": "Retryenabled",
+            "type": "boolean"
+          },
+          "retryQuestionMode": {
+            "$ref": "#/components/schemas/RetryQuestionMode",
+            "default": "original"
+          },
+          "retryReveal": {
+            "$ref": "#/components/schemas/RetryReveal",
+            "default": "after_published"
+          },
           "title": {
             "maxLength": 120,
             "minLength": 1,
@@ -669,6 +682,16 @@
             "title": "Partialcreditmultiple",
             "type": "boolean"
           },
+          "retryEnabled": {
+            "title": "Retryenabled",
+            "type": "boolean"
+          },
+          "retryQuestionMode": {
+            "$ref": "#/components/schemas/RetryQuestionMode"
+          },
+          "retryReveal": {
+            "$ref": "#/components/schemas/RetryReveal"
+          },
           "status": {
             "$ref": "#/components/schemas/AssignmentStatus"
           },
@@ -691,6 +714,9 @@
           "totalScore",
           "partialCreditMultiple",
           "joinCodeEnabled",
+          "retryEnabled",
+          "retryReveal",
+          "retryQuestionMode",
           "classes",
           "counts",
           "items"
@@ -971,6 +997,16 @@
             "title": "Partialcreditmultiple",
             "type": "boolean"
           },
+          "retryEnabled": {
+            "title": "Retryenabled",
+            "type": "boolean"
+          },
+          "retryQuestionMode": {
+            "$ref": "#/components/schemas/RetryQuestionMode"
+          },
+          "retryReveal": {
+            "$ref": "#/components/schemas/RetryReveal"
+          },
           "status": {
             "$ref": "#/components/schemas/AssignmentStatus"
           },
@@ -993,6 +1029,9 @@
           "totalScore",
           "partialCreditMultiple",
           "joinCodeEnabled",
+          "retryEnabled",
+          "retryReveal",
+          "retryQuestionMode",
           "classes",
           "counts"
         ],
@@ -7098,7 +7137,8 @@
         "enum": [
           "by_tag",
           "by_mistake",
-          "random"
+          "random",
+          "assignment_retry"
         ],
         "title": "PracticeMode",
         "type": "string"
@@ -7244,6 +7284,18 @@
             ],
             "title": "Answers"
           },
+          "assignmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignmentid"
+          },
           "finishedAt": {
             "anyOf": [
               {
@@ -7299,6 +7351,7 @@
         "required": [
           "id",
           "mode",
+          "assignmentId",
           "status",
           "startedAt",
           "finishedAt",
@@ -9702,6 +9755,143 @@
         "title": "ResultQuestionOut",
         "type": "object"
       },
+      "RetryAttemptDetailOut": {
+        "properties": {
+          "finishedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/RetryAttemptQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "score": {
+            "$ref": "#/components/schemas/RetryScoreOut"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "title": "Startedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "startedAt",
+          "finishedAt",
+          "score",
+          "questions"
+        ],
+        "title": "RetryAttemptDetailOut",
+        "type": "object"
+      },
+      "RetryAttemptOut": {
+        "properties": {
+          "finishedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "score": {
+            "$ref": "#/components/schemas/RetryScoreOut"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "title": "Startedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "startedAt",
+          "finishedAt",
+          "score"
+        ],
+        "title": "RetryAttemptOut",
+        "type": "object"
+      },
+      "RetryAttemptQuestionOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PracticeAnswerOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "correct": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct"
+          },
+          "origin": {
+            "enum": [
+              "original",
+              "swapped"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "originalQuestionId": {
+            "format": "uuid",
+            "title": "Originalquestionid",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "question": {
+            "$ref": "#/components/schemas/StudentRevealedQuestionOut"
+          }
+        },
+        "required": [
+          "position",
+          "origin",
+          "originalQuestionId",
+          "question",
+          "answer",
+          "correct"
+        ],
+        "title": "RetryAttemptQuestionOut",
+        "type": "object"
+      },
       "RetryGradingOut": {
         "properties": {
           "queued": {
@@ -9713,6 +9903,266 @@
           "queued"
         ],
         "title": "RetryGradingOut",
+        "type": "object"
+      },
+      "RetryOverviewOut": {
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/RetryAttemptOut"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "disabled",
+                  "not_submitted",
+                  "not_revealed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revealAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revealat"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/RetrySettingsOut"
+          },
+          "unlocked": {
+            "title": "Unlocked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "settings",
+          "unlocked",
+          "reason",
+          "revealAt",
+          "attempts"
+        ],
+        "title": "RetryOverviewOut",
+        "type": "object"
+      },
+      "RetryQuestionMode": {
+        "description": "13c D4：重练用原题还是换题。",
+        "enum": [
+          "original",
+          "swap"
+        ],
+        "title": "RetryQuestionMode",
+        "type": "string"
+      },
+      "RetryQuestionStatOut": {
+        "properties": {
+          "attempted": {
+            "title": "Attempted",
+            "type": "integer"
+          },
+          "correct": {
+            "title": "Correct",
+            "type": "integer"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "questionId": {
+            "format": "uuid",
+            "title": "Questionid",
+            "type": "string"
+          },
+          "swapped": {
+            "title": "Swapped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "questionId",
+          "attempted",
+          "correct",
+          "swapped"
+        ],
+        "title": "RetryQuestionStatOut",
+        "type": "object"
+      },
+      "RetryReveal": {
+        "description": "13c D2：重练解锁、答案对学生可见的时刻（老师按作业选）。",
+        "enum": [
+          "after_submit",
+          "after_due",
+          "after_published"
+        ],
+        "title": "RetryReveal",
+        "type": "string"
+      },
+      "RetryScoreOut": {
+        "properties": {
+          "correct": {
+            "title": "Correct",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "correct",
+          "total"
+        ],
+        "title": "RetryScoreOut",
+        "type": "object"
+      },
+      "RetrySettingsIn": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "questionMode": {
+            "$ref": "#/components/schemas/RetryQuestionMode"
+          },
+          "reveal": {
+            "$ref": "#/components/schemas/RetryReveal"
+          }
+        },
+        "required": [
+          "enabled",
+          "reveal",
+          "questionMode"
+        ],
+        "title": "RetrySettingsIn",
+        "type": "object"
+      },
+      "RetrySettingsOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "questionMode": {
+            "$ref": "#/components/schemas/RetryQuestionMode"
+          },
+          "reveal": {
+            "$ref": "#/components/schemas/RetryReveal"
+          }
+        },
+        "required": [
+          "enabled",
+          "reveal",
+          "questionMode"
+        ],
+        "title": "RetrySettingsOut",
+        "type": "object"
+      },
+      "RetryStudentDetailOut": {
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/RetryAttemptDetailOut"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "studentId": {
+            "format": "uuid",
+            "title": "Studentid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "studentId",
+          "name",
+          "attempts"
+        ],
+        "title": "RetryStudentDetailOut",
+        "type": "object"
+      },
+      "RetryStudentRowOut": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "best": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetryScoreOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "classId": {
+            "format": "uuid",
+            "title": "Classid",
+            "type": "string"
+          },
+          "lastAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastat"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetryScoreOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "studentId": {
+            "format": "uuid",
+            "title": "Studentid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "studentId",
+          "name",
+          "classId",
+          "attempts",
+          "lastAt",
+          "latest",
+          "best"
+        ],
+        "title": "RetryStudentRowOut",
         "type": "object"
       },
       "ReviewDiagnosticOut": {
@@ -13533,6 +13983,374 @@
           }
         },
         "summary": "班级报表：学生得分率、每题正确率、知识点、薄弱题",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/retries": {
+      "get": {
+        "operationId": "listAssignmentRetries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RetryStudentRowOut"
+                  },
+                  "title": "Response Listassignmentretries",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "重练汇总：范围内每名学生的重练次数与成绩（只读，练习成绩不计入作业成绩）",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/retries/questions": {
+      "get": {
+        "operationId": "listAssignmentRetryQuestionStats",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RetryQuestionStatOut"
+                  },
+                  "title": "Response Listassignmentretryquestionstats",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "重练每题正确率（按原题位置汇总）",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/retries/students/{student_id}": {
+      "get": {
+        "description": "学生不在范围内的班级里（或没有这份作业的提交）→ 404。",
+        "operationId": "getAssignmentStudentRetries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "student_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Student Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryStudentDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "某名学生的全部重练：逐题作答、对错、标准答案与解析",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/assignments/{assignment_id}/retry-settings": {
+      "put": {
+        "description": "幂等。至少任教其中一个班，否则 404。已开始的重练只受之后的读取影响（公布时刻是读时算的）。",
+        "operationId": "setAssignmentRetrySettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrySettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改交后重练的设置：开关、答案何时公布、原题 / 换题",
         "tags": [
           "assignments"
         ]
@@ -22512,6 +23330,158 @@
           }
         },
         "summary": "凭作业码领一份作业（只拿这一份，不进班级；码无效 / 已关闭一律 404）",
+        "tags": [
+          "student"
+        ]
+      }
+    },
+    "/student/assignments/{submission_id}/retries": {
+      "get": {
+        "description": "别人的提交 / 不存在 → 404。未解锁也能看到设置和历史（历史可能为空）。",
+        "operationId": "getMyRetries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryOverviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "这份作业的重练记录与是否已解锁",
+        "tags": [
+          "student"
+        ]
+      },
+      "post": {
+        "description": "要求：老师开着重练 ∧ 已交卷 ∧ 答案已公布，否则 409 ``retry_unavailable``（``extra.reason``）。\n题目不含答案；交卷后才带结果。",
+        "operationId": "startMyRetry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeSessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "开始一次重练（有没交完的就续做）",
         "tags": [
           "student"
         ]

@@ -216,6 +216,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assignments/{assignment_id}/retries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 重练汇总：范围内每名学生的重练次数与成绩（只读，练习成绩不计入作业成绩） */
+        get: operations["listAssignmentRetries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/retries/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 重练每题正确率（按原题位置汇总） */
+        get: operations["listAssignmentRetryQuestionStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/retries/students/{student_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 某名学生的全部重练：逐题作答、对错、标准答案与解析
+         * @description 学生不在范围内的班级里（或没有这份作业的提交）→ 404。
+         */
+        get: operations["getAssignmentStudentRetries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assignments/{assignment_id}/retry-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 改交后重练的设置：开关、答案何时公布、原题 / 换题
+         * @description 幂等。至少任教其中一个班，否则 404。已开始的重练只受之后的读取影响（公布时刻是读时算的）。
+         */
+        put: operations["setAssignmentRetrySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assignments/{assignment_id}/submissions": {
         parameters: {
             query?: never;
@@ -2414,6 +2488,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/student/assignments/{submission_id}/retries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 这份作业的重练记录与是否已解锁
+         * @description 别人的提交 / 不存在 → 404。未解锁也能看到设置和历史（历史可能为空）。
+         */
+        get: operations["getMyRetries"];
+        put?: never;
+        /**
+         * 开始一次重练（有没交完的就续做）
+         * @description 要求：老师开着重练 ∧ 已交卷 ∧ 答案已公布，否则 409 ``retry_unavailable``（``extra.reason``）。
+         *     题目不含答案；交卷后才带结果。
+         */
+        post: operations["startMyRetry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/student/mistakes": {
         parameters: {
             query?: never;
@@ -3325,6 +3424,15 @@ export interface components {
              * @default false
              */
             partialCreditMultiple: boolean;
+            /**
+             * Retryenabled
+             * @default true
+             */
+            retryEnabled: boolean;
+            /** @default original */
+            retryQuestionMode: components["schemas"]["RetryQuestionMode"];
+            /** @default after_published */
+            retryReveal: components["schemas"]["RetryReveal"];
             /** Title */
             title: string;
         };
@@ -3349,6 +3457,10 @@ export interface components {
             joinCodeEnabled: boolean;
             /** Partialcreditmultiple */
             partialCreditMultiple: boolean;
+            /** Retryenabled */
+            retryEnabled: boolean;
+            retryQuestionMode: components["schemas"]["RetryQuestionMode"];
+            retryReveal: components["schemas"]["RetryReveal"];
             status: components["schemas"]["AssignmentStatus"];
             /** Title */
             title: string;
@@ -3455,6 +3567,10 @@ export interface components {
             joinCodeEnabled: boolean;
             /** Partialcreditmultiple */
             partialCreditMultiple: boolean;
+            /** Retryenabled */
+            retryEnabled: boolean;
+            retryQuestionMode: components["schemas"]["RetryQuestionMode"];
+            retryReveal: components["schemas"]["RetryReveal"];
             status: components["schemas"]["AssignmentStatus"];
             /** Title */
             title: string;
@@ -5675,7 +5791,7 @@ export interface components {
          * @description docs/rebuild/13 §1.4：自主练习的三种出题方式——按知识点、按错题、按学段学科随机。
          * @enum {string}
          */
-        PracticeMode: "by_tag" | "by_mistake" | "random";
+        PracticeMode: "by_tag" | "by_mistake" | "random" | "assignment_retry";
         /** PracticeOptionsOut */
         PracticeOptionsOut: {
             /** Mistakecount */
@@ -5714,6 +5830,8 @@ export interface components {
         PracticeSessionOut: {
             /** Answers */
             answers: components["schemas"]["PracticeAnswerOut"][] | null;
+            /** Assignmentid */
+            assignmentId: string | null;
             /** Finishedat */
             finishedAt: string | null;
             /**
@@ -6657,10 +6775,157 @@ export interface components {
             stem: string;
             type: components["schemas"]["QuestionType"];
         };
+        /** RetryAttemptDetailOut */
+        RetryAttemptDetailOut: {
+            /** Finishedat */
+            finishedAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Questions */
+            questions: components["schemas"]["RetryAttemptQuestionOut"][];
+            score: components["schemas"]["RetryScoreOut"];
+            /**
+             * Startedat
+             * Format: date-time
+             */
+            startedAt: string;
+        };
+        /** RetryAttemptOut */
+        RetryAttemptOut: {
+            /** Finishedat */
+            finishedAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            score: components["schemas"]["RetryScoreOut"];
+            /**
+             * Startedat
+             * Format: date-time
+             */
+            startedAt: string;
+        };
+        /** RetryAttemptQuestionOut */
+        RetryAttemptQuestionOut: {
+            answer: components["schemas"]["PracticeAnswerOut"] | null;
+            /** Correct */
+            correct: boolean | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "original" | "swapped";
+            /**
+             * Originalquestionid
+             * Format: uuid
+             */
+            originalQuestionId: string;
+            /** Position */
+            position: number;
+            question: components["schemas"]["StudentRevealedQuestionOut"];
+        };
         /** RetryGradingOut */
         RetryGradingOut: {
             /** Queued */
             queued: boolean;
+        };
+        /** RetryOverviewOut */
+        RetryOverviewOut: {
+            /** Attempts */
+            attempts: components["schemas"]["RetryAttemptOut"][];
+            /** Reason */
+            reason: ("disabled" | "not_submitted" | "not_revealed") | null;
+            /** Revealat */
+            revealAt: string | null;
+            settings: components["schemas"]["RetrySettingsOut"];
+            /** Unlocked */
+            unlocked: boolean;
+        };
+        /**
+         * RetryQuestionMode
+         * @description 13c D4：重练用原题还是换题。
+         * @enum {string}
+         */
+        RetryQuestionMode: "original" | "swap";
+        /** RetryQuestionStatOut */
+        RetryQuestionStatOut: {
+            /** Attempted */
+            attempted: number;
+            /** Correct */
+            correct: number;
+            /** Position */
+            position: number;
+            /**
+             * Questionid
+             * Format: uuid
+             */
+            questionId: string;
+            /** Swapped */
+            swapped: number;
+        };
+        /**
+         * RetryReveal
+         * @description 13c D2：重练解锁、答案对学生可见的时刻（老师按作业选）。
+         * @enum {string}
+         */
+        RetryReveal: "after_submit" | "after_due" | "after_published";
+        /** RetryScoreOut */
+        RetryScoreOut: {
+            /** Correct */
+            correct: number;
+            /** Total */
+            total: number;
+        };
+        /** RetrySettingsIn */
+        RetrySettingsIn: {
+            /** Enabled */
+            enabled: boolean;
+            questionMode: components["schemas"]["RetryQuestionMode"];
+            reveal: components["schemas"]["RetryReveal"];
+        };
+        /** RetrySettingsOut */
+        RetrySettingsOut: {
+            /** Enabled */
+            enabled: boolean;
+            questionMode: components["schemas"]["RetryQuestionMode"];
+            reveal: components["schemas"]["RetryReveal"];
+        };
+        /** RetryStudentDetailOut */
+        RetryStudentDetailOut: {
+            /** Attempts */
+            attempts: components["schemas"]["RetryAttemptDetailOut"][];
+            /** Name */
+            name: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+        };
+        /** RetryStudentRowOut */
+        RetryStudentRowOut: {
+            /** Attempts */
+            attempts: number;
+            best: components["schemas"]["RetryScoreOut"] | null;
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Lastat */
+            lastAt: string | null;
+            latest: components["schemas"]["RetryScoreOut"] | null;
+            /** Name */
+            name: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
         };
         /**
          * ReviewDiagnosticOut
@@ -8008,6 +8273,151 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssignmentReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listAssignmentRetries: {
+        parameters: {
+            query?: {
+                classId?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryStudentRowOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listAssignmentRetryQuestionStats: {
+        parameters: {
+            query?: {
+                classId?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryQuestionStatOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAssignmentStudentRetries: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryStudentDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setAssignmentRetrySettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetrySettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentSummaryOut"];
                 };
             };
             /** @description Validation Error */
@@ -11995,6 +12405,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JoinByCodeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMyRetries: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    startMyRetry: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeSessionOut"];
                 };
             };
             /** @description Validation Error */

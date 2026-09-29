@@ -18,10 +18,12 @@ import {
   confirmAnswerImage,
   fetchMyAssignments,
   fetchMyResult,
+  fetchMyRetries,
   fetchMySubmission,
   invalidateMySubmission,
   removeAnswerImage,
   saveMyAnswers,
+  startMyRetry,
   startMySubmission,
   submitMySubmission,
   uploadAnswerImage,
@@ -404,5 +406,28 @@ describe("invalidateMySubmission", () => {
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: qk.myAssignments() });
     expect(spy).toHaveBeenNthCalledWith(2, { queryKey: qk.mySubmission("sub-1") });
+  });
+});
+
+describe("交后重练（13c）", () => {
+  it("fetchMyRetries：GET /student/assignments/{submissionId}/retries（挂在 assignments 下）", async () => {
+    const calls = stubFetch({ settings: {}, unlocked: false, reason: "not_revealed", revealAt: null, attempts: [] });
+    const overview = await fetchMyRetries("s 1");
+    expect(overview.reason).toBe("not_revealed");
+    expect(calls[0]!.url).toBe("/api/student/assignments/s%201/retries");
+    expect(calls[0]!.init.method ?? "GET").toBe("GET");
+  });
+
+  it("startMyRetry：POST，未解锁 409 retry_unavailable 保留 extra.reason", async () => {
+    const calls = stubFetch({ id: "ps-1", assignmentId: "a-1", mode: "assignment_retry" });
+    expect((await startMyRetry("s-1")).mode).toBe("assignment_retry");
+    expect(calls[0]!.url).toBe("/api/student/assignments/s-1/retries");
+    expect(calls[0]!.init.method).toBe("POST");
+
+    stubFetch(
+      { type: "about:blank", title: "x", status: 409, code: "retry_unavailable", detail: "x", extra: { reason: "not_revealed" }, retryable: false },
+      409,
+    );
+    await expect(startMyRetry("s-1")).rejects.toMatchObject({ code: "retry_unavailable", status: 409 });
   });
 });

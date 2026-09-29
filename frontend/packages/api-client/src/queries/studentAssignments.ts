@@ -35,6 +35,7 @@ import type { components } from "../generated/schema";
 import { apiFetchJson, jsonRequest } from "../http";
 import { asUploadError, requestUploadTicket, submitToTicket, type UploadTicket } from "./files";
 import { qk } from "./keys";
+import type { PracticeSession } from "./practice";
 
 type Schemas = components["schemas"];
 
@@ -47,9 +48,15 @@ export type AnswerResult = Schemas["AnswerOut"];
 export type SubmitResult = Schemas["SubmitResultOut"];
 export type MyResult = Schemas["MyResultOut"];
 export type JoinByCodeResult = Schemas["JoinByCodeOut"];
+export type MyRetries = Schemas["RetryOverviewOut"];
 
 function mySubmissionPath(submissionId: string): string {
   return `/student/submissions/${encodeURIComponent(submissionId)}`;
+}
+
+/** 注意是 `/student/assignments/{submissionId}/retries`（挂在作业下，不在 `/submissions` 下）。 */
+function myRetriesPath(submissionId: string): string {
+  return `/student/assignments/${encodeURIComponent(submissionId)}/retries`;
 }
 
 function myAnswerImagesPath(submissionId: string, questionId: string): string {
@@ -63,6 +70,16 @@ export async function fetchMyAssignments(): Promise<MyAssignment[]> {
 /** 凭作业码领一份作业（只拿这一份，不进班级）。码无效 / 已关闭 404 `assignment_code_invalid`；没关联学生档案 404 `student_not_linked`。 */
 export async function joinAssignmentByCode(code: string): Promise<JoinByCodeResult> {
   return apiFetchJson<JoinByCodeResult>("/student/assignments/join", jsonRequest({ code }, "POST"));
+}
+
+/** 这份作业的重练设置、是否已解锁、历次记录。未解锁也能读（`unlocked = false` + `reason`）。 */
+export async function fetchMyRetries(submissionId: string): Promise<MyRetries> {
+  return apiFetchJson<MyRetries>(myRetriesPath(submissionId));
+}
+
+/** 开一次重练，有没交完的就续做。未解锁 409 `retry_unavailable`（`extra.reason`：disabled / not_submitted / not_revealed）。 */
+export async function startMyRetry(submissionId: string): Promise<PracticeSession> {
+  return apiFetchJson<PracticeSession>(myRetriesPath(submissionId), { method: "POST" });
 }
 
 /** 幂等：已经 `in_progress`（或更靠后）再调一次原样返回当前状态。 */
@@ -184,6 +201,22 @@ export function useJoinAssignmentByCode() {
   return useMutation({
     mutationFn: (code: string) => joinAssignmentByCode(code),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.myAssignments() }),
+  });
+}
+
+export function useMyRetries(submissionId: string | null) {
+  return useQuery({
+    queryKey: qk.myRetries(submissionId ?? ""),
+    queryFn: () => fetchMyRetries(submissionId as string),
+    enabled: submissionId !== null,
+  });
+}
+
+export function useStartMyRetry() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (submissionId: string) => startMyRetry(submissionId),
+    onSuccess: (_session, submissionId) => void queryClient.invalidateQueries({ queryKey: qk.myRetries(submissionId) }),
   });
 }
 

@@ -66,12 +66,19 @@ export const qk = {
     ["assignments", id, "submissions", classId ?? null] as const,
   questionAnswers: (id: string, questionId: string, classId?: string | null) =>
     ["assignments", id, "questions", questionId, "answers", classId ?? null] as const,
+  assignmentRetries: (id: string, classId?: string | null) =>
+    ["assignments", id, "retries", classId ?? null] as const,
+  assignmentRetryQuestions: (id: string, classId?: string | null) =>
+    ["assignments", id, "retry-questions", classId ?? null] as const,
+  assignmentStudentRetries: (id: string, studentId: string) =>
+    ["assignments", id, "retries", "students", studentId] as const,
   submissionReview: (id: string) => ["submissions", id] as const,
   // 批改队列（T6c，`getGradingQueue`/`resumeGradingQueue`）暂未合入，键先占位，
   // 用独立前缀（不是 `["queue", ...]`）以免与既有的识题队列 `qk.queue()` 混淆。
   gradingQueue: () => ["grading-queue"] as const,
   myAssignments: () => ["student", "assignments"] as const,
   mySubmission: (id: string) => ["student", "submissions", id] as const,
+  myRetries: (submissionId: string) => ["student", "retries", submissionId] as const,
   myResult: (id: string) => ["student", "submissions", id, "result"] as const,
   myMistakes: (includeMastered: boolean) => ["student", "mistakes", includeMastered] as const,
   practiceOptions: () => ["student", "practice", "options"] as const,

@@ -19,6 +19,9 @@ import {
   fetchAssignment,
   fetchAssignmentPreview,
   fetchAssignmentReport,
+  fetchAssignmentRetries,
+  fetchAssignmentRetryQuestions,
+  fetchAssignmentStudentRetries,
   fetchAssignmentSubmissions,
   fetchAssignments,
   fetchQuestionAnswers,
@@ -31,6 +34,7 @@ import {
   type AssignmentReport,
   type AssignmentSummary,
   type QuestionAnswers,
+  setAssignmentRetrySettings,
 } from "./assignments";
 
 interface FetchCall {
@@ -68,6 +72,9 @@ const ASSIGNMENT_SUMMARY: AssignmentSummary = {
   totalScore: 100,
   partialCreditMultiple: false,
   joinCodeEnabled: true,
+  retryEnabled: true,
+  retryReveal: "after_published",
+  retryQuestionMode: "original",
   classes: [{ id: "c-1", name: "初三 1 班" }],
   counts: { assigned: 0, inProgress: 0, grading: 0, toReview: 0, reviewed: 0, published: 0 },
 };
@@ -146,6 +153,9 @@ describe("createAssignment", () => {
       answerMode: "both" as const,
       acknowledgeMissingAnswers: false,
       partialCreditMultiple: false,
+      retryEnabled: true,
+      retryReveal: "after_published" as const,
+      retryQuestionMode: "original" as const,
     };
     const created = await createAssignment(body);
     expect(created).toEqual(ASSIGNMENT_SUMMARY);
@@ -253,5 +263,31 @@ describe("invalidateAssignments", () => {
     expect(spy).toHaveBeenNthCalledWith(1, { queryKey: ["assignments"] });
     // M1：整题采纳 / 发布连带批改台单份提交视图。
     expect(spy).toHaveBeenNthCalledWith(2, { queryKey: ["submissions"] });
+  });
+});
+
+describe("交后重练（13c，教师端）", () => {
+  it("setAssignmentRetrySettings：PUT /assignments/{id}/retry-settings，body 原样", async () => {
+    const calls = stubFetch(ASSIGNMENT_SUMMARY);
+    const body = { enabled: true, reveal: "after_due" as const, questionMode: "swap" as const };
+    await setAssignmentRetrySettings("a-1", body);
+    expect(calls[0]!.url).toBe("/api/assignments/a-1/retry-settings");
+    expect(calls[0]!.init.method).toBe("PUT");
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual(body);
+  });
+
+  it("汇总 / 每题 / 单个学生：路径与 classId 查询串", async () => {
+    let calls = stubFetch([]);
+    await fetchAssignmentRetries("a-1");
+    await fetchAssignmentRetries("a-1", "c-1");
+    expect(calls.map((c) => c.url)).toEqual(["/api/assignments/a-1/retries", "/api/assignments/a-1/retries?classId=c-1"]);
+
+    calls = stubFetch([]);
+    await fetchAssignmentRetryQuestions("a-1", "c-1");
+    expect(calls[0]!.url).toBe("/api/assignments/a-1/retries/questions?classId=c-1");
+
+    calls = stubFetch({ studentId: "st-1", name: "甲", attempts: [] });
+    await fetchAssignmentStudentRetries("a-1", "st 1");
+    expect(calls[0]!.url).toBe("/api/assignments/a-1/retries/students/st%201");
   });
 });

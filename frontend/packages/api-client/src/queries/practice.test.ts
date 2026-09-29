@@ -70,6 +70,7 @@ const PRACTICE_SUMMARY: PracticeSummary = {
 const PRACTICE_SESSION: PracticeSession = {
   id: "ps-1",
   mode: "by_tag",
+  assignmentId: null,
   status: "in_progress",
   startedAt: "2026-01-01T00:00:00Z",
   finishedAt: null,

@@ -7,6 +7,10 @@
  *   `fetchAssignment(id)`/`useAssignment(id)`                     → GET  /assignments/{id}                详情（含题目快照）
  *   `closeAssignment(id)` / `reopenAssignment(id)`                → POST /assignments/{id}/close · /reopen
  *   `setAssignmentJoinCode(id, enabled)`                          → PUT  /assignments/{id}/join-code      开 / 关学生凭作业码领作业
+ *   `setAssignmentRetrySettings(id, body)`                        → PUT  /assignments/{id}/retry-settings  交后重练：开关 / 答案何时公布 / 原题·换题
+ *   `fetchAssignmentRetries(id, classId?)`/`useAssignmentRetries`  → GET  /assignments/{id}/retries       重练汇总（每名学生一行；练习成绩不计入作业成绩）
+ *   `fetchAssignmentRetryQuestions(id, classId?)`/`use…`          → GET  /assignments/{id}/retries/questions   每题重练正确率
+ *   `fetchAssignmentStudentRetries(id, studentId)`/`use…`         → GET  /assignments/{id}/retries/students/{studentId}   某学生逐次逐题
  *   `fetchAssignmentReport(id, classId?)`/`useAssignmentReport`   → GET  /assignments/{id}/report         班级报表
  *   `fetchAssignmentSubmissions(id, classId?)`/`useAssignmentSubmissions` → GET /assignments/{id}/submissions   提交列表
  *   `fetchQuestionAnswers(id, questionId, classId?)`/`useQuestionAnswers` → GET /assignments/{id}/questions/{questionId}/answers   按题目视图
@@ -35,6 +39,10 @@ export type AssignmentDetail = Schemas["AssignmentDetailOut"];
 export type AssignmentPreview = Schemas["AssignmentPreviewOut"];
 export type AssignmentReport = Schemas["AssignmentReportOut"];
 export type AssignmentCreateRequest = Schemas["AssignmentCreateIn"];
+export type RetrySettingsRequest = Schemas["RetrySettingsIn"];
+export type RetryStudentRow = Schemas["RetryStudentRowOut"];
+export type RetryQuestionStat = Schemas["RetryQuestionStatOut"];
+export type RetryStudentDetail = Schemas["RetryStudentDetailOut"];
 export type SubmissionRow = Schemas["SubmissionRowOut"];
 export type QuestionAnswers = Schemas["QuestionAnswersOut"];
 export type AdoptedResult = Schemas["AdoptedOut"];
@@ -85,6 +93,33 @@ export async function reopenAssignment(assignmentId: string): Promise<Assignment
 
 export async function setAssignmentJoinCode(assignmentId: string, enabled: boolean): Promise<AssignmentSummary> {
   return apiFetchJson<AssignmentSummary>(`${assignmentPath(assignmentId)}/join-code`, jsonRequest({ enabled }, "PUT"));
+}
+
+export async function setAssignmentRetrySettings(
+  assignmentId: string,
+  body: RetrySettingsRequest,
+): Promise<AssignmentSummary> {
+  return apiFetchJson<AssignmentSummary>(`${assignmentPath(assignmentId)}/retry-settings`, jsonRequest(body, "PUT"));
+}
+
+export async function fetchAssignmentRetries(assignmentId: string, classId?: string | null): Promise<RetryStudentRow[]> {
+  return apiFetchJson<RetryStudentRow[]>(`${assignmentPath(assignmentId)}/retries${queryString({ classId })}`);
+}
+
+export async function fetchAssignmentRetryQuestions(
+  assignmentId: string,
+  classId?: string | null,
+): Promise<RetryQuestionStat[]> {
+  return apiFetchJson<RetryQuestionStat[]>(`${assignmentPath(assignmentId)}/retries/questions${queryString({ classId })}`);
+}
+
+export async function fetchAssignmentStudentRetries(
+  assignmentId: string,
+  studentId: string,
+): Promise<RetryStudentDetail> {
+  return apiFetchJson<RetryStudentDetail>(
+    `${assignmentPath(assignmentId)}/retries/students/${encodeURIComponent(studentId)}`,
+  );
 }
 
 export async function fetchAssignmentReport(assignmentId: string, classId?: string | null): Promise<AssignmentReport> {
@@ -206,6 +241,39 @@ export function useSetAssignmentJoinCode() {
     mutationFn: (input: { assignmentId: string; enabled: boolean }) =>
       setAssignmentJoinCode(input.assignmentId, input.enabled),
     onSuccess: () => invalidateAssignments(queryClient),
+  });
+}
+
+export function useSetAssignmentRetrySettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { assignmentId: string; settings: RetrySettingsRequest }) =>
+      setAssignmentRetrySettings(input.assignmentId, input.settings),
+    onSuccess: () => invalidateAssignments(queryClient),
+  });
+}
+
+export function useAssignmentRetries(assignmentId: string | null, classId?: string | null) {
+  return useQuery({
+    queryKey: qk.assignmentRetries(assignmentId ?? "", classId),
+    queryFn: () => fetchAssignmentRetries(assignmentId as string, classId),
+    enabled: assignmentId !== null,
+  });
+}
+
+export function useAssignmentRetryQuestions(assignmentId: string | null, classId?: string | null) {
+  return useQuery({
+    queryKey: qk.assignmentRetryQuestions(assignmentId ?? "", classId),
+    queryFn: () => fetchAssignmentRetryQuestions(assignmentId as string, classId),
+    enabled: assignmentId !== null,
+  });
+}
+
+export function useAssignmentStudentRetries(assignmentId: string | null, studentId: string | null) {
+  return useQuery({
+    queryKey: qk.assignmentStudentRetries(assignmentId ?? "", studentId ?? ""),
+    queryFn: () => fetchAssignmentStudentRetries(assignmentId as string, studentId as string),
+    enabled: assignmentId !== null && studentId !== null,
   });
 }
 
