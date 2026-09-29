@@ -459,6 +459,64 @@ async def test_set_score_marks_teacher_and_keeps_ai_fields(
     assert response.json()["score"] == 7.5 and response.json()["comment"] == "第二步写得清楚"
 
 
+async def test_same_score_with_comment_keeps_ai_graded_by_and_confirms(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    teacher_token: str,
+) -> None:
+    """13 追加需求（选择分数 + 评语）：老师只是给自动给分补一句评语、分数没动——不能记成「老师改分」，
+    否则「自动给分准确率」的统计会把这次当成被推翻。等同于「采纳 + 写评语」。"""
+    hw = await _homework(session_factory, seeded_teacher, seeded_student, seeded_class)
+    response = await client.put(
+        f"/submissions/{hw.submission_id}/scores/{SOLVE.id}",
+        json={"score": 6, "comment": "过程写全了"},
+        headers=auth(teacher_token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["score"] == 6 and body["gradedBy"] == "ai" and body["confirmed"] is True
+    assert body["comment"] == "过程写全了"
+    row = await _score_row(session_factory, hw.submission_id, SOLVE.id)
+    assert row.graded_by is GradedBy.AI and row.confirmed_at is not None
+
+
+async def test_same_score_with_comment_keeps_auto_graded_by(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    teacher_token: str,
+) -> None:
+    hw = await _homework(session_factory, seeded_teacher, seeded_student, seeded_class)
+    response = await client.put(
+        f"/submissions/{hw.submission_id}/scores/{SINGLE.id}",
+        json={"score": 4, "comment": "很好"},
+        headers=auth(teacher_token),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["gradedBy"] == "auto" and response.json()["comment"] == "很好"
+
+
+async def test_changing_an_auto_score_still_marks_teacher(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    teacher_token: str,
+) -> None:
+    hw = await _homework(session_factory, seeded_teacher, seeded_student, seeded_class)
+    response = await client.put(
+        f"/submissions/{hw.submission_id}/scores/{SINGLE.id}", json={"score": 2}, headers=auth(teacher_token)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["gradedBy"] == "teacher" and response.json()["score"] == 2
+
+
 @pytest.mark.parametrize("bad", [12.5, -1, 7.3])
 async def test_set_score_rejects_out_of_range_and_off_step(
     bad: float,

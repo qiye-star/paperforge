@@ -171,7 +171,9 @@ async def set_teacher_score(
 ) -> SubmissionScore:
     """改分（缺行就建行）：``graded_by = teacher``、已确认；``comment = None`` 表示不改评语。
 
-    ``ai_*`` 不动。
+    ``ai_*`` 不动。**分数没变、原分是自动判分 / 自动给分时保留 ``graded_by``**（只确认 + 写评语）：
+    13 追加需求把给分改成「选择分数 + 评语」，老师给自动给分补一句评语时分数原样提交——记成
+    ``teacher`` 会让「自动给分准确率」把它当成被推翻（等同于「采纳 + 写评语」）。
     """
     ensure_teacher_can_score(assignment_status=target.assignment.status)
     value = validate_teacher_score(score, max_score=Decimal(item.max_score))
@@ -184,8 +186,14 @@ async def set_teacher_score(
             comment="",
         )
         session.add(row)
+    unchanged_machine_score = (
+        row.score is not None
+        and Decimal(row.score) == value
+        and row.graded_by in (GradedBy.AUTO, GradedBy.AI)
+    )
     row.score = value
-    row.graded_by = GradedBy.TEACHER
+    if not unchanged_machine_score:
+        row.graded_by = GradedBy.TEACHER
     row.confirmed_at = now
     if comment is not None:
         row.comment = comment
