@@ -2,11 +2,12 @@
 
 学生端。**全新功能**，旧系统没有对应实现。
 
-> 当前状态：骨架 + 登录壳与 AppShell 接线（docs/rebuild/09，结构照抄
-> `apps/teacher`：`src/auth/CallbackPage.tsx`、`src/ShellLayout.tsx`）。`navItems` 用本文件
-> `features/` 目录名占位，链接到 `PlaceholderPage`；真实业务页面实施见
-> [`docs/rebuild/13`](../../../docs/rebuild/13-学生端-作业闭环.md)。先做**电脑 Web 端**
-> （决策 4），移动端与小程序留后。
+> 当前状态（2026-09-29，`docs/rebuild/13` Phase B）：业务页面已落地——`/` 作业首页、`/results` 成绩列表、
+> `/assignments/:submissionId`（壳外作答专注页，自带 `<RequireAuth>`）、`/assignments/:submissionId/result`、`/mistakes`、
+> `/practice`、`/practice/:sessionId`。视觉照设计画布「卷匠 · 学生端」（<https://claude.ai/artifact/Ay6ELoFe8dvrnxSimb3hPx>）：
+> 天青模块色、主按钮 `.btn-act`（令牌 `--act-fill*`）、选中即「圈」（`BRAND_LOOP_PATH`）、结果色 对 = 绿 / 部分 = 天青 / 没对 = 琥珀，
+> **学生端不用朱红**（它只属于教师端「需要老师处理」）。学段刻度见 `src/stage.tsx` + `styles/student.css`（`--st-*` 变量）；
+> 非学生身份登进来时 `src/roleGate.tsx` 说明原因。先做**电脑 Web 端**（决策 4），移动端与小程序留后。
 
 ## 功能区
 

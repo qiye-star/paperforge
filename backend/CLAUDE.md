@@ -137,6 +137,10 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 13 追加需求「评语模板」：迁移 `0018`（`comment_templates`，唯一 `(owner_id, kind, text)`，owner CASCADE）；
 > `jianti_domains/teaching/comment_templates.py`（规范化、每类 50 条、内置预设）、`jianti_adapters/teaching/
 > comment_templates_repository.py`、`routers/comment_templates.py`（四个端点，`SUBMISSION_GRADE`，只能动自己的）。
+> 13 真实栈验收修复：`verify_token` 加 `CLOCK_SKEW_LEEWAY_SECONDS = 60`，失败原因以 WARNING 记到 `jianti.auth`（不记 token）；
+> `POST /auth/logout` 收可选 `idTokenHint`，有才返回带 `id_token_hint` + `state=LOGOUT_STATE` 的 Casdoor 登出地址（回跳到该端回调页），
+> 没有返回 `null`；`select_profile`/`resolve_profile` 新增 `personal_fallback_owner_id`（全校默认 → 本人个人配置 → 平台池，批改 worker
+> 传布置老师）；`set_score` 分数未变且原来源 auto / ai 时保留 `graded_by`。
 
 ## 依赖方向（由工具强制，不靠自觉）
 

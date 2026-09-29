@@ -80,6 +80,14 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > `dialogByTitle`/`submitPrompt` 等），组件挂载在 `document.body` 的（`Select` 列表、`Dialog`、`Sheet`、`Toast`）走 portal，测试查
 > `document`/`$body` 而不是 `mounted.container`。执行记录见 `docs/rebuild/09c` 文末。
 
+>
+> **13 Phase B（2026-09-29，`docs/rebuild/13` 文末执行记录）**：教师端 `/classes`、`/assignments`、`/assignments/:id`（批改台 +
+> 报表，`features/{classes,assignments,grading}`）与卷库「布置为作业」落地；学生端四项导航（作业 / 成绩 / 错题本 / 自主练习）与
+> 壳外作答页（`apps/student/src/features/*`，学段刻度 `stage.tsx`、角色门 `roleGate.tsx`）落地；教师端也有角色门
+> （`apps/teacher/src/roleGate.tsx`）。`@jianti/api-client` 新增 `queries/commentTemplates.ts`；`auth/` 增加整页刷新的静默恢复
+> （`restoreSession`，`<RequireAuth>` 先恢复、恢复不了才跳 Casdoor）与带 `idTokenHint` 的登出（`LOGOUT_STATE` 回跳）。
+> `tokens.css` 新增学生端操作色 `--act-fill`/`--act-fill-hover`/`--act-ring`；`.ui-pop` 层级 90（高于对话框）。
+
 ## 结构与端口
 
 | 包 | 名称 | 使用者 | dev 端口 | 生产 `base` |

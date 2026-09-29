@@ -88,6 +88,12 @@
 > 改按路由懒加载（体积预算需要）。深色模式与「减少动态效果/透明度」全站生效；三个应用共用的主内容滚动容器是 `.app-main`
 > （路由切换时归零，纯查询参数变化不动）。测试改用 `@jianti/ui/test-utils`。执行记录见 `docs/rebuild/09c` 文末。
 
+> **13（2026-09-29，`docs/rebuild/13` 文末执行记录）**：`features/classes/`（`/classes` 班级页）、`features/assignments/`
+> （`/assignments` 作业列表 + 卷库详情栏的 `AssignDialog`「布置为作业」，个人模式隐藏）、`features/grading/`（`/assignments/:id`
+> 批改台：按题目 / 按学生 / 报表；客观题默认收起、分数按钮排、常用评语 `CommentTemplatePicker`/`CommentTemplateManager`、
+> J/K/数字键/Enter）。`src/roleGate.tsx`：学生身份登进教师端时说明原因、给出退出 / 去学生端。批改台的 mutation 要手传
+> `assignmentId`（失效逻辑见 `api-client/queries/grading.ts`）。
+
 ## 登录壳
 
 `src/auth/CallbackPage.tsx` 是 `/auth/callback` 的路由组件，`App.tsx` 用
