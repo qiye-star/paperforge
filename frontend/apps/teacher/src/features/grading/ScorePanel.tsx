@@ -11,14 +11,14 @@
  * - 切换半分时若已有分数，立即按「整数部分 + 0.5 / 去掉 0.5」提交；超过满分则只切换开关、不提交。
  * - 键盘（`active` 时）：数字键 / `.` / `h`，见 `useScoreKeys`；Enter 仍是「采纳」（`useGradingKeys`）。
  * - 评语框：回车或「保存评语」按当前分数连同评语一起提交（接口只有一个改分端点）；`renderCommentTools` 是评语模板的预留插槽，
- *   拿到一个 `insert(text)`，往评语框里插一段文字（本身不实现模板逻辑）。
+ *   拿到 `insert(text)` / `disabled` / `focusInput()`（批改台接的是 `CommentTemplatePicker`）。
  * - **选择题**（`objective`，追加需求 1）：已自动判分、不需要老师处理时默认只读——「自动判分 N 分」+ 学生选项 / 正确答案对照
  *   +「改分」按钮，点开才出现分数按钮排（改分后照常 `graded_by = teacher`，重取后收回只读）。需要处理的选择题直接给按钮排。
  * - `locked`（作业已关闭，13 审查 I3）：分数按钮、半分、评语、「采纳」「改分」全部禁用并带 `title` 说明，键盘也不打分。
  */
 import type { ScoreResult } from "@jianti/api-client";
 import { Check, X } from "lucide-react";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import {
   appendComment,
@@ -40,8 +40,16 @@ export interface ObjectiveInfo {
   correctAnswer: string | null;
 }
 
-/** 评语模板插槽：拿到往评语框里插文字的函数，返回要放在评语框旁边的控件。 */
-export type CommentToolsRenderer = (insert: (text: string) => void) => ReactNode;
+/** 评语模板插槽拿到的东西：往评语框插文字、评语框是否禁用（及其 title）、把焦点还给评语框。 */
+export interface CommentToolsApi {
+  insert: (text: string) => void;
+  disabled: boolean;
+  title?: string;
+  focusInput: () => void;
+}
+
+/** 评语模板插槽：返回要放在评语框旁边的控件（批改台接的是「常用评语」弹出层）。 */
+export type CommentToolsRenderer = (api: CommentToolsApi) => ReactNode;
 
 export interface ScorePanelProps {
   score: ScoreResult;
@@ -70,6 +78,7 @@ export function ScorePanel({
   /** 提交中的所选分数（只在 `busy` 期间显示；失败 / 成功后都回到服务端值）。 */
   const [draft, setDraft] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
+  const commentRef = useRef<HTMLInputElement>(null);
 
   // 服务端值变了（采纳 / 改分 / 驳回之后重取）→ 评语框、半分开关跟上，选择题收回只读。
   useEffect(() => {
@@ -246,6 +255,7 @@ export function ScorePanel({
           </div>
           <div className="grading-score-actions">
             <input
+              ref={commentRef}
               className="grading-comment-input"
               type="text"
               maxLength={1000}
@@ -263,7 +273,12 @@ export function ScorePanel({
               }}
             />
             {renderCommentTools ? (
-              <span className="grading-comment-tools">{renderCommentTools((text) => setComment((current) => appendComment(current, text)))}</span>
+              <span className="grading-comment-tools">{renderCommentTools({
+                  insert: (text) => setComment((current) => appendComment(current, text)),
+                  disabled,
+                  title: lockTitle,
+                  focusInput: () => commentRef.current?.focus(),
+                })}</span>
             ) : null}
             {commentChanged && score.score !== null ? (
               <button type="button" className="btn btn-sm" data-action="save-question-comment" disabled={disabled} title={lockTitle} onClick={saveComment}>

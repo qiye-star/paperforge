@@ -11,7 +11,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
 import { createQueryClient } from "@jianti/api-client";
-import type { AssignmentReport, QuestionAnswers, SubmissionRow } from "@jianti/api-client";
+import type { AssignmentReport, CommentTemplate, QuestionAnswers, SubmissionRow } from "@jianti/api-client";
 import { clickEl, confirmIn, createUiMount, flushMotion, keyOn, typeValue, type UiMounted } from "@jianti/ui/test-utils";
 
 import { GradingPage } from "./GradingPage";
@@ -1124,5 +1124,275 @@ describe("GradingPage · 数字键打分", () => {
     await keyOn(document.body, "1");
     await waitFor(() => callsTo("PUT", "/api/submissions/s-01/scores/q-3").length === 1, "立即落 1");
     expect(callsTo("PUT", "/api/submissions/s-01/scores/q-3")[0]!.body).toEqual({ score: 1, comment: null });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 评语模板：「常用评语」弹出层 + 管理对话框
+// ---------------------------------------------------------------------------
+
+type Kind = CommentTemplate["kind"];
+
+/** 假的 /comment-templates：按类别存本人的与预设；GET 故意把预设放前面，验证界面仍把本人的排在前。 */
+function installTemplates(initial: Partial<Record<Kind, { own?: string[]; builtin?: string[] }>> = {}) {
+  let seq = 0;
+  const own: Record<Kind, CommentTemplate[]> = { question: [], submission: [] };
+  const builtin: Record<Kind, CommentTemplate[]> = { question: [], submission: [] };
+  for (const kind of ["question", "submission"] as const) {
+    for (const text of initial[kind]?.own ?? []) own[kind].push({ id: `t-${++seq}`, kind, text, builtin: false });
+    for (const text of initial[kind]?.builtin ?? []) builtin[kind].push({ id: null, kind, text, builtin: true });
+  }
+  const state: { failNext: { code: string; status: number } | null } = { failNext: null };
+  on("GET", "/api/comment-templates", (call) => {
+    const kind = call.url.searchParams.get("kind") as Kind;
+    return jsonResponse({ items: [...builtin[kind], ...own[kind]] });
+  });
+  on("POST", "/api/comment-templates", (call) => {
+    const body = call.body as { kind: Kind; text: string };
+    if (state.failNext) {
+      const failure = state.failNext;
+      state.failNext = null;
+      return problem(failure.status, failure.code);
+    }
+    if (own[body.kind].some((item) => item.text === body.text)) return problem(409, "duplicate_name");
+    const created: CommentTemplate = { id: `t-${++seq}`, kind: body.kind, text: body.text, builtin: false };
+    own[body.kind].push(created);
+    return jsonResponse(created, 201);
+  });
+  for (let index = 1; index <= 20; index += 1) {
+    const id = `t-${index}`;
+    on("PATCH", `/api/comment-templates/${id}`, (call) => {
+      const text = (call.body as { text: string }).text;
+      for (const kind of ["question", "submission"] as const) {
+        const hit = own[kind].find((item) => item.id === id);
+        if (hit) {
+          if (own[kind].some((item) => item.id !== id && item.text === text)) return problem(409, "duplicate_name");
+          hit.text = text;
+          return jsonResponse(hit);
+        }
+      }
+      return problem(404, "not_found");
+    });
+    on("DELETE", `/api/comment-templates/${id}`, () => {
+      for (const kind of ["question", "submission"] as const) own[kind] = own[kind].filter((item) => item.id !== id);
+      return jsonResponse(null, 204);
+    });
+  }
+  return {
+    state,
+    own,
+    gets: (kind: Kind) => calls.filter((call) => call.method === "GET" && call.url.pathname === "/api/comment-templates" && call.url.searchParams.get("kind") === kind).length,
+  };
+}
+
+const templateTrigger = (root: ParentNode, kind: Kind) =>
+  root.querySelector<HTMLButtonElement>(`[data-action="comment-templates"][data-kind="${kind}"]`);
+const templatePop = () => document.body.querySelector<HTMLElement>(".grading-template-pop");
+const templateOptions = () => [...document.body.querySelectorAll<HTMLElement>('.grading-template-pop [role="option"]')];
+const managerDialog = () => document.body.querySelector<HTMLElement>('[role="dialog"].grading-template-manager');
+
+async function openTemplates(root: ParentNode, kind: Kind): Promise<void> {
+  await clickEl(templateTrigger(root, kind));
+  await waitFor(() => templateOptions().length > 0 || (templatePop()?.textContent ?? "").includes("还没有"), "常用评语列表");
+}
+
+async function openManager(root: ParentNode, kind: Kind): Promise<HTMLElement> {
+  await openTemplates(root, kind);
+  await clickEl(templatePop()!.querySelector('[data-action="manage-templates"]'));
+  await flushMotion();
+  await waitFor(() => managerDialog()?.querySelector(".grading-template-panel") !== null && managerDialog()?.querySelector(".grading-template-section") !== null, "管理对话框");
+  return managerDialog()!;
+}
+
+describe("GradingPage · 常用评语", () => {
+  it("打开才取数；本人的在前、预设带「预设」标签；点一条插入空的评语框，弹出层关闭、焦点回评语框", async () => {
+    const server = installTemplates({ question: { own: ["步骤完整"], builtin: ["书写工整"] } });
+    await renderPage();
+    await openQuestion("q-2");
+    expect(server.gets("question")).toBe(0);
+    await openTemplates(card("s-01")!, "question");
+    expect(server.gets("question")).toBe(1);
+    expect(templateTrigger(card("s-01")!, "question")!.getAttribute("aria-expanded")).toBe("true");
+    const options = templateOptions();
+    expect(options.map((option) => option.querySelector(".grading-template-text")?.textContent)).toEqual(["步骤完整", "书写工整"]);
+    expect(options[0]!.querySelector(".grading-template-builtin")).toBeNull();
+    expect(options[1]!.querySelector(".grading-template-builtin")?.textContent).toBe("预设");
+
+    await clickEl(options[0]);
+    await flushMotion();
+    const input = card("s-01")!.querySelector<HTMLInputElement>('input[aria-label="本题评语"]')!;
+    expect(input.value).toBe("步骤完整");
+    expect(templatePop()).toBeNull();
+    expect(document.activeElement).toBe(input);
+    // 插入只改评语框，不发改分请求。
+    expect(callsTo("PUT", "/api/submissions/s-01/scores/q-2")).toHaveLength(0);
+  });
+
+  it("评语框已有文字时用「；」追加在末尾", async () => {
+    installTemplates({ question: { builtin: ["书写工整"] } });
+    await renderPage();
+    await openQuestion("q-2");
+    await typeValue(card("s-01")!.querySelector('input[aria-label="本题评语"]'), "步骤清楚");
+    await openTemplates(card("s-01")!, "question");
+    await clickEl(templateOptions()[0]);
+    expect(card("s-01")!.querySelector<HTMLInputElement>('input[aria-label="本题评语"]')!.value).toBe("步骤清楚；书写工整");
+  });
+
+  it("键盘：↑↓ 选择、Enter 插入；Esc 关闭并把焦点还给评语框；列表里按 J / 数字键不触发批改快捷键", async () => {
+    installTemplates({ question: { own: ["甲", "乙", "丙"] } });
+    await renderPage();
+    await openQuestion("q-2");
+    await openTemplates(card("s-01")!, "question");
+    const list = document.body.querySelector<HTMLElement>('.grading-template-pop [role="listbox"]')!;
+    expect(document.activeElement).toBe(list);
+    expect(templateOptions()[0]!.getAttribute("aria-selected")).toBe("true");
+    await keyOn(list, "ArrowDown");
+    await keyOn(list, "ArrowDown");
+    expect(list.getAttribute("aria-activedescendant")).toBe(templateOptions()[2]!.id);
+    await keyOn(list, "ArrowUp");
+    expect(templateOptions()[1]!.getAttribute("aria-selected")).toBe("true");
+    await keyOn(list, "j");
+    await keyOn(list, "5");
+    expect(card("s-01")!.getAttribute("data-active")).toBe("true");
+    expect(callsTo("PUT", "/api/submissions/s-01/scores/q-2")).toHaveLength(0);
+    await keyOn(list, "Enter");
+    await flushMotion();
+    const input = card("s-01")!.querySelector<HTMLInputElement>('input[aria-label="本题评语"]')!;
+    expect(input.value).toBe("乙");
+    expect(callsTo("POST", "/api/submissions/s-01/scores/q-2/adopt")).toHaveLength(0);
+
+    await openTemplates(card("s-01")!, "question");
+    await keyOn(document.body.querySelector('.grading-template-pop [role="listbox"]'), "Escape");
+    await flushMotion();
+    expect(templatePop()).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("乙");
+  });
+
+  it("整卷评语框旁的「常用评语」取 kind=submission，插入到整卷评语", async () => {
+    const server = installTemplates({ submission: { builtin: ["整体不错，继续保持"] } });
+    on("GET", "/api/submissions/s-01", () =>
+      jsonResponse(makeReview({ id: "s-01", items: [{ ...ITEMS[1]!, answer: q2().answers[0]!.answer, score: q2().answers[0]!.score }] })),
+    );
+    await renderPage("/assignments/a-1?view=students&student=s-01");
+    await waitFor(() => q("#grading-paper-comment") !== null, "整卷");
+    const paper = q(".grading-paper-comment")!;
+    await openTemplates(paper, "submission");
+    expect(server.gets("submission")).toBe(1);
+    expect(server.gets("question")).toBe(0);
+    await clickEl(templateOptions()[0]);
+    expect(q<HTMLTextAreaElement>("#grading-paper-comment")!.value).toBe("整体不错，继续保持");
+    expect(q<HTMLButtonElement>('[data-action="save-comment"]')!.disabled).toBe(false);
+  });
+
+  it("作业关闭：两处「常用评语」随评语框一起禁用并带说明", async () => {
+    installTemplates();
+    on("GET", "/api/assignments/a-1", () => jsonResponse(makeAssignment({ items: ITEMS, status: "closed" })));
+    on("GET", "/api/submissions/s-01", () =>
+      jsonResponse(makeReview({ id: "s-01", items: [{ ...ITEMS[1]!, answer: q2().answers[0]!.answer, score: q2().answers[0]!.score }] })),
+    );
+    await renderPage();
+    await openQuestion("q-2");
+    const questionTrigger = templateTrigger(card("s-01")!, "question")!;
+    expect(questionTrigger.disabled).toBe(true);
+    expect(questionTrigger.getAttribute("title")).toBe(CLOSED_HINT);
+
+    await clickEl(tab("按学生批改"));
+    await waitFor(() => q(".grading-paper-comment") !== null, "整卷");
+    const paperTrigger = templateTrigger(q(".grading-paper-comment")!, "submission")!;
+    expect(paperTrigger.disabled).toBe(true);
+    expect(paperTrigger.getAttribute("title")).toBe(CLOSED_HINT);
+  });
+});
+
+describe("GradingPage · 管理常用评语", () => {
+  it("从弹出层打开；页签默认是当前类别；回车新增 → POST {kind, text} + Toast；就地修改 → PATCH；删除要确认 → DELETE", async () => {
+    const server = installTemplates({ question: { own: ["步骤完整"], builtin: ["书写工整"] } });
+    await renderPage();
+    await openQuestion("q-2");
+    const dialog = await openManager(card("s-01")!, "question");
+    expect(dialog.querySelector('[aria-label="评语类别"] [aria-selected="true"]')?.textContent).toContain("单题评语");
+    expect([...dialog.querySelectorAll('ul[aria-label="我的常用评语"] .grading-template-text')].map((node) => node.textContent)).toEqual(["步骤完整"]);
+    // 预设只读：没有修改 / 删除，只有「复制为我的」。
+    const preset = dialog.querySelector<HTMLElement>('ul[aria-label="预设评语"] li')!;
+    expect(preset.querySelector('[data-action="edit-template"]')).toBeNull();
+    expect(preset.querySelector('[data-action="delete-template"]')).toBeNull();
+    expect(preset.querySelector(".grading-template-builtin")?.textContent).toBe("预设");
+
+    // 新增：回车提交
+    const add = dialog.querySelector<HTMLInputElement>('input[aria-label="新的常用评语"]')!;
+    await typeValue(add, "注意单位");
+    await keyOn(add, "Enter");
+    await waitFor(() => callsTo("POST", "/api/comment-templates").length === 1, "新增请求");
+    expect(callsTo("POST", "/api/comment-templates")[0]!.body).toEqual({ kind: "question", text: "注意单位" });
+    await waitFor(() => (document.body.textContent ?? "").includes("已添加常用评语"), "新增 Toast");
+    await waitFor(() => managerDialog()!.querySelectorAll('ul[aria-label="我的常用评语"] li').length === 2, "重取后多一条");
+    expect(managerDialog()!.querySelector<HTMLInputElement>('input[aria-label="新的常用评语"]')!.value).toBe("");
+
+    // 就地修改：回车保存
+    const row = () => managerDialog()!.querySelector<HTMLElement>('li[data-template-id="t-1"]')!;
+    await clickEl(row().querySelector('[data-action="edit-template"]'));
+    const editor = row().querySelector<HTMLInputElement>('input[aria-label="修改常用评语"]')!;
+    expect(document.activeElement).toBe(editor);
+    await typeValue(editor, "步骤完整清楚");
+    await keyOn(editor, "Enter");
+    await waitFor(() => callsTo("PATCH", "/api/comment-templates/t-1").length === 1, "修改请求");
+    expect(callsTo("PATCH", "/api/comment-templates/t-1")[0]!.body).toEqual({ text: "步骤完整清楚" });
+    await waitFor(() => row().querySelector(".grading-template-text")?.textContent === "步骤完整清楚", "修改后重取");
+
+    // 修改里按 Esc 只取消编辑，不关对话框
+    await clickEl(row().querySelector('[data-action="edit-template"]'));
+    await keyOn(row().querySelector('input[aria-label="修改常用评语"]'), "Escape");
+    await flushMotion();
+    expect(managerDialog()).not.toBeNull();
+    expect(row().querySelector('input[aria-label="修改常用评语"]')).toBeNull();
+
+    // 删除：确认后 DELETE
+    await clickEl(row().querySelector('[data-action="delete-template"]'));
+    await flushMotion();
+    await confirmIn("删除这条常用评语");
+    await waitFor(() => callsTo("DELETE", "/api/comment-templates/t-1").length === 1, "删除请求");
+    await waitFor(() => managerDialog()?.querySelector('li[data-template-id="t-1"]') === null, "删除后重取");
+    expect(server.own.question.map((item) => item.text)).toEqual(["注意单位"]);
+  });
+
+  it("重名 409 duplicate_name、超限 422 validation_failed：按 code 行内提示；「复制为我的」预设 → POST 同样文字", async () => {
+    const server = installTemplates({ question: { own: ["书写工整"], builtin: ["书写工整", "思路清晰"] } });
+    await renderPage();
+    await openQuestion("q-2");
+    const dialog = await openManager(card("s-01")!, "question");
+    const add = dialog.querySelector<HTMLInputElement>('input[aria-label="新的常用评语"]')!;
+    await typeValue(add, "书写工整");
+    await clickEl(dialog.querySelector('[data-action="add-template"]'));
+    await waitFor(() => dialog.querySelector('[data-error="add"]') !== null, "重名提示");
+    expect(dialog.querySelector('[data-error="add"]')!.textContent).toBe("已经有一条相同的常用评语");
+
+    server.state.failNext = { status: 422, code: "validation_failed" };
+    await typeValue(add, "新的一条");
+    await clickEl(dialog.querySelector('[data-action="add-template"]'));
+    await waitFor(() => dialog.querySelector('[data-error="add"]')?.textContent === "常用评语最多 50 条，每条不超过 200 字", "超限提示");
+
+    // 复制预设：已有同名 → 行内重名提示；另一条 → 成功 + Toast
+    const presets = () => [...managerDialog()!.querySelectorAll<HTMLElement>('ul[aria-label="预设评语"] li')];
+    await clickEl(presets()[0]!.querySelector('[data-action="copy-template"]'));
+    await waitFor(() => managerDialog()!.querySelector('[data-error="copy"]') !== null, "复制重名");
+    expect(managerDialog()!.querySelector('[data-error="copy"]')!.textContent).toBe("已经有一条相同的常用评语");
+    await clickEl(presets()[1]!.querySelector('[data-action="copy-template"]'));
+    await waitFor(() => (document.body.textContent ?? "").includes("已复制为我的常用评语"), "复制 Toast");
+    expect(callsTo("POST", "/api/comment-templates").at(-1)!.body).toEqual({ kind: "question", text: "思路清晰" });
+    await waitFor(() => managerDialog()!.querySelectorAll('ul[aria-label="我的常用评语"] li').length === 2, "复制后重取");
+    expectNoAiText();
+  });
+
+  it("切到「整卷评语」页签取 kind=submission，列出本人的整卷评语", async () => {
+    const server = installTemplates({ submission: { own: ["继续加油"] } });
+    await renderPage();
+    await openQuestion("q-2");
+    const dialog = await openManager(card("s-01")!, "question");
+    const submissionTab = [...dialog.querySelectorAll<HTMLButtonElement>("[aria-label=\"评语类别\"] button")].find((button) => button.textContent?.includes("整卷评语"))!;
+    await clickEl(submissionTab);
+    await waitFor(() => managerDialog()!.querySelector('.grading-template-panel[data-kind="submission"] li') !== null, "整卷页签");
+    expect(server.gets("submission")).toBe(1);
+    expect(managerDialog()!.querySelector('.grading-template-panel[data-kind="submission"] .grading-template-text')?.textContent).toBe("继续加油");
   });
 });

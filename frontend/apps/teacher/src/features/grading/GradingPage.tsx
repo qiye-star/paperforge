@@ -9,6 +9,7 @@
  *   ├─ QuestionView（题目列表 → 逐份作答 AnswerCard{AnswerContent, ScorePanel} → 本题统计）
  *   ├─ StudentView（学生列表 → 整卷 AnswerCard × N + 整卷评语）
  *   └─ ReportView（班级报表）
+ *   逐题评语框、整卷评语框旁各接一个 CommentTemplatePicker（常用评语，含管理对话框 CommentTemplateManager）
  *
  * - 页签与选中项进 URL（`?view=students&student=…`、`?question=…`），刷新 / 前进后退复现同一视图；两个视图的默认选中
  *   （第一道「需要批改」的题 / 排序第一名学生）都由视图自己 `replace` 进 URL。
@@ -51,7 +52,9 @@ import {
   submittedCount,
   type GradingView,
 } from "./gradingModel";
+import { CommentTemplatePicker } from "./CommentTemplatePicker";
 import { QuestionView } from "./QuestionView";
+import type { CommentToolsApi } from "./ScorePanel";
 import { ReportView } from "./ReportView";
 import { StudentView } from "./StudentView";
 
@@ -63,6 +66,14 @@ function formatDue(iso: string | null): string {
   if (Number.isNaN(date.getTime())) return "不限截止";
   const pad = (value: number) => String(value).padStart(2, "0");
   return `截止 ${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** 评语模板：单题评语框旁、整卷评语框旁各一个「常用评语」（模块级函数，引用稳定）。 */
+function renderQuestionTemplates(api: CommentToolsApi) {
+  return <CommentTemplatePicker kind="question" disabled={api.disabled} title={api.title} onInsert={api.insert} focusInput={api.focusInput} />;
+}
+function renderSubmissionTemplates(api: CommentToolsApi) {
+  return <CommentTemplatePicker kind="submission" disabled={api.disabled} title={api.title} onInsert={api.insert} focusInput={api.focusInput} />;
 }
 
 export function GradingPage() {
@@ -325,6 +336,7 @@ export function GradingPage() {
           report={reportQuery.data}
           selectedQuestionId={searchParams.get("question")}
           closed={closed}
+          renderCommentTools={renderQuestionTemplates}
           onSelectQuestion={selectQuestion}
         />
       ) : view === "students" ? (
@@ -333,6 +345,8 @@ export function GradingPage() {
           rows={rows}
           selectedSubmissionId={searchParams.get("student")}
           closed={closed}
+          renderCommentTools={renderQuestionTemplates}
+          renderPaperCommentTools={renderSubmissionTemplates}
           onSelectSubmission={selectSubmission}
         />
       ) : (
