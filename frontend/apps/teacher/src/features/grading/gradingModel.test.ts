@@ -26,6 +26,7 @@ import {
   rowPendingCount,
   scoreStateLabel,
   sortSubmissionRows,
+  splitSubmissionRows,
   validateScoreInput,
 } from "./gradingModel";
 
@@ -114,6 +115,22 @@ describe("未交的提交不算待复核（红圈只给需要老师处理的）"
     expect(rowPendingCount(unsubmitted)).toBe(0);
     expect(rowPendingCount(submitted)).toBe(2);
     expect(sortSubmissionRows([unsubmitted, submitted]).map((row) => row.id)).toEqual(["s-02", "s-01"]);
+  });
+
+  it("按学生分组：待批改（已交未发布）→ 已批改（已发布，按学号）→ 未提交（按学号）", () => {
+    const rows = [
+      makeRow({ id: "s-03", name: "丙", status: "published" }),
+      makeRow({ id: "s-01", name: "甲", status: "ai_graded", pendingCount: 1 }),
+      makeRow({ id: "s-02", name: "乙", status: "reviewed" }),
+      makeRow({ id: "s-05", name: "戊", status: "assigned" }),
+      makeRow({ id: "s-04", name: "丁", status: "published" }),
+      makeRow({ id: "s-06", name: "己", status: "in_progress" }),
+    ];
+    const { todo, done, unsubmitted } = splitSubmissionRows(rows);
+    expect(todo.map((row) => row.id)).toEqual(["s-01", "s-02"]);
+    expect(done.map((row) => row.id)).toEqual(["s-03", "s-04"]);
+    expect(unsubmitted.map((row) => row.id)).toEqual(["s-05", "s-06"]);
+    expect(rows.map((row) => row.id)).toEqual(["s-03", "s-01", "s-02", "s-05", "s-04", "s-06"]);
   });
 
   it("状态词：没交显示「未交」", () => {
