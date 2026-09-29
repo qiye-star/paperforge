@@ -55,6 +55,7 @@ from tests.api._student_env import (
     SECRETS,
     SINGLE,
     SOLVE,
+    Q,
     SessionFactory,
     add_to_class,
     auth,
@@ -693,6 +694,47 @@ async def test_submit_all_objective_correct_is_reviewed_without_run(
     assert submission.graded_at is not None
     assert Decimal(submission.total_score) == Decimal("12")
     assert runs == []
+    assert fake_queue.grading_calls == []
+
+
+async def test_submit_scores_choice_whose_standard_answer_is_letter_plus_option_text(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+    seeded_student: SeededStudent,
+    seeded_class: TeachingClass,
+    fake_queue: FakeTaskQueue,
+) -> None:
+    """13 真实栈验收：识题入库的标准答案多是「B.选项原文」（库里单选 464/643），交卷时必须当场判分——
+    此前它们全部落到 needs_review、被送去问模型，覆盖了客观题、白花一笔费用还要老师复核。"""
+    abcd = ("A", "B", "C", "D")
+    wordy_single = Q(uuid4(), "single", "B.“益”解释为“增添”。", "解析", Decimal("4"), options=abcd)
+    wordy_multiple = Q(uuid4(), "multiple", "A.撩望┋D.瞭拨", "解析", Decimal("4"), options=abcd)
+    hw = await make_homework(
+        session_factory,
+        seeded_teacher,
+        seeded_student,
+        seeded_class,
+        questions=(wordy_single, wordy_multiple),
+    )
+    token = seeded_student.token
+    await _save(
+        client,
+        token,
+        hw.submission_id,
+        [
+            {"questionId": str(wordy_single.id), "choiceKeys": ["B"]},
+            {"questionId": str(wordy_multiple.id), "choiceKeys": ["D", "A"]},
+        ],
+    )
+    response = await client.post(f"/student/submissions/{hw.submission_id}/submit", headers=auth(token))
+    assert response.json() == {"status": "grading", "autoScoredCount": 2, "pendingCount": 0}
+    async with session_factory() as session:
+        submission = (
+            await session.execute(select(Submission).where(Submission.id == hw.submission_id))
+        ).scalar_one()
+    assert submission.status is SubmissionStatus.REVIEWED
+    assert Decimal(submission.total_score) == Decimal("8")
     assert fake_queue.grading_calls == []
 
 

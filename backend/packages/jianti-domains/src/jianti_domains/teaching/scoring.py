@@ -19,8 +19,8 @@ from jianti_domains.enums import AnswerStatus, QuestionType
 #: 每道题最多附几张作答照片（docs/plan/13 全局约束）。
 MAX_IMAGES_PER_ANSWER: Final = 3
 
-#: 标准答案里各种「或」类分隔符：半角/全角逗号、分号、顿号、空白（含全角空格，NFKC 后已是半角）。
-_CHOICE_SEPARATORS = re.compile(r"[,;、，；\s]+")
+#: 标准答案里各种「或」类分隔符：半角/全角逗号、分号、顿号、``┋``（识题的多选写法）、空白（含全角空格）。
+_CHOICE_SEPARATORS = re.compile(r"[,;、，；┋|\s]+")
 _CHOICE_LETTERS = re.compile(r"^[A-H]+$")
 
 
@@ -32,17 +32,50 @@ def normalize_answer(s: str) -> str:
     return s.lower()
 
 
+#: 「字母 + 选项原文」写法里的选项标记：``B.`` ``B:`` ``B)`` ``B、``（NFKC 之后全角句点 / 冒号已是半角）。
+_OPTION_MARK = re.compile(r"([A-Ha-h])\s*[.:)、]")
+#: 两个选项标记之间允许的明确分隔符（多选题的各选项常用 ``┋`` 隔开）。
+_OPTION_SEPARATORS = "┋|;,/、"
+
+
+def _parse_option_marked(answer: str) -> frozenset[str] | None:
+    """识题入库的标准答案多是「B.选项原文」（库里单选 464/643、多选 157/164 是这种写法），不是纯字母。
+
+    保守解析：必须**以选项标记开头**；后面每个大写选项标记都必须紧跟在明确的分隔符之后（``A.甲┋D.乙``），
+    否则视为有歧义（选项原文里带了 ``A.``、或写成「B.对 或 C.也对」）→ ``None``，仍转人工，不冒险判错。
+    字母后面没有分隔符的（``D王羲之``）同样不认——无法与英文单词区分。
+    """
+    text = unicodedata.normalize("NFKC", answer).strip()
+    text = re.sub(r"^\(([A-Ha-h])\)", r"\1)", text)  # 「(B) 原文」写法
+    first = _OPTION_MARK.match(text)
+    if first is None:
+        return None
+    keys = {first.group(1).upper()}
+    for mark in re.finditer(r"(?<![A-Za-z])([A-H])\s*[.:)、]", text):
+        if mark.start() == 0:
+            continue
+        before = text[: mark.start()].rstrip()
+        if not before or before[-1] not in _OPTION_SEPARATORS:
+            return None
+        keys.add(mark.group(1))
+    return frozenset(keys)
+
+
 def parse_choice_keys(answer: str | None) -> frozenset[str] | None:
-    """标准答案 → 选项字母集合。去掉 , ; 、 与空白后必须全是 A~H（大小写不敏感），否则 None。"""
+    """标准答案 → 选项字母集合。
+
+    两种写法：纯字母（去掉 , ; 、 与空白后必须全是 A~H，大小写不敏感），或「字母 + 选项原文」
+    （``B.“益”解释为“增添”``，见 ``_parse_option_marked``）。都不是 → ``None``（转人工，不判错）。
+    """
     if not answer:
         return None
     stripped = _CHOICE_SEPARATORS.sub("", answer)
     if not stripped:
         return None
     upper = stripped.upper()
-    if not _CHOICE_LETTERS.match(upper):
-        return None
-    return frozenset(upper)
+    if _CHOICE_LETTERS.match(upper):
+        return frozenset(upper)
+    return _parse_option_marked(answer)
 
 
 def quantize_half(value: Decimal) -> Decimal:

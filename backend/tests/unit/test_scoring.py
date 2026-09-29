@@ -46,6 +46,8 @@ def test_normalize_answer(raw: str, expected: str) -> None:
         ("A、C", frozenset("AC")),
         ("AC", frozenset("AC")),
         ("a c", frozenset("AC")),
+        ("B┋C", frozenset("BC")),  # 库里真实的多选写法
+        ("A┋E", frozenset("AE")),
     ],
 )
 def test_parse_choice_keys_valid(raw: str, expected: frozenset[str]) -> None:
@@ -54,6 +56,42 @@ def test_parse_choice_keys_valid(raw: str, expected: frozenset[str]) -> None:
 
 @pytest.mark.parametrize("raw", ["", None, "B 或 C", "选B", "I"])
 def test_parse_choice_keys_invalid(raw: str | None) -> None:
+    assert parse_choice_keys(raw) is None
+
+
+# 13 真实栈验收：识题入库的标准答案绝大多数是「字母 + 选项原文」（单选 464/643、多选 157/164），
+# 只认纯字母会让它们全部落到 needs_review、交卷时不自动判分、转去问模型。以下取自库里的真实答案。
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("B.“益”解释为“增添”。", frozenset("B")),
+        ("C.爷爷戎马一生,为党作出了卓越努力。", frozenset("C")),
+        ("B.白洋淀dìng", frozenset("B")),
+        ("A.撩望┋D.瞭拨", frozenset("AD")),  # 多选：各选项之间用 ┋ 隔开
+        ("B．全角句点", frozenset("B")),
+        ("B、顿号后的原文", frozenset("B")),
+        ("B:冒号后的原文", frozenset("B")),
+        ("（B）括号写法", frozenset("B")),
+        ("A.甲；C.丙", frozenset("AC")),
+        ("b.小写字母", frozenset("B")),
+    ],
+)
+def test_parse_choice_keys_letter_plus_option_text(raw: str, expected: frozenset[str]) -> None:
+    assert parse_choice_keys(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "D王羲之",  # 字母后没有分隔符：无法与英文单词区分，宁可转人工
+        "选项 B. 正确",  # 不是以选项标记开头
+        "I.不在 A~H 内",
+        "答案是B.然后C.",
+        "B.对 或 C.也对",  # 「或」表示不确定
+        "Apple",
+    ],
+)
+def test_parse_choice_keys_letter_plus_text_stays_conservative(raw: str) -> None:
     assert parse_choice_keys(raw) is None
 
 
