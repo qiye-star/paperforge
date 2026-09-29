@@ -33,6 +33,9 @@ async def visible_profiles(session: AsyncSession, tenant_id: UUID) -> list[Model
             & (ModelProfile.scope == ModelProfileScope.PLATFORM)
         )
     )
+    # 显式按创建先后排：不排序时 PostgreSQL 在一行被 UPDATE（测试连接、启停）后常把它挪到结果末尾，
+    # 模型配置页的卡片就会换位置，老师接着点下一张的「测试连接」实际点到的是刚测过的那张。
+    stmt = stmt.order_by(ModelProfile.created_at, ModelProfile.id)
     return list((await session.execute(stmt)).scalars().all())
 
 

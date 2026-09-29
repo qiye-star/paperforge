@@ -318,3 +318,35 @@ async def test_teacher_cannot_test_platform_scope_profile(
     token = mint_token(sub=seeded_teacher.user.casdoor_id)
     response = await client.post(f"/models/{platform_profile.id}/test", headers=_auth_headers(token))
     assert response.status_code == 404
+
+
+async def test_list_order_is_stable_after_a_profile_is_updated(
+    client: AsyncClient, mint_token: MintTokenFn, seeded_teacher: SeededTeacher, session_factory
+) -> None:
+    """列表按创建先后排：一行被 UPDATE（测试连接写回状态、启停）后不能换位置——否则模型配置页的
+    卡片会跳动，老师接着点下一张的「测试连接」点到的是刚测过的那张。"""
+    first = await _seed_profile(
+        session_factory,
+        tenant_id=seeded_teacher.home_tenant.id,
+        scope=ModelProfileScope.PERSONAL,
+        display_name="模型一",
+        created_by=seeded_teacher.user.id,
+    )
+    second = await _seed_profile(
+        session_factory,
+        tenant_id=seeded_teacher.home_tenant.id,
+        scope=ModelProfileScope.PERSONAL,
+        display_name="模型二",
+        created_by=seeded_teacher.user.id,
+    )
+    async with session_factory() as session:
+        row = await session.get(ModelProfile, first.id)
+        assert row is not None
+        row.enabled = False
+        await session.commit()
+
+    token = mint_token(sub=seeded_teacher.user.casdoor_id)
+    response = await client.get("/models", headers=_auth_headers(token))
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == [str(first.id), str(second.id)]
