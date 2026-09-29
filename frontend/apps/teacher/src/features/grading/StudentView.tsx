@@ -10,7 +10,7 @@
  * - 13 审查 I3：`closed`（作业已关闭）时整卷采纳、重新自动给分、整卷评语、逐题改分 / 采纳全部禁用，Enter 不采纳。
  * - 追加需求 1：整卷逐题列表把「客观题 · 已自动判分」（选择题且不需要老师处理）折成一组放在最后，默认收起（09c `Collapse`，
  *   组头显示题数与这名学生在这组的得分）；J/K 只在看得见的题之间移动（收起时跳过这组）。选择题的给分栏默认只读。
- * - 评语模板的预留插槽：逐题 `renderCommentTools`、整卷 `renderPaperCommentTools`（都拿到 `insert(text)`）。
+ * - 评语模板的预留插槽：逐题 `renderCommentTools`、整卷 `renderPaperCommentTools`（批改台接的是 `CommentTemplatePicker`）。
  */
 import {
   useAdoptAllAiScores,
@@ -303,9 +303,14 @@ function SubmissionPanel({ assignmentId, row, closed, renderCommentTools, render
               <label htmlFor="grading-paper-comment" className="grading-paper-comment-label">整卷评语</label>
               {renderPaperCommentTools ? (
                 <span className="grading-comment-tools">
-                  {renderPaperCommentTools((text) => {
-                    setComment((current) => appendComment(current, text));
-                    setCommentSaved(false);
+                  {renderPaperCommentTools({
+                    insert: (text) => {
+                      setComment((current) => appendComment(current, text));
+                      setCommentSaved(false);
+                    },
+                    disabled: closed,
+                    title: lockTitle,
+                    focusInput: () => document.getElementById("grading-paper-comment")?.focus(),
                   })}
                 </span>
               ) : null}

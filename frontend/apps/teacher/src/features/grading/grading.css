@@ -219,3 +219,36 @@
   .grading-question-view .grading-aside { grid-column: 1 / -1; }
   .grading-report-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---- 常用评语（评语模板）：弹出层 + 管理对话框。只用令牌；「预设」是中性标签，不用朱红。 ---- */
+.grading-template-trigger { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.grading-template-pop { display: flex; flex-direction: column; gap: 4px; max-width: calc(100vw - 16px); }
+.grading-template-list { display: grid; gap: 1px; max-height: 260px; overflow: auto; overscroll-behavior: contain; outline: none; }
+.grading-template-opt {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-height: 34px; padding: 6px 10px; border-radius: var(--radius);
+  color: var(--text); font-size: 13px; line-height: 1.5; cursor: pointer;
+}
+.grading-template-opt.is-active { background: var(--surface-2); box-shadow: inset 0 0 0 1.5px var(--primary-line); }
+.grading-template-text { min-width: 0; overflow-wrap: anywhere; }
+.grading-template-builtin { font-size: 12px; }
+.grading-template-empty { padding: 10px; color: var(--text-3); font-size: 13px; }
+.grading-template-empty.is-error, .grading-template-error { color: var(--attention-text); }
+.grading-template-foot { padding-top: 4px; border-top: 1px solid var(--line-2); }
+.grading-template-foot .btn { width: 100%; justify-content: flex-start; }
+
+.grading-template-panel { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.grading-template-add { display: flex; gap: 8px; }
+.grading-template-add .input { flex: 1; min-width: 0; }
+.grading-template-error { margin: 0; font-size: 12px; }
+.grading-template-section { margin: 6px 0 0; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.grading-template-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-card); }
+.grading-template-rows:empty { display: none; }
+.grading-template-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  padding: 8px 10px; border-bottom: 1px solid var(--line-2); font-size: 13px;
+}
+.grading-template-row:last-child { border-bottom: 0; }
+.grading-template-row .input { min-width: 0; }
+.grading-template-row-actions { display: inline-flex; gap: 4px; grid-column: -2; }
+.grading-template-row > .grading-template-error { grid-column: 1 / -1; }

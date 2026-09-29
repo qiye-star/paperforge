@@ -313,8 +313,29 @@ export function stepDigit(
   return { commit: null, pending: null };
 }
 
-/** 往评语里插一段文字（评语模板插槽用）：已有内容时空一格接在后面，总长不超过 1000。 */
+/** 往评语里插一段常用评语：空框直接放入；已有文字时用「；」接在末尾（原文已以「；」结尾就不重复），总长不超过 1000。 */
 export function appendComment(current: string, text: string): string {
   const base = current.trimEnd();
-  return (base === "" ? text : `${base} ${text}`).slice(0, 1000);
+  if (base === "") return text.slice(0, 1000);
+  return (base.endsWith("；") ? `${base}${text}` : `${base}；${text}`).slice(0, 1000);
+}
+
+/** 一条常用评语最长 200 字（后端 `CommentTemplateCreateIn.text` 的上限）。 */
+export const COMMENT_TEMPLATE_MAX_LENGTH = 200;
+
+const TEMPLATE_ERRORS: Readonly<Record<string, string>> = {
+  duplicate_name: "已经有一条相同的常用评语",
+  validation_failed: "常用评语最多 50 条，每条不超过 200 字",
+  not_found: "这条常用评语已不存在，请刷新后再试",
+};
+
+/** 常用评语排序：本人的在前、内置预设在后（服务端已按此排序，这里再稳一遍）。 */
+export function orderTemplates<T extends { builtin: boolean }>(items: readonly T[]): T[] {
+  return [...items.filter((item) => !item.builtin), ...items.filter((item) => item.builtin)];
+}
+
+/** 常用评语的错误文案：只按 `error.code` 分支。 */
+export function describeTemplateError(error: unknown): string {
+  if (!(error instanceof ApiError)) return "网络异常，请稍后重试";
+  return TEMPLATE_ERRORS[error.code] ?? `操作失败（${error.code}）`;
 }

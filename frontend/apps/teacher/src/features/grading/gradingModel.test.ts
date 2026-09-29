@@ -167,9 +167,10 @@ describe("分数按钮排", () => {
     expect(autoScoreOf(makeScore({ score: 3, gradedBy: "teacher" }))).toBeNull();
   });
 
-  it("appendComment：已有内容时空一格接上，最长 1000", () => {
+  it("appendComment：空框直接放入，已有内容时用「；」接上，最长 1000", () => {
     expect(appendComment("", "很好")).toBe("很好");
-    expect(appendComment("步骤清楚 ", "继续保持")).toBe("步骤清楚 继续保持");
+    expect(appendComment("步骤清楚 ", "继续保持")).toBe("步骤清楚；继续保持");
+    expect(appendComment("步骤清楚；", "继续保持")).toBe("步骤清楚；继续保持");
     expect(appendComment("a".repeat(999), "bc")).toHaveLength(1000);
   });
 });
