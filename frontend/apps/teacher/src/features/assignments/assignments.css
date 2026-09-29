@@ -58,3 +58,9 @@
 @media (max-width: 640px) {
   .assign-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 布置对话框里的「交后重练」分组（docs/plan/13c） */
+.assign-retry { display: grid; gap: 10px; }
+.assign-retry-options { display: grid; gap: 10px; padding-left: 26px; }
+.assign-retry-options > div { display: grid; gap: 6px; }
+.assign-retry-options span { font-size: 12px; color: var(--text-3); }

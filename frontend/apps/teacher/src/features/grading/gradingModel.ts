@@ -15,13 +15,13 @@ import type {
 
 import { toSearchParams } from "../bank/bankFilters";
 
-export type GradingView = "questions" | "students" | "report";
+export type GradingView = "questions" | "students" | "report" | "retries";
 export type AnswerFilter = "all" | "pending" | "confirmed";
 export type AssignmentItem = AssignmentDetail["items"][number];
 export type AnswerRow = QuestionAnswers["answers"][number];
 export type SubmissionStatus = SubmissionRow["status"];
 
-export const GRADING_VIEWS: readonly GradingView[] = ["questions", "students", "report"];
+export const GRADING_VIEWS: readonly GradingView[] = ["questions", "students", "report", "retries"];
 
 /** 薄弱题 / 薄弱学生阈值（< 0.7，计划「全局约束」与旧 `lib/assignment-analytics.ts:42` 一致）。 */
 export const WEAK_RATE_THRESHOLD = 0.7;

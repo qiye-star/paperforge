@@ -17,6 +17,13 @@ import { Checkbox, Dialog, LoopMark, SegmentedControl, useToast } from "@jianti/
 import { useAssignmentPreview, useClasses, useCreateAssignment } from "@jianti/api-client";
 
 import {
+  RETRY_MODE_OPTIONS,
+  RETRY_REVEAL_OPTIONS,
+  type RetryMode,
+  type RetryReveal,
+} from "../grading/retryModel";
+
+import {
   ANSWER_MODE_LABELS,
   ASSIGNMENT_CLASS_MAX,
   ASSIGNMENT_TITLE_MAX,
@@ -53,6 +60,10 @@ export function AssignDialog({ paper, onClose }: AssignDialogProps) {
   const [due, setDue] = useState("");
   const [answerMode, setAnswerMode] = useState<AnswerMode>("online");
   const [partialCredit, setPartialCredit] = useState(false);
+  // 13c：交后重练，缺省开、发布成绩后公布答案、用原题。
+  const [retryEnabled, setRetryEnabled] = useState(true);
+  const [retryReveal, setRetryReveal] = useState<RetryReveal>("after_published");
+  const [retryMode, setRetryMode] = useState<RetryMode>("original");
   const [acknowledged, setAcknowledged] = useState(false);
   const [serverMissing, setServerMissing] = useState<number | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -103,6 +114,9 @@ export function AssignDialog({ paper, onClose }: AssignDialogProps) {
         dueAt,
         answerMode,
         partialCreditMultiple: partialCredit,
+        retryEnabled,
+        retryReveal,
+        retryQuestionMode: retryMode,
         acknowledgeMissingAnswers: needsAck && acknowledged,
       },
       {
@@ -222,6 +236,42 @@ export function AssignDialog({ paper, onClose }: AssignDialogProps) {
           onChange={setPartialCredit}
           label="多选题少选（选对一部分、没有错选）给一半分"
         />
+
+        <fieldset className="assign-field assign-retry">
+          <legend>交后重练</legend>
+          <Checkbox
+            checked={retryEnabled}
+            onChange={setRetryEnabled}
+            label="学生交卷、答案公布后，可以重复练习这份作业（不计入作业成绩）"
+          />
+          {retryEnabled ? (
+            <div className="assign-retry-options">
+              <div>
+                <span>答案何时对学生可见</span>
+                <SegmentedControl
+                  id="assign-retry-reveal"
+                  role="radiogroup"
+                  ariaLabel="答案何时对学生可见"
+                  value={retryReveal}
+                  options={RETRY_REVEAL_OPTIONS}
+                  onChange={setRetryReveal}
+                />
+              </div>
+              <div>
+                <span>重练用的题</span>
+                <SegmentedControl
+                  id="assign-retry-mode"
+                  role="radiogroup"
+                  ariaLabel="重练用的题"
+                  value={retryMode}
+                  options={RETRY_MODE_OPTIONS}
+                  onChange={setRetryMode}
+                />
+              </div>
+              <p className="field-hint">答案公布之前学生不能重练；换题会从学校题库里找相似的题。</p>
+            </div>
+          ) : null}
+        </fieldset>
 
         <div className="assign-preview" aria-live="polite">
           {previewQuery.isLoading ? (

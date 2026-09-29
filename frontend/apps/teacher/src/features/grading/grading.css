@@ -252,3 +252,30 @@
 .grading-template-row .input { min-width: 0; }
 .grading-template-row-actions { display: inline-flex; gap: 4px; grid-column: -2; }
 .grading-template-row > .grading-template-error { grid-column: 1 / -1; }
+
+/* 「重练」页签（docs/plan/13c）：中性色，红圈只属于待复核。 */
+.grading-retry { display: grid; gap: 14px; }
+.grading-retry-settings { display: grid; gap: 12px; padding: 16px; }
+.grading-retry-fields { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+.grading-retry-fields[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.grading-retry-fields > div { display: grid; gap: 6px; }
+.grading-retry-fields span, .grading-retry-hint { font-size: 12px; color: var(--text-3); }
+.grading-retry-hint { margin: 0; }
+.grading-retry-note { margin: 0; font-size: 13px; color: var(--text-2); }
+.grading-retry-table table { width: 100%; border-collapse: collapse; }
+.grading-retry-table th, .grading-retry-table td { padding: 10px 14px; text-align: left; border-top: 1px solid var(--line); font-weight: 400; }
+.grading-retry-table thead th { border-top: 0; color: var(--text-3); font-size: 12px; }
+.grading-retry-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.grading-linkish { border: 0; background: none; padding: 0; color: var(--primary); cursor: pointer; font: inherit; }
+.grading-linkish:hover { text-decoration: underline; }
+.grading-retry-detail-row > td { background: var(--surface-2, var(--surface)); }
+.grading-retry-detail details { padding: 6px 0; }
+.grading-retry-detail summary { cursor: pointer; font-weight: 600; }
+.grading-retry-detail ol { margin: 8px 0 4px; padding-left: 22px; display: grid; gap: 10px; }
+.grading-retry-detail li[data-correct="false"] .grading-retry-a:first-of-type { color: var(--text); }
+.grading-retry-q { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.grading-retry-a { font-size: 13px; margin-top: 2px; }
+.grading-retry-questions { padding: 16px; }
+.grading-retry-questions h3 { margin: 0 0 10px; font-size: 14px; }
+.grading-retry-questions ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.grading-retry-questions li { display: grid; grid-template-columns: 70px minmax(80px, 1fr) 64px auto; gap: 12px; align-items: center; font-size: 13px; }

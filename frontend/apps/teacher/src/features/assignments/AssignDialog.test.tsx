@@ -121,9 +121,43 @@ describe("AssignDialog", () => {
       dueAt: null,
       answerMode: "photo",
       partialCreditMultiple: true,
+      retryEnabled: true,
+      retryReveal: "after_published",
+      retryQuestionMode: "original",
       acknowledgeMissingAnswers: true,
     });
     expect(document.body.querySelector(".ui-toasts")?.textContent).toContain("已布置「周测（二）」，作业码 ABCD2345");
+  });
+
+  it("交后重练分组：默认开、发布后公布、原题；改成交卷后立刻 + 换题，或关掉，提交体跟着变", async () => {
+    on("GET", "/api/assignments/preview", () => jsonResponse(makePreview({ missingAnswerCount: 0, subjectiveCount: 0 })));
+    on("POST", "/api/assignments", () => jsonResponse(makeAssignment({ id: "a-9" }), 201));
+    await renderDialog();
+    const retry = () => dialog().querySelector<HTMLElement>(".assign-retry")!;
+    expect(retry().textContent).toContain("不计入作业成绩");
+    const radio = (label: string) => [...retry().querySelectorAll('[role="radio"]')].find((r) => r.textContent === label);
+    await clickEl(radio("交卷后立刻"));
+    await clickEl(radio("换题"));
+    await clickEl(classBox("初二(3)班"));
+    await clickEl(submitButton());
+    await waitFor(() => callsTo("POST", "/api/assignments").length === 1, "提交");
+    expect(callsTo("POST", "/api/assignments")[0]!.body).toMatchObject({
+      retryEnabled: true,
+      retryReveal: "after_submit",
+      retryQuestionMode: "swap",
+    });
+  });
+
+  it("关掉交后重练：分组里的选项收起，提交 retryEnabled=false", async () => {
+    on("GET", "/api/assignments/preview", () => jsonResponse(makePreview({ missingAnswerCount: 0, subjectiveCount: 0 })));
+    on("POST", "/api/assignments", () => jsonResponse(makeAssignment({ id: "a-9" }), 201));
+    await renderDialog();
+    await clickEl(dialog().querySelector(".assign-retry [role=checkbox], .assign-retry button"));
+    expect(dialog().querySelector(".assign-retry-options")).toBeNull();
+    await clickEl(classBox("初二(3)班"));
+    await clickEl(submitButton());
+    await waitFor(() => callsTo("POST", "/api/assignments").length === 1, "提交");
+    expect(callsTo("POST", "/api/assignments")[0]!.body).toMatchObject({ retryEnabled: false });
   });
 
   it("服务端 409 assignment_missing_answers 落到同一条提示：数量取 extra，清掉确认后按钮不可用，重新勾选后再提交", async () => {

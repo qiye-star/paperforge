@@ -56,6 +56,7 @@ import { CommentTemplatePicker } from "./CommentTemplatePicker";
 import { QuestionView } from "./QuestionView";
 import type { CommentToolsApi } from "./ScorePanel";
 import { ReportView } from "./ReportView";
+import { RetryView } from "./RetryView";
 import { StudentView } from "./StudentView";
 
 import "./grading.css";
@@ -334,6 +335,7 @@ export function GradingPage() {
           { value: "questions", label: "按题目批改" },
           { value: "students", label: "按学生批改" },
           { value: "report", label: "报表" },
+          { value: "retries", label: "重练" },
         ]}
       />
 
@@ -358,6 +360,8 @@ export function GradingPage() {
           renderPaperCommentTools={renderSubmissionTemplates}
           onSelectSubmission={selectSubmission}
         />
+      ) : view === "retries" ? (
+        <RetryView assignment={assignment} items={items} closed={closed} />
       ) : (
         <ReportView
           report={reportQuery.data}
