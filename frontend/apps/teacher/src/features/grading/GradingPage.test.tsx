@@ -661,6 +661,40 @@ describe("GradingPage · 按学生批改", () => {
   });
 });
 
+describe("GradingPage · 按题目批改的分组", () => {
+  it("主列表只放已交未发布的作答；已发布的进折叠的「已批改」、没交的另列「未提交」，筛选计数只算主列表", async () => {
+    const base = q2();
+    on("GET", "/api/assignments/a-1/questions/q-2/answers", () =>
+      jsonResponse({
+        item: ITEMS[1]!,
+        answers: [
+          base.answers[0]!,
+          { ...base.answers[1]!, submissionId: "s-02", status: "published" },
+          { ...makeAnswerRow("s-03", "王浩然", { score: null, needsReview: false }), status: "in_progress" },
+        ],
+      } satisfies QuestionAnswers),
+    );
+    await renderPage();
+    await openQuestion("q-2");
+    // 主列表：只有 s-01。
+    const mainKeys = qa(".grading-answer-card")
+      .filter((el) => el.closest(".grading-answer-group") === null)
+      .map((el) => el.getAttribute("data-card-key"));
+    expect(mainKeys).toEqual(["s-01"]);
+    expect(q('[aria-label="作答筛选"]')?.textContent).toContain("全部1");
+    // 已批改：折叠；展开后有 s-02。
+    const done = q<HTMLButtonElement>('.grading-answer-group[data-group="done"] > button')!;
+    expect(done.getAttribute("aria-expanded")).toBe("false");
+    expect(card("s-02")).toBeNull();
+    await clickEl(done);
+    await flushMotion();
+    expect(card("s-02")).not.toBeNull();
+    // 未提交：单独一组，不在主列表里。
+    expect(q('.grading-answer-group[data-group="unsubmitted"] .grading-answer-card[data-card-key="s-03"]')).not.toBeNull();
+    expect(mainKeys).not.toContain("s-03");
+  });
+});
+
 describe("GradingPage · 已批改分组", () => {
   it("已发布的进折叠的「已批改」组，未提交的另列「未提交」在其后；默认与地址栏固定的已发布学生都换到待批改，点开「已批改」里的人才可复查", async () => {
     on("GET", "/api/assignments/a-1/submissions", () => jsonResponse(rows({ "s-02": { status: "published" } })));

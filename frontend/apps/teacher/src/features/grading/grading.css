@@ -265,3 +265,6 @@
 .grading-rail-empty { padding: 8px 10px; margin: 0; }
 .grading-rail-unsubmitted { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 4px; }
 .grading-rail-group.is-static { margin: 0; padding-left: 14px; cursor: default; color: var(--text-3); }
+.grading-answer-group { grid-column: 1 / -1; margin-top: 4px; border-top: 1px solid var(--line); padding-top: 4px; }
+.grading-answer-group .grading-answer-grid { padding: 8px 0 0; }
+.grading-answer-group-title { margin: 0; padding: 8px 14px; color: var(--text-3); font-weight: 600; }

@@ -84,7 +84,16 @@ export function QuestionView({
   const actions = useScoreActions(assignmentId);
   const adoptQuestion = useAdoptQuestionAiScores();
 
-  const answers = useMemo(() => data?.answers ?? [], [data]);
+  const allAnswers = useMemo(() => data?.answers ?? [], [data]);
+  // 主列表只放「已交、未发布」的作答：已发布的收进折叠的「已批改」（可复查），没交的另列「未提交」。
+  // 筛选计数、J/K 切换、数字键打分都只针对主列表。
+  const answers = useMemo(
+    () => allAnswers.filter((row) => isSubmittedStatus(row.status) && row.status !== "published"),
+    [allAnswers],
+  );
+  const doneAnswers = useMemo(() => allAnswers.filter((row) => row.status === "published"), [allAnswers]);
+  const unsubmittedAnswers = useMemo(() => allAnswers.filter((row) => !isSubmittedStatus(row.status)), [allAnswers]);
+  const [doneOpen, setDoneOpen] = useState(false);
   const visible = useMemo(() => filterAnswers(answers, filter), [answers, filter]);
   const reportByQuestion = useMemo(
     () => new Map((report?.questions ?? []).map((question) => [question.questionId, question])),
@@ -124,6 +133,36 @@ export function QuestionView({
     } catch (error) {
       setAdoptError(describeGradingError(error));
     }
+  }
+
+  function renderAnswerCard(row: (typeof allAnswers)[number], active: boolean, onActivate: () => void) {
+    if (!item) return null;
+    return (
+      <AnswerCard
+        key={row.submissionId}
+        cardKey={row.submissionId}
+        studentName={row.student.name}
+        heading={
+          <>
+            <b>{row.student.name}</b>
+            <span className="muted">{row.student.studentNo}</span>
+          </>
+        }
+        answer={row.answer}
+        score={row.score}
+        submitted={isSubmittedStatus(row.status)}
+        maxScore={item.maxScore}
+        active={active}
+        busy={actions.isBusy(row.submissionId, item.questionId)}
+        locked={closed}
+        error={actions.errorOf(row.submissionId, item.questionId)}
+        onActivate={onActivate}
+        onAdopt={() => void actions.adopt(row.submissionId, item.questionId)}
+        onSetScore={(score, comment) => void actions.setScore(row.submissionId, item.questionId, score, comment)}
+        objective={objective ? { choiceKeys: row.answer.choiceKeys, correctAnswer: item.snapshot.answer } : null}
+        renderCommentTools={renderCommentTools}
+      />
+    );
   }
 
   function renderRailItem(candidate: AssignmentItem) {
@@ -258,35 +297,43 @@ export function QuestionView({
           {data === undefined ? (
             <SkeletonRows rows={3} variant="question" label="正在加载作答" />
           ) : visible.length === 0 ? (
-            <EmptyState title={filter === "pending" ? "这道题没有待复核的作答" : "还没有已提交的作答"} />
+            <EmptyState
+              title={
+                filter === "pending"
+                  ? "这道题没有待复核的作答"
+                  : answers.length === 0 && doneAnswers.length > 0
+                    ? "已交的作答都已发布，可在下方「已批改」里复查"
+                    : "还没有已提交的作答"
+              }
+            />
           ) : (
-            visible.map((row, index) => (
-              <AnswerCard
-                key={row.submissionId}
-                cardKey={row.submissionId}
-                studentName={row.student.name}
-                heading={
-                  <>
-                    <b>{row.student.name}</b>
-                    <span className="muted">{row.student.studentNo}</span>
-                  </>
-                }
-                answer={row.answer}
-                score={row.score}
-                submitted={isSubmittedStatus(row.status)}
-                maxScore={item.maxScore}
-                active={index === clampedIndex}
-                busy={actions.isBusy(row.submissionId, item.questionId)}
-                locked={closed}
-                error={actions.errorOf(row.submissionId, item.questionId)}
-                onActivate={() => setActiveIndex(index)}
-                onAdopt={() => void actions.adopt(row.submissionId, item.questionId)}
-                onSetScore={(score, comment) => void actions.setScore(row.submissionId, item.questionId, score, comment)}
-                objective={objective ? { choiceKeys: row.answer.choiceKeys, correctAnswer: item.snapshot.answer } : null}
-                renderCommentTools={renderCommentTools}
-              />
-            ))
+            visible.map((row, index) => renderAnswerCard(row, index === clampedIndex, () => setActiveIndex(index)))
           )}
+          {data !== undefined && doneAnswers.length > 0 ? (
+            <div className="grading-answer-group" data-group="done">
+              <button
+                type="button"
+                className="grading-objective-toggle"
+                aria-expanded={doneOpen}
+                aria-controls="grading-answer-done-list"
+                onClick={() => setDoneOpen((open) => !open)}
+              >
+                <ChevronRight size={14} className={doneOpen ? "chev is-open" : "chev"} aria-hidden="true" />
+                已批改 <span className="muted">{doneAnswers.length}</span>
+              </button>
+              <Collapse open={doneOpen} id="grading-answer-done-list">
+                <div className="grading-answer-grid">{doneAnswers.map((row) => renderAnswerCard(row, false, () => undefined))}</div>
+              </Collapse>
+            </div>
+          ) : null}
+          {data !== undefined && unsubmittedAnswers.length > 0 ? (
+            <div className="grading-answer-group" data-group="unsubmitted">
+              <p className="grading-answer-group-title">
+                未提交 <span className="muted">{unsubmittedAnswers.length}</span>
+              </p>
+              <div className="grading-answer-grid">{unsubmittedAnswers.map((row) => renderAnswerCard(row, false, () => undefined))}</div>
+            </div>
+          ) : null}
         </div>
       </section>
 
