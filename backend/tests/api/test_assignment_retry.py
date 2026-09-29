@@ -383,6 +383,7 @@ async def test_swap_avoids_questions_seen_in_earlier_attempts(
     seeded_student: SeededStudent,
     seeded_class: TeachingClass,
     pool: PracticePool,
+    mint_token: MintTokenFn,
 ) -> None:
     from decimal import Decimal
 
@@ -402,6 +403,10 @@ async def test_swap_avoids_questions_seen_in_earlier_attempts(
         done = await _answers(client, seeded_student.token, body["id"], {seen[-1]: {"choiceKeys": ["A"]}})
         assert done.status_code == 200
     assert seen[0] != seen[1]  # 池里有两个可换的题，第二次优先换没见过的
+
+    # 教师端每题正确率按原题位置汇总：两次都是换题
+    stats = await client.get(f"/assignments/{hw.assignment_id}/retries/questions", headers=auth(mint_token()))
+    assert [(x["position"], x["attempted"], x["swapped"]) for x in stats.json()] == [(0, 2, 2)]
 
 
 # ── 老师的设置与只读视图 ─────────────────────────────────────────────────────
