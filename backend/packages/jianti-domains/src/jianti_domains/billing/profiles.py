@@ -27,6 +27,8 @@ class ProfileCandidate:
     scope: ModelProfileScope
     enabled: bool
     is_multimodal: bool
+    #: 个人配置的主人（``model_profiles.created_by``）。只有 ``personal_fallback_owner_id`` 兜底时才看它。
+    owner_id: UUID | None = None
 
 
 def select_profile(
@@ -35,6 +37,7 @@ def select_profile(
     requested_id: UUID | None,
     tenant_default_id: UUID | None,
     requires_vision: bool = False,
+    personal_fallback_owner_id: UUID | None = None,
 ) -> ProfileCandidate:
     """07 §3.1 的三级优先序。
 
@@ -63,6 +66,17 @@ def select_profile(
     # 10c 之前教师能把全校默认指向自己的个人配置，存量数据里可能还有这种行——忽略它。
     if default is not None and default.scope is not ModelProfileScope.PERSONAL:
         return default
+
+    # 13 阶段真实栈验收：批改由 worker 发起、没有「当前用户选的模型」，而很多学校的老师只配了自己的
+    # 个人模型（自带 Key）——此前这里直接跳到平台池，找不到就 model_not_configured。调用方给出「替谁
+    # 发起的」（布置作业的老师）时，用这个人自己的个人配置兜底；别人的个人配置永远不会被选中。
+    # 顺序：全校默认（上面）> 本人个人配置 > 平台池。
+    # 多条时取候选列表里的第一条（visible_profiles 按建立先后排）。
+    if personal_fallback_owner_id is not None:
+        for candidate in eligible:
+            is_mine = candidate.owner_id == personal_fallback_owner_id
+            if candidate.scope is ModelProfileScope.PERSONAL and is_mine:
+                return candidate
 
     for candidate in eligible:
         if candidate.scope is ModelProfileScope.PLATFORM:

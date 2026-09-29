@@ -85,16 +85,26 @@ async def resolve_profile(
     tenant_id: UUID,
     requested_id: UUID | None = None,
     requires_vision: bool = False,
+    personal_fallback_owner_id: UUID | None = None,
 ) -> ResolvedModelProfile:
     """07 §3.1：请求显式指定 → 租户默认设置 → 平台池默认，然后解密。
 
     ``select_profile()``（纯函数，``jianti_domains.billing.profiles``）负责三级优先序
     与"存在但停用/不支持图片"这几种拒绝理由；这里只负责把 ORM 行翻译成
     ``ProfileCandidate``、把选中结果翻回完整行、解密。
+
+    ``personal_fallback_owner_id``：替谁发起的调用（批改 worker 传布置作业的老师）。全校默认之后、平台池
+    之前，用这个人自己的个人配置兜底（13 阶段：只配了个人模型的学校，批改之前永远找不到模型）。
     """
     rows = await visible_profiles(session, tenant_id)
     candidates = [
-        ProfileCandidate(id=row.id, scope=row.scope, enabled=row.enabled, is_multimodal=row.is_multimodal)
+        ProfileCandidate(
+            id=row.id,
+            scope=row.scope,
+            enabled=row.enabled,
+            is_multimodal=row.is_multimodal,
+            owner_id=row.created_by,
+        )
         for row in rows
     ]
     default_id = await tenant_default_profile_id(session, tenant_id)
@@ -103,6 +113,7 @@ async def resolve_profile(
         requested_id=requested_id,
         tenant_default_id=default_id,
         requires_vision=requires_vision,
+        personal_fallback_owner_id=personal_fallback_owner_id,
     )
     row = next(r for r in rows if r.id == chosen.id)
     return resolved_profile_from_row(row)

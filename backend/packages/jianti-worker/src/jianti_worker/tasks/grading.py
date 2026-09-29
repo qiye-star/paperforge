@@ -199,8 +199,13 @@ async def _build_model(
     用量归到「这份作业是谁布置的」最贴近「谁发起了这次批改」。
     """
     async with session_scope() as session:
+        # 老师只配了个人模型（自带 Key）时，用布置作业的老师自己的配置兜底（见 resolve_profile）。
         profile = await resolve_profile(
-            session, tenant_id=tenant_id, requested_id=requested_profile_id, requires_vision=requires_vision
+            session,
+            tenant_id=tenant_id,
+            requested_id=requested_profile_id,
+            requires_vision=requires_vision,
+            personal_fallback_owner_id=user_id,
         )
     ctx = TenantContext(tenant_id=tenant_id, role=Role.TEACHER, user_id=user_id)
     metered = MeteredModel(
