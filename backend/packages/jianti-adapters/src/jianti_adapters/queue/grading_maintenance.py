@@ -209,7 +209,8 @@ async def promote_due_grading_runs(session: AsyncSession, *, now: datetime, batc
 # ── select_dispatchable_grading_runs ─────────────────────────────────
 
 #: 与 08 ``_SELECT_DISPATCHABLE_SQL`` 同形：容量 = ``clamp(grading_concurrency ?? 默认, 1, 100)``
-#: 减去 running 且租约有效的行数；暂停租户整个从 ``capacity`` 里消失。没有 ``priority``——每个
+#: 减去 running 且租约有效的行数；暂停租户、停用 / 软删除的租户（终审 I3：否则它们的 queued 行被 worker 入口
+#: 短路后原样留下，一跳接一跳地占满 limit）整个从 ``capacity`` 里消失。没有 ``priority``——每个
 #: 租户内、以及跨租户的截断都按 ``queued_at, id``（``id`` 兜底同一时刻入队的运行，让结果稳定）。
 #: 1/100 的钳位是结构性不变量（与 ``ck_tenant_settings_grading_concurrency_range`` 逐字一致），
 #: 直接写字面量。
@@ -235,9 +236,12 @@ _SELECT_DISPATCHABLE_SQL = text(
                  - COALESCE(ac.active_count, 0)
                ) AS headroom
           FROM queued_tenants AS qt
+          JOIN tenants AS t ON t.id = qt.tenant_id
           LEFT JOIN tenant_settings AS ts ON ts.tenant_id = qt.tenant_id
           LEFT JOIN active_counts AS ac ON ac.tenant_id = qt.tenant_id
          WHERE NOT COALESCE(ts.grading_paused, FALSE)
+           AND t.status = 'active'
+           AND t.deleted_at IS NULL
     ),
     ranked AS (
         SELECT r.tenant_id, r.id, r.queued_at,

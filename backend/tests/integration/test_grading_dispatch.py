@@ -314,6 +314,20 @@ async def test_select_dispatchable_excludes_grading_paused_tenant_only(db_sessio
     assert candidates == [(extraction_paused.id, open_run.run.id)]
 
 
+async def test_select_dispatchable_excludes_disabled_and_soft_deleted_tenants(db_session, seed) -> None:
+    """终审 I3：停用 / 软删除租户的 queued 批改运行不进候选，不占 limit。"""
+    disabled = await seed.tenant(kind="school", status="disabled")
+    deleted = await seed.tenant(kind="school", deleted_at=T0 - timedelta(days=1))
+    serving = await seed.tenant(kind="school")
+    await grading_run(db_session, disabled, queued_at=T0 - timedelta(minutes=10))
+    await grading_run(db_session, deleted, queued_at=T0 - timedelta(minutes=10))
+    open_run = await grading_run(db_session, serving, queued_at=T0)
+
+    candidates = await select_dispatchable_grading_runs(db_session, now=T0, limit=1)
+
+    assert candidates == [(serving.id, open_run.run.id)]
+
+
 async def test_select_dispatchable_respects_headroom(db_session, seed) -> None:
     tenant = await seed.tenant(kind="school")
     await seed.tenant_settings(tenant, grading_concurrency=2)

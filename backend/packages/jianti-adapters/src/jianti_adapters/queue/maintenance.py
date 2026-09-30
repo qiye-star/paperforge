@@ -297,9 +297,12 @@ _SELECT_DISPATCHABLE_SQL = text(
                  - COALESCE(ac.active_count, 0)
                ) AS headroom
           FROM queued_tenants AS qt
+          JOIN tenants AS t ON t.id = qt.tenant_id
           LEFT JOIN tenant_settings AS ts ON ts.tenant_id = qt.tenant_id
           LEFT JOIN active_counts AS ac ON ac.tenant_id = qt.tenant_id
          WHERE NOT COALESCE(ts.extraction_paused, FALSE)
+           AND t.status = 'active'
+           AND t.deleted_at IS NULL
     ),
     ranked AS (
         SELECT j.tenant_id, j.document_id, j.priority, j.queued_at,
@@ -331,7 +334,9 @@ async def select_dispatchable(
     减去该租户当前 ``processing`` 且 ``lease_expires_at > now`` 的任务数（过期未回收的
     租约不占容量——与 ``lease.py::claim_job`` 的容量子查询口径逐字一致）；暂停的租户
     容量视为 0（``capacity`` CTE 的 ``WHERE NOT ... extraction_paused`` 直接让它们从候选
-    集里消失，等价于容量 0）。在每个租户的容量内，按 ``priority DESC, queued_at ASC``
+    集里消失，等价于容量 0）。停用 / 软删除的租户同样整个消失（终审 I3，阶段 14）：worker 入口的
+    ``tenant_guard`` 不领租约直接返回、任务行留在 ``queued``，若仍被选中，它们按最老优先会一跳接一跳地
+    占满 fanout 预算，饿死正常租户。在每个租户的容量内，按 ``priority DESC, queued_at ASC``
     取 ``queued`` 任务。
 
     ``fanout`` 限定的是**一次调度心跳总共发出多少个信号**，不是租户之间的公平性——

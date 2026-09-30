@@ -280,6 +280,27 @@ async def test_select_dispatchable_excludes_paused_tenant(db_session, seed) -> N
     assert candidates == []
 
 
+async def test_select_dispatchable_excludes_disabled_and_soft_deleted_tenants(db_session, seed) -> None:
+    """终审 I3：停用 / 软删除租户的 queued 任务不进候选——worker 入口会短路、任务行原样留下，若被选中，
+    它们（按最老优先）一跳接一跳地占满 fanout，正常租户的识题就停了。"""
+    disabled = await seed.tenant(status="disabled")
+    deleted = await seed.tenant(deleted_at=T0 - timedelta(days=1))
+    serving = await seed.tenant()
+    for tenant in (disabled, deleted, serving):
+        await seed.tenant_settings(tenant, extraction_concurrency=5)
+    await seed.document_job(
+        await seed.document(disabled.id), status="queued", queued_at=T0 - timedelta(minutes=10)
+    )
+    await seed.document_job(
+        await seed.document(deleted.id), status="queued", queued_at=T0 - timedelta(minutes=10)
+    )
+    serving_job = await seed.document_job(await seed.document(serving.id), status="queued", queued_at=T0)
+
+    candidates = await select_dispatchable(db_session, now=T0, fanout=1)
+
+    assert [c.document_id for c in candidates] == [serving_job.document_id]
+
+
 async def test_select_dispatchable_excludes_expired_lease_from_active_count(db_session, seed) -> None:
     tenant = await seed.tenant()
     await seed.tenant_settings(tenant, extraction_concurrency=1)
