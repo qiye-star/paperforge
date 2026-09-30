@@ -291,7 +291,9 @@ async def copy_paper_endpoint(
     ctx: Annotated[TenantContext, Depends(require(Action.PAPER_CREATE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> PaperSummaryOut:
-    """设置与条目原样复制，条目不做题库可用性校验——复制的是快照（R23）。标题超过 120 字时先截原标题。"""
+    """设置与条目原样复制（R23）。标题超过 120 字时先截原标题。条目里有此刻对调用方不可见的题
+    （已下架的公共题、已取消共享的同校题）→ 422 ``paper_question_unavailable``（终审 M2，R5：新卷里的题
+    都是新加入）。"""
     paper = await copy_paper(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, paper_id=paper_id)
     return summary_out(await summarize(session, tenant_id=ctx.tenant_id, paper=paper))
 

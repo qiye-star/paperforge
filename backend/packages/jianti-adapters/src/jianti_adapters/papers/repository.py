@@ -334,9 +334,31 @@ def copy_title(title: str) -> str:
 async def copy_paper(
     session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, paper_id: UUID
 ) -> Paper:
-    """复制一份（R23）：同文件夹，设置与条目原样复制（快照，不做可用性校验）。"""
+    """复制一份（R23）：同文件夹，设置与条目原样复制（快照，不做题库卡片 / 入库状态校验）。
+
+    终审 M2（R5「只有**新加入**要过可见性」）：副本是一份新卷，里面的每道题对调用方都是新加入——已下架的平台
+    公共题、已取消共享的同校题不能借复制带进新卷（否则 ``files_acl`` 会按「已被引用」继续放行它们的图）。
+    有任何一道此刻对调用方不可见 → ``PaperQuestionUnavailableError(extra={"questionIds": [...]})``（与保存试卷
+    同一个 422），按条目顺序列出，不建副本。原卷不受影响，照常打开 / 打印。
+    """
     record = await load_paper(session, tenant_id=tenant_id, paper_id=paper_id)
     source = record.paper
+    if record.items:
+        item_ids = list(dict.fromkeys(item.question_id for item in record.items))
+        visible = set(
+            (
+                await session.execute(
+                    select(Question.id).where(
+                        Question.id.in_(item_ids), question_visible_condition(tenant_id, user_id)
+                    )
+                )
+            ).scalars()
+        )
+        unavailable = [question_id for question_id in item_ids if question_id not in visible]
+        if unavailable:
+            raise PaperQuestionUnavailableError(
+                question_ids=[str(question_id) for question_id in unavailable]
+            )
     paper = Paper(
         tenant_id=tenant_id,
         title=copy_title(source.title),

@@ -422,6 +422,30 @@ async def test_taken_down_public_question_stays_readable_in_existing_papers(
     assert str(vis_env.platform_public) not in (await _overview_ids(client, token_c))[0]
 
 
+async def test_copying_a_paper_does_not_carry_a_taken_down_public_question(
+    client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv, session_factory: SessionFactory
+) -> None:
+    """终审 M2（R5）：副本是新卷，已下架的公共题不能借复制带进去——422 ``paper_question_unavailable``，
+    不建副本。"""
+    token_c = mint_token(sub=vis_env.teacher_c)
+    created = await client.post(
+        "/papers", json=_paper_body([vis_env.platform_public]), headers=_auth(token_c)
+    )
+    assert created.status_code == 201, created.text
+    paper_id = created.json()["id"]
+
+    # 公开时照常能复制。
+    assert (await client.post(f"/papers/{paper_id}/copy", headers=_auth(token_c))).status_code == 201
+
+    await _set_visibility(session_factory, vis_env.platform_public, QuestionVisibility.PRIVATE)
+    copied = await client.post(f"/papers/{paper_id}/copy", headers=_auth(token_c))
+    assert copied.status_code == 422, copied.text
+    assert copied.json()["code"] == "paper_question_unavailable"
+    assert copied.json()["extra"]["questionIds"] == [str(vis_env.platform_public)]
+    # 原卷照常能开。
+    assert (await client.get(f"/papers/{paper_id}", headers=_auth(token_c))).status_code == 200
+
+
 async def test_school_admin_still_has_no_question_search(
     client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv, seeded_school_admin: User
 ) -> None:
