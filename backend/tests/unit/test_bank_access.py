@@ -55,3 +55,10 @@ def test_other_roles_are_always_denied() -> None:
     for role in (Role.PLATFORM_ADMIN, Role.STUDENT):
         ctx = _ctx(role, uuid4())
         assert can_delete_question(ctx, created_by=ctx.user_id, visibility=QuestionVisibility.SCHOOL) is False
+
+
+def test_public_questions_are_never_deletable_by_tenants() -> None:
+    """阶段 14 D1：平台公共题只能下架，任何租户角色都删不了——即使「创建者」恰好对得上。"""
+    for role in (Role.TEACHER, Role.SCHOOL_ADMIN):
+        ctx = _ctx(role, uuid4())
+        assert can_delete_question(ctx, created_by=ctx.user_id, visibility=QuestionVisibility.PUBLIC) is False

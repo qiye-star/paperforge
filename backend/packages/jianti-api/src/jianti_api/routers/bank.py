@@ -125,6 +125,9 @@ class BankOverviewParams(CamelModel):
     textbook: str | None = None
     folder_id: UUID | Literal["unfiled"] | None = None
     answer_status: AnswerStatus | None = None
+    #: 来源范围：``mine`` 我的 / ``school`` 本校校本库 / ``public`` 平台公共题库 / ``all`` 全部可见（默认）。
+    #: 只收窄列表，统计与聚合不看它。
+    scope: Literal["all", "mine", "school", "public"] = "all"
     page: int = Field(1, ge=1)
     page_size: int = Field(30, ge=1, le=100)
 
@@ -194,6 +197,7 @@ async def get_bank_overview(
         answer_status=params.answer_status,
         page=params.page,
         page_size=params.page_size,
+        visibility_scope=params.scope,
     )
     rows, total = await search_cards(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, query=query)
     items = await build_bank_questions(

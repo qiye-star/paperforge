@@ -165,3 +165,12 @@ _BIZ_BLOCKED_REQUESTS.append(("GET", "/platform/tag-catalog"))  # 阶段 14 D2
 _BIZ_BLOCKED_REQUESTS.append(("POST", "/platform/tag-catalog"))
 _BIZ_BLOCKED_REQUESTS.append(("PATCH", f"/platform/tag-catalog/{uuid4()}"))
 _BIZ_BLOCKED_REQUESTS.append(("DELETE", f"/platform/tag-catalog/{uuid4()}"))
+_BIZ_BLOCKED_REQUESTS += [  # 阶段 14 D1：平台公共题库
+    ("GET", "/platform/school-questions"),
+    ("POST", "/platform/public-questions/adopt"),
+    ("GET", "/platform/public-questions"),
+    ("GET", f"/platform/public-questions/{uuid4()}"),
+    ("PATCH", f"/platform/public-questions/{uuid4()}"),
+    ("POST", f"/platform/public-questions/{uuid4()}/takedown"),
+    ("POST", f"/platform/public-questions/{uuid4()}/republish"),
+]

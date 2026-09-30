@@ -34,10 +34,10 @@ join ``documents``。
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Final
+from typing import Final, Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, exists, false, or_, select
+from sqlalchemy import ColumnElement, and_, exists, false, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -88,6 +88,29 @@ def question_visible_condition(
         and_(question.tenant_id == tenant_id, question.visibility == QuestionVisibility.SCHOOL),
         and_(question.tenant_id == PLATFORM_TENANT_ID, question.visibility == PUBLIC_VISIBILITY),
     )
+
+
+#: 题库检索的来源范围（docs/plan/14 D1）：``all`` = 单一谓词的全部三支（默认，与 A5 相同）；其余各取一支。
+BankVisibilityScope = Literal["all", "mine", "school", "public"]
+
+
+def visibility_scope_condition(
+    scope: BankVisibilityScope, tenant_id: UUID, user_id: UUID | None, question: QuestionEntity = Question
+) -> ColumnElement[bool]:
+    """把 ``question_visible_condition`` 收窄到其中一支（调用方另外叠加完整谓词，这里只做收窄）。
+
+    - ``mine``：本租户、有效创建者是调用方（含已共享到校本 / 被采纳的自己的题）；
+    - ``school``：本租户 ``school``（含自己共享的）；
+    - ``public``：平台 ``public``；
+    - ``all``：不收窄。
+    """
+    if scope == "mine":
+        return and_(question.tenant_id == tenant_id, created_by_condition(user_id, question))
+    if scope == "school":
+        return and_(question.tenant_id == tenant_id, question.visibility == QuestionVisibility.SCHOOL)
+    if scope == "public":
+        return and_(question.tenant_id == PLATFORM_TENANT_ID, question.visibility == PUBLIC_VISIBILITY)
+    return true()
 
 
 def shared_visible_condition(tenant_id: UUID, question: QuestionEntity = Question) -> ColumnElement[bool]:
@@ -194,12 +217,14 @@ async def visible_question_ids(
 
 __all__ = [
     "PUBLIC_VISIBILITY",
+    "BankVisibilityScope",
     "created_by_condition",
     "get_visible_question",
     "question_visible_condition",
     "readable_tenant_ids",
     "referenced_by_tenant_condition",
     "shared_visible_condition",
+    "visibility_scope_condition",
     "visible_card_condition",
     "visible_question_ids",
 ]

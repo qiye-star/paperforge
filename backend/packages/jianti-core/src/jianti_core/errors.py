@@ -951,3 +951,9 @@ class TagParentInvalidError(ValidationError):
 
     code = "tag_parent_invalid"
     default_message = "上级标签不合法"
+# ── 阶段 14 D1：平台公共题库 ──────────────────────────────────────────
+class AdoptAssetMissingError(ConflictError):
+    """采纳时源题的某张题图 / 材料图在对象存储里找不到，整道题不采纳（已复制的对象清掉）。
+    ``extra.key`` 是缺失的源对象 key。"""
+    code = "adopt_asset_missing"
+    default_message = "源题的图片文件缺失，无法采纳"

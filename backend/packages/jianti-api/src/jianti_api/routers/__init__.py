@@ -94,6 +94,7 @@ from jianti_api.routers import (
     platform_health,
     platform_models_extra,
     platform_tag_catalog,
+    platform_public_bank,
     platform_tenants,
     platform_users,
     question_folders,
@@ -189,6 +190,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 14 阶段 D2：标签目录（运营 /platform/tag-catalog、校管 /school/tag-catalog）。
     platform_tag_catalog.router,
     school_tag_catalog.router,
+    # 14 阶段 D1：运营端平台公共题库（/platform/school-questions、/platform/public-questions*）。
+    platform_public_bank.router,
 )
 
 __all__ = [
@@ -213,6 +216,7 @@ __all__ = [
     "platform_health",
     "platform_models_extra",
     "platform_tag_catalog",
+    "platform_public_bank",
     "platform_tenants",
     "question_folders",
     "question_visibility",

@@ -34,8 +34,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.question_groups import in_bank_condition, in_group_with_document
 from jianti_adapters.bank.visibility import (
+    BankVisibilityScope,
     question_visible_condition,
     readable_tenant_ids,
+    visibility_scope_condition,
     visible_card_condition,
 )
 from jianti_adapters.db.enums import AnswerStatus, DocumentStatus, QuestionStatus, QuestionType
@@ -98,6 +100,10 @@ class BankQuery:
     answer_status: AnswerStatus | None = None
     page: int = 1
     page_size: int = 30
+    #: 来源范围（docs/plan/14 D1）：``mine`` / ``school`` / ``public`` / ``all``（默认，A5 口径）。
+    #: 只收窄列表；
+    #: 统计与聚合（标签、来源、文件夹、分面）不看它。
+    visibility_scope: BankVisibilityScope = "all"
 
     @property
     def scope(self) -> BankScope:
@@ -303,7 +309,11 @@ async def search_cards(
     session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, query: BankQuery
 ) -> tuple[list[Question], int]:
     """一页卡片 + 命中总数（两条查询）。"""
-    where = [*_card_conditions(tenant_id, user_id), *_filter_conditions(query)]
+    where = [
+        *_card_conditions(tenant_id, user_id),
+        visibility_scope_condition(query.visibility_scope, tenant_id, user_id),
+        *_filter_conditions(query),
+    ]
     total = (
         await session.execute(_joined(select(func.count()).select_from(Question)).where(*where))
     ).scalar_one()
