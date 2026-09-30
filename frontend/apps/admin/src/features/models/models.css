@@ -71,3 +71,8 @@
 @media (max-width: 650px) {
   .reprice-range { grid-template-columns: 1fr; }
 }
+
+/* 校级自带 Key（14 Wave C / FC3）：全校默认模型条。 */
+.byok-default-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 18px; }
+.byok-default-bar strong { display: block; color: var(--text); font-size: 14px; font-weight: 600; }
+.byok-default-bar small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; line-height: 1.6; }

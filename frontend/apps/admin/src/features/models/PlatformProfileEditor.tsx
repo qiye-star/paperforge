@@ -7,21 +7,18 @@
  * 「获取模型列表」在没填新 Key 时走已保存的 Key（`{ profileId }`，服务端只认已保存的地址，所以改了地址就得先填 Key）。
  *
  * API Key 只活在这个组件的 state 里：不进 query key、不打日志，保存成功后立即清掉。
+ *
+ * 表单（`ModelProfileForm`）两边完全一致，请求经 `editorApi.ts` 的端口转发：`PlatformProfileEditor` 走运营模型池（`/platform/*`），
+ * `TenantProfileEditor` 走学校管理员的校级自带 Key（`/models*`，创建时 scope 固定 tenant）。
  */
 import { useEffect, useId, useReducer, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, Plus, RefreshCw, Save, ShieldCheck, X } from "lucide-react";
 
 import { ModelPicker, PriceFields, ProviderAvatar, Select, TemplatePicker } from "@jianti/ui";
 import { TIMEOUT_MAX_SECONDS, TIMEOUT_MIN_SECONDS } from "@jianti/domain";
-import {
-  useCreatePlatformModelProfile,
-  useDiscoverPlatformModels,
-  useUpdatePlatformModelProfile,
-  type DiscoverModelsResult,
-  type ModelPreset,
-  type ModelProfile,
-  type ModelProtocol,
-} from "@jianti/api-client";
+import type { DiscoverModelsResult, ModelPreset, ModelProfile, ModelProtocol } from "@jianti/api-client";
+
+import { usePlatformEditorApi, useTenantEditorApi, type EditorApi, type EditorScope } from "./editorApi";
 
 import {
   buildCreatePayload,
@@ -47,17 +44,19 @@ export interface PlatformProfileEditorProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function PlatformProfileEditor({
+function ModelProfileForm({
   profile,
   presets,
   presetsLoading,
   presetsError,
   usdToCnyRate,
   catalogFetchedAt,
+  api,
+  scope,
   onCancel,
   onSaved,
   onDirtyChange,
-}: PlatformProfileEditorProps) {
+}: PlatformProfileEditorProps & { api: EditorApi; scope: EditorScope }) {
   const isEdit = profile !== null;
   const [state, dispatch] = useReducer(editorReducer, null, () =>
     profile
@@ -78,15 +77,13 @@ export function PlatformProfileEditor({
   const [pickerOpen, setPickerOpen] = useState(true);
   const headingId = useId();
 
-  const discover = useDiscoverPlatformModels();
-  const create = useCreatePlatformModelProfile();
-  const update = useUpdatePlatformModelProfile();
+  const noun = scope === "tenant" ? "自带模型" : "平台模型";
 
   const preset = presets.find((item) => item.id === state.presetId) ?? null;
   const needsKeyInput = isEdit ? (preset?.requiresApiKey ?? true) : state.requiresApiKey;
   const showDetails = isEdit || state.presetId !== null;
-  const discovering = discover.isPending;
-  const saving = create.isPending || update.isPending;
+  const discovering = api.discovering;
+  const saving = api.saving;
 
   function clearFieldError(...fields: (keyof EditorErrors)[]) {
     setFieldErrors((current) => {
@@ -139,14 +136,14 @@ export function PlatformProfileEditor({
         setDiscoveryError("你改了 Base URL：请先填写这个地址对应的 API Key，或先保存修改，再获取模型列表。");
         return;
       }
-      discover.mutate({ profileId: profile.id }, callbacks);
+      api.discoverStored(profile.id, callbacks);
       return;
     }
     if (!profile && needsKeyInput && !apiKey) {
       setFieldErrors((current) => ({ ...current, apiKey: "请先填写 API Key" }));
       return;
     }
-    discover.mutate(
+    api.discoverWithKey(
       { presetId: state.presetId, provider: state.provider, baseUrl, apiKey: apiKey || null },
       callbacks,
     );
@@ -166,7 +163,7 @@ export function PlatformProfileEditor({
         return;
       }
       setFieldErrors({});
-      create.mutate(built.payload, {
+      api.create(built.payload, {
         onSuccess: (saved) => {
           dispatch({ type: "clearApiKey" });
           onSaved(saved, "create");
@@ -187,21 +184,18 @@ export function PlatformProfileEditor({
       setNotice("没有需要保存的修改。");
       return;
     }
-    update.mutate(
-      { id: profile.id, body: built.payload },
-      {
-        onSuccess: (saved) => {
-          dispatch({ type: "clearApiKey" });
-          onSaved(saved, "edit");
-        },
-        onError,
+    api.update(profile.id, built.payload, {
+      onSuccess: (saved) => {
+        dispatch({ type: "clearApiKey" });
+        onSaved(saved, "edit");
       },
-    );
+      onError,
+    });
   }
 
   return (
     <form
-      id="platform-model-editor"
+      id={scope === "tenant" ? "tenant-model-editor" : "platform-model-editor"}
       className="card model-editor model-wizard"
       aria-labelledby={headingId}
       noValidate
@@ -209,7 +203,7 @@ export function PlatformProfileEditor({
     >
       <div className="model-editor-head">
         <div>
-          <h3 id={headingId}>{profile ? `编辑 ${profile.displayName}` : "添加平台模型"}</h3>
+          <h3 id={headingId}>{profile ? `编辑 ${profile.displayName}` : `添加${noun}`}</h3>
           <p>
             {profile
               ? "API Key 留空则保持原密钥；修改连接信息后建议重新测试连接。"
@@ -384,7 +378,7 @@ export function PlatformProfileEditor({
                   name="displayName"
                   value={state.displayName}
                   maxLength={200}
-                  placeholder="例如：平台识题模型"
+                  placeholder={scope === "tenant" ? "例如：学校识题模型" : "例如：平台识题模型"}
                   aria-invalid={fieldErrors.displayName ? true : undefined}
                   onChange={(event) => {
                     dispatch({ type: "setDisplayName", value: event.target.value });
@@ -445,7 +439,10 @@ export function PlatformProfileEditor({
 
           <p className="security-note">
             <ShieldCheck size={14} />
-            API Key 使用 AES-GCM 加密保存，接口只回传掩码、不回传明文。参考价仅用于估算费用；已产生的历史用量不会自动改价，需要时用「重算历史用量」。
+            API Key 使用 AES-GCM 加密保存，接口只回传掩码、不回传明文。
+            {scope === "tenant"
+              ? "参考价仅用于估算费用；只对之后产生的调用生效。"
+              : "参考价仅用于估算费用；已产生的历史用量不会自动改价，需要时用「重算历史用量」。"}
           </p>
           {formError && (
             <p className="form-error" role="alert">
@@ -461,4 +458,16 @@ export function PlatformProfileEditor({
       )}
     </form>
   );
+}
+
+/** 运营模型池的编辑器（`/platform/*`）。 */
+export function PlatformProfileEditor(props: PlatformProfileEditorProps) {
+  const api = usePlatformEditorApi();
+  return <ModelProfileForm {...props} api={api} scope="platform" />;
+}
+
+/** 校级自带 Key 的编辑器（`/models*`，scope 固定 tenant；只有学校管理员会打开）。 */
+export function TenantProfileEditor(props: PlatformProfileEditorProps) {
+  const api = useTenantEditorApi();
+  return <ModelProfileForm {...props} api={api} scope="tenant" />;
 }

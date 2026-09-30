@@ -68,3 +68,6 @@ export * from "./platformUsers";
 export * from "./platformBilling";
 // 14-FB2：运营端模型池。
 export * from "./platformModels";
+// 14 Wave C（FC3）：校本题库与学校报表。
+export * from "./schoolBank";
+export * from "./schoolReports";

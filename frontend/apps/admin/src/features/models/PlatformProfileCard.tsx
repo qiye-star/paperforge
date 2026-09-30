@@ -5,6 +5,8 @@
  * - 最近一次连接测试用 `StatusMark` 表示：成功 = 绿勾，失败 = 琥珀感叹号（**不是朱红**：连接失败是运营可自行
  *   排查的系统提示，红圈只留给「需要人立即处理」的事），从未测试 = 空圈。
  * - 价格摘要一行；卡片本身不做数据请求，操作全部经回调交给页面。
+ * - 校级自带 Key 页（`ByokPage`）复用这张卡：不传 `onReprice` 就不显示「重算历史用量」（那是运营才有的动作），
+ *   `isDefault` / `defaultLabel` / `setDefaultLabel` 换成「全校默认」的说法（租户默认来自列表的 `defaultProfileId`）。
  */
 import { LoaderCircle, Pencil, RotateCcw, Star, Trash2, Wifi } from "lucide-react";
 
@@ -33,8 +35,13 @@ interface PlatformProfileCardProps {
   onEdit: () => void;
   onToggleEnabled: () => void;
   onSetDefault: () => void;
-  onReprice: () => void;
+  /** 不传则不显示「重算历史用量」。 */
+  onReprice?: () => void;
   onDelete: () => void;
+  /** 缺省取 `profile.isDefault`（平台池）；校级页用列表的 `defaultProfileId` 判断后传入。 */
+  isDefault?: boolean;
+  defaultLabel?: string;
+  setDefaultLabel?: string;
 }
 
 function lastTestMark(profile: Pick<ModelProfile, "lastTestedAt" | "lastTestStatus">): {
@@ -60,7 +67,11 @@ export function PlatformProfileCard({
   onSetDefault,
   onReprice,
   onDelete,
+  isDefault: isDefaultProp,
+  defaultLabel = "默认",
+  setDefaultLabel = "设为默认",
 }: PlatformProfileCardProps) {
+  const isDefault = isDefaultProp ?? profile.isDefault;
   const mark = lastTestMark(profile);
   const classes = ["model-profile-card", "pool-card", editing ? "editing" : "", profile.enabled ? "" : "disabled"]
     .filter(Boolean)
@@ -74,7 +85,7 @@ export function PlatformProfileCard({
           <div className="model-profile-copy">
             <div>
               <strong>{profile.displayName}</strong>
-              {profile.isDefault && <span className="pill green pool-default-pill">默认</span>}
+              {isDefault && <span className="pill green pool-default-pill">{defaultLabel}</span>}
             </div>
             <p>{profile.model}</p>
             <small>
@@ -125,7 +136,7 @@ export function PlatformProfileCard({
             {busyAction === "test" ? <LoaderCircle className="spin" size={13} /> : <Wifi size={13} />}
             测试连接
           </button>
-          {!profile.isDefault && (
+          {!isDefault && (
             <button
               className="btn btn-small"
               type="button"
@@ -134,17 +145,19 @@ export function PlatformProfileCard({
               onClick={onSetDefault}
             >
               {busyAction === "default" ? <LoaderCircle className="spin" size={13} /> : <Star size={13} />}
-              设为默认
+              {setDefaultLabel}
             </button>
           )}
           <button className="btn btn-small" type="button" disabled={anyBusy} onClick={onEdit}>
             <Pencil size={13} />
             编辑
           </button>
-          <button className="btn btn-small" type="button" disabled={anyBusy} onClick={onReprice}>
-            <RotateCcw size={13} />
-            重算历史用量
-          </button>
+          {onReprice && (
+            <button className="btn btn-small" type="button" disabled={anyBusy} onClick={onReprice}>
+              <RotateCcw size={13} />
+              重算历史用量
+            </button>
+          )}
           <button
             className="icon-danger"
             type="button"
