@@ -59,3 +59,5 @@ export * from "./practice";
 export * from "./commentTemplates";
 // 09c §7.9：题库就地编辑取一道题的完整字段。
 export * from "./questions";
+// docs/plan/14 Wave B（FB3）：运营配额与账单。
+export * from "./platformBilling";

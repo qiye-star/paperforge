@@ -1,0 +1,31 @@
+/* 14-FB3 用量与账单：只引用令牌（09b/09c）。 */
+.billing-page > * + * { margin-top: 16px; }
+.billing-page .usage-metrics { margin: 16px 0 0; }
+.billing-section { padding: 20px 22px; }
+.billing-section-head { margin-bottom: 14px; }
+.billing-section-head h2 { margin: 0 0 4px; font-family: inherit; font-size: 16px; }
+.billing-section-head p { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.55; }
+.billing-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.billing-model { display: grid; gap: 2px; }
+.billing-model small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-3); font-size: 12px; }
+.billing-model small em { font-style: normal; }
+.billing-model-deleted { color: var(--text-3); font-style: italic; }
+.billing-unpriced { color: var(--notice); font-weight: 600; }
+.billing-partial { display: block; margin-top: 2px; color: var(--notice); font-size: 12px; font-weight: 400; }
+
+.billing-chart-shell { display: grid; gap: 8px; }
+.billing-chart { width: 100%; min-width: 420px; }
+.billing-chart .recharts-surface { overflow: visible; }
+.billing-chart-empty { display: grid; justify-items: center; gap: 4px; padding: 28px 12px; color: var(--text-3); font-size: 12px; text-align: center; }
+.billing-chart-empty strong { color: var(--text-2); font-size: 13px; }
+.billing-chart-note { margin: 0; color: var(--notice); font-size: 12px; }
+.billing-tooltip { display: grid; gap: 4px; min-width: 160px; max-width: 260px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); font-size: 12px; }
+.billing-tooltip-head { color: var(--text-3); }
+.billing-tooltip small { color: var(--notice); }
+
+@media (max-width: 650px) {
+  .billing-section { padding: 14px; }
+  .billing-page .usage-metrics { grid-template-columns: 1fr 1fr; }
+  .billing-chart-shell { overflow-x: auto; }
+}

@@ -87,4 +87,9 @@ export const qk = {
   // 13 追加需求「评语模板」：按类别（逐题 / 总评）分条目缓存；不传 kind 是两类共用的前缀。
   commentTemplates: (kind?: CommentTemplateKind) =>
     kind ? (["commentTemplates", kind] as const) : (["commentTemplates"] as const),
+  // docs/plan/14 Wave B（FB3）：运营配额与账单。`platformQuotas()` 是列表 key 的公共前缀，改/删配额后整体失效。
+  platformQuotas: () => ["platform", "quotas"] as const,
+  platformQuotaList: (query: Record<string, unknown>) => ["platform", "quotas", "list", query] as const,
+  platformUsage: (month: string, tenantId?: string) => ["platform", "usage", month, tenantId ?? null] as const,
+  platformTenantOptions: () => ["platform", "tenant-options"] as const,
 } as const;
