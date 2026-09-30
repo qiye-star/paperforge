@@ -45,6 +45,7 @@ async def seeded_suggestions(
     async with session_factory() as session:
         document = Document(
             tenant_id=home,
+            created_by=seeded_teacher.user.id,
             name="标签样卷",
             mime_type="application/pdf",
             page_count=1,

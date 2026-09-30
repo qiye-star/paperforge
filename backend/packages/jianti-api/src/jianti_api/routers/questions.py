@@ -38,7 +38,12 @@ from jianti_adapters.bank.question_groups import (
     set_main,
 )
 from jianti_adapters.bank.search_repository import cards_for_ids, list_cards
-from jianti_adapters.bank.visibility import question_visible_condition, visible_card_condition
+from jianti_adapters.bank.visibility import (
+    get_visible_question,
+    question_visible_condition,
+    visible_card_condition,
+    visible_question_ids,
+)
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
@@ -157,6 +162,19 @@ class _QuestionRepository(TenantRepository[Question]):
     model = Question
 
 
+async def _writable_question(session: AsyncSession, ctx: TenantContext, question_id: UUID) -> Question | None:
+    """编辑 / 题图 / 合并 / 重识别等**写**路径取题：本租户 + 对调用方可见（A5b）。
+
+    同校别的老师的私人题与「不存在」同响应（调用方翻成 404）；平台公共题不属于本租户，不能就地编辑。
+    """
+    question = await get_visible_question(
+        session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, question_id=question_id
+    )
+    if question is None or question.tenant_id != ctx.tenant_id:
+        return None
+    return question
+
+
 _SORT_COLUMNS: dict[str, InstrumentedAttribute[Any]] = {
     "updatedAt": Question.updated_at,
     "createdAt": Question.created_at,
@@ -164,6 +182,21 @@ _SORT_COLUMNS: dict[str, InstrumentedAttribute[Any]] = {
     "id": Question.id,
 }
 _SORT_ALLOWED = frozenset(_SORT_COLUMNS) - {"id"}  # id 由 parse_sort 自动追加，不需要放进白名单
+
+
+async def _visible_own_tenant_ids(
+    session: AsyncSession, ctx: TenantContext, ids: Sequence[UUID]
+) -> frozenset[UUID]:
+    """``ids`` 里本租户且对调用方可见的题（A5b：批量写路径把不可见的按「不存在」处理 → 调用方整批 404）。"""
+    visible = await visible_question_ids(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, ids=ids)
+    if not visible:
+        return visible
+    own = (
+        await session.execute(
+            select(Question.id).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(list(visible)))
+        )
+    ).scalars()
+    return frozenset(own)
 
 
 class QuestionListParams(PageParams):
@@ -311,26 +344,22 @@ async def move_questions_to_folder(
             raise NotFoundError("目标文件夹不存在")
 
     unique_ids = list(dict.fromkeys(payload.ids))
-    found_ids = set(
-        (
-            await session.execute(
-                select(Question.id).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids))
-            )
-        ).scalars()
-    )
+    found_ids = await _visible_own_tenant_ids(session, ctx, unique_ids)
     if len(found_ids) != len(unique_ids):
         raise NotFoundError("部分题目不存在或不属于当前教师")
 
     expanded = await expand_to_groups(session, tenant_id=ctx.tenant_id, ids=unique_ids)
 
+    # 合并组按租户建、不分上传者：整组展开时只动对调用方可见的成员，别的老师的私人成员不被牵连（A5b）。
+    movable = await _visible_own_tenant_ids(session, ctx, list(expanded.question_ids))
     await session.execute(
         update(Question)
-        .where(Question.tenant_id == ctx.tenant_id, Question.id.in_(expanded.question_ids))
+        .where(Question.tenant_id == ctx.tenant_id, Question.id.in_(movable))
         .values(folder_id=payload.folder_id, updated_at=now())
     )
     await session.flush()
 
-    return MoveQuestionsResult(moved=len(expanded.question_ids), folder_id=payload.folder_id)
+    return MoveQuestionsResult(moved=len(movable), folder_id=payload.folder_id)
 
 
 class BatchDeleteQuestionsRequest(CamelModel):
@@ -463,13 +492,7 @@ async def batch_delete_questions(
        从不让这次已经成功的数据库删除变成 500。
     """
     unique_ids = list(dict.fromkeys(payload.ids))
-    found_ids = set(
-        (
-            await session.execute(
-                select(Question.id).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids))
-            )
-        ).scalars()
-    )
+    found_ids = await _visible_own_tenant_ids(session, ctx, unique_ids)
     if len(found_ids) != len(unique_ids):
         raise NotFoundError("部分题目不存在或不属于当前教师")
 
@@ -551,7 +574,10 @@ async def get_question(
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_SEARCH_OWN))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> QuestionOut:
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    # 同校别的老师的私人题、别校的题一律 404；本校 school 题与平台 public 题可读（A5b）。
+    question = await get_visible_question(
+        session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, question_id=question_id
+    )
     if question is None:
         raise NotFoundError()
     return await build_question_out(session, ctx, question)
@@ -838,7 +864,7 @@ async def opt_out_question_merge(
 
     拆开的是主版本时，剩下的几份按规则选出新主版本。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     await opt_out(session, tenant_id=ctx.tenant_id, question=question)
@@ -857,7 +883,7 @@ async def set_question_merge_main(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> QuestionOut:
     """10f §4.4：题库卡片、组卷、变式都改用这一份；原主版本的文件夹与教师标签转过来。"""
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     await set_main(session, tenant_id=ctx.tenant_id, question=question)
@@ -882,7 +908,7 @@ async def patch_question(
     本端点只做三件事——按租户把题取出来（取不到 404）、交给共享函数、再用一次标签查询拼出
     响应。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
 
@@ -987,7 +1013,11 @@ async def batch_update_questions(
     rows = (
         (
             await session.execute(
-                select(Question).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(question_ids))
+                select(Question).where(
+                    Question.tenant_id == ctx.tenant_id,
+                    Question.id.in_(question_ids),
+                    question_visible_condition(ctx.tenant_id, ctx.user_id),
+                )
             )
         )
         .scalars()
@@ -1371,7 +1401,7 @@ async def list_question_assets(
     哈希（``docs/rebuild/11``）都依赖这个顺序。这里返回的是**未分页的完整列表**：一道题的
     资产个数是个位数，分页只会让前端多一次拼装。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     assets = list(
@@ -1423,7 +1453,7 @@ async def create_question_asset(
     与识题管道裁剪题图时的处置一致——同步删会让一次 HTTP 请求多一次可能失败的存储往返，
     还得先决定"行没写进去、对象删失败了"该怎么办。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     document_id = question.document_id
@@ -1516,7 +1546,7 @@ async def update_question_asset(
     3. **``optionKey`` 变更先查后改 + 约束兜底**：预检给出干净的 409；并发窗口由部分唯一
        索引兜住，``IntegrityError`` 回查后翻译成同一个 409（同 ``patch_question``）。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     asset = await _load_question_asset(session, ctx, question_id=question_id, asset_id=asset_id)
@@ -1732,7 +1762,7 @@ async def update_question_regions(
 
     失败全部是既有的类型化错误（404/422），没有新错误码；除成功路径外不写任何行。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     # ``nested.rollback()`` 会 expire 掉 ``question`` 的已加载属性；先把下面还要用的列值取成
@@ -2190,7 +2220,7 @@ async def re_extract_question(
     的请求不该先花掉几次存储读）→ 读区域 → 裁剪 → 调用 → 归一化 → 交叉校验 → 替换 variant 行。
     失败（模型报错、超时、协议违约、页图缺失）全部走既有类型化异常，且没有任何部分写。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     document = (

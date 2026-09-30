@@ -32,7 +32,9 @@ async def _paper_with_items(seed: SeedFactory, count: int = 2) -> tuple[Paper, l
     document = await seed.document(tenant.id, status="complete")
     section = await seed.section(document)
     questions = [
-        await seed.question(document, section, str(n), status="approved") for n in range(1, count + 1)
+        # school：这些用例的调用方没有用户身份（user_id=None），private 题对谁都不可见（A5b）。
+        await seed.question(document, section, str(n), status="approved", visibility="school")
+        for n in range(1, count + 1)
     ]
     paper = await seed.paper(tenant, title="集成测试卷")
     await write_items(

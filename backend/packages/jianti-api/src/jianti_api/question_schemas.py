@@ -239,6 +239,8 @@ def _question_out(question: Question, tags: list[TagOut], provenance: Provenance
 
 async def build_question_out(session: AsyncSession, ctx: TenantContext, question: Question) -> QuestionOut:
     """单题的完整 ``QuestionOut``（标签 + 来源）——详情、编辑回执、手动补题、合并操作的回执共用。"""
-    tags = (await load_question_tags(session, [question.id], tenant_id=ctx.tenant_id)).get(question.id, [])
-    provenance = await load_provenance(session, tenant_id=ctx.tenant_id, questions=[question])
+    # 题目所属租户（平台公共题可被别校老师读，A5b）；其余情况恒等于 ``ctx.tenant_id``。
+    tenant_id = question.tenant_id
+    tags = (await load_question_tags(session, [question.id], tenant_id=tenant_id)).get(question.id, [])
+    provenance = await load_provenance(session, tenant_id=tenant_id, questions=[question])
     return _question_out(question, tags, provenance.get(question.id))

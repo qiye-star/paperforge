@@ -99,6 +99,7 @@ async def seeded_review(
     async with session_factory() as session:
         document = Document(
             tenant_id=home,
+            created_by=seeded_teacher.user.id,
             name="审核样卷",
             mime_type="application/pdf",
             page_count=2,
@@ -107,6 +108,7 @@ async def seeded_review(
         )
         not_ready = Document(
             tenant_id=home,
+            created_by=seeded_teacher.user.id,
             name="缺页样卷",
             mime_type="application/pdf",
             page_count=2,

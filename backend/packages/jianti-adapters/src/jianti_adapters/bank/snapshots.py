@@ -24,6 +24,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.visibility import question_visible_condition
 from jianti_adapters.db.enums import AssetRole, DocumentStatus, QuestionStatus
 from jianti_adapters.db.models.bank import (
     MaterialAsset,
@@ -71,24 +72,37 @@ class VariationSourceRow:
 
 
 async def load_variation_source(
-    session: AsyncSession, *, tenant_id: UUID, question_id: UUID, lock: bool = False
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    question_id: UUID,
+    lock: bool = False,
+    check_visibility: bool = False,
+    user_id: UUID | None = None,
 ) -> VariationSourceRow | None:
     """读一道原题的快照；不存在（或不属于本租户）→ ``None``。
+
+    ``check_visibility=True``（A5b）：改按 ``question_visible_condition(tenant_id, user_id)`` 取题——同校别的
+    老师的私人题当作不存在；平台 ``public`` 题可以做变式来源（附属行、文档改按题目自己的租户读）。默认
+    ``False`` 保持只看租户（测试与不涉及调用方的内部重读用）。
 
     ``lock=True`` 时原题那一行 ``SELECT ... FOR UPDATE``（检查点 ③：锁住之后再重算哈希）。SQLite 编译这条
     子句时静默丢弃，PostgreSQL 上真正加行锁；只锁 ``questions`` 这一行，文档 / 标签 / 资产是普通读。
     查询条数固定：原题 1 + 文档与节 1 + 标签 1 + 题图 1，有材料时再加材料正文 1 + 材料图 1。
     """
-    stmt = (
-        select(Question)
-        .where(Question.tenant_id == tenant_id, Question.id == question_id)
-        .execution_options(populate_existing=True)
+    scope = (
+        question_visible_condition(tenant_id, user_id)
+        if check_visibility
+        else Question.tenant_id == tenant_id
     )
+    stmt = select(Question).where(Question.id == question_id, scope).execution_options(populate_existing=True)
     if lock:
         stmt = stmt.with_for_update()
     question = (await session.execute(stmt)).scalar_one_or_none()
     if question is None:
         return None
+    # 平台公共题的文档 / 标签 / 题图 / 材料都在平台租户里；其余情况恒等于 ``tenant_id``。
+    tenant_id = question.tenant_id
 
     document_row = (
         await session.execute(

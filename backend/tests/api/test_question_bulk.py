@@ -318,7 +318,9 @@ async def test_move_deduplicates_repeated_ids(
     seeded_teacher: SeededTeacher,
 ) -> None:
     tenant_id = seeded_teacher.home_tenant.id
-    _, question_id = await _seed_question(session_factory, tenant_id=tenant_id)
+    _, question_id = await _seed_question(
+        session_factory, tenant_id=tenant_id, created_by=seeded_teacher.user.id
+    )
     response = await client.post(
         "/questions/batch-move",
         headers=_auth(mint_token()),

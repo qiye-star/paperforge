@@ -1111,14 +1111,14 @@ async def test_source_changed_under_the_lock_cleans_up_the_written_diagrams(
     seen_objects: list[list[str]] = []
 
     async def _edit_then_load(
-        session: AsyncSession, *, tenant_id: UUID, question_id: UUID, lock: bool = False
+        session: AsyncSession, *, tenant_id: UUID, question_id: UUID, lock: bool = False, **kwargs: Any
     ) -> Any:
         if lock:
             seen_objects.append(await _generated_objects(memory_storage))
             async with session_factory() as other:
                 await other.execute(update(Question).where(Question.id == question_id).values(answer="A"))
                 await other.commit()
-        return await real_load(session, tenant_id=tenant_id, question_id=question_id, lock=lock)
+        return await real_load(session, tenant_id=tenant_id, question_id=question_id, lock=lock, **kwargs)
 
     monkeypatch.setattr(variation_service, "load_variation_source", _edit_then_load)
 

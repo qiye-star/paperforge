@@ -224,10 +224,19 @@ async def test_files_acl_platform_images(seed: SeedFactory) -> None:
     bucket = await authorize_key(seed.session, ctx_c, parse_key(env.platform_public_key), write=False)
     assert bucket is Bucket.PUBLIC
 
-    # 同校的文档对象仍按租户放行（文档 / 审核台不在 A5 收紧范围内），在私有文档桶。
+    # 同校：A5b 起 A 的私人题图对 B 是 404，对 A 自己在私有文档桶。
     ctx_b = TenantContext(tenant_id=env.school.id, role=Role.TEACHER, user_id=env.teacher_b)
-    assert (
+    with pytest.raises(NotFoundError):
         await authorize_key(seed.session, ctx_b, parse_key(env.a_private_key), write=False)
+    ctx_a = TenantContext(tenant_id=env.school.id, role=Role.TEACHER, user_id=env.teacher_a)
+    assert (
+        await authorize_key(seed.session, ctx_a, parse_key(env.a_private_key), write=False)
+        is Bucket.DOCUMENTS
+    )
+    # 校管沿用「本租户即放行」。
+    ctx_admin = TenantContext(tenant_id=env.school.id, role=Role.SCHOOL_ADMIN, user_id=None)
+    assert (
+        await authorize_key(seed.session, ctx_admin, parse_key(env.a_private_key), write=False)
         is Bucket.DOCUMENTS
     )
 

@@ -49,9 +49,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.tags import get_or_create_tags, normalize_tag_names
+from jianti_adapters.bank.visibility import get_visible_question
 from jianti_adapters.db.enums import TagSource
 from jianti_adapters.db.models.bank import Question, QuestionTag, QuestionTagSuggestion, Tag
-from jianti_adapters.db.repository import TenantRepository
 from jianti_api.deps import get_session, require
 from jianti_api.routers.questions import TagOut, load_question_tags
 from jianti_api.schemas import CamelModel
@@ -68,14 +68,18 @@ router = APIRouter(tags=["tags"])
 _MAX_REPLACE_ATTEMPTS: Final[int] = 3
 
 
-class _QuestionRepository(TenantRepository[Question]):
-    """题目的租户作用域读取——与 ``questions.py`` 里同名子类的形状一致。
+async def _writable_question(session: AsyncSession, ctx: TenantContext, question_id: UUID) -> Question | None:
+    """题目的租户作用域读取 + 可见性（A5b）：同校别的老师的私人题与「不存在」同响应；平台题不可编辑。
 
-    各模块自带一个两行的子类，而不是 import 另一个模块的下划线私有名（``documents.py``
-    只 import ``questions.py`` 的公开名，这条边界保持不变）。
+    各模块自带一个小函数，而不是 import ``questions.py`` 的下划线私有名（``documents.py`` 只 import
+    ``questions.py`` 的公开名，这条边界保持不变）。
     """
-
-    model = Question
+    question = await get_visible_question(
+        session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, question_id=question_id
+    )
+    if question is None or question.tenant_id != ctx.tenant_id:
+        return None
+    return question
 
 
 class QuestionTagsUpdateRequest(CamelModel):
@@ -137,9 +141,7 @@ async def _replace_question_tags(
     """
     wanted = set(tag_ids)
     for attempt in range(_MAX_REPLACE_ATTEMPTS):
-        existing_links = await _load_question_tag_links(
-            session, tenant_id=tenant_id, question_id=question_id
-        )
+        existing_links = await _load_question_tag_links(session, tenant_id=tenant_id, question_id=question_id)
         existing_by_tag_id = {link.tag_id: link for link in existing_links}
 
         nested = await session.begin_nested()
@@ -241,7 +243,7 @@ async def set_question_tags(
     顺序：题目 404 → 名字规范化（纯计算）→ get-or-create → 替换 → 重读回执。失败全部是既有
     的类型化错误（404/422），除成功路径外不写任何行。
     """
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
 
@@ -263,7 +265,7 @@ async def _get_suggestion_or_404(
     session: AsyncSession, ctx: TenantContext, *, question_id: UUID, suggestion_id: UUID
 ) -> QuestionTagSuggestion:
     """建议必须同时属于这道题与当前租户，否则 404（跨租户与不存在同响应）。"""
-    question = await _QuestionRepository(session, ctx.tenant_id).get(question_id)
+    question = await _writable_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     suggestion = (

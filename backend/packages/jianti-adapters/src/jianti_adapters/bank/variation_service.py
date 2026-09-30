@@ -348,7 +348,8 @@ async def load_source_images(
         if media_type is None:
             raise _ineligible("image_unsupported")
         try:
-            bucket = bucket_for(parse_key(key), tenant_id=tenant_id)
+            # 桶按原题**自己的**租户推：平台公共题的图在公开桶（A5b）。
+            bucket = bucket_for(parse_key(key), tenant_id=source.question.tenant_id)
         except InvalidStorageKeyError:
             raise _ineligible("image_missing") from None
         stat = await storage.stat(key, bucket=bucket)
@@ -556,8 +557,19 @@ async def start_variation_run(
     source = (
         None
         if card_id is None
-        else await load_variation_source(session, tenant_id=ctx.tenant_id, question_id=card_id)
+        else await load_variation_source(
+            session, tenant_id=ctx.tenant_id, question_id=card_id, check_visibility=True, user_id=ctx.user_id
+        )
     )
+    if source is None and card_id is not None and card_id != request.question_id:
+        # 合并组的主版本是别的老师的私人题、对调用方不可见：退回到调用方自己请求的那道（A5b）。
+        source = await load_variation_source(
+            session,
+            tenant_id=ctx.tenant_id,
+            question_id=request.question_id,
+            check_visibility=True,
+            user_id=ctx.user_id,
+        )
     if source is None:
         raise NotFoundError()
     reason = source_ineligibility(source)
@@ -642,7 +654,13 @@ async def start_variation_run(
             on_stage=writer.stage,
         )
         # 检查点 ②：按创建时记下的原题重读（生成期间换了主版本不算变更，R20）。
-        current = await load_variation_source(session, tenant_id=ctx.tenant_id, question_id=source_id)
+        current = await load_variation_source(
+            session,
+            tenant_id=ctx.tenant_id,
+            question_id=source_id,
+            check_visibility=True,
+            user_id=ctx.user_id,
+        )
         if (
             current is None
             or source_ineligibility(current) is not None
@@ -849,7 +867,8 @@ async def _write_promoted(
                 needs_human_review=False,
                 confidence=_confidence(review),
                 score=0,
-                folder_id=source.question.folder_id,
+                # 平台公共题的文件夹属于平台租户，不带过来。
+                folder_id=source.question.folder_id if source.question.tenant_id == tenant_id else None,
                 parent_question_id=source.question.id,
                 variation_kind=f"{run.difficulty}:{variation.change_note}",
                 variation_review_status=review.status,
@@ -918,7 +937,9 @@ async def accept_variation_candidates(
         run, await _run_candidates(session, run), candidate_ids, message="候选题不存在、已处理或不属于本批次"
     )
     expected_hash = run.source_snapshot_hash
-    source = await load_variation_source(session, tenant_id=tenant_id, question_id=source_id)
+    source = await load_variation_source(
+        session, tenant_id=tenant_id, question_id=source_id, check_visibility=True, user_id=ctx.user_id
+    )
     if source is None or _source_differs(source, expected_hash):
         raise SourceChangedError("原题在生成后发生了变化，请放弃本批并重新生成")
     snapshot = source.snapshot
@@ -974,7 +995,12 @@ async def accept_variation_candidates(
             )
         # 检查点 ③：``FOR UPDATE`` 锁住原题之后重算哈希，并复查仍在题库里、非待复核、非变式（§3.2）。
         locked_source = await load_variation_source(
-            session, tenant_id=tenant_id, question_id=source_id, lock=True
+            session,
+            tenant_id=tenant_id,
+            question_id=source_id,
+            lock=True,
+            check_visibility=True,
+            user_id=ctx.user_id,
         )
         if locked_source is None or _source_differs(locked_source, expected_hash):
             raise SourceChangedError("原题在采用前发生了变化，请放弃本批并重新生成")

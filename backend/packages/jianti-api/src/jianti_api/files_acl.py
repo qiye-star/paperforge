@@ -8,9 +8,8 @@ document id 就放行整个前缀，``crops/``/``pages/``/``generated/`` 之类�
 **平台公共题库（docs/plan/14 A5，R5）**：平台租户的文档对象（在公开桶里）别的租户只能**读**，且只能读「平台里
 对调用方可读的题」挂着的图——题 ``public``（``question_visible_condition`` 的平台一支），或已被调用方租户的试卷
 条目 / 作业题引用（下架之后已进卷的题照常能打印）。原卷、页图、不可读的题的图一律 404，与跨租户同一个口径。
-桶按文档**自己的**租户推（``bucket_for(..., tenant_id=文档的租户)``），不按调用方。同租户的文档对象仍按租户
-放行
-（文档与审核台不在 A5 收紧范围内）。
+桶按文档**自己的**租户推（``bucket_for(..., tenant_id=文档的租户)``），不按调用方。同租户的文档对象：教师只能读自己上传的文档里的对象，
+别的老师上传的文档只放行对其可见（或已被引用）的题的图（A5b，``_authorize_teacher_reads``）；校管沿用按租户放行。
 
 跨租户/不存在的资源统一 404，不是 403——全系统规则（``docs/rebuild/01`` §2.3、
 ``jianti_core.errors.NotFoundError`` 的说明），旧系统的这个路由也已经是这么做的。
@@ -23,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.visibility import (
@@ -77,7 +76,11 @@ async def _authorize_document_key(
         raise NotFoundError()
     if not write:
         buckets = await _authorize_document_reads(
-            session, tenant_id=ctx.tenant_id, parsed={"key": parsed}, role=ctx.role
+            session,
+            tenant_id=ctx.tenant_id,
+            parsed={"key": parsed},
+            role=ctx.role,
+            restrict_user=_restricted_user(ctx),
         )
         return buckets["key"]
     document = (
@@ -175,6 +178,7 @@ async def _authorize_document_reads(
     tenant_id: UUID,
     parsed: Mapping[str, DocumentKey],
     role: Role | None = None,
+    restrict_user: UUID | None = None,
 ) -> dict[str, Bucket]:
     """一批 ``DocumentKey`` 的读授权（``authorize_key(write=False)`` 也走这里）：**一条**查询核对它们引用的
     文档
@@ -205,7 +209,54 @@ async def _authorize_document_reads(
     foreign = {key: value for key, value in parsed.items() if owners[value.document_id] != tenant_id}
     if foreign:
         await _authorize_platform_reads(session, tenant_id=tenant_id, parsed=foreign)
+    if restrict_user is not None:
+        await _authorize_teacher_reads(
+            session,
+            tenant_id=tenant_id,
+            user_id=restrict_user,
+            parsed={key: value for key, value in parsed.items() if key not in foreign},
+        )
     return {key: bucket_for(value, tenant_id=owners[value.document_id]) for key, value in parsed.items()}
+
+
+def _restricted_user(ctx: TenantContext) -> UUID | None:
+    """需要按题目可见性收紧文档对象读取的调用方：教师（A5b）。校管等其它角色沿用「本租户即放行」。"""
+    return ctx.user_id if ctx.role is Role.TEACHER else None
+
+
+async def _authorize_teacher_reads(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID, parsed: Mapping[str, DocumentKey]
+) -> None:
+    """同租户文档对象对教师的读授权（A5b）：自己上传的文档里的对象照常放行；别的老师上传的文档，只放行
+
+    「对调用方可见（自己创建 / 本校 ``school``）或已被本租户试卷 / 作业引用（R5）的题」
+    挂着的图（题图与材料图）。
+    别人的原卷、页图与私人题的图 → 404，与跨租户同一口径。
+    """
+    if not parsed:
+        return
+    document_ids = {value.document_id for value in parsed.values()}
+    own = set(
+        (
+            await session.execute(
+                select(Document.id).where(
+                    Document.tenant_id == tenant_id,
+                    Document.id.in_(document_ids),
+                    Document.created_by == user_id,
+                )
+            )
+        ).scalars()
+    )
+    others = {key: value for key, value in parsed.items() if value.document_id not in own}
+    if others:
+        await _authorize_question_reads(
+            session,
+            doc_tenant=tenant_id,
+            condition=or_(
+                question_visible_condition(tenant_id, user_id), referenced_by_tenant_condition(tenant_id)
+            ),
+            parsed=others,
+        )
 
 
 async def _authorize_platform_reads(
@@ -218,13 +269,29 @@ async def _authorize_platform_reads(
     题上，自然 404。按解析后的 ``DocumentKey`` 比对（``authorize_key`` 只拿得到解析结果）。
     查询条数固定：可读题 1 + 题图 1 + 材料图 0~1。
     """
+    await _authorize_question_reads(
+        session,
+        doc_tenant=PLATFORM_TENANT_ID,
+        condition=or_(question_visible_condition(tenant_id, None), referenced_by_tenant_condition(tenant_id)),
+        parsed=parsed,
+    )
+
+
+async def _authorize_question_reads(
+    session: AsyncSession,
+    *,
+    doc_tenant: UUID,
+    condition: ColumnElement[bool],
+    parsed: Mapping[str, DocumentKey],
+) -> None:
+    """``parsed`` 的每个 key 必须是满足 ``condition`` 的题的题图 / 材料图，否则 404。"""
     document_ids = list({value.document_id for value in parsed.values()})
     readable = (
         await session.execute(
             select(Question.id, Question.material_id).where(
-                Question.tenant_id == PLATFORM_TENANT_ID,
+                Question.tenant_id == doc_tenant,
                 Question.document_id.in_(document_ids),
-                or_(question_visible_condition(tenant_id, None), referenced_by_tenant_condition(tenant_id)),
+                condition,
             )
         )
     ).all()
@@ -235,7 +302,7 @@ async def _authorize_platform_reads(
         for crop, source in (
             await session.execute(
                 select(QuestionAsset.crop_key, QuestionAsset.source_key).where(
-                    QuestionAsset.tenant_id == PLATFORM_TENANT_ID, QuestionAsset.question_id.in_(question_ids)
+                    QuestionAsset.tenant_id == doc_tenant, QuestionAsset.question_id.in_(question_ids)
                 )
             )
         ).all():
@@ -245,7 +312,7 @@ async def _authorize_platform_reads(
             (
                 await session.execute(
                     select(MaterialAsset.storage_key).where(
-                        MaterialAsset.tenant_id == PLATFORM_TENANT_ID,
+                        MaterialAsset.tenant_id == doc_tenant,
                         MaterialAsset.material_id.in_(material_ids),
                     )
                 )
@@ -311,6 +378,7 @@ async def sign_download_urls(
         tenant_id=ctx.tenant_id,
         parsed={key: value for key, value in parsed.items() if isinstance(value, DocumentKey)},
         role=ctx.role,
+        restrict_user=_restricted_user(ctx),
     )
     for key, value in parsed.items():
         if not isinstance(value, DocumentKey):

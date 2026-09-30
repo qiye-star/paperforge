@@ -38,6 +38,7 @@ from jianti_adapters.db.enums import (
     DocumentStatus,
     QuestionStatus,
     QuestionType,
+    QuestionVisibility,
     TagSource,
     VariationCandidateStatus,
     VariationDiagramMode,
@@ -130,6 +131,8 @@ async def _seed_run(engine: AsyncEngine, tenant_id: UUID) -> _Seeded:
             bbox={"x": 0, "y": 0, "width": 100, "height": 100},
             status=QuestionStatus.APPROVED,
             needs_human_review=False,
+            # school：这些用例的调用方没有用户身份（user_id=None），private 题对谁都不可见（A5b）。
+            visibility=QuestionVisibility.SCHOOL,
         )
         session.add_all(
             [question, TagCatalog(tenant_id=tenant_id, subject="数学", stage="middle", name=_CATALOG_TAG)]
@@ -268,12 +271,12 @@ async def test_source_edited_right_before_the_lock_leaves_no_orphan_png(
     written_before_lock: list[list[str]] = []
 
     async def _edit_then_lock(
-        session: AsyncSession, *, tenant_id: UUID, question_id: UUID, lock: bool = False
+        session: AsyncSession, *, tenant_id: UUID, question_id: UUID, lock: bool = False, **kwargs: Any
     ) -> Any:
         if lock:
             written_before_lock.append(await _objects(storage))
             await _edit_stem(committed_engine, question_id, "锁之前被改的题干")
-        return await real_load(session, tenant_id=tenant_id, question_id=question_id, lock=lock)
+        return await real_load(session, tenant_id=tenant_id, question_id=question_id, lock=lock, **kwargs)
 
     monkeypatch.setattr(variation_service, "load_variation_source", _edit_then_lock)
 
