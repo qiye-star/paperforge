@@ -30,12 +30,13 @@ describe("nav：两套菜单", () => {
       ["/quotas", "配额（查看）"],
       ["/billing", "用量与账单"],
       ["/reports", "作业报表"],
+      ["/audit", "审计日志"],
     ]);
   });
 
   it("校管看不到运营专属项，运营看不到校管专属项", () => {
     const school = navItemsFor("school").map((item) => item.to);
-    for (const path of ["/tenants", "/public-bank", "/models", "/health", "/presets", "/audit"]) expect(school).not.toContain(path);
+    for (const path of ["/tenants", "/public-bank", "/models", "/health", "/presets"]) expect(school).not.toContain(path);
     const ops = navItemsFor("ops").map((item) => item.to);
     for (const path of ["/classes", "/school-bank", "/byok", "/reports"]) expect(ops).not.toContain(path);
   });

@@ -55,7 +55,7 @@ export const ADMIN_ROUTES: readonly AdminRouteSpec[] = [
   { path: "/reports", icon: ChartColumn, variants: { school: { label: "作业报表", group: "教学" } } },
   { path: "/health", icon: Activity, variants: { ops: { label: "系统健康", group: "系统" } } },
   { path: "/presets", icon: LayoutTemplate, variants: { ops: { label: "预设模板", group: "系统" } } },
-  { path: "/audit", icon: ScrollText, variants: { ops: { label: "审计日志", group: "系统" } } },
+  { path: "/audit", icon: ScrollText, variants: { ops: { label: "审计日志", group: "系统" }, school: { label: "审计日志", group: "系统" } } },
 ];
 
 /** 这条路由对该使用者可见吗？菜单与路由守卫共用同一个谓词。 */

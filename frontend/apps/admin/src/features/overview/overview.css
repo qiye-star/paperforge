@@ -6,3 +6,14 @@
 .overview-metric-label { color: var(--text-3); font-size: 13px; }
 .overview-metric-value { color: var(--text); font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .overview-metric small { color: var(--text-3); font-size: 12px; }
+
+/* 校管概览（14 Wave C / FC1） */
+.overview-metric.is-warn { border-color: var(--notice-line); background: var(--notice-soft); }
+.overview-metric-value.is-empty { color: var(--text-3); font-size: 18px; font-weight: 500; }
+.overview-panel { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.overview-panel h2 { margin: 0; color: var(--text); font-size: 15px; font-weight: 600; }
+.overview-panel p { margin: 0; font-size: 13px; }
+.overview-weak { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.overview-weak li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--text); font-size: 13px; }
+.overview-weak b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.overview-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
