@@ -135,3 +135,21 @@ def test_personal_fallback_comes_before_platform_pool() -> None:
         [platform, mine], requested_id=None, tenant_default_id=None, personal_fallback_owner_id=teacher
     )
     assert chosen is mine
+
+
+def test_default_platform_profile_is_preferred_over_first_enabled() -> None:
+    first = _candidate(ModelProfileScope.PLATFORM)
+    default = ProfileCandidate(
+        id=uuid4(), scope=ModelProfileScope.PLATFORM, enabled=True, is_multimodal=True, is_default=True
+    )
+    chosen = select_profile([first, default], requested_id=None, tenant_default_id=None)
+    assert chosen is default
+
+
+def test_disabled_platform_default_falls_back_to_first_enabled_platform() -> None:
+    first = _candidate(ModelProfileScope.PLATFORM)
+    default = ProfileCandidate(
+        id=uuid4(), scope=ModelProfileScope.PLATFORM, enabled=False, is_multimodal=True, is_default=True
+    )
+    chosen = select_profile([default, first], requested_id=None, tenant_default_id=None)
+    assert chosen is first

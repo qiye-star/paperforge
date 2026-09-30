@@ -29,6 +29,8 @@ class ProfileCandidate:
     is_multimodal: bool
     #: 个人配置的主人（``model_profiles.created_by``）。只有 ``personal_fallback_owner_id`` 兜底时才看它。
     owner_id: UUID | None = None
+    #: 平台默认标记（阶段 14 R6：``model_profiles.is_default``，全库至多一条 platform 行为真）。
+    is_default: bool = False
 
 
 def select_profile(
@@ -41,11 +43,8 @@ def select_profile(
 ) -> ProfileCandidate:
     """07 §3.1 的三级优先序。
 
-    **"平台池默认"没有专门的 ``is_default`` 列**——``model_profiles`` 表没有这个概念，
-    只有 ``tenant_settings.selected_model_profile_id`` 承载"租户默认"。这里的简化处理是
-    "候选集合里第一个满足条件的 platform scope 行"；实践中运营通常每种用途只维护一条启用的
-    platform 配置，这条简化在那种情况下就是唯一解。真正需要多条平台配置竞争"谁是默认"时，
-    07 阶段没有交付这个能力，留给 14 阶段按需补一个专门的标记列。
+    "平台池默认"：候选里 ``is_default`` 且启用（且满足视觉要求）的 platform 行优先；没有默认（或默认
+    被停用/不满足视觉要求）时退回"候选集合里第一个满足条件的 platform 行"（阶段 14 B3）。
     """
     by_id = {c.id: c for c in candidates}
 
@@ -78,9 +77,12 @@ def select_profile(
             if candidate.scope is ModelProfileScope.PERSONAL and is_mine:
                 return candidate
 
-    for candidate in eligible:
-        if candidate.scope is ModelProfileScope.PLATFORM:
+    platform_rows = [c for c in eligible if c.scope is ModelProfileScope.PLATFORM]
+    for candidate in platform_rows:
+        if candidate.is_default:
             return candidate
+    if platform_rows:
+        return platform_rows[0]
 
     raise ModelNotConfiguredError()
 

@@ -107,6 +107,7 @@ async def resolve_profile(
             enabled=row.enabled,
             is_multimodal=row.is_multimodal,
             owner_id=row.created_by,
+            is_default=row.is_default,
         )
         for row in rows
     ]
