@@ -1,11 +1,33 @@
 # deploy/
 
-Docker Compose 本地开发环境：Redis + api + worker + web（nginx 内置三个前端）。Casdoor
-使用运维方自己部署的外部实例，见 [`docs/rebuild/03`](../docs/rebuild/03-基础设施与本地环境.md)「五、Casdoor 初始化」。
+Docker Compose 部署编排，两套用法共用一份基础 compose：
 
-> **当前状态：已执行（docs/rebuild/03；08 补上 `worker` 服务）。** 本机复用宿主
-> 已有的 PostgreSQL 与 MinIO，不在 compose 里起这两个服务；`worker` 服务见
-> [`docs/rebuild/08`](../docs/rebuild/08-异步任务与识题管道.md)。
+- **开发**（`docker-compose.yml` + `.env`）：redis + api + worker + grading-worker + web（nginx 内置三个前端）。
+  本机复用宿主已有的 PostgreSQL 与 MinIO，Casdoor 用运维方自己部署的外部实例，见
+  [`docs/rebuild/03`](../docs/rebuild/03-基础设施与本地环境.md)「五、Casdoor 初始化」。
+- **生产**（`docker-compose.yml` + `docker-compose.prod.yml` + `.env`）：叠加层补上 postgres / minio / casdoor /
+  caddy，Caddy 是唯一公网入口并自动签发 HTTPS。手册见 [`docs/deploy/生产部署.md`](../docs/deploy/生产部署.md)。
+
+> **当前状态**：03（基础设施）、08（`worker`）、13（`grading-worker`）已执行；生产叠加层与 Caddy 已落地并写好手册。
+> 15 阶段（CI、备份恢复演练、发布与回滚验证）尚未开始，仓库里还没有 `.github/`。
+
+## 文件
+
+| 路径 | 作用 |
+|---|---|
+| `docker-compose.yml` | 开发栈（也是生产的基础层） |
+| `docker-compose.prod.yml` | 生产叠加层：postgres / minio / casdoor / caddy；`web` 不再发布 80；三个 worker/api 依赖 postgres、minio healthy |
+| `api.Dockerfile` | 多阶段：`target: api`（uvicorn :8080）/ `target: worker`（arq，识题与批改共用镜像，只换入口） |
+| `web.Dockerfile` | node 构建三个 SPA → nginx 运行层，一个镜像 |
+| `nginx/nginx.conf`、`nginx/conf.d/jianti.conf` | 路由分发与 SSE 关缓冲 |
+| `prod/Caddyfile` | 三个域名的反向代理（`APP_DOMAIN` / `AUTH_DOMAIN` / `S3_DOMAIN`）+ 自动 HTTPS |
+| `prod/init-postgres.sh` | 生产 postgres 首次启动时建 `jianti`、`casdoor` 两个库和角色 |
+| `.env.example` / `.env.production.example` | 开发 / 生产环境变量模板；真正的 `.env` 已被 gitignore |
+| `scripts/healthcheck.sh` | 自动跑验收清单里能自动化的部分 |
+| `scripts/init-host-postgres.sql`、`scripts/init-minio.sh` | 开发机：在宿主 PG 上建库和角色 / 在宿主 MinIO 上建桶 |
+| `scripts/reset-data.sh` | 开发数据重置（只清 jianti 自己的库、桶、redis；需输入 `RESET`） |
+
+构建上下文是仓库根，`/.dockerignore` 是「先排除一切、再放行 `backend/` `frontend/` `deploy/`」的允许列表。
 
 ## 服务与端口
 
@@ -19,6 +41,8 @@ Docker Compose 本地开发环境：Redis + api + worker + web（nginx 内置三
 | ~~postgres~~ | 复用宿主 18.6 | 已有 5432 | 见 `scripts/init-host-postgres.sql` |
 | ~~minio~~ | 复用宿主 `C:\minio.exe` | 已有 9000/9001 | 见 `scripts/init-minio.sh` |
 | ~~casdoor~~ | 运维方自己的外部实例 | 用户自行提供 | 见 `docs/rebuild/03` §五 |
+
+> 上表是**开发**栈；生产叠加层把 postgres / minio / casdoor 补回 compose 并加 caddy。
 
 容器访问宿主服务统一走 `host.docker.internal`（`extra_hosts: host-gateway`）。
 
@@ -125,11 +149,27 @@ diff <(grep -oE '^[A-Z][A-Z0-9_]*' deploy/.env.example | sort -u) \
 | `jianti-public` | 公共题库题图 | 只读公开 |
 | `jianti-uploads` | 学生答题卡照片 | **私有** |
 
-对象 key 规则沿用旧系统（`lib/file-storage.ts` 的结构本来就是对象存储形状）。
+对象 key 规则见 `backend/packages/jianti-domains/src/jianti_domains/storage_keys.py`（含路径穿越防护）。
 由 `scripts/init-minio.sh` 创建，只碰 `jianti-*` 前缀，不触碰宿主 MinIO 实例
 上其他项目的桶。
 
-## 首次启动前的手动步骤
+## 生产环境要点
+
+- 域名：`APP_DOMAIN`（教师端 `/`、学生端 `/student/`、管理端 `/admin/`、API `/api/`）、`AUTH_DOMAIN`（Casdoor，
+  必须独占域名，不能挂子路径）、`S3_DOMAIN`（MinIO，预签名 URL 里会出现它，浏览器直连，必须 HTTPS）。
+- `.env.production.example` 里 `COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml`，所以在 `deploy/` 下直接
+  `docker compose ...` 即叠加两个文件；`ENVIRONMENT=production`。
+- 只有 80/443（含 UDP 443）对公网开放；postgres（127.0.0.1:5432）、minio（127.0.0.1:9000/9001）、redis 只绑本机
+  或不发布，控制台走 SSH 隧道。
+- Caddy 刻意不 `depends_on` web/casdoor/minio：首次部署要先靠它拿证书才能进 Casdoor 创建应用，那时 api/web
+  还缺凭据起不来；上游未起只会 502，不阻止 Caddy 启动。证书存在 `caddydata` 卷，不要删（有签发速率限制）。
+- `flush_interval -1` + 3600s 读写超时保证 SSE 识题进度不被缓冲；上传体积上限：应用 110MB、S3 200MB。
+- Casdoor 镜像固定版本（`casbin/casdoor:3.164.0`），`origin` 必须与 `.env` 的 `CASDOOR_ISSUER` 逐字一致（JWT `iss`）。
+- postgres/minio 的密码只在首次启动写进数据卷，之后改 `.env` 不会生效；`MODEL_KEY_ENCRYPTION_SECRET` 上线后不能改。
+- 更新版本：`git pull` → `docker compose build` → `docker compose run --rm api alembic upgrade head` → `docker compose up -d`；
+  备份 = `pg_dump`（jianti + casdoor）+ MinIO 数据卷 + `.env`。逐步命令见手册第四节。
+
+## 首次启动前的手动步骤（开发机）
 
 需要宿主 PostgreSQL 超级用户密码与宿主 MinIO root 凭据——这两个是这台机器上
 已经存在的凭据，不应该由 Claude 代为获取或代为输入：

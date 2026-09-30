@@ -8,7 +8,6 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "lint": "eslint .",
     "test": "vitest run",
     "dump:paper-presets": "node scripts/dump-paper-presets.mjs"
   },

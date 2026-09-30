@@ -10,7 +10,6 @@
     "./test-utils": "./src/test-utils/index.ts"
   },
   "scripts": {
-    "lint": "eslint .",
     "test": "vitest run"
   },
   "dependencies": {

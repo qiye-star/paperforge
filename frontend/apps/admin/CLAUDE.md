@@ -2,11 +2,11 @@
 
 管理后台。**一个应用，两类使用者，两个认证池。**
 
-> **当前状态：14（B 端·运营与学校管理）已执行**（2026-09-30，见 [`docs/rebuild/14`](../../../docs/rebuild/14-B端-运营与学校管理.md) 文末执行记录；
-> 计划 [`docs/plan/14-B端-运营与学校管理-实施计划.md`](../../../docs/plan/14-B端-运营与学校管理-实施计划.md)）。15 个页面全部落地，**没有占位页**。
-> 所有页面只做过 happy-dom 单测 + 构建 + lint，**没有在真实浏览器 / 真实后端里走查过**；需要真实栈验收的项见执行记录的验收清单。
+> 当前状态：15 个页面全部落地，没有占位页（[`docs/rebuild/14`](../../../docs/rebuild/14-B端-运营与学校管理.md)；计划 [`docs/plan/14-B端-运营与学校管理-实施计划.md`](../../../docs/plan/14-B端-运营与学校管理-实施计划.md)）。运营流程已在真实栈验收。
 
-## 两类使用者
+## 职责
+
+平台运营（租户、模型池、配额、账单、系统健康、公共题库）与学校管理员（教师、班级、学生名单、校本题库、作业报表）。
 
 | | 平台运营 | 学校管理员 |
 |---|---|---|
@@ -80,7 +80,10 @@ admin **不用** `<RequireAuth>`（那个组件无条件自动跳单一 `app`，
 - 状态色：红圈（`StatusMark attention`）只表示「需要运营 / 管理员处理」（不健康、`onExceed=block` 的配额阻断、采纳失败行），系统提示与停用用琥珀，软删除用灰；界面文案不写「AI」。
 - 图表用 Recharts，系列色取 `useThemeColors`；热力图 null 格用 SVG `<pattern>` 斜纹（不用渐变）。
 
-## 几个容易做错的地方
+页面在 `src/features/*`。本应用**不再声明 `@tanstack/react-query` 依赖**（Provider 从 `@jianti/api-client` 取）；
+真正做查询时若直接用 `useQuery`，再加回依赖。
+
+## 边界与约束
 
 - **API Key 永不回显**：模型池编辑器 Key 只写不读，占位为服务端掩码，留空 PATCH 不带 `apiKey`；价格清空发 `null`。
 - **公共题只能下架不能删除**（没有删除端点；被引用时外键 RESTRICT）。租户侧按 `question_id` 引用平台租户里的副本，公共题被修正时所有引用它的试卷自动受益。
@@ -97,3 +100,7 @@ admin **不用** `<RequireAuth>`（那个组件无条件自动跳单一 `app`，
 - 跑法：`pnpm --filter @jianti/admin test`；全量 `pnpm -r test`；类型 / 构建 `pnpm --filter @jianti/admin build`（含 `tsc --noEmit`）。lint 用根目录 `pnpm lint`。
 - 组件挂在 `document.body` 的（`Select` 列表、`Dialog`、`Sheet`、`Toast`）走 portal，测试查 `document` 而不是 `container`。
 - dev：`pnpm --filter @jianti/admin dev`，地址 `http://localhost:5175/admin/`（`.claude/launch.json` 的 admin 条目需手动加，见执行记录）。
+
+## 相关文档
+
+`docs/rebuild/14-B端-运营与学校管理.md`、`docs/rebuild/05-认证与多租户.md`。

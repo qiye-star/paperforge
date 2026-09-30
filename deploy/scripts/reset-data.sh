@@ -9,7 +9,7 @@
 #   1. jianti 库：DROP 后重建
 #   2. jianti-* 三个桶：逐个清空对象，不清桶本身，不碰其他项目的桶
 #   3. 本项目的 redis 容器：FLUSHDB
-#   4. alembic：检测到 backend/alembic.ini 才跑，现在还没有（04 阶段才有）
+#   4. alembic：执行 upgrade head 重建表结构
 set -euo pipefail
 
 read -rp "这会删除 jianti 应用数据库与三个 jianti-* 桶里的全部对象，输入 RESET 确认: " ok
@@ -46,11 +46,7 @@ done
 echo "[reset] FLUSHDB 本项目的 redis 容器……"
 docker compose exec -T redis redis-cli FLUSHDB
 
-if [[ -f "../backend/alembic.ini" ]]; then
-    echo "[reset] 检测到 alembic.ini，执行迁移……"
-    docker compose run --rm api alembic upgrade head
-else
-    echo "[reset] backend/alembic.ini 尚不存在（docs/rebuild/04 阶段才有），跳过迁移"
-fi
+echo "[reset] 执行迁移……"
+docker compose run --rm api alembic upgrade head
 
 echo "[reset] 完成"

@@ -634,7 +634,7 @@ button.section-subject-review:hover { background: var(--attention-soft); }
 .missing-check-bar.info-only .missing-check-toggle:hover { background: var(--surface-2); }
 .missing-check-bar.info-only .missing-check-toggle:focus-visible { outline-color: var(--primary); }
 
-/* 只以条件类名出现在模板表达式里的规则（09b 拆分时漏扫，原在 legacy.css）。放在文件末尾，与旧 globals.css 里的次序一致 */
+/* 只以条件类名出现在模板表达式里的规则（09b 拆分时漏扫，原在 09b 前的 legacy.css，现已迁入本文件）。放在文件末尾，与旧 globals.css 里的次序一致 */
 .exam-page-wrap .exam-page.current { box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-pop); }
 .cross-page-regions .region-chip.primary { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-hover); font-weight: 600; }
 .diff-panel.collapsed .diff-panel-head { margin-bottom: 0; }

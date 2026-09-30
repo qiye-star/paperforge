@@ -118,9 +118,3 @@ def get_discovery() -> _Discovery:
     if _discovery is None:
         _discovery = _Discovery()
     return _discovery
-
-
-def reset_discovery() -> None:
-    """仅供测试。"""
-    global _discovery
-    _discovery = None

@@ -1,29 +1,48 @@
 # @jianti/domain
 
+## 职责
+
 前端共享的**纯逻辑**：零 IO、零 React、零框架依赖。
 
-> **当前状态：骨架 + `pdf/`（双路解析路径 A，[`docs/rebuild/08b`](../../../docs/rebuild/08b-双路解析与交叉校验.md)）已落地；
-> 同时 [`docs/rebuild/09`](../../../docs/rebuild/09-前端骨架与设计系统.md) 第六节已执行，下表五个文件均已逐字/近似逐字移植。**
-> `question-types.ts` 的 `QuestionType` 联合类型是手写的（不能反向 import
-> `@jianti/api-client` 的生成类型），取值需要跟后端契约手动保持同步。
-> `pdf/` 是本阶段新增的实质内容，见下方专门一节。
->
-> **10f（2026-09-27，`docs/rebuild/10f` §五）**：`question-source.ts` 的 `formatQuestionSource(source)` → `{ title, detail }`
-> （「2021答案 · 数学部分 · 第 11 题」/「9月27日 10:49 上传[ · 原卷已移除]」，本机时区，无时区后缀按 UTC），另有
-> `questionSourceDocumentTitle`（去 `.pdf`）与 `questionSourceLocation`（节名 · 第 N 题）供审核台拼「《2021答案》· …」。
-> 入参是结构类型 `QuestionSourceFields`（本包不能 import 生成类型）；审核台、题库卡片、组卷已选题共用这一处。
-> 11 验收后：`origin = "generated"`（变式采用时的合成文档）另写「AI 变式 · 由《2021答案》数学部分第 11 题生成」/「9月27日 23:48」
-> （出处取 `generatedFrom`，父题已删退回合成文档名；不写「上传」「原卷已移除」——合成文档的 `sourceRemoved` 恒为真，是写锁）。
->
-> **12（2026-09-28，`docs/rebuild/12`）**：新子树 `paper/`，从 `src/index.ts` 导出——`paper-style.ts`（`PaperStyle`
-> 类型与默认值，逐字段照抄旧 `lib/paper-templates.ts`）、`paper-presets.ts`（`PAPER_PRESETS` 四套预设是**唯一数据源**，
-> R1——后端只有 `PaperPreset` 枚举校验键，`test_paper_preset_parity.py` 解析这里的 TS 源码钉住两边键集合一致；
-> `defaultPresetFor` 按学科/学段选默认预设，R19）、`paper-numbering.ts`（`chineseNumber`/`formatQuestionNumber`/
-> `formatScore`/`sectionHeading`/`sectionScoreDetail`，R5/R6 板块标题与分值说明自动生成，替掉旧版手写
-> `scoreDetail` 题数一变就错的毛病）、`paper-sheet-model.ts`（`buildPaperSheetModel`/`buildOptionGrid`，R13 图片
-> 选项排版——按最大高宽比统一每格 `aspect-ratio`；R7 共用材料分组、材料正文只在组前印一次）、`paper-items.ts`
-> （`insertItems`/`moveUnit`/`moveToSection`/`redistribute`，R4 初始分、R7 材料整组移动、R21 按预设重排），
-> 各自配 `.test.ts` 与 `__golden__/`（黄金测试钉住四套预设逐字段等于旧实现）。
+## 目录
+
+```
+src/
+├─ education-taxonomy.ts · question-types.ts · ordered-selection.ts · paper-draft.ts
+│  paper-answer-pairing.ts · answer-number-matching.ts · question-source.ts · upload-concurrency.ts
+├─ pdf/      双路解析路径 A（08b/10d/10e），见下
+├─ review/   boxMath.ts：审核台框几何
+├─ paper/    卷面模型（12）：paper-style / paper-presets / paper-numbering / paper-sheet-model / paper-items（含 __golden__ 黄金测试）
+├─ answer/   学生作答辅助（13）：imageResize / autosave / mathSymbols / answerDraft
+└─ index.ts  统一导出（`pdf/parseQuestions` 的 `QuestionType` 别名为 `ParsedQuestionType` 以免重名）
+scripts/run-path-a.ts   在纯 Node 里跑路径 A，产出后端基准脚本 bench_08b.py 所需 JSON（输出目录由命令行给定；
+                        `tmp-bench-out/` 只是约定名，已在本包 .gitignore）
+```
+
+## 常用命令
+
+```bash
+pnpm --filter @jianti/domain test
+cd frontend/packages/domain && npx tsc --noEmit
+node --experimental-strip-types scripts/run-path-a.ts <pdf路径> <输出目录>
+```
+
+本包没有 `lint` 脚本（lint 只能从 `frontend/` 根跑一次）。
+
+## 当前落地范围
+
+- 通用：学段/学科/地区/教材（`education-taxonomy`）、题型标签（`question-types`，`QuestionType` **手写**，取值需与后端契约手动同步）、
+  有序选择、组卷去重保序、答案卷配对与数字匹配、并发控制器。
+- `question-source.ts`：`formatQuestionSource(source)` → `{ title, detail }`（「2021答案 · 数学部分 · 第 11 题」/「9月27日 10:49 上传[ · 原卷已移除]」，
+  本机时区，无时区后缀按 UTC），另有 `questionSourceDocumentTitle`、`questionSourceLocation`；`origin = "generated"`（变式采用时的合成文档）
+  另写「AI 变式 · 由《…》第 N 题生成」，出处取 `generatedFrom`，不写「上传」「原卷已移除」。入参是结构类型 `QuestionSourceFields`
+  （本包不能 import 生成类型）；审核台、题库卡片、组卷已选题共用。
+- `paper/`：`PAPER_PRESETS` 四套预设是**唯一数据源**（后端只有 `PaperPreset` 枚举校验键，`test_paper_preset_parity.py` 解析这里的 TS 源码钉住两边键集合一致；
+  `defaultPresetFor` 按学科/学段选默认）；`paper-numbering` 自动生成板块标题与分值说明；`paper-sheet-model` 的 `buildPaperSheetModel`/
+  `buildOptionGrid`（图片选项按最大高宽比统一 `aspect-ratio`、共用材料分组、材料正文只在组前印一次）；`paper-items` 的
+  `insertItems`/`moveUnit`/`moveToSection`/`redistribute`（初始分、材料整组移动、按预设重排）。黄金测试钉住四套预设逐字段等于旧实现。
+- `answer/`：`planResize`（`imageResize.ts`）、`AutosaveScheduler`（**`flush()` 在最终保存失败时 reject，调用方必须 `try/catch` 后再交卷**）、
+  `insertSymbol`（公式符号面板）、`diffDrafts`/`toggleChoice`。
 
 > **14 D3（预设版本化）**：`paper/paper-preset-resolve.ts`——`resolvePreset(key, version, fetched)` 优先用 `GET /paper-presets` 拉回来的 `(key, version)` 定义，找不到（拉取失败 / 版本未知）回落内置 v1 常量，永不抛错；`latestPublishedVersion`/`latestPresets`/`newPaperSettingsFor` 供新卷用最新已发布版本。`PaperSettings.presetVersion?`（缺省 = 1）；`effectiveStyle(settings, preset?)`、`buildPaperSheetModel({ preset? })` 接受解析出来的预设。`PAPER_PRESETS` 仍是 v1 冻结常量，且与后端 `preset_v1.json` 由 `paper-preset-v1.test.ts`（前）+ `test_paper_preset_v1_json.py`（后）钉死一致；改了常量必须 `pnpm --filter @jianti/domain dump:paper-presets` 重新生成并提交 JSON。
 
@@ -97,19 +116,11 @@ JPEG，`extractImages()` 在那之后调用，`page.objs` 早已经填充好。�
 
 `pdf/` 只产出结构化数据，不碰上传——把结果发去后端（`POST /documents/{id}/pages` 的
 `textLayer`/`imageHypotheses`，`POST /documents/{id}/queue` 的 `textParseResult`）
-是教师端上传流程的职责，留给 `docs/rebuild/10`。
+是教师端上传流程的职责，已在 `apps/teacher/src/features/upload` 落地（`docs/rebuild/10`）。
 
-## 从旧代码直接搬运
+## 边界与约束
 
-| 旧文件 | 内容 | 改动 |
-|---|---|---|
-| `lib/education-taxonomy.ts` | 学段/学科/地区/教材版本、`stageFromGrade` | 原样 |
-| `lib/question-labels.ts` | 题型到中文标签的映射 | 落地为 `question-types.ts`，`QuestionType` 手写取值需与生成类型保持一致 |
-| `lib/ordered-selection.ts` | `moveOrderedItem` | 原样 |
-| `lib/paper-draft.ts` | `resolveInitialPaperQuestions`（去重保序） | 原样 |
-| `lib/upload-concurrency.ts` | `createDynamicConcurrencyController` | 只要浏览器那部分 |
-
-## 放什么 / 不放什么
+### 放什么 / 不放什么
 
 | 放 | 不放 |
 |---|---|
@@ -117,12 +128,15 @@ JPEG，`extractImages()` 在那之后调用，`page.objs` 早已经填充好。�
 | 与后端无关的计算逻辑 | 任何 `fetch`（属于 `@jianti/api-client`） |
 | 前后端都需要、且必须一致的规则 | 从 OpenAPI 生成的类型（属于 `@jianti/api-client`） |
 
-## 一致性提醒
+### 一致性提醒
 
-`education-taxonomy` 这类数据**前后端各持一份**。以后端 OpenAPI 为准，写一个测试比对两边是否一致，避免悄悄分叉。
+`education-taxonomy`、`QuestionType`、`PAPER_PRESETS` 键这类数据**前后端各持一份**。以后端 OpenAPI 为准，用测试比对两边，避免悄悄分叉。
 
-## 依赖
+### 依赖
 
-允许：`pdfjs-dist`（08b 新增，`pdf/` 子树专用——仍是这条依赖图的最底层，`pdfjs-dist`
-本身不依赖 React/框架）；其余五个模块零依赖
+允许：`pdfjs-dist`（`pdf/` 子树专用，本身不依赖 React/框架）；其余模块零依赖
 禁止：`react`、`@jianti/ui`、`@jianti/api-client`、任何 `apps/*`
+
+## 相关文档
+
+`docs/rebuild/08b`（双路解析）、`10d`/`10e`（题目框、图片分区）、`12`（卷面模型）、`13`（作答辅助）。

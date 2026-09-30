@@ -2,7 +2,9 @@
 逐字节一致：键顺序即下方 payload 字面顺序；separators=(",", ":")；ensure_ascii=False；UTF-8 编码后 sha256。
 
 黄金测试见 tests/unit/test_variation_hash.py + tests/unit/golden/variation_golden.json（由
-tag `legacy-nextjs-final` 里的 tests/unit/golden/make_variation_golden.mjs（脚本已随旧系统删除，JSON 为冻结夹具） 跑旧 JS 实现产出，不许手算/手改）。
+tag `legacy-nextjs-final` 里的
+tests/unit/golden/make_variation_golden.mjs
+（脚本已随旧系统删除，JSON 为冻结夹具） 跑旧 JS 实现产出，不许手算/手改）。
 """
 
 from __future__ import annotations

@@ -1,22 +1,8 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
+# 依赖（根目录 node_modules 仅为旧系统遗留；backend/ 与 frontend/ 各有自己的 .gitignore）
 /node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
 
-# testing
-/coverage
-
-# next.js
+# 旧 Next.js 构建产物遗留（旧系统已删除，见 docs/legacy/README.md；本机若已清理可去掉这行）
 /.next/
-/.vinext/
-/out/
 
 # misc
 .DS_Store
@@ -25,41 +11,33 @@
 # debug
 npm-debug.log*
 yarn-debug.log*
-yarn-error.log*
+pnpm-debug.log*
 .pnpm-debug.log*
-/.codex-dev*.log
 
-# env files (can opt-in for committing if needed)
+# env files（deploy/.env 含密钥，永不入库；模板 .env.example 系列除外）
 .env*
 !.env.example
 !.env.production.example
 
-# vercel
-.vercel
-
 # typescript
-next-env.d.ts
 *.tsbuildinfo
 /dist/
-/.wrangler/
+
+# 本机运行数据与临时目录
+/data/
 /outputs/
 /tmp/
 /work/
 /.runtime/
-/data/
-/data.pre-restore-*/
-/backups/
+
+# 并行开发的 git worktree（见 CLAUDE.md「工作流规则」）
 .worktrees/
 
-# 实机端到端验证（docs/rebuild/08 阶段起）留下的一次性观测产物：状态轮询日志、
-# 状态快照转储。它们只在那一次验证的当场有意义，结论已经写进阶段文档与执行记录，
-# 不该被 `git add -A` 顺手带进提交。**不要**在这里忽略 deploy/docker-compose.e2e.yml、
-# deploy/jwks-mock/、deploy/scripts/init-e2e-* —— 那套脚手架（尤其是自托管的 JWKS mock，
-# 它让 e2e 不需要一个真实 Casdoor 实例）对后续阶段的本地/CI 验证是可复用的，是否入库
-# 留给人来决定，只是不该被误伤。
+# 实机端到端验证留下的一次性观测产物：状态轮询日志、状态快照转储。
+# 结论已写进阶段文档与执行记录，不该被 `git add -A` 顺手带进提交。
 /*_transitions.log
 /state_dump.json
 
-# 界面审计工具（09c §11）：登录会话用的独立浏览器 profile、每次运行的报告与截图。
+# 界面审计工具（docs/rebuild/09c §11）：登录会话用的独立浏览器 profile、每次运行的报告与截图。
 frontend/tools/ui-audit/.profile/
 frontend/tools/ui-audit/out/
