@@ -248,3 +248,8 @@ def test_model_rate_limited_retry_after_is_an_instance_attribute() -> None:
     bare = errors_module.ModelRateLimitedError()
     assert bare.retry_after_seconds is None
     assert bare.extra == {}
+
+
+def test_stage14_c3_question_not_in_bank_is_422() -> None:
+    cls = errors_module.QuestionNotInBankError
+    assert (cls.code, cls.status, cls.retryable) == ("question_not_in_bank", 422, False)

@@ -899,3 +899,8 @@ class TenantRestoreWindowPassedError(ConflictError):
     """软删除超过 90 天，恢复窗口已过（数据随时会被 ``purge-tenants`` 清理）。"""
     code = "tenant_restore_window_passed"
     default_message = "已超过 90 天恢复期，无法恢复"
+# ── 阶段 14 C3：校本库 ────────────────────────────────────────────────
+class QuestionNotInBankError(ValidationError):
+    """共享到校本库的题必须是已入库（已通过、所属文档已完成审核）的题，``extra.questionIds`` 列出不合格的。"""
+    code = "question_not_in_bank"
+    default_message = "只有已入库的题目才能共享到校本库"
