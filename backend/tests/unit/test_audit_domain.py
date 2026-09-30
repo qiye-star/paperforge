@@ -21,6 +21,8 @@ R7_ACTIONS = {
     "tenant.update",
     "public_question.republish",
     "public_question.update",
+    "question.share",
+    "question.unshare",
 }  # fmt: skip
 
 

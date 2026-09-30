@@ -584,6 +584,7 @@ class SchoolCandidateRow:
     subject: str | None
     grade: str | None
     adopted_question_id: UUID | None
+    document_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -600,6 +601,7 @@ async def list_school_candidates(
     subject: str | None = None,
     stage: EducationStage | None = None,
     adopted: bool | None = None,
+    question_ids: Sequence[UUID] | None = None,
     offset: int = 0,
     limit: int = 30,
 ) -> SchoolCandidatePage:
@@ -619,6 +621,8 @@ async def list_school_candidates(
     ]
     if tenant_id is not None:
         filters.append(Question.tenant_id == tenant_id)
+    if question_ids is not None:
+        filters.append(Question.id.in_(list(question_ids)))
     is_adopted = exists(
         select(copy.id).where(copy.tenant_id == PLATFORM_TENANT_ID, copy.adopted_from_id == Question.id)
     )
@@ -632,9 +636,9 @@ async def list_school_candidates(
     ).scalar_one()
     result = await session.execute(
         _joined_card(
-            select(Question, Tenant.name, question_subject(), Document.grade, adopted_id).select_from(
-                Question
-            )
+            select(
+                Question, Tenant.name, question_subject(), Document.grade, adopted_id, Document.name
+            ).select_from(Question)
         )
         .join(Tenant, Tenant.id == Question.tenant_id)
         .where(*filters)
@@ -650,8 +654,9 @@ async def list_school_candidates(
             subject=subject_,
             grade=grade,
             adopted_question_id=adopted_question_id,
+            document_name=document_name,
         )
-        for question, tenant_name, subject_, grade, adopted_question_id in result.all()
+        for question, tenant_name, subject_, grade, adopted_question_id, document_name in result.all()
     ]
     return SchoolCandidatePage(rows=rows, total=int(total))
 
@@ -668,6 +673,9 @@ class PublicQuestionRow:
     paper_item_count: int
     assignment_item_count: int
     adopted_at: datetime
+    #: 源题所在原卷的文档名 / 题号（源题已删为 ``None``）。
+    source_document_name: str | None = None
+    source_number: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -722,6 +730,7 @@ async def list_public_questions(
     """公共题库里的题（在架 ``public`` + 已下架 ``private``），带来源租户（运营专用）与引用数。"""
     source = aliased(Question)
     source_tenant = aliased(Tenant)
+    source_document = aliased(Document)
     filters: list[ColumnElement[bool]] = [
         Question.tenant_id == PLATFORM_TENANT_ID,
         Document.mime_type == PUBLIC_BANK_DOCUMENT_MIME,
@@ -741,11 +750,18 @@ async def list_public_questions(
         await session.execute(
             _joined_card(
                 select(
-                    Question, question_subject(), Document.grade, source.tenant_id, source_tenant.name
+                    Question,
+                    question_subject(),
+                    Document.grade,
+                    source.tenant_id,
+                    source_tenant.name,
+                    source_document.name,
+                    source.number,
                 ).select_from(Question)
             )
             .outerjoin(source, source.id == Question.adopted_from_id)
             .outerjoin(source_tenant, source_tenant.id == source.tenant_id)
+            .outerjoin(source_document, source_document.id == source.document_id)
             .where(*filters)
             .order_by(Question.created_at.desc(), Question.id)
             .offset(offset)
@@ -765,8 +781,18 @@ async def list_public_questions(
             paper_item_count=counts[question.id][0],
             assignment_item_count=counts[question.id][1],
             adopted_at=question.created_at,
+            source_document_name=source_doc_name,
+            source_number=source_number,
         )
-        for question, subject_, grade, source_tenant_id, source_tenant_name in result
+        for (
+            question,
+            subject_,
+            grade,
+            source_tenant_id,
+            source_tenant_name,
+            source_doc_name,
+            source_number,
+        ) in result
     ]
     return PublicQuestionPage(rows=rows, total=int(total))
 
