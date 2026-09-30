@@ -56,7 +56,7 @@ from jianti_adapters.db.models.bank import (
     VariationRun,
 )
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
-from jianti_adapters.db.models.identity import Tenant, TenantMember, User
+from jianti_adapters.db.models.identity import AuditLog, Invitation, Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import (
     AnswerImport,
     Document,
@@ -66,7 +66,7 @@ from jianti_adapters.db.models.ingestion import (
     ExtractionRun,
     Page,
 )
-from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem, PaperTemplate
+from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem, PaperPresetVersion, PaperTemplate
 from jianti_adapters.db.models.teaching import (
     Assignment,
     AssignmentClass,
@@ -203,6 +203,10 @@ _SQLITE_INCOMPATIBLE_INDEXES = {
     "uq_model_profiles_tenant_id_display_name_shared",
     "uq_model_profiles_tenant_id_created_by_display_name",
     "ix_documents_tenant_id_checksum",
+    # 阶段 14（迁移 0021）：两条部分唯一索引，谓词分别是 status='pending' / is_default AND scope='platform'，
+    # 降级成无条件唯一索引后会让「多条非 pending 邀请」「多条 is_default=false 的模型」插不进去。同一个办法。
+    "uq_invitations_tenant_id_email_pending",
+    "uq_model_profiles_platform_default",
 }
 
 
@@ -343,6 +347,11 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     # 13 追加需求「评语模板」：``/comment-templates``。唯一约束 ``(owner_id, kind, text)`` 与索引
     # 都是无条件的，不需要进 _SQLITE_INCOMPATIBLE_INDEXES。
     comment_templates_table = cast(Table, CommentTemplate.__table__)
+    # 14 阶段（迁移 0021）：邀请 / 审计 / 预设版本三张新表。invitations 的部分唯一索引已进
+    # _SQLITE_INCOMPATIBLE_INDEXES 并在下面摘除；audit_logs 的 ``created_at DESC`` 表达式索引 SQLite 支持。
+    invitations_table = cast(Table, Invitation.__table__)
+    audit_logs_table = cast(Table, AuditLog.__table__)
+    paper_preset_versions_table = cast(Table, PaperPresetVersion.__table__)
 
     # ``*_table.indexes`` 是各自 ``__table__`` 上的共享可变集合——跨整个测试进程只有这一份，
     # tests/unit 和 tests/integration 用的是同一个对象。摘掉索引建表之后**必须原样放回去**，
@@ -357,6 +366,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
         # 10 阶段 Task 1B：documents 的部分唯一索引（迁移 0007）降级到 SQLite 后会变成
         # 无条件的唯一约束，先摘掉——见 _SQLITE_INCOMPATIBLE_INDEXES 的 docstring。
         + _discard_sqlite_incompatible_indexes(documents_table)
+        + _discard_sqlite_incompatible_indexes(invitations_table)
     )
     try:
         async with engine.begin() as conn:
@@ -409,6 +419,9 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
                     mistake_book_table,
                     practice_sessions_table,
                     comment_templates_table,
+                    invitations_table,
+                    audit_logs_table,
+                    paper_preset_versions_table,
                 ],
             )
         yield engine

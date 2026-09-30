@@ -67,9 +67,17 @@ class ModelProfile(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin,
     )
     last_test_message: Mapped[str | None]
     last_tested_at: Mapped[datetime | None]
+    #: 阶段 14 R6：平台默认模型。全库至多一行 ``scope='platform' AND is_default``（部分唯一索引）。
+    is_default: Mapped[bool] = mapped_column(default=False)
 
     __table_args__ = (
         Index("ix_model_profiles_tenant_id_enabled", "tenant_id", "enabled"),
+        Index(
+            "uq_model_profiles_platform_default",
+            "is_default",
+            unique=True,
+            postgresql_where=text("is_default AND scope = 'platform'"),
+        ),
         # 原来的 UniqueConstraint("tenant_id", "display_name")（迁移 0001）在有了 personal
         # scope 之后立刻是 bug：同校两位教师都想把自己的配置叫"默认视觉模型"，第二位会撞 409。
         # 拆成两条部分唯一索引，谓词按 created_by 是否为空二选一，互不重叠：

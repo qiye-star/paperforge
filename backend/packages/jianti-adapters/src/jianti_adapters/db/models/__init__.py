@@ -25,7 +25,7 @@ from jianti_adapters.db.models.bank import (
     VariationRun,
 )
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota, TenantSettings, UsageRecord
-from jianti_adapters.db.models.identity import Tenant, TenantMember, User
+from jianti_adapters.db.models.identity import AuditLog, Invitation, Tenant, TenantMember, User
 from jianti_adapters.db.models.ingestion import (
     AnswerImport,
     Document,
@@ -34,7 +34,7 @@ from jianti_adapters.db.models.ingestion import (
     ExtractionRun,
     Page,
 )
-from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem, PaperTemplate
+from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem, PaperPresetVersion, PaperTemplate
 from jianti_adapters.db.models.teaching import (
     Assignment,
     AssignmentClass,
@@ -57,6 +57,7 @@ __all__ = [
     "Assignment",
     "AssignmentClass",
     "AssignmentItem",
+    "AuditLog",
     "Base",
     "ClassStudent",
     "ClassTeacher",
@@ -66,12 +67,14 @@ __all__ = [
     "DocumentSection",
     "ExtractionRun",
     "GradingRun",
+    "Invitation",
     "MistakeBook",
     "ModelProfile",
     "Page",
     "Paper",
     "PaperFolder",
     "PaperItem",
+    "PaperPresetVersion",
     "PaperTemplate",
     "PracticeSession",
     "Question",

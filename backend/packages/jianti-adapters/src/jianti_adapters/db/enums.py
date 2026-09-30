@@ -97,6 +97,23 @@ class MembershipStatus(StrEnum):
     DISABLED = "disabled"
 
 
+class InvitationStatus(StrEnum):
+    """阶段 14 R6：教师/学生邀请的生命周期。pending 才能被接受；同租户同邮箱至多一条 pending。"""
+
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REVOKED = "revoked"
+    EXPIRED = "expired"
+
+
+class PaperPresetVersionStatus(StrEnum):
+    """阶段 14 R6：试卷版式预设的版本状态（运营发布，线上只读 published 的最大 version）。"""
+
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    RETIRED = "retired"
+
+
 # ── ingestion ───────────────────────────────────────────────────────────
 class AnswerImportStatus(StrEnum):
     """db/schema.ts 默认值 'processing'；db/bootstrap.ts 崩溃修复 #13 处理卡在

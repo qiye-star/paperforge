@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, text
+from sqlalchemy import ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
 from jianti_adapters.db.enums import (
+    InvitationStatus,
     MembershipRole,
     MembershipStatus,
     TenantKind,
@@ -20,8 +23,9 @@ from jianti_adapters.db.enums import (
     UserPool,
     UserStatus,
 )
-from jianti_adapters.db.mixins import TimestampMixin, UUIDPrimaryKey
+from jianti_adapters.db.mixins import TenantScoped, TimestampMixin, UUIDPrimaryKey
 from jianti_adapters.db.types import enum_col
+from jianti_core.time import now
 
 
 class Tenant(UUIDPrimaryKey, TimestampMixin, Base):
@@ -41,8 +45,12 @@ class Tenant(UUIDPrimaryKey, TimestampMixin, Base):
         enum_col(TenantStatus, "tenants_status"), default=TenantStatus.ACTIVE
     )
     casdoor_org: Mapped[str | None]
+    #: 阶段 14 R1：软删除时间。软删除 = 同时把 ``status`` 置 ``disabled``（枚举不变）；
+    #: 90 天后由 ``jianti-admin purge-tenants`` 真删。
+    deleted_at: Mapped[datetime | None]
 
     __table_args__ = (
+        Index("ix_tenants_deleted_at", "deleted_at", postgresql_where=text("deleted_at IS NOT NULL")),
         Index(
             "uq_tenants_platform_singleton",
             "kind",
@@ -89,3 +97,57 @@ class TenantMember(TimestampMixin, Base):
     )
 
     __table_args__ = (Index("ix_tenant_members_user_id", "user_id"),)
+
+
+class Invitation(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """阶段 14 R6：加入某租户的邀请。只存令牌的哈希（``token_hash``，SHA-256 十六进制），
+
+    明文令牌只在创建时返回一次。``casdoor_id`` 是为该邀请预建的 Casdoor 用户。
+    同一租户同一邮箱同时至多一条 pending（部分唯一索引）。
+    """
+
+    __tablename__ = "invitations"
+
+    email: Mapped[str] = mapped_column(String(320))
+    role: Mapped[MembershipRole] = mapped_column(enum_col(MembershipRole, "invitations_role"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[InvitationStatus] = mapped_column(
+        enum_col(InvitationStatus, "invitations_status"), default=InvitationStatus.PENDING
+    )
+    expires_at: Mapped[datetime]
+    invited_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    accepted_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    accepted_at: Mapped[datetime | None]
+    casdoor_id: Mapped[str | None] = mapped_column(String(255))
+
+    __table_args__ = (
+        Index(
+            "uq_invitations_tenant_id_email_pending",
+            "tenant_id",
+            "email",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+
+class AuditLog(UUIDPrimaryKey, TenantScoped, Base):
+    """阶段 14 R7：关键操作审计。``tenant_id`` = 被操作的租户；平台级动作用 PLATFORM_TENANT_ID。
+
+    只追加、不更新，所以没有 ``updated_at``。
+    """
+
+    __tablename__ = "audit_logs"
+
+    actor_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    actor_pool: Mapped[UserPool] = mapped_column(enum_col(UserPool, "audit_logs_actor_pool"))
+    action: Mapped[str] = mapped_column(String(64))
+    target_type: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str | None] = mapped_column(String(64))
+    detail: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+    __table_args__ = (
+        Index("ix_audit_logs_tenant_id_created_at", "tenant_id", text("created_at DESC")),
+        Index("ix_audit_logs_action", "action"),
+    )

@@ -108,6 +108,8 @@ class Question(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
     merge_group_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("question_merge_groups.id", ondelete="SET NULL", use_alter=True)
     )
+    #: 阶段 14 R6：平台公共题库的题是从哪道校本题采纳来的（反查 + 防重复采纳，部分唯一索引）。
+    adopted_from_id: Mapped[UUID | None] = mapped_column(ForeignKey("questions.id", ondelete="SET NULL"))
 
     __table_args__ = (
         UniqueConstraint("document_id", "section_id", "number"),
@@ -119,6 +121,12 @@ class Question(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
         Index("ix_questions_material_id", "material_id"),
         Index("ix_questions_tenant_id_fingerprint", "tenant_id", "fingerprint"),
         Index("ix_questions_merge_group_id", "merge_group_id"),
+        Index(
+            "uq_questions_adopted_from_id",
+            "adopted_from_id",
+            unique=True,
+            postgresql_where=text("adopted_from_id IS NOT NULL"),
+        ),
     )
 
 
@@ -310,6 +318,10 @@ class TagCatalog(UUIDPrimaryKey, TenantScoped, Base):
     stage: Mapped[str]
     name: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(default=now)
+    #: 阶段 14 R6：目录层级（自引用，父被删则变根）、同级排序、退役时间（退役后不再可选，历史保留）。
+    parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("tag_catalog.id", ondelete="SET NULL"))
+    sort_order: Mapped[int] = mapped_column(default=0)
+    retired_at: Mapped[datetime | None]
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "subject", "stage", "name"),

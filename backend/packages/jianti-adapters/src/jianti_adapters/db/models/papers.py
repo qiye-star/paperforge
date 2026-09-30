@@ -10,11 +10,11 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jianti_adapters.db.base import Base
-from jianti_adapters.db.enums import PaperTemplateKind
+from jianti_adapters.db.enums import PaperPresetVersionStatus, PaperTemplateKind
 from jianti_adapters.db.mixins import CreatedByMixin, TenantScoped, TimestampMixin, UUIDPrimaryKey
 from jianti_adapters.db.types import SCORE, enum_col
 
@@ -85,3 +85,24 @@ class PaperTemplate(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
         UniqueConstraint("tenant_id", "name"),
     )
 
+
+
+class PaperPresetVersion(UUIDPrimaryKey, TenantScoped, TimestampMixin, Base):
+    """阶段 14 R6：试卷版式预设的版本化定义。挂在平台租户下；``key`` 取 ``PaperPreset`` 的值。"""
+
+    __tablename__ = "paper_preset_versions"
+
+    key: Mapped[str] = mapped_column(String(32))
+    version: Mapped[int]
+    definition: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    status: Mapped[PaperPresetVersionStatus] = mapped_column(
+        enum_col(PaperPresetVersionStatus, "paper_preset_versions_status"),
+        default=PaperPresetVersionStatus.DRAFT,
+    )
+    note: Mapped[str | None] = mapped_column(Text())
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "key", "version"),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
