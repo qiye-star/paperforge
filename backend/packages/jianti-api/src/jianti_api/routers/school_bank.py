@@ -24,6 +24,7 @@ from jianti_adapters.bank.school_bank import (
     list_school_questions,
     takedown_school_questions,
 )
+from jianti_adapters.bank.trace import trace_own_school_question
 from jianti_adapters.db.enums import MembershipRole
 from jianti_adapters.db.models.bank import QuestionAsset
 from jianti_adapters.db.models.identity import TenantMember, User
@@ -41,9 +42,11 @@ from jianti_api.school_bank_schemas import (
     TakedownIn,
     TakedownOut,
 )
+from jianti_api.trace_schemas import trace_out
 from jianti_core.errors import NotFoundError
 from jianti_core.types import TenantContext
 from jianti_domains.audit import AuditAction
+from jianti_domains.bank.trace import source_label
 from jianti_domains.identity.policy import Action
 from jianti_domains.ports import StoragePort
 from jianti_domains.taxonomy import EducationStage
@@ -105,6 +108,7 @@ async def list_school_bank_questions(
                 subject=row.subject,
                 grade=row.grade,
                 tags=tags.get(row.question.id, []),
+                source_label=source_label(row.document_name, row.question.number),
             )
             for row in page.rows
         ],
@@ -182,6 +186,7 @@ async def get_school_bank_question(
         subject=subject,
         grade=grade,
         assets=await _assets_out(session, ctx, store, assets),
+        trace=trace_out(await trace_own_school_question(session, tenant_id=ctx.tenant_id, question=question)),
     )
 
 

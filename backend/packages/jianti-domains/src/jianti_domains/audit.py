@@ -45,6 +45,8 @@ class AuditAction(StrEnum):
     TENANT_UPDATE = "tenant.update"
     PUBLIC_QUESTION_REPUBLISH = "public_question.republish"
     PUBLIC_QUESTION_UPDATE = "public_question.update"
+    QUESTION_SHARE = "question.share"
+    QUESTION_UNSHARE = "question.unshare"
 
 
 AuditActorPool = Literal["biz", "ops"]

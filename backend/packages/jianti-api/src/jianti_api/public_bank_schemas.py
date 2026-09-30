@@ -17,6 +17,7 @@ from jianti_api.pagination import PageParams
 from jianti_api.question_schemas import QuestionOption, QuestionOut, TagOut
 from jianti_api.routers.questions import QuestionAssetOut
 from jianti_api.schemas import CamelModel
+from jianti_api.trace_schemas import QuestionTraceOut
 from jianti_domains.bank.public_bank import MAX_ADOPT_BATCH
 from jianti_domains.taxonomy import EducationStage
 
@@ -49,6 +50,20 @@ class SchoolCandidateOut(CamelModel):
     shared_at: datetime
     #: 已采纳时平台公共题的 id，未采纳为 ``null``。
     adopted_question_id: UUID | None
+    #: 「文档名 · 第 N 题」。
+    source_label: str | None = None
+
+
+class SchoolCandidateDetailOut(QuestionOut):
+    """待采纳池里一道校本题的详情（运营）：完整题目 + 来源学校 + 溯源链。"""
+
+    tenant_id: UUID
+    tenant_name: str
+    subject: str | None
+    grade: str | None
+    adopted_question_id: UUID | None
+    assets: list[QuestionAssetOut]
+    trace: QuestionTraceOut
 
 
 class AdoptIn(CamelModel):
@@ -102,6 +117,8 @@ class PublicQuestionOut(CamelModel):
     adopted_at: datetime
     updated_at: datetime
     tags: list[TagOut] = Field(default_factory=list)
+    #: 源题的「文档名 · 第 N 题」（源题已删为 ``null``）。
+    source_label: str | None = None
 
 
 class PublicQuestionDetailOut(QuestionOut):
@@ -114,6 +131,7 @@ class PublicQuestionDetailOut(QuestionOut):
     subject: str | None
     grade: str | None
     assets: list[QuestionAssetOut]
+    trace: QuestionTraceOut
 
 
 #: PATCH 里不允许显式 ``null`` 的字段（对应列 NOT NULL；``options`` 可空、``tags`` 用 ``[]`` 清空）。
@@ -163,6 +181,7 @@ __all__ = [
     "PublicQuestionPatchIn",
     "PublicQuestionStatus",
     "PublicQuestionStatusOut",
+    "SchoolCandidateDetailOut",
     "SchoolCandidateListParams",
     "SchoolCandidateOut",
 ]

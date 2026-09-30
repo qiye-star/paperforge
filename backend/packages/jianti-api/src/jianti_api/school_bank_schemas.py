@@ -12,6 +12,7 @@ from jianti_adapters.db.enums import QuestionType
 from jianti_api.question_schemas import QuestionOut, TagOut
 from jianti_api.routers.questions import QuestionAssetOut
 from jianti_api.schemas import CamelModel
+from jianti_api.trace_schemas import QuestionTraceOut
 
 #: 批量共享 / 下架一次最多的题数。
 MAX_BATCH = 200
@@ -55,6 +56,8 @@ class SchoolQuestionOut(CamelModel):
     subject: str | None
     grade: str | None
     tags: list[TagOut] = Field(default_factory=list)
+    #: 「文档名 · 第 N 题」。
+    source_label: str | None = None
 
 
 class SchoolQuestionDetailOut(QuestionOut):
@@ -64,6 +67,8 @@ class SchoolQuestionDetailOut(QuestionOut):
     subject: str | None
     grade: str | None
     assets: list[QuestionAssetOut] = Field(default_factory=list)
+    #: 溯源链（只含本校信息）。
+    trace: QuestionTraceOut
 
 
 class ContributionOut(CamelModel):

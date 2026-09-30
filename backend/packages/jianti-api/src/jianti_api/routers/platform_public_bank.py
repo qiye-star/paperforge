@@ -37,6 +37,7 @@ from jianti_adapters.bank.public_bank import (
     set_public_visibility,
 )
 from jianti_adapters.bank.tags import get_or_create_tags, normalize_tag_names
+from jianti_adapters.bank.trace import trace_public_question, trace_school_question_for_ops
 from jianti_adapters.db.enums import QuestionVisibility, TagSource
 from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionTag
 from jianti_api.audit import audit
@@ -52,14 +53,17 @@ from jianti_api.public_bank_schemas import (
     PublicQuestionOut,
     PublicQuestionPatchIn,
     PublicQuestionStatusOut,
+    SchoolCandidateDetailOut,
     SchoolCandidateListParams,
     SchoolCandidateOut,
 )
 from jianti_api.question_schemas import build_question_out, load_question_tags
 from jianti_api.routers.questions import QuestionPatchRequest, _apply_question_update, _assets_out
+from jianti_api.trace_schemas import trace_out
 from jianti_core.errors import JiantiError, NotFoundError
 from jianti_core.types import PLATFORM_TENANT_ID, Role, TenantContext
 from jianti_domains.audit import AuditAction
+from jianti_domains.bank.trace import source_label
 from jianti_domains.ports import StoragePort
 
 router = APIRouter(prefix="/platform", tags=["platform"], dependencies=[Depends(require_ops)])
@@ -108,10 +112,56 @@ async def list_platform_school_questions(
                 grade=row.grade,
                 shared_at=row.question.updated_at,
                 adopted_question_id=row.adopted_question_id,
+                source_label=source_label(row.document_name, row.question.number),
             )
             for row in page.rows
         ],
         pagination=Pagination.build(params, total=page.total),
+    )
+
+
+@router.get(
+    "/school-questions/{question_id}",
+    response_model=SchoolCandidateDetailOut,
+    status_code=200,
+    operation_id="getPlatformSchoolQuestion",
+    summary="待采纳池里一道校本题的详情与溯源链",
+)
+async def get_platform_school_question(
+    question_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    store: Annotated[StoragePort, Depends(storage)],
+) -> SchoolCandidateDetailOut:
+    """只认「别校（非平台）、``school``、已入库」的题，其余一律 404（私人题运营看不到）。"""
+    page = await list_school_candidates(session, question_ids=[question_id], limit=1)
+    if not page.rows:
+        raise NotFoundError()
+    [row] = page.rows
+    question = row.question
+    ctx = TenantContext(tenant_id=question.tenant_id, role=Role.PLATFORM_ADMIN, user_id=None)
+    base = await build_question_out(session, ctx, question)
+    assets = list(
+        (
+            await session.execute(
+                select(QuestionAsset)
+                .where(
+                    QuestionAsset.tenant_id == question.tenant_id, QuestionAsset.question_id == question.id
+                )
+                .order_by(QuestionAsset.position, QuestionAsset.created_at, QuestionAsset.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return SchoolCandidateDetailOut(
+        **base.model_dump(),
+        tenant_id=row.tenant_id,
+        tenant_name=row.tenant_name,
+        subject=row.subject,
+        grade=row.grade,
+        adopted_question_id=row.adopted_question_id,
+        assets=await _assets_out(session, ctx, store, assets),
+        trace=trace_out(await trace_school_question_for_ops(session, question)),
     )
 
 
@@ -249,6 +299,7 @@ async def list_platform_public_questions(
                 adopted_at=row.adopted_at,
                 updated_at=row.question.updated_at,
                 tags=tags.get(row.question.id, []),
+                source_label=source_label(row.source_document_name, row.source_number),
             )
             for row in page.rows
         ],
@@ -283,6 +334,7 @@ async def _detail(session: AsyncSession, store: StoragePort, question: Question)
         subject=row.subject,
         grade=row.grade,
         assets=await _assets_out(session, _PLATFORM_CTX, store, assets),
+        trace=trace_out(await trace_public_question(session, question)),
     )
 
 

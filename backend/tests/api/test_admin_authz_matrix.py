@@ -146,6 +146,7 @@ POLICY: dict[str, frozenset[str]] = {
     # ── 阶段 14 R2：人员与班级关系图 ──
     "getPlatformTenantPeople": _OPS_ONLY,
     "getSchoolPeople": _SA_ONLY,
+    "getPlatformSchoolQuestion": _OPS_ONLY,  # 阶段 14 R3
 }
 
 #: 不以 /platform、/school 开头、但属于阶段 14 越权面的端点（按 (method, path) 登记）。

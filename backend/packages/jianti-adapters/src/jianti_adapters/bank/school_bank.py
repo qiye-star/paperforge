@@ -41,6 +41,8 @@ class VisibilityChange:
     updated: int
     #: 命中的全部题（请求的 + 展开的调用方自己的组内成员），按 ``id`` 排序，已是目标状态。
     questions: list[Question]
+    #: 这次真正改了可见性的题 id（写审计用）。
+    changed_ids: frozenset[UUID] = frozenset()
 
 
 async def _in_bank_ids(session: AsyncSession, *, tenant_id: UUID, ids: Collection[UUID]) -> frozenset[UUID]:
@@ -146,7 +148,7 @@ async def _apply(
         .scalars()
         .all()
     )
-    return VisibilityChange(updated=len(changed), questions=rows)
+    return VisibilityChange(updated=len(changed), questions=rows, changed_ids=changed)
 
 
 async def takedown_school_questions(
@@ -212,6 +214,7 @@ class SchoolQuestionRow:
     creator_id: UUID | None
     subject: str | None
     grade: str | None
+    document_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,7 +247,7 @@ async def list_school_questions(
     base = select(Question.id).join(Document, Document.id == Question.document_id).where(*filters)
     total = (await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
     result = await session.execute(
-        select(Question, _effective_creator(), Document.subject, Document.grade)
+        select(Question, _effective_creator(), Document.subject, Document.grade, Document.name)
         .join(Document, Document.id == Question.document_id)
         .where(*filters)
         .order_by(Question.updated_at.desc(), Question.id)
@@ -252,8 +255,10 @@ async def list_school_questions(
         .limit(limit)
     )
     rows = [
-        SchoolQuestionRow(question=question, creator_id=creator, subject=subject_, grade=grade)
-        for question, creator, subject_, grade in result.all()
+        SchoolQuestionRow(
+            question=question, creator_id=creator, subject=subject_, grade=grade, document_name=doc_name
+        )
+        for question, creator, subject_, grade, doc_name in result.all()
     ]
     return SchoolQuestionPage(rows=rows, total=total)
 
