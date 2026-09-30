@@ -924,3 +924,8 @@ class RosterInvalidError(ValidationError):
     """
     code, status = "roster_invalid", 422
     default_message = "名册文件有错误，请修改后重新导入"
+# ── 阶段 14 C3：校本库 ────────────────────────────────────────────────
+class QuestionNotInBankError(ValidationError):
+    """共享到校本库的题必须是已入库（已通过、所属文档已完成审核）的题，``extra.questionIds`` 列出不合格的。"""
+    code = "question_not_in_bank"
+    default_message = "只有已入库的题目才能共享到校本库"

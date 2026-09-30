@@ -96,11 +96,13 @@ from jianti_api.routers import (
     platform_tenants,
     platform_users,
     question_folders,
+    question_visibility,
     questions,
     queue,
     roster_import,
     school_audit,
     school_members,
+    school_bank,
     student,
     student_learning,
     submissions,
@@ -121,6 +123,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 阶段 14 B4：配额总览与跨租户用量聚合（``/platform/quotas``、``/platform/usage``）。
     platform_billing.router,
     platform_tenants.router,
+    # 14 阶段 C3：POST /questions/visibility 是字面量路径，必须先于 questions.router 的 /{question_id}。
+    question_visibility.router,
     questions.router,
     # 10 阶段 Task 14B：题目标签的两个端点——``GET /tags``（租户词表）与
     # ``PUT /questions/{id}/tags``（按名 get-or-create 后整集替换）。``/tags`` 不是
@@ -175,6 +179,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     school_members.router,
     # 14 阶段 Task C2：名册 CSV 导入（``POST /classes/{id}/roster/import``，租户域端点）。
     roster_import.router,
+    # 14 阶段 C3：校管的校本库管理（/school/questions*、/school/contributions）。
+    school_bank.router,
 )
 
 __all__ = [
@@ -200,11 +206,13 @@ __all__ = [
     "platform_models_extra",
     "platform_tenants",
     "question_folders",
+    "question_visibility",
     "questions",
     "queue",
     "roster_import",
     "school_audit",
     "school_members",
+    "school_bank",
     "student",
     "student_learning",
     "submissions",
