@@ -509,6 +509,23 @@ export interface paths {
         patch: operations["updateClass"];
         trace?: never;
     };
+    "/classes/{class_id}/roster/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** CSV 导入班级名册（dryRun 预检；account 模式同时建学生账号） */
+        post: operations["importClassRoster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/classes/{class_id}/students": {
         parameters: {
             query?: never;
@@ -1619,7 +1636,7 @@ export interface paths {
         };
         /**
          * 全平台审计日志
-         * @description 列出全平台审计日志，按创建时间新旧排序。平台运营专用。
+         * @description 全平台审计日志，新的在前；所有筛选在 SQL 里，``total`` 为筛选后真实总数。
          */
         get: operations["listPlatformAuditLogs"];
         put?: never;
@@ -2231,6 +2248,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/questions/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量共享到校本库 / 改回私人（只能动自己创建的题） */
+        post: operations["setQuestionsVisibility"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/questions/{question_id}": {
         parameters: {
             query?: never;
@@ -2704,6 +2738,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/school/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全校作业列表与完成率
+         * @description 本校全部作业（不限布置者），创建时间新→旧；可按班级、布置教师、创建时间筛。
+         */
+        get: operations["listSchoolAssignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/school/audit-logs": {
         parameters: {
             query?: never;
@@ -2713,9 +2767,248 @@ export interface paths {
         };
         /**
          * 本校审计日志
-         * @description 列出本校审计日志，按创建时间新旧排序。学校管理员专用。
+         * @description 本校审计日志，新的在前。仅学校管理员，其余角色 404。
          */
         get: operations["listSchoolAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/classes/{class_id}/teachers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 设置班级班主任与任教教师 */
+        put: operations["replaceClassTeachers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/contributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本校教师的校本库贡献统计 */
+        get: operations["listSchoolContributions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本校邀请列表 */
+        get: operations["listSchoolInvitations"];
+        put?: never;
+        /** 邀请教师或管理员加入本校 */
+        post: operations["createSchoolInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/invitations/{invitation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 撤销邀请 */
+        delete: operations["revokeSchoolInvitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本校教师与管理员列表 */
+        get: operations["listSchoolMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/members/{user_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用本校成员 */
+        post: operations["disableSchoolMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/members/{user_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启用本校成员 */
+        post: operations["enableSchoolMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本校校本库题目列表（合并卡片只算一张） */
+        get: operations["listSchoolQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/questions/takedown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量下架校本库题目（改回私人，不删除） */
+        post: operations["takedownSchoolQuestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 校本库题目详情（题干、选项、答案、解析、题图） */
+        get: operations["getSchoolQuestion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/reports/classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 各班报表：学生数、作业数、完成率、平均得分率、分数分布 */
+        get: operations["getSchoolReportClasses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/reports/mastery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 知识点掌握热力：班级 × 知识点正确率（仅已评提交） */
+        get: operations["getSchoolReportMastery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/reports/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 学校概览：完成率、平均得分率、分数分布、薄弱知识点 */
+        get: operations["getSchoolReportOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/reports/teachers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 教师使用情况：上传、入库题、组卷、布置作业、模型调用 */
+        get: operations["getSchoolReportTeachers"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3893,15 +4186,6 @@ export interface components {
             /** Tenantname */
             tenantName: string;
         };
-        /**
-         * AuditLogsOut
-         * @description 分页的审计日志列表。
-         */
-        AuditLogsOut: {
-            /** Items */
-            items: components["schemas"]["AuditLogItemOut"][];
-            pagination: components["schemas"]["Page"];
-        };
         /** AuthConfigApp */
         AuthConfigApp: {
             app: components["schemas"]["AppKey"];
@@ -4244,6 +4528,25 @@ export interface components {
             /** Updatedcount */
             updatedCount: number;
         };
+        /** Body_importClassRoster */
+        Body_importClassRoster: {
+            /**
+             * Dryrun
+             * @default false
+             */
+            dryRun: boolean;
+            /**
+             * File
+             * @description 名册 CSV（UTF-8 或 GBK），至多 2MB、2000 行
+             */
+            file: string;
+            /**
+             * Mode
+             * @default roster
+             * @enum {string}
+             */
+            mode: "roster" | "account";
+        };
         /** ClassCreateRequest */
         ClassCreateRequest: {
             /** Grade */
@@ -4281,6 +4584,36 @@ export interface components {
             students: components["schemas"]["ClassStudentOut"][];
             /** Subject */
             subject: string;
+        };
+        /** ClassReportOut */
+        ClassReportOut: {
+            /** Archived */
+            archived: boolean;
+            /** Assignedcount */
+            assignedCount: number;
+            /** Assignmentcount */
+            assignmentCount: number;
+            /** Averagerate */
+            averageRate: number | null;
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Completionrate */
+            completionRate: number | null;
+            /** Distribution */
+            distribution: components["schemas"]["DistributionBucketOut"][];
+            /** Grade */
+            grade: string;
+            /** Gradedcount */
+            gradedCount: number;
+            /** Name */
+            name: string;
+            /** Studentcount */
+            studentCount: number;
+            /** Submittedcount */
+            submittedCount: number;
         };
         /**
          * ClassStudentAccountOut
@@ -4340,6 +4673,53 @@ export interface components {
             studentCount: number;
             /** Subject */
             subject: string;
+        };
+        /** ClassTeacherIn */
+        ClassTeacherIn: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "lead" | "assistant";
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /** ClassTeacherOut */
+        ClassTeacherOut: {
+            /** Displayname */
+            displayName: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "lead" | "assistant";
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /** ClassTeachersIn */
+        ClassTeachersIn: {
+            /** Headteacherid */
+            headTeacherId?: string | null;
+            /** Teachers */
+            teachers: components["schemas"]["ClassTeacherIn"][];
+        };
+        /** ClassTeachersOut */
+        ClassTeachersOut: {
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Headteacherid */
+            headTeacherId: string | null;
+            /** Teachers */
+            teachers: components["schemas"]["ClassTeacherOut"][];
         };
         /**
          * ClassUpdateRequest
@@ -4475,6 +4855,25 @@ export interface components {
          * @enum {string}
          */
         ContentKind: "with_answers" | "questions_only" | "answers_only";
+        /** ContributionOut */
+        ContributionOut: {
+            /** Approvedcount */
+            approvedCount: number;
+            /** Displayname */
+            displayName: string;
+            /** Sharedcount */
+            sharedCount: number;
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /** ContributionsOut */
+        ContributionsOut: {
+            /** Items */
+            items: components["schemas"]["ContributionOut"][];
+        };
         /** DefaultModelProfileOut */
         DefaultModelProfileOut: {
             /** Profileid */
@@ -4557,6 +4956,17 @@ export interface components {
             source: "live" | "catalog";
             /** Vision */
             vision: boolean | null;
+        };
+        /** DistributionBucketOut */
+        DistributionBucketOut: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+            /** Lower */
+            lower: number;
+            /** Upper */
+            upper: number;
         };
         /**
          * DocumentCreateRequest
@@ -5006,6 +5416,25 @@ export interface components {
             /** Numbers */
             numbers: (number | string)[];
         };
+        /** InvitationCreateIn */
+        InvitationCreateIn: {
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @default teacher
+             * @enum {string}
+             */
+            role: "teacher" | "school_admin";
+        };
+        /** InvitationCreatedOut */
+        InvitationCreatedOut: {
+            /** Initialpassword */
+            initialPassword: string | null;
+            invitation: components["schemas"]["SchoolInvitationOut"];
+            /** Loginurl */
+            loginUrl: string;
+        };
         /** JoinByCodeIn */
         JoinByCodeIn: {
             /** Code */
@@ -5195,6 +5624,31 @@ export interface components {
             stem: string;
             type: components["schemas"]["QuestionType"];
         };
+        /** MasteryCellOut */
+        MasteryCellOut: {
+            /** Earned */
+            earned: number;
+            /** Maximum */
+            maximum: number;
+            /** Rate */
+            rate: number | null;
+            /** Tag */
+            tag: string;
+            /** Weak */
+            weak: boolean;
+        };
+        /** MasteryRowOut */
+        MasteryRowOut: {
+            /** Cells */
+            cells: components["schemas"]["MasteryCellOut"][];
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Name */
+            name: string;
+        };
         /**
          * MaterialAssetOut
          * @description 共用材料的一张图（docs/rebuild/10e §三，决策 34）——目前只由「待绑定图片 → 绑成材料的图」产生。
@@ -5296,6 +5750,23 @@ export interface components {
             /** Tenants */
             tenants: components["schemas"]["MembershipOut"][];
             user: components["schemas"]["UserOut"];
+        };
+        /** MemberClassOut */
+        MemberClassOut: {
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Ishead */
+            isHead: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "lead" | "assistant";
         };
         /** MembershipOut */
         MembershipOut: {
@@ -5729,16 +6200,16 @@ export interface components {
             /** Title */
             title: string;
         };
-        /** Page */
-        Page: {
-            /** Items */
-            items: unknown[];
-            pagination: components["schemas"]["Pagination"];
-        };
         /** Page[AssignmentSummaryOut] */
         Page_AssignmentSummaryOut_: {
             /** Items */
             items: components["schemas"]["AssignmentSummaryOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[AuditLogItemOut] */
+        Page_AuditLogItemOut_: {
+            /** Items */
+            items: components["schemas"]["AuditLogItemOut"][];
             pagination: components["schemas"]["Pagination"];
         };
         /** Page[DocumentListItemOut] */
@@ -5763,6 +6234,30 @@ export interface components {
         Page_QuestionOut_: {
             /** Items */
             items: components["schemas"]["QuestionOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[SchoolAssignmentOut] */
+        Page_SchoolAssignmentOut_: {
+            /** Items */
+            items: components["schemas"]["SchoolAssignmentOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[SchoolInvitationOut] */
+        Page_SchoolInvitationOut_: {
+            /** Items */
+            items: components["schemas"]["SchoolInvitationOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[SchoolMemberOut] */
+        Page_SchoolMemberOut_: {
+            /** Items */
+            items: components["schemas"]["SchoolMemberOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[SchoolQuestionOut] */
+        Page_SchoolQuestionOut_: {
+            /** Items */
+            items: components["schemas"]["SchoolQuestionOut"][];
             pagination: components["schemas"]["Pagination"];
         };
         /** Page[TenantAdminOut] */
@@ -7656,6 +8151,92 @@ export interface components {
             /** Studentno */
             studentNo: string;
         };
+        /** RosterAccountOut */
+        RosterAccountOut: {
+            /** Initialpassword */
+            initialPassword: string;
+            /** Name */
+            name: string;
+            /** Studentno */
+            studentNo: string;
+            /** Username */
+            username: string;
+        };
+        /** RosterImportOut */
+        RosterImportOut: {
+            /** Accounts */
+            accounts: components["schemas"]["RosterAccountOut"][];
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Createdcount */
+            createdCount: number;
+            /** Dryrun */
+            dryRun: boolean;
+            /** Errors */
+            errors: components["schemas"]["RosterRowErrorOut"][];
+            /** Failed */
+            failed: components["schemas"]["RosterRowNoteOut"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "roster" | "account";
+            /** Rows */
+            rows: components["schemas"]["RosterRowPreviewOut"][];
+            /** Skipped */
+            skipped: components["schemas"]["RosterRowNoteOut"][];
+            /** Unchanged */
+            unchanged: number;
+            /** Updatedcount */
+            updatedCount: number;
+            /** Valid */
+            valid: boolean;
+            /** Willcreate */
+            willCreate: number;
+            /** Willcreateaccounts */
+            willCreateAccounts: number;
+            /** Willupdate */
+            willUpdate: number;
+        };
+        /** RosterRowErrorOut */
+        RosterRowErrorOut: {
+            /** Code */
+            code: string;
+            /** Field */
+            field: string;
+            /** Line */
+            line: number;
+            /** Message */
+            message: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** RosterRowNoteOut */
+        RosterRowNoteOut: {
+            /** Reason */
+            reason: string;
+            /** Studentno */
+            studentNo: string;
+        };
+        /** RosterRowPreviewOut */
+        RosterRowPreviewOut: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "join" | "update" | "unchanged";
+            /** Line */
+            line: number;
+            /** Name */
+            name: string;
+            /** Seatnumber */
+            seatNumber: string | null;
+            /** Studentno */
+            studentNo: string;
+        };
         /** SaveAnswersIn */
         SaveAnswersIn: {
             /** Answers */
@@ -7668,6 +8249,261 @@ export interface components {
              * Format: date-time
              */
             savedAt: string;
+        };
+        /** SchoolAssignmentClassOut */
+        SchoolAssignmentClassOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** SchoolAssignmentOut */
+        SchoolAssignmentOut: {
+            /** Assignedcount */
+            assignedCount: number;
+            /** Classes */
+            classes: components["schemas"]["SchoolAssignmentClassOut"][];
+            /** Completionrate */
+            completionRate: number | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Dueat */
+            dueAt: string | null;
+            /** Gradedcount */
+            gradedCount: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["AssignmentStatus"];
+            /** Submittedcount */
+            submittedCount: number;
+            teacher: components["schemas"]["SchoolAssignmentTeacherOut"] | null;
+            /** Title */
+            title: string;
+        };
+        /** SchoolAssignmentTeacherOut */
+        SchoolAssignmentTeacherOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string | null;
+        };
+        /** SchoolClassesOut */
+        SchoolClassesOut: {
+            /** Items */
+            items: components["schemas"]["ClassReportOut"][];
+        };
+        /** SchoolInvitationOut */
+        SchoolInvitationOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Email */
+            email: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "teacher" | "school_admin";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "revoked" | "expired";
+        };
+        /** SchoolMasteryOut */
+        SchoolMasteryOut: {
+            /** Rows */
+            rows: components["schemas"]["MasteryRowOut"][];
+            /** Tags */
+            tags: string[];
+            /** Weakthreshold */
+            weakThreshold: number;
+        };
+        /** SchoolMemberOut */
+        SchoolMemberOut: {
+            /** Classes */
+            classes: components["schemas"]["MemberClassOut"][];
+            /** Displayname */
+            displayName: string;
+            /** Email */
+            email: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "teacher" | "school_admin";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "invited" | "disabled";
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /** SchoolMemberStatusOut */
+        SchoolMemberStatusOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "invited" | "disabled";
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /** SchoolOverviewOut */
+        SchoolOverviewOut: {
+            /** Assignedcount */
+            assignedCount: number;
+            /** Assignmentcount */
+            assignmentCount: number;
+            /** Averagerate */
+            averageRate: number | null;
+            /** Completionrate */
+            completionRate: number | null;
+            /** Distribution */
+            distribution: components["schemas"]["DistributionBucketOut"][];
+            /** Gradedcount */
+            gradedCount: number;
+            /** Submittedcount */
+            submittedCount: number;
+            /** Weaktags */
+            weakTags: components["schemas"]["WeakTagOut"][];
+        };
+        /** SchoolQuestionDetailOut */
+        SchoolQuestionDetailOut: {
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets?: components["schemas"]["QuestionAssetOut"][];
+            bbox: components["schemas"]["BBox"] | null;
+            /** Confidence */
+            confidence: number;
+            /** Creatorid */
+            creatorId: string | null;
+            /** Creatorname */
+            creatorName: string | null;
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Folderid */
+            folderId: string | null;
+            /** Grade */
+            grade: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            merge?: components["schemas"]["QuestionMergeOut"] | null;
+            /**
+             * Mergeoptout
+             * @default false
+             */
+            mergeOptOut: boolean;
+            /** Needshumanreview */
+            needsHumanReview: boolean | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][] | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Score */
+            score: number;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            /**
+             * Sharedat
+             * Format: date-time
+             */
+            sharedAt: string;
+            /** Sources */
+            sources?: components["schemas"]["QuestionSourceOut"][];
+            status: components["schemas"]["QuestionStatus"];
+            /** Stem */
+            stem: string;
+            /** Subject */
+            subject: string | null;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            type: components["schemas"]["QuestionType"];
+            visibility: components["schemas"]["QuestionVisibility"];
+        };
+        /** SchoolQuestionOut */
+        SchoolQuestionOut: {
+            /** Creatorid */
+            creatorId: string | null;
+            /** Creatorname */
+            creatorName: string | null;
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Grade */
+            grade: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /**
+             * Sharedat
+             * Format: date-time
+             */
+            sharedAt: string;
+            /** Stempreview */
+            stemPreview: string;
+            /** Subject */
+            subject: string | null;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            type: components["schemas"]["QuestionType"];
+        };
+        /** SchoolTeachersOut */
+        SchoolTeachersOut: {
+            /** Items */
+            items: components["schemas"]["TeacherUsageOut"][];
         };
         /**
          * ScoreOut
@@ -7723,6 +8559,23 @@ export interface components {
             comment?: string | null;
             /** Score */
             score: number;
+        };
+        /** SetVisibilityIn */
+        SetVisibilityIn: {
+            /** Questionids */
+            questionIds: string[];
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "school" | "private";
+        };
+        /** SetVisibilityOut */
+        SetVisibilityOut: {
+            /** Items */
+            items: components["schemas"]["QuestionOut"][];
+            /** Updated */
+            updated: number;
         };
         /** SmartFillAdditionOut */
         SmartFillAdditionOut: {
@@ -8030,6 +8883,46 @@ export interface components {
             name: string;
             /** Reason */
             reason: string;
+        };
+        /** TakedownIn */
+        TakedownIn: {
+            /** Questionids */
+            questionIds: string[];
+            /** Reason */
+            reason?: string | null;
+        };
+        /** TakedownOut */
+        TakedownOut: {
+            /** Questionids */
+            questionIds: string[];
+            /** Takendown */
+            takenDown: number;
+        };
+        /** TeacherUsageOut */
+        TeacherUsageOut: {
+            /** Assignmentcount */
+            assignmentCount: number;
+            /** Bankedquestioncount */
+            bankedQuestionCount: number;
+            /** Modelcallcount */
+            modelCallCount: number;
+            /** Modelcostcny */
+            modelCostCny: number | null;
+            /** Name */
+            name: string;
+            /** Papercount */
+            paperCount: number;
+            /** Role */
+            role: string;
+            /** Status */
+            status: string;
+            /** Uploadcount */
+            uploadCount: number;
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
         };
         /** TemplateSectionIO */
         TemplateSectionIO: {
@@ -8606,6 +9499,17 @@ export interface components {
             rulesPassed: number;
             /** Stagehistory */
             stageHistory: components["schemas"]["VariationStageOut"][];
+        };
+        /** WeakTagOut */
+        WeakTagOut: {
+            /** Earned */
+            earned: number;
+            /** Maximum */
+            maximum: number;
+            /** Rate */
+            rate: number | null;
+            /** Tag */
+            tag: string;
         };
         /** ModelProfileListOut */
         jianti_api__routers__models__ModelProfileListOut: {
@@ -9595,6 +10499,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClassSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importClassRoster: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_importClassRoster"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterImportOut"];
                 };
             };
             /** @description Validation Error */
@@ -11749,7 +12691,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuditLogsOut"];
+                    "application/json": components["schemas"]["Page_AuditLogItemOut_"];
                 };
             };
             /** @description Validation Error */
@@ -12941,6 +13883,42 @@ export interface operations {
             };
         };
     };
+    setQuestionsVisibility: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetVisibilityIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetVisibilityOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getQuestion: {
         parameters: {
             query?: never;
@@ -13684,13 +14662,14 @@ export interface operations {
             };
         };
     };
-    listSchoolAuditLogs: {
+    listSchoolAssignments: {
         parameters: {
             query?: {
                 page?: number;
                 pageSize?: number;
                 sort?: string | null;
-                action?: string | null;
+                classId?: string | null;
+                teacherId?: string | null;
                 since?: string | null;
                 until?: string | null;
             };
@@ -13709,7 +14688,588 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuditLogsOut"];
+                    "application/json": components["schemas"]["Page_SchoolAssignmentOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSchoolAuditLogs: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                action?: string | null;
+                since?: string | null;
+                until?: string | null;
+                actorUserId?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditLogItemOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replaceClassTeachers: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                class_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassTeachersIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassTeachersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSchoolContributions: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSchoolInvitations: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                status?: ("pending" | "accepted" | "revoked" | "expired") | "all";
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SchoolInvitationOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createSchoolInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationCreatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokeSchoolInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSchoolMembers: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                role?: ("teacher" | "school_admin") | null;
+                status?: ("active" | "invited" | "disabled") | null;
+                q?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SchoolMemberOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disableSchoolMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolMemberStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enableSchoolMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolMemberStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSchoolQuestions: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                teacherId?: string | null;
+                q?: string | null;
+                subject?: string | null;
+                stage?: ("primary" | "middle" | "high") | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SchoolQuestionOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    takedownSchoolQuestions: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakedownIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakedownOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSchoolQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolQuestionDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSchoolReportClasses: {
+        parameters: {
+            query?: {
+                /** @description 作业创建时间下界（含） */
+                since?: string | null;
+                /** @description 作业创建时间上界（含） */
+                until?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolClassesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSchoolReportMastery: {
+        parameters: {
+            query?: {
+                classId?: string | null;
+                /** @description 作业创建时间下界（含） */
+                since?: string | null;
+                /** @description 作业创建时间上界（含） */
+                until?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolMasteryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSchoolReportOverview: {
+        parameters: {
+            query?: {
+                /** @description 作业创建时间下界（含） */
+                since?: string | null;
+                /** @description 作业创建时间上界（含） */
+                until?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSchoolReportTeachers: {
+        parameters: {
+            query?: {
+                /** @description 作业创建时间下界（含） */
+                since?: string | null;
+                /** @description 作业创建时间上界（含） */
+                until?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolTeachersOut"];
                 };
             };
             /** @description Validation Error */

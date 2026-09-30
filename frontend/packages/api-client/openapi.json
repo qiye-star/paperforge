@@ -1128,27 +1128,6 @@
         "title": "AuditLogItemOut",
         "type": "object"
       },
-      "AuditLogsOut": {
-        "description": "分页的审计日志列表。",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AuditLogItemOut"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "pagination": {
-            "$ref": "#/components/schemas/Page"
-          }
-        },
-        "required": [
-          "items",
-          "pagination"
-        ],
-        "title": "AuditLogsOut",
-        "type": "object"
-      },
       "AuthConfigApp": {
         "properties": {
           "app": {
@@ -2218,6 +2197,35 @@
         "title": "BatchUpdateQuestionsResult",
         "type": "object"
       },
+      "Body_importClassRoster": {
+        "properties": {
+          "dryRun": {
+            "default": false,
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "description": "名册 CSV（UTF-8 或 GBK），至多 2MB、2000 行",
+            "title": "File",
+            "type": "string"
+          },
+          "mode": {
+            "default": "roster",
+            "enum": [
+              "roster",
+              "account"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_importClassRoster",
+        "type": "object"
+      },
       "ClassCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2316,6 +2324,92 @@
           "students"
         ],
         "title": "ClassDetailOut",
+        "type": "object"
+      },
+      "ClassReportOut": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "assignedCount": {
+            "title": "Assignedcount",
+            "type": "integer"
+          },
+          "assignmentCount": {
+            "title": "Assignmentcount",
+            "type": "integer"
+          },
+          "averageRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Averagerate"
+          },
+          "classId": {
+            "format": "uuid",
+            "title": "Classid",
+            "type": "string"
+          },
+          "completionRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completionrate"
+          },
+          "distribution": {
+            "items": {
+              "$ref": "#/components/schemas/DistributionBucketOut"
+            },
+            "title": "Distribution",
+            "type": "array"
+          },
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "gradedCount": {
+            "title": "Gradedcount",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "studentCount": {
+            "title": "Studentcount",
+            "type": "integer"
+          },
+          "submittedCount": {
+            "title": "Submittedcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "classId",
+          "name",
+          "grade",
+          "archived",
+          "studentCount",
+          "assignmentCount",
+          "assignedCount",
+          "submittedCount",
+          "gradedCount",
+          "completionRate",
+          "averageRate",
+          "distribution"
+        ],
+        "title": "ClassReportOut",
         "type": "object"
       },
       "ClassStudentAccountOut": {
@@ -2440,6 +2534,122 @@
           "studentCount"
         ],
         "title": "ClassSummaryOut",
+        "type": "object"
+      },
+      "ClassTeacherIn": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "enum": [
+              "lead",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "role"
+        ],
+        "title": "ClassTeacherIn",
+        "type": "object"
+      },
+      "ClassTeacherOut": {
+        "properties": {
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "lead",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName",
+          "role"
+        ],
+        "title": "ClassTeacherOut",
+        "type": "object"
+      },
+      "ClassTeachersIn": {
+        "additionalProperties": false,
+        "properties": {
+          "headTeacherId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headteacherid"
+          },
+          "teachers": {
+            "items": {
+              "$ref": "#/components/schemas/ClassTeacherIn"
+            },
+            "title": "Teachers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "teachers"
+        ],
+        "title": "ClassTeachersIn",
+        "type": "object"
+      },
+      "ClassTeachersOut": {
+        "properties": {
+          "classId": {
+            "format": "uuid",
+            "title": "Classid",
+            "type": "string"
+          },
+          "headTeacherId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headteacherid"
+          },
+          "teachers": {
+            "items": {
+              "$ref": "#/components/schemas/ClassTeacherOut"
+            },
+            "title": "Teachers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "classId",
+          "headTeacherId",
+          "teachers"
+        ],
+        "title": "ClassTeachersOut",
         "type": "object"
       },
       "ClassUpdateRequest": {
@@ -2788,6 +2998,51 @@
         "title": "ContentKind",
         "type": "string"
       },
+      "ContributionOut": {
+        "properties": {
+          "approvedCount": {
+            "title": "Approvedcount",
+            "type": "integer"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "sharedCount": {
+            "title": "Sharedcount",
+            "type": "integer"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName",
+          "sharedCount",
+          "approvedCount"
+        ],
+        "title": "ContributionOut",
+        "type": "object"
+      },
+      "ContributionsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContributionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ContributionsOut",
+        "type": "object"
+      },
       "DefaultModelProfileOut": {
         "properties": {
           "profileId": {
@@ -3100,6 +3355,34 @@
           "catalogMatched"
         ],
         "title": "DiscoveredModelOut",
+        "type": "object"
+      },
+      "DistributionBucketOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lower": {
+            "title": "Lower",
+            "type": "integer"
+          },
+          "upper": {
+            "title": "Upper",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "lower",
+          "upper",
+          "count"
+        ],
+        "title": "DistributionBucketOut",
         "type": "object"
       },
       "DocumentCreateRequest": {
@@ -4339,6 +4622,61 @@
         "title": "IntegrityFailureOut",
         "type": "object"
       },
+      "InvitationCreateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
+            "type": "string"
+          },
+          "role": {
+            "default": "teacher",
+            "enum": [
+              "teacher",
+              "school_admin"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "InvitationCreateIn",
+        "type": "object"
+      },
+      "InvitationCreatedOut": {
+        "properties": {
+          "initialPassword": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initialpassword"
+          },
+          "invitation": {
+            "$ref": "#/components/schemas/SchoolInvitationOut"
+          },
+          "loginUrl": {
+            "title": "Loginurl",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invitation",
+          "initialPassword",
+          "loginUrl"
+        ],
+        "title": "InvitationCreatedOut",
+        "type": "object"
+      },
       "JoinByCodeIn": {
         "properties": {
           "code": {
@@ -4742,6 +5080,73 @@
         "title": "ManualQuestionCreateRequest",
         "type": "object"
       },
+      "MasteryCellOut": {
+        "properties": {
+          "earned": {
+            "title": "Earned",
+            "type": "number"
+          },
+          "maximum": {
+            "title": "Maximum",
+            "type": "number"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "weak": {
+            "title": "Weak",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tag",
+          "earned",
+          "maximum",
+          "rate",
+          "weak"
+        ],
+        "title": "MasteryCellOut",
+        "type": "object"
+      },
+      "MasteryRowOut": {
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/MasteryCellOut"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "classId": {
+            "format": "uuid",
+            "title": "Classid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classId",
+          "name",
+          "cells"
+        ],
+        "title": "MasteryRowOut",
+        "type": "object"
+      },
       "MaterialAssetOut": {
         "description": "共用材料的一张图（docs/rebuild/10e §三，决策 34）——目前只由「待绑定图片 → 绑成材料的图」产生。\n\n``imageUrl`` 现场签发、不落库（预签名 URL 会过期），与题图的 ``imageUrl`` 同一口径。",
         "properties": {
@@ -4958,6 +5363,39 @@
           "tenants"
         ],
         "title": "MeResponse",
+        "type": "object"
+      },
+      "MemberClassOut": {
+        "properties": {
+          "classId": {
+            "format": "uuid",
+            "title": "Classid",
+            "type": "string"
+          },
+          "isHead": {
+            "title": "Ishead",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "lead",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classId",
+          "name",
+          "role",
+          "isHead"
+        ],
+        "title": "MemberClassOut",
         "type": "object"
       },
       "MembershipOut": {
@@ -6241,24 +6679,6 @@
         "title": "MySubmissionOut",
         "type": "object"
       },
-      "Page": {
-        "properties": {
-          "items": {
-            "items": {},
-            "title": "Items",
-            "type": "array"
-          },
-          "pagination": {
-            "$ref": "#/components/schemas/Pagination"
-          }
-        },
-        "required": [
-          "items",
-          "pagination"
-        ],
-        "title": "Page",
-        "type": "object"
-      },
       "Page_AssignmentSummaryOut_": {
         "properties": {
           "items": {
@@ -6277,6 +6697,26 @@
           "pagination"
         ],
         "title": "Page[AssignmentSummaryOut]",
+        "type": "object"
+      },
+      "Page_AuditLogItemOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditLogItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[AuditLogItemOut]",
         "type": "object"
       },
       "Page_DocumentListItemOut_": {
@@ -6357,6 +6797,86 @@
           "pagination"
         ],
         "title": "Page[QuestionOut]",
+        "type": "object"
+      },
+      "Page_SchoolAssignmentOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SchoolAssignmentOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[SchoolAssignmentOut]",
+        "type": "object"
+      },
+      "Page_SchoolInvitationOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SchoolInvitationOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[SchoolInvitationOut]",
+        "type": "object"
+      },
+      "Page_SchoolMemberOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SchoolMemberOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[SchoolMemberOut]",
+        "type": "object"
+      },
+      "Page_SchoolQuestionOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SchoolQuestionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[SchoolQuestionOut]",
         "type": "object"
       },
       "Page_TenantAdminOut_": {
@@ -11462,6 +11982,240 @@
         "title": "ReviewStudentOut",
         "type": "object"
       },
+      "RosterAccountOut": {
+        "properties": {
+          "initialPassword": {
+            "title": "Initialpassword",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "studentNo": {
+            "title": "Studentno",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "studentNo",
+          "name",
+          "username",
+          "initialPassword"
+        ],
+        "title": "RosterAccountOut",
+        "type": "object"
+      },
+      "RosterImportOut": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/RosterAccountOut"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "classId": {
+            "format": "uuid",
+            "title": "Classid",
+            "type": "string"
+          },
+          "createdCount": {
+            "title": "Createdcount",
+            "type": "integer"
+          },
+          "dryRun": {
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/RosterRowErrorOut"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/RosterRowNoteOut"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "roster",
+              "account"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/RosterRowPreviewOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/RosterRowNoteOut"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updatedCount": {
+            "title": "Updatedcount",
+            "type": "integer"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "willCreate": {
+            "title": "Willcreate",
+            "type": "integer"
+          },
+          "willCreateAccounts": {
+            "title": "Willcreateaccounts",
+            "type": "integer"
+          },
+          "willUpdate": {
+            "title": "Willupdate",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "classId",
+          "mode",
+          "dryRun",
+          "valid",
+          "willCreate",
+          "willUpdate",
+          "unchanged",
+          "willCreateAccounts",
+          "rows",
+          "errors",
+          "accounts",
+          "skipped",
+          "failed",
+          "createdCount",
+          "updatedCount"
+        ],
+        "title": "RosterImportOut",
+        "type": "object"
+      },
+      "RosterRowErrorOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "line",
+          "field",
+          "code",
+          "message"
+        ],
+        "title": "RosterRowErrorOut",
+        "type": "object"
+      },
+      "RosterRowNoteOut": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "studentNo": {
+            "title": "Studentno",
+            "type": "string"
+          }
+        },
+        "required": [
+          "studentNo",
+          "reason"
+        ],
+        "title": "RosterRowNoteOut",
+        "type": "object"
+      },
+      "RosterRowPreviewOut": {
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "join",
+              "update",
+              "unchanged"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seatNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seatnumber"
+          },
+          "studentNo": {
+            "title": "Studentno",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "studentNo",
+          "name",
+          "seatNumber",
+          "action"
+        ],
+        "title": "RosterRowPreviewOut",
+        "type": "object"
+      },
       "SaveAnswersIn": {
         "additionalProperties": false,
         "properties": {
@@ -11493,6 +12247,716 @@
           "savedAt"
         ],
         "title": "SaveAnswersOut",
+        "type": "object"
+      },
+      "SchoolAssignmentClassOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SchoolAssignmentClassOut",
+        "type": "object"
+      },
+      "SchoolAssignmentOut": {
+        "properties": {
+          "assignedCount": {
+            "title": "Assignedcount",
+            "type": "integer"
+          },
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/SchoolAssignmentClassOut"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "completionRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completionrate"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dueat"
+          },
+          "gradedCount": {
+            "title": "Gradedcount",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssignmentStatus"
+          },
+          "submittedCount": {
+            "title": "Submittedcount",
+            "type": "integer"
+          },
+          "teacher": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchoolAssignmentTeacherOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "teacher",
+          "classes",
+          "dueAt",
+          "status",
+          "createdAt",
+          "assignedCount",
+          "submittedCount",
+          "gradedCount",
+          "completionRate"
+        ],
+        "title": "SchoolAssignmentOut",
+        "type": "object"
+      },
+      "SchoolAssignmentTeacherOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SchoolAssignmentTeacherOut",
+        "type": "object"
+      },
+      "SchoolClassesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ClassReportOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SchoolClassesOut",
+        "type": "object"
+      },
+      "SchoolInvitationOut": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "teacher",
+              "school_admin"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "revoked",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "role",
+          "status",
+          "expiresAt",
+          "createdAt"
+        ],
+        "title": "SchoolInvitationOut",
+        "type": "object"
+      },
+      "SchoolMasteryOut": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MasteryRowOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "weakThreshold": {
+            "title": "Weakthreshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "weakThreshold",
+          "tags",
+          "rows"
+        ],
+        "title": "SchoolMasteryOut",
+        "type": "object"
+      },
+      "SchoolMemberOut": {
+        "properties": {
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/MemberClassOut"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "role": {
+            "enum": [
+              "teacher",
+              "school_admin"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "invited",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName",
+          "email",
+          "role",
+          "status",
+          "classes"
+        ],
+        "title": "SchoolMemberOut",
+        "type": "object"
+      },
+      "SchoolMemberStatusOut": {
+        "properties": {
+          "status": {
+            "enum": [
+              "active",
+              "invited",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "status"
+        ],
+        "title": "SchoolMemberStatusOut",
+        "type": "object"
+      },
+      "SchoolOverviewOut": {
+        "properties": {
+          "assignedCount": {
+            "title": "Assignedcount",
+            "type": "integer"
+          },
+          "assignmentCount": {
+            "title": "Assignmentcount",
+            "type": "integer"
+          },
+          "averageRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Averagerate"
+          },
+          "completionRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completionrate"
+          },
+          "distribution": {
+            "items": {
+              "$ref": "#/components/schemas/DistributionBucketOut"
+            },
+            "title": "Distribution",
+            "type": "array"
+          },
+          "gradedCount": {
+            "title": "Gradedcount",
+            "type": "integer"
+          },
+          "submittedCount": {
+            "title": "Submittedcount",
+            "type": "integer"
+          },
+          "weakTags": {
+            "items": {
+              "$ref": "#/components/schemas/WeakTagOut"
+            },
+            "title": "Weaktags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assignmentCount",
+          "assignedCount",
+          "submittedCount",
+          "gradedCount",
+          "completionRate",
+          "averageRate",
+          "distribution",
+          "weakTags"
+        ],
+        "title": "SchoolOverviewOut",
+        "type": "object"
+      },
+      "SchoolQuestionDetailOut": {
+        "properties": {
+          "analysis": {
+            "title": "Analysis",
+            "type": "string"
+          },
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "answerStatus": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "creatorId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creatorid"
+          },
+          "creatorName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creatorname"
+          },
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "merge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionMergeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mergeOptOut": {
+            "default": false,
+            "title": "Mergeoptout",
+            "type": "boolean"
+          },
+          "needsHumanReview": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needshumanreview"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "title": "Sharedat",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/QuestionStatus"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/QuestionVisibility"
+          }
+        },
+        "required": [
+          "id",
+          "documentId",
+          "sectionId",
+          "number",
+          "type",
+          "stem",
+          "options",
+          "answer",
+          "analysis",
+          "answerStatus",
+          "pageNumber",
+          "bbox",
+          "status",
+          "needsHumanReview",
+          "confidence",
+          "score",
+          "visibility",
+          "folderId",
+          "creatorId",
+          "creatorName",
+          "sharedAt",
+          "subject",
+          "grade"
+        ],
+        "title": "SchoolQuestionDetailOut",
+        "type": "object"
+      },
+      "SchoolQuestionOut": {
+        "properties": {
+          "creatorId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creatorid"
+          },
+          "creatorName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creatorname"
+          },
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "title": "Sharedat",
+            "type": "string"
+          },
+          "stemPreview": {
+            "title": "Stempreview",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "id",
+          "documentId",
+          "number",
+          "type",
+          "stemPreview",
+          "creatorId",
+          "creatorName",
+          "sharedAt",
+          "subject",
+          "grade"
+        ],
+        "title": "SchoolQuestionOut",
+        "type": "object"
+      },
+      "SchoolTeachersOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TeacherUsageOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SchoolTeachersOut",
         "type": "object"
       },
       "ScoreOut": {
@@ -11698,6 +13162,56 @@
           "score"
         ],
         "title": "SetScoreIn",
+        "type": "object"
+      },
+      "SetVisibilityIn": {
+        "additionalProperties": false,
+        "properties": {
+          "questionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Questionids",
+            "type": "array"
+          },
+          "visibility": {
+            "enum": [
+              "school",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionIds",
+          "visibility"
+        ],
+        "title": "SetVisibilityIn",
+        "type": "object"
+      },
+      "SetVisibilityOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "updated",
+          "items"
+        ],
+        "title": "SetVisibilityOut",
         "type": "object"
       },
       "SmartFillAdditionOut": {
@@ -12553,6 +14067,126 @@
           "reason"
         ],
         "title": "TagSuggestionOut",
+        "type": "object"
+      },
+      "TakedownIn": {
+        "additionalProperties": false,
+        "properties": {
+          "questionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Questionids",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "questionIds"
+        ],
+        "title": "TakedownIn",
+        "type": "object"
+      },
+      "TakedownOut": {
+        "properties": {
+          "questionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Questionids",
+            "type": "array"
+          },
+          "takenDown": {
+            "title": "Takendown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "takenDown",
+          "questionIds"
+        ],
+        "title": "TakedownOut",
+        "type": "object"
+      },
+      "TeacherUsageOut": {
+        "properties": {
+          "assignmentCount": {
+            "title": "Assignmentcount",
+            "type": "integer"
+          },
+          "bankedQuestionCount": {
+            "title": "Bankedquestioncount",
+            "type": "integer"
+          },
+          "modelCallCount": {
+            "title": "Modelcallcount",
+            "type": "integer"
+          },
+          "modelCostCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelcostcny"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paperCount": {
+            "title": "Papercount",
+            "type": "integer"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "uploadCount": {
+            "title": "Uploadcount",
+            "type": "integer"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "name",
+          "role",
+          "status",
+          "uploadCount",
+          "bankedQuestionCount",
+          "paperCount",
+          "assignmentCount",
+          "modelCallCount",
+          "modelCostCny"
+        ],
+        "title": "TeacherUsageOut",
         "type": "object"
       },
       "TemplateSectionIO": {
@@ -14248,6 +15882,41 @@
           "acceptedCandidateIds"
         ],
         "title": "VariationWorkflowOut",
+        "type": "object"
+      },
+      "WeakTagOut": {
+        "properties": {
+          "earned": {
+            "title": "Earned",
+            "type": "number"
+          },
+          "maximum": {
+            "title": "Maximum",
+            "type": "number"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "earned",
+          "maximum",
+          "rate"
+        ],
+        "title": "WeakTagOut",
         "type": "object"
       },
       "jianti_api__routers__models__ModelProfileListOut": {
@@ -16663,6 +18332,92 @@
           }
         },
         "summary": "改班（改名 / 改年级学科学年 / 归档还原）",
+        "tags": [
+          "classes"
+        ]
+      }
+    },
+    "/classes/{class_id}/roster/import": {
+      "post": {
+        "operationId": "importClassRoster",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "class_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Class Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_importClassRoster"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "CSV 导入班级名册（dryRun 预检；account 模式同时建学生账号）",
         "tags": [
           "classes"
         ]
@@ -21512,7 +23267,7 @@
     },
     "/platform/audit-logs": {
       "get": {
-        "description": "列出全平台审计日志，按创建时间新旧排序。平台运营专用。",
+        "description": "全平台审计日志，新的在前；所有筛选在 SQL 里，``total`` 为筛选后真实总数。",
         "operationId": "listPlatformAuditLogs",
         "parameters": [
           {
@@ -21562,6 +23317,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "format": "uuid",
                   "type": "string"
                 },
                 {
@@ -21628,6 +23384,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "format": "uuid",
                   "type": "string"
                 },
                 {
@@ -21659,7 +23416,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditLogsOut"
+                  "$ref": "#/components/schemas/Page_AuditLogItemOut_"
                 }
               }
             },
@@ -24179,6 +25936,82 @@
         ]
       }
     },
+    "/questions/visibility": {
+      "post": {
+        "operationId": "setQuestionsVisibility",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetVisibilityIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetVisibilityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "批量共享到校本库 / 改回私人（只能动自己创建的题）",
+        "tags": [
+          "questions"
+        ]
+      }
+    },
     "/questions/{question_id}": {
       "get": {
         "operationId": "getQuestion",
@@ -25861,9 +27694,184 @@
         ]
       }
     },
+    "/school/assignments": {
+      "get": {
+        "description": "本校全部作业（不限布置者），创建时间新→旧；可按班级、布置教师、创建时间筛。",
+        "operationId": "listSchoolAssignments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "teacherId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Teacherid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SchoolAssignmentOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "全校作业列表与完成率",
+        "tags": [
+          "school"
+        ]
+      }
+    },
     "/school/audit-logs": {
       "get": {
-        "description": "列出本校审计日志，按创建时间新旧排序。学校管理员专用。",
+        "description": "本校审计日志，新的在前。仅学校管理员，其余角色 404。",
         "operationId": "listSchoolAuditLogs",
         "parameters": [
           {
@@ -25957,6 +27965,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "actorUserId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actoruserid"
+            }
+          },
+          {
             "in": "header",
             "name": "X-Tenant-Id",
             "required": false,
@@ -25995,7 +28020,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditLogsOut"
+                  "$ref": "#/components/schemas/Page_AuditLogItemOut_"
                 }
               }
             },
@@ -26013,6 +28038,1509 @@
           }
         },
         "summary": "本校审计日志",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/classes/{class_id}/teachers": {
+      "put": {
+        "operationId": "replaceClassTeachers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "class_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Class Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassTeachersIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassTeachersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "设置班级班主任与任教教师",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/contributions": {
+      "get": {
+        "operationId": "listSchoolContributions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "本校教师的校本库贡献统计",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/invitations": {
+      "get": {
+        "operationId": "listSchoolInvitations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "accepted",
+                    "revoked",
+                    "expired"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "all",
+                  "type": "string"
+                }
+              ],
+              "default": "pending",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SchoolInvitationOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "本校邀请列表",
+        "tags": [
+          "school"
+        ]
+      },
+      "post": {
+        "operationId": "createSchoolInvitation",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "邀请教师或管理员加入本校",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/invitations/{invitation_id}": {
+      "delete": {
+        "operationId": "revokeSchoolInvitation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invitation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "撤销邀请",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/members": {
+      "get": {
+        "operationId": "listSchoolMembers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "teacher",
+                    "school_admin"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "invited",
+                    "disabled"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SchoolMemberOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "本校教师与管理员列表",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/members/{user_id}/disable": {
+      "post": {
+        "operationId": "disableSchoolMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolMemberStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "停用本校成员",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/members/{user_id}/enable": {
+      "post": {
+        "operationId": "enableSchoolMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolMemberStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "启用本校成员",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/questions": {
+      "get": {
+        "operationId": "listSchoolQuestions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "teacherId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Teacherid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "primary",
+                    "middle",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SchoolQuestionOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "本校校本库题目列表（合并卡片只算一张）",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/questions/takedown": {
+      "post": {
+        "operationId": "takedownSchoolQuestions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakedownIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakedownOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "批量下架校本库题目（改回私人，不删除）",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/questions/{question_id}": {
+      "get": {
+        "operationId": "getSchoolQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolQuestionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "校本库题目详情（题干、选项、答案、解析、题图）",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/reports/classes": {
+      "get": {
+        "operationId": "getSchoolReportClasses",
+        "parameters": [
+          {
+            "description": "作业创建时间下界（含）",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间下界（含）",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "作业创建时间上界（含）",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间上界（含）",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolClassesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "各班报表：学生数、作业数、完成率、平均得分率、分数分布",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/reports/mastery": {
+      "get": {
+        "operationId": "getSchoolReportMastery",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "description": "作业创建时间下界（含）",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间下界（含）",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "作业创建时间上界（含）",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间上界（含）",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolMasteryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "知识点掌握热力：班级 × 知识点正确率（仅已评提交）",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/reports/overview": {
+      "get": {
+        "operationId": "getSchoolReportOverview",
+        "parameters": [
+          {
+            "description": "作业创建时间下界（含）",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间下界（含）",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "作业创建时间上界（含）",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间上界（含）",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolOverviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "学校概览：完成率、平均得分率、分数分布、薄弱知识点",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/reports/teachers": {
+      "get": {
+        "operationId": "getSchoolReportTeachers",
+        "parameters": [
+          {
+            "description": "作业创建时间下界（含）",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间下界（含）",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "作业创建时间上界（含）",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "作业创建时间上界（含）",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolTeachersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "教师使用情况：上传、入库题、组卷、布置作业、模型调用",
         "tags": [
           "school"
         ]
