@@ -11,6 +11,8 @@ export default mergeConfig(
   defineConfig({
     test: {
       restoreMocks: true,
+      // guards.test 会一次性动态 import 全部页面（含 recharts / katex），冷启动并行时可能超过默认 5s（FB3、FC3 均遇到）。
+      testTimeout: 20000,
       // 13 Phase B：DOM 测试挂真 @jianti/ui 组件（motion），照教师端关掉动画。
       setupFiles: ["./src/test-setup.ts"],
     },

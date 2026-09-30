@@ -109,4 +109,12 @@ export const qk = {
   schoolOverview: (query: Record<string, unknown>) => ["school", "overview", query] as const,
   // 14-FC2：任教教师选择器的候选（GET /school/members?role=teacher，全量翻页）；["school","members"] 是写操作的失效前缀。
   classTeacherOptions: () => ["school", "members", "class-teacher-options"] as const,
+  // 14 Wave C（FC3）：校管的校本题库与学校报表。`schoolBank()` 是下架后整体失效的前缀。
+  schoolBank: () => ["school", "bank"] as const,
+  schoolQuestions: (query: Record<string, unknown>) => ["school", "bank", "list", query] as const,
+  schoolQuestion: (id: string) => ["school", "bank", "detail", id] as const,
+  schoolContributions: () => ["school", "bank", "contributions"] as const,
+  schoolAssignments: (query: Record<string, unknown>) => ["school", "assignments", query] as const,
+  schoolReport: (kind: "overview" | "classes" | "mastery" | "teachers", query: Record<string, unknown>) =>
+    ["school", "reports", kind, query] as const,
 } as const;

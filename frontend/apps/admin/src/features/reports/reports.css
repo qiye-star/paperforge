@@ -1,0 +1,94 @@
+/*
+ * 作业报表（14 Wave C / FC3）。09b / 09c 规则：只引用令牌、字号 >= 12px、字重 <= 600、无渐变、无表情符号。
+ * 热力图色阶：--primary 与 --surface 混合（占比由 reportsModel.HEAT_LEVELS 经 --heat-mix 传入），文字取 --heat-fg；
+ * 注意环是唯一用到 --attention 的地方，含义只有「需要老师处理」，刻意画得很细。
+ */
+.reports-page { display: grid; gap: 14px; align-content: start; }
+.reports-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.reports-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.reports-range label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 12px; }
+.reports-range input[type="date"] { height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.reports-range input[type="date"]:focus-visible { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+.reports-range .btn.is-active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+
+.report-stack { display: grid; gap: 14px; }
+.report-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; align-items: start; }
+.report-section { padding: 18px 20px; }
+.report-section-head { margin-bottom: 14px; }
+.report-section-head h2 { margin: 0 0 4px; font-family: inherit; font-size: 16px; }
+.report-section-head p { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.55; }
+.report-section-head-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; }
+.report-empty-line { margin: 0; color: var(--text-3); font-size: 13px; line-height: 1.6; }
+
+.report-cell-main { display: grid; gap: 2px; }
+.report-cell-main b { color: var(--text); font-size: 14px; font-weight: 600; }
+.report-cell-main small { color: var(--text-3); font-size: 12px; }
+.report-archived { margin-left: 6px; vertical-align: middle; }
+.report-null { font-size: 13px; }
+.report-unpriced { color: var(--notice); font-weight: 600; }
+
+/* 图表 */
+.report-chart { width: 100%; min-width: 320px; }
+.report-chart .recharts-surface { overflow: visible; }
+.report-chart-empty { display: grid; justify-items: center; gap: 4px; padding: 32px 12px; color: var(--text-3); font-size: 12px; text-align: center; }
+.report-chart-empty strong { color: var(--text-2); font-size: 13px; }
+.report-tooltip { display: grid; gap: 4px; min-width: 120px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); font-size: 12px; }
+.report-tooltip-head { color: var(--text-3); }
+
+/* 最薄弱知识点 */
+.report-weak-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.report-weak-list li { display: grid; grid-template-columns: minmax(72px, 120px) minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.report-weak-name { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.report-weak-track { height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.report-weak-track i { display: block; height: 100%; border-radius: 4px; background: var(--notice); }
+.report-weak-rate { display: grid; color: var(--text); font-size: 13px; font-weight: 600; text-align: right; }
+.report-weak-rate small { color: var(--text-3); font-size: 12px; font-weight: 400; }
+
+/* 班级表里的小条 */
+.report-ratebar { display: grid; grid-template-columns: minmax(60px, 1fr) auto; align-items: center; gap: 8px; }
+.report-ratebar-track { height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.report-ratebar-track i { display: block; height: 100%; border-radius: 4px; background: var(--c-blue); }
+.report-ratebar-num { color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+.report-mini-dist { display: inline-flex; align-items: flex-end; gap: 6px; height: 44px; }
+.report-mini-col { display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: end; gap: 2px; width: 28px; height: 100%; }
+.report-mini-col i { display: block; width: 14px; min-height: 0; border-radius: 2px 2px 0 0; background: var(--c-blue); }
+.report-mini-col small { color: var(--text-3); font-size: 12px; line-height: 1; }
+
+/* 热力图 */
+.heat-shell { display: grid; gap: 12px; }
+.heat-defs { position: absolute; width: 0; height: 0; overflow: hidden; color: var(--line-strong); }
+.heat-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; color: var(--text-3); font-size: 12px; }
+.heat-legend-scale, .heat-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.heat-swatch { display: inline-block; width: 22px; height: 14px; border-radius: 3px; background: color-mix(in srgb, var(--primary) var(--heat-mix, 8%), var(--surface)); }
+.heat-swatch-empty { border: 1px solid var(--line-strong); background: var(--surface); color: var(--line-strong); }
+.heat-swatch-weak { box-shadow: inset 0 0 0 1.5px var(--attention); }
+.heat-scroll { overflow-x: auto; padding-bottom: 4px; }
+.heat-grid { display: grid; gap: 3px; min-width: max-content; }
+.heat-row { display: contents; }
+.heat-corner, .heat-colhead, .heat-rowhead { display: flex; align-items: center; min-width: 0; padding: 4px 8px; color: var(--text-2); font-size: 12px; }
+.heat-colhead { justify-content: center; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.heat-rowhead { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.heat-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 40px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary) var(--heat-mix, 8%), var(--surface));
+  color: var(--heat-fg, var(--text));
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.heat-cell.is-weak { box-shadow: inset 0 0 0 1.5px var(--attention); }
+.heat-cell-empty { border: 1px dashed var(--line); background: var(--surface); color: var(--line-strong); }
+.heat-cell-empty svg { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 4px; }
+
+@media (max-width: 900px) {
+  .report-columns { grid-template-columns: 1fr; }
+}
+@media (max-width: 650px) {
+  .report-section { padding: 14px; }
+  .report-chart { min-width: 0; }
+  .report-weak-list li { grid-template-columns: 1fr auto; }
+  .report-weak-track { grid-column: 1 / -1; grid-row: 2; }
+}

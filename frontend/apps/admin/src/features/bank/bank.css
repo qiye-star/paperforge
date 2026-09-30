@@ -1,0 +1,52 @@
+/*
+ * 校本题库（14 Wave C / FC3）。09b / 09c 规则：只引用令牌、字号 >= 12px、字重 <= 600、无渐变、无表情符号。
+ */
+.school-bank-page { display: grid; gap: 14px; align-content: start; }
+.school-bank-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; }
+
+.school-bank-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.school-bank-search { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text-3); }
+.school-bank-search:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+.school-bank-search input { width: 200px; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.school-bank-search input::placeholder { color: var(--placeholder); }
+.school-bank-count { margin-left: auto; color: var(--text-3); font-size: 12px; }
+
+.school-bank-stem { display: block; max-width: 460px; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; text-align: left; cursor: pointer; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.school-bank-stem:hover { color: var(--primary); }
+.school-bank-stem:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
+.school-bank-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+
+.school-bank-bar-count { color: var(--text-2); font-size: 13px; }
+
+/* 详情侧拉面板 */
+.school-bank-detail { display: grid; gap: 14px; padding: 4px 2px 16px; }
+.school-bank-detail h3 { margin: 0 0 6px; color: var(--text-3); font-family: inherit; font-size: 12px; font-weight: 600; }
+.school-bank-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text-2); font-size: 13px; }
+.school-bank-detail-sub { margin: -6px 0 0; color: var(--text-3); font-size: 12px; }
+.school-bank-math { color: var(--text); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.school-bank-images { display: grid; gap: 8px; }
+.school-bank-images img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--scan-paper); }
+.school-bank-options { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.school-bank-options li { display: flex; gap: 8px; align-items: baseline; font-size: 14px; line-height: 1.7; }
+.school-bank-options b { flex: none; min-width: 1.4em; color: var(--text-2); font-weight: 600; }
+.school-bank-sheet-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 贡献量条形列表 */
+.school-bank-contrib { padding: 18px 20px; }
+.school-bank-contrib-total { margin: 0 0 14px; color: var(--text-2); font-size: 13px; }
+.school-bank-contrib-total b { color: var(--text); font-weight: 600; }
+.school-bank-bars { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.school-bank-bars li { display: grid; grid-template-columns: minmax(96px, 160px) minmax(0, 1fr) minmax(150px, auto); align-items: center; gap: 12px; }
+.school-bank-bar-name { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.school-bank-bar-track { height: 10px; border-radius: 5px; background: var(--surface-3); overflow: hidden; }
+.school-bank-bar-track i { display: block; height: 100%; min-width: 0; border-radius: 5px; background: var(--c-blue); }
+.school-bank-bar-num { display: grid; gap: 1px; color: var(--text-2); font-size: 13px; text-align: right; }
+.school-bank-bar-num b { color: var(--text); font-weight: 600; }
+.school-bank-bar-num small { color: var(--text-3); font-size: 12px; }
+
+@media (max-width: 650px) {
+  .school-bank-count { margin-left: 0; }
+  .school-bank-stem { max-width: 260px; }
+  .school-bank-bars li { grid-template-columns: 1fr; gap: 4px; }
+  .school-bank-bar-num { text-align: left; }
+}

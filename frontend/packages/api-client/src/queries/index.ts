@@ -75,3 +75,6 @@ export * from "./schoolOverview";
 // 14-FC2：名册 CSV 导入（multipart）与班级任教教师（校管）。
 export * from "./rosterImport";
 export * from "./schoolClassTeachers";
+// 14 Wave C（FC3）：校本题库与学校报表。
+export * from "./schoolBank";
+export * from "./schoolReports";
