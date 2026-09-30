@@ -1464,6 +1464,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/paper-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 组卷预设的全部可用版本（已发布 + 已停用，按 key、version 升序） */
+        get: operations["listPaperPresets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/paper-templates": {
         parameters: {
             query?: never;
@@ -1806,6 +1823,192 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/paper-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 全部预设版本（含草稿与已停用），按 key、version 升序 */
+        get: operations["listPlatformPaperPresets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/paper-presets/{key}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 为某套预设新建草稿版本（version = 当前最大 + 1）
+         * @description ``definition`` 必须逐字段符合前端 ``PaperStyle`` 等形状：未知键、缺键、取值不对 → 422。
+         */
+        post: operations["createPlatformPaperPresetVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/paper-presets/{key}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 编辑草稿版本的定义或备注（非草稿 → 409 preset_version_not_draft） */
+        patch: operations["updatePlatformPaperPresetDraft"];
+        trace?: never;
+    };
+    "/platform/paper-presets/{key}/versions/{version}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布草稿版本（此后新建试卷用最大的已发布版本） */
+        post: operations["publishPlatformPaperPresetVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/paper-presets/{key}/versions/{version}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用已发布版本（不能停用一套预设唯一的已发布版本） */
+        post: operations["retirePlatformPaperPresetVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/public-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 平台公共题库（在架与已下架，含来源学校与引用数） */
+        get: operations["listPublicQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/public-questions/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 采纳校本题进平台公共题库（逐题独立、幂等）
+         * @description 逐题一个事务：一道失败只让这一道 ``failed``，其余照常。
+         *
+         *     失败码：不存在 / 不是校本题 → ``not_found``；未入库 → ``question_not_in_bank``；
+         *     题图缺失 → ``adopt_asset_missing``。审计 ``public_question.adopt`` 每道新采纳的一条。
+         */
+        post: operations["adoptPublicQuestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/public-questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 公共题详情（题干、选项、答案、解析、题图、来源学校、引用数） */
+        get: operations["getPublicQuestion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 修正公共题内容（题干 / 选项 / 答案 / 解析 / 题型 / 分值 / 标签）
+         * @description 内容字段交给租户侧 ``PATCH /questions/{id}`` 的同一份实现
+         *     （``_apply_question_update``，平台租户上下文）；
+         *     标签按名整集替换（平台租户的 ``tags`` 行 get-or-create）。引用它的试卷打印时读到的就是修正后的内容
+         *     （引用而非复制）；已布置作业用的是布置时的快照，不受影响。
+         */
+        patch: operations["updatePublicQuestion"];
+        trace?: never;
+    };
+    "/platform/public-questions/{question_id}/republish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重新上架已下架的公共题 */
+        post: operations["republishPublicQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/public-questions/{question_id}/takedown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 下架公共题（新组卷不可再选，已进卷 / 已布置的照常可用） */
+        post: operations["takedownPublicQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/quotas": {
         parameters: {
             query?: never;
@@ -1821,6 +2024,59 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/platform/school-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 跨租户的待采纳校本题（标注是否已采纳） */
+        get: operations["listPlatformSchoolQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/tag-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 平台标签目录 */
+        get: operations["listPlatformTagCatalog"];
+        put?: never;
+        /** 新增平台标签 */
+        post: operations["createPlatformTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/tag-catalog/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除未被使用的平台标签 */
+        delete: operations["deletePlatformTag"];
+        options?: never;
+        head?: never;
+        /** 改名 / 排序 / 调整上级 / 停用或恢复平台标签 */
+        patch: operations["updatePlatformTag"];
         trace?: never;
     };
     "/platform/tenants": {
@@ -3017,6 +3273,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/school/tag-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本校可用标签目录（平台标签只读 + 本校扩充） */
+        get: operations["listSchoolTagCatalog"];
+        put?: never;
+        /** 新增本校标签 */
+        post: operations["createSchoolTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/tag-catalog/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除未被使用的本校标签 */
+        delete: operations["deleteSchoolTag"];
+        options?: never;
+        head?: never;
+        /** 改名 / 排序 / 调整上级 / 停用或恢复本校标签 */
+        patch: operations["updateSchoolTag"];
+        trace?: never;
+    };
     "/student/assignments": {
         parameters: {
             query?: never;
@@ -3726,6 +4018,41 @@ export interface components {
             seatNumber?: string | null;
             /** Studentno */
             studentNo: string;
+        };
+        /** AdoptIn */
+        AdoptIn: {
+            /** Questionids */
+            questionIds: string[];
+        };
+        /** AdoptOut */
+        AdoptOut: {
+            /** Adopted */
+            adopted: number;
+            /** Alreadyadopted */
+            alreadyAdopted: number;
+            /** Failed */
+            failed: number;
+            /** Results */
+            results: components["schemas"]["AdoptResultOut"][];
+        };
+        /** AdoptResultOut */
+        AdoptResultOut: {
+            /** Errorcode */
+            errorCode?: string | null;
+            /** Errormessage */
+            errorMessage?: string | null;
+            /** Publicquestionid */
+            publicQuestionId: string | null;
+            /**
+             * Sourcequestionid
+             * Format: uuid
+             */
+            sourceQuestionId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "adopted" | "already_adopted" | "failed";
         };
         /** AdoptedOut */
         AdoptedOut: {
@@ -6230,6 +6557,12 @@ export interface components {
             items: components["schemas"]["PlatformUserOut"][];
             pagination: components["schemas"]["Pagination"];
         };
+        /** Page[PublicQuestionOut] */
+        Page_PublicQuestionOut_: {
+            /** Items */
+            items: components["schemas"]["PublicQuestionOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
         /** Page[QuestionOut] */
         Page_QuestionOut_: {
             /** Items */
@@ -6240,6 +6573,12 @@ export interface components {
         Page_SchoolAssignmentOut_: {
             /** Items */
             items: components["schemas"]["SchoolAssignmentOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[SchoolCandidateOut] */
+        Page_SchoolCandidateOut_: {
+            /** Items */
+            items: components["schemas"]["SchoolCandidateOut"][];
             pagination: components["schemas"]["Pagination"];
         };
         /** Page[SchoolInvitationOut] */
@@ -6409,6 +6748,47 @@ export interface components {
          * @enum {string}
          */
         PaperPreset: "zhongkao_math" | "gaokao_math" | "daily_homework" | "classroom_quiz";
+        /** PaperPresetDefinition */
+        PaperPresetDefinition: {
+            /** Compact */
+            compact: boolean;
+            /** Description */
+            description: string;
+            /** Infofields */
+            infoFields: string[];
+            /** Name */
+            name: string;
+            /** Notice */
+            notice: string;
+            /** Sections */
+            sections: components["schemas"]["PresetSectionDefinition"][];
+            style: components["schemas"]["PaperStyleDefinition"];
+        };
+        /**
+         * PaperPresetVersionOut
+         * @description 教师端可读的一个预设版本（已发布或已停用；草稿从不出现）。
+         *
+         *     ``status = retired`` 的版本只用于解析旧试卷，不应出现在新建试卷的选择里。
+         */
+        PaperPresetVersionOut: {
+            definition: components["schemas"]["PaperPresetDefinition"];
+            /** Key */
+            key: string;
+            status: components["schemas"]["PaperPresetVersionStatus"];
+            /** Version */
+            version: number;
+        };
+        /**
+         * PaperPresetVersionStatus
+         * @description 阶段 14 R6：试卷版式预设的版本状态（运营发布，线上只读 published 的最大 version）。
+         * @enum {string}
+         */
+        PaperPresetVersionStatus: "draft" | "published" | "retired";
+        /** PaperPresetsOut */
+        PaperPresetsOut: {
+            /** Presets */
+            presets: components["schemas"]["PaperPresetVersionOut"][];
+        };
         /** PaperPrintDataOut */
         PaperPrintDataOut: {
             /**
@@ -6456,6 +6836,8 @@ export interface components {
             /** Notice */
             notice: string;
             presetKey: components["schemas"]["PaperPreset"];
+            /** Presetversion */
+            presetVersion?: number | null;
             /** Sections */
             sections: components["schemas"]["PaperSectionIO"][];
             /** Showcandidateinfo */
@@ -6472,6 +6854,155 @@ export interface components {
              * @constant
              */
             version: 1;
+        };
+        /**
+         * PaperStyleDefinition
+         * @description ``paper-style.ts::PaperStyle``，字段与顺序逐一对应。
+         */
+        PaperStyleDefinition: {
+            /** Bindingtext */
+            bindingText: string;
+            /** Bodyfont */
+            bodyFont: string;
+            /** Bodysize */
+            bodySize: number;
+            /** Candidateinfogap */
+            candidateInfoGap: number;
+            /** Candidateinfosize */
+            candidateInfoSize: number;
+            /**
+             * Columns
+             * @enum {integer}
+             */
+            columns: 1 | 2;
+            /** Footertext */
+            footerText: string;
+            /** Headerbottomspacing */
+            headerBottomSpacing: number;
+            /**
+             * Headerdivider
+             * @enum {string}
+             */
+            headerDivider: "none" | "single" | "double";
+            /** Headerlabel */
+            headerLabel: string;
+            /**
+             * Headerstyle
+             * @enum {string}
+             */
+            headerStyle: "exam" | "classic" | "minimal" | "none";
+            /**
+             * Infostyle
+             * @enum {string}
+             */
+            infoStyle: "line" | "boxed";
+            /** Letterspacing */
+            letterSpacing: number;
+            /** Lineheight */
+            lineHeight: number;
+            /** Marginbottom */
+            marginBottom: number;
+            /** Marginleft */
+            marginLeft: number;
+            /** Marginright */
+            marginRight: number;
+            /** Margintop */
+            marginTop: number;
+            /** Noticemarginbottom */
+            noticeMarginBottom: number;
+            /** Noticemargintop */
+            noticeMarginTop: number;
+            /**
+             * Noticestyle
+             * @enum {string}
+             */
+            noticeStyle: "boxed" | "plain" | "hidden";
+            /**
+             * Optioncolumns
+             * @enum {integer}
+             */
+            optionColumns: 1 | 2 | 4;
+            /**
+             * Orientation
+             * @enum {string}
+             */
+            orientation: "portrait" | "landscape";
+            /**
+             * Pagesize
+             * @enum {string}
+             */
+            pageSize: "A4" | "A3";
+            /** Questiongap */
+            questionGap: number;
+            /** Questionindent */
+            questionIndent: number;
+            /** Questionnumbersize */
+            questionNumberSize: number;
+            /**
+             * Questionnumberstyle
+             * @enum {string}
+             */
+            questionNumberStyle: "decimal" | "parenthesized" | "chinese";
+            /**
+             * Scorestyle
+             * @enum {string}
+             */
+            scoreStyle: "inline" | "right" | "hidden";
+            /**
+             * Sectiondivider
+             * @enum {string}
+             */
+            sectionDivider: "none" | "single";
+            /** Sectiongap */
+            sectionGap: number;
+            /** Sectionheadinggap */
+            sectionHeadingGap: number;
+            /** Sectionheadingpadding */
+            sectionHeadingPadding: number;
+            /** Sectiontitlesize */
+            sectionTitleSize: number;
+            /**
+             * Sectiontitleweight
+             * @enum {integer}
+             */
+            sectionTitleWeight: 400 | 500 | 700;
+            /** Showbindingline */
+            showBindingLine: boolean;
+            /** Showpagenumber */
+            showPageNumber: boolean;
+            /** Subtitleletterspacing */
+            subtitleLetterSpacing: number;
+            /** Subtitlesize */
+            subtitleSize: number;
+            /**
+             * Subtitleweight
+             * @enum {integer}
+             */
+            subtitleWeight: 400 | 500 | 700;
+            /**
+             * Titlealign
+             * @enum {string}
+             */
+            titleAlign: "left" | "center" | "right";
+            /** Titlefont */
+            titleFont: string;
+            /** Titleitalic */
+            titleItalic: boolean;
+            /** Titleletterspacing */
+            titleLetterSpacing: number;
+            /** Titlelineheight */
+            titleLineHeight: number;
+            /** Titlemarginbottom */
+            titleMarginBottom: number;
+            /** Titlesize */
+            titleSize: number;
+            /** Titleunderline */
+            titleUnderline: boolean;
+            /**
+             * Titleweight
+             * @enum {integer}
+             */
+            titleWeight: 400 | 500 | 700;
         };
         /**
          * PaperSummaryOut
@@ -6670,6 +7201,34 @@ export interface components {
              * @default 90000
              */
             timeoutMs: number;
+        };
+        /** PlatformPresetVersionOut */
+        PlatformPresetVersionOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Createdby */
+            createdBy: string | null;
+            definition: components["schemas"]["PaperPresetDefinition"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Note */
+            note: string | null;
+            status: components["schemas"]["PaperPresetVersionStatus"];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Version */
+            version: number;
         };
         /** PlatformQuotaBreachOut */
         PlatformQuotaBreachOut: {
@@ -7020,6 +7579,34 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** PresetSectionDefinition */
+        PresetSectionDefinition: {
+            /** Acceptedtypes */
+            acceptedTypes: components["schemas"]["QuestionType"][];
+            /** Defaultscore */
+            defaultScore: number;
+            /** Id */
+            id: string;
+            /** Scoresequence */
+            scoreSequence: (number)[];
+            /** Title */
+            title: string;
+        };
+        /** PresetVersionCreateIn */
+        PresetVersionCreateIn: {
+            definition: components["schemas"]["PaperPresetDefinition"];
+            /** Note */
+            note?: string | null;
+        };
+        /**
+         * PresetVersionPatchIn
+         * @description 只改草稿：``definition``、``note`` 缺省 = 不动；``note`` 显式 ``null`` = 清空。
+         */
+        PresetVersionPatchIn: {
+            definition?: components["schemas"]["PaperPresetDefinition"] | null;
+            /** Note */
+            note?: string | null;
+        };
         /** PrintAssetOut */
         PrintAssetOut: {
             /** Height */
@@ -7105,6 +7692,165 @@ export interface components {
          * @enum {string}
          */
         PrintVariant: "student" | "answers";
+        /** PublicQuestionDetailOut */
+        PublicQuestionDetailOut: {
+            /** Adoptedfromid */
+            adoptedFromId: string | null;
+            /** Adoptedfromtenantid */
+            adoptedFromTenantId: string | null;
+            /** Adoptedfromtenantname */
+            adoptedFromTenantName: string | null;
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets: components["schemas"]["QuestionAssetOut"][];
+            /** Assignmentitemcount */
+            assignmentItemCount: number;
+            bbox: components["schemas"]["BBox"] | null;
+            /** Confidence */
+            confidence: number;
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Folderid */
+            folderId: string | null;
+            /** Grade */
+            grade: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            merge?: components["schemas"]["QuestionMergeOut"] | null;
+            /**
+             * Mergeoptout
+             * @default false
+             */
+            mergeOptOut: boolean;
+            /** Needshumanreview */
+            needsHumanReview: boolean | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][] | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Paperitemcount */
+            paperItemCount: number;
+            /**
+             * Publicstatus
+             * @enum {string}
+             */
+            publicStatus: "public" | "taken_down";
+            /** Score */
+            score: number;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            /** Sources */
+            sources?: components["schemas"]["QuestionSourceOut"][];
+            status: components["schemas"]["QuestionStatus"];
+            /** Stem */
+            stem: string;
+            /** Subject */
+            subject: string | null;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            type: components["schemas"]["QuestionType"];
+            visibility: components["schemas"]["QuestionVisibility"];
+        };
+        /** PublicQuestionOut */
+        PublicQuestionOut: {
+            /**
+             * Adoptedat
+             * Format: date-time
+             */
+            adoptedAt: string;
+            /** Adoptedfromid */
+            adoptedFromId: string | null;
+            /** Adoptedfromtenantid */
+            adoptedFromTenantId: string | null;
+            /** Adoptedfromtenantname */
+            adoptedFromTenantName: string | null;
+            /** Assignmentitemcount */
+            assignmentItemCount: number;
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Grade */
+            grade: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Paperitemcount */
+            paperItemCount: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "public" | "taken_down";
+            /** Stempreview */
+            stemPreview: string;
+            /** Subject */
+            subject: string | null;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            type: components["schemas"]["QuestionType"];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /**
+         * PublicQuestionPatchIn
+         * @description 公共题的内容修正：题干 / 选项 / 答案 / 解析 / 题型 / 分值 / 标签（按名整集替换）。
+         *
+         *     不开放题号、分节、状态——公共题恒为已通过，没有审核流程。
+         */
+        PublicQuestionPatchIn: {
+            /** Analysis */
+            analysis?: string | null;
+            /** Answer */
+            answer?: string | null;
+            /** Options */
+            options?: components["schemas"]["QuestionOption"][] | null;
+            /** Score */
+            score?: number | null;
+            /** Stem */
+            stem?: string | null;
+            /** Tags */
+            tags?: string[] | null;
+            type?: components["schemas"]["QuestionType"] | null;
+        };
+        /** PublicQuestionStatusOut */
+        PublicQuestionStatusOut: {
+            /** Changed */
+            changed: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "public" | "taken_down";
+        };
         /**
          * PublishIn
          * @description ``submissionIds`` 缺省 = 任教班级里这份作业还没发布的全部提交。
@@ -8299,6 +9045,38 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** SchoolCandidateOut */
+        SchoolCandidateOut: {
+            /** Adoptedquestionid */
+            adoptedQuestionId: string | null;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Grade */
+            grade: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /**
+             * Sharedat
+             * Format: date-time
+             */
+            sharedAt: string;
+            /** Stempreview */
+            stemPreview: string;
+            /** Subject */
+            subject: string | null;
+            /**
+             * Tenantid
+             * Format: uuid
+             */
+            tenantId: string;
+            /** Tenantname */
+            tenantName: string;
+            type: components["schemas"]["QuestionType"];
+        };
         /** SchoolClassesOut */
         SchoolClassesOut: {
             /** Items */
@@ -8839,6 +9617,78 @@ export interface components {
              * @enum {string}
              */
             status: "assigned" | "in_progress" | "grading" | "published";
+        };
+        /** TagCatalogCreateIn */
+        TagCatalogCreateIn: {
+            /** Name */
+            name: string;
+            /** Parentid */
+            parentId?: string | null;
+            /** Sortorder */
+            sortOrder?: number | null;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "middle" | "high";
+            /** Subject */
+            subject: string;
+        };
+        /** TagCatalogItemOut */
+        TagCatalogItemOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Parentid */
+            parentId: string | null;
+            /** Readonly */
+            readOnly: boolean;
+            /** Retired */
+            retired: boolean;
+            /** Retiredat */
+            retiredAt: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "platform" | "school";
+            /** Sortorder */
+            sortOrder: number;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "middle" | "high";
+            /** Subject */
+            subject: string;
+            /** Usagecount */
+            usageCount: number;
+        };
+        /**
+         * TagCatalogListOut
+         * @description 扁平列表，按 学科 / 学段 / 同级顺序 / 名称 排；前端按 ``parentId`` 拼树。
+         */
+        TagCatalogListOut: {
+            /** Items */
+            items: components["schemas"]["TagCatalogItemOut"][];
+        };
+        /**
+         * TagCatalogPatchIn
+         * @description 只处理请求里出现的字段；``parentId: null`` 表示挪到根，不传表示不动。
+         */
+        TagCatalogPatchIn: {
+            /** Name */
+            name?: string | null;
+            /** Parentid */
+            parentId?: string | null;
+            /** Retired */
+            retired?: boolean | null;
+            /** Sortorder */
+            sortOrder?: number | null;
         };
         /**
          * TagOut
@@ -10270,6 +11120,7 @@ export interface operations {
                 textbook?: string | null;
                 folderId?: string | "unfiled" | null;
                 answerStatus?: components["schemas"]["AnswerStatus"] | null;
+                scope?: "all" | "mine" | "school" | "public";
                 page?: number;
                 pageSize?: number;
             };
@@ -12240,6 +13091,38 @@ export interface operations {
             };
         };
     };
+    listPaperPresets: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperPresetsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listPaperTemplates: {
         parameters: {
             query?: {
@@ -13039,6 +13922,390 @@ export interface operations {
             };
         };
     };
+    listPlatformPaperPresets: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformPresetVersionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createPlatformPaperPresetVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetVersionCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformPresetVersionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updatePlatformPaperPresetDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetVersionPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformPresetVersionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publishPlatformPaperPresetVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformPresetVersionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retirePlatformPaperPresetVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformPresetVersionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPublicQuestions: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                status?: ("public" | "taken_down") | null;
+                q?: string | null;
+                subject?: string | null;
+                stage?: ("primary" | "middle" | "high") | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PublicQuestionOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoptPublicQuestions: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdoptIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPublicQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicQuestionDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updatePublicQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicQuestionPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicQuestionDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    republishPublicQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicQuestionStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    takedownPublicQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicQuestionStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listPlatformQuotas: {
         parameters: {
             query?: {
@@ -13062,6 +14329,183 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_PlatformQuotaOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPlatformSchoolQuestions: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                tenantId?: string | null;
+                q?: string | null;
+                subject?: string | null;
+                stage?: ("primary" | "middle" | "high") | null;
+                adopted?: boolean | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SchoolCandidateOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPlatformTagCatalog: {
+        parameters: {
+            query?: {
+                subject?: string | null;
+                stage?: ("primary" | "middle" | "high") | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCatalogListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createPlatformTag: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagCatalogCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCatalogItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletePlatformTag: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updatePlatformTag: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagCatalogPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCatalogItemOut"];
                 };
             };
             /** @description Validation Error */
@@ -15270,6 +16714,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SchoolTeachersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSchoolTagCatalog: {
+        parameters: {
+            query?: {
+                subject?: string | null;
+                stage?: ("primary" | "middle" | "high") | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCatalogListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createSchoolTag: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagCatalogCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCatalogItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteSchoolTag: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateSchoolTag: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagCatalogPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCatalogItemOut"];
                 };
             };
             /** @description Validation Error */

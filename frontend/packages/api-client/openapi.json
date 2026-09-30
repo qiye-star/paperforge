@@ -57,6 +57,116 @@
         "title": "AddClassStudentRequest",
         "type": "object"
       },
+      "AdoptIn": {
+        "additionalProperties": false,
+        "properties": {
+          "questionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Questionids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "questionIds"
+        ],
+        "title": "AdoptIn",
+        "type": "object"
+      },
+      "AdoptOut": {
+        "properties": {
+          "adopted": {
+            "title": "Adopted",
+            "type": "integer"
+          },
+          "alreadyAdopted": {
+            "title": "Alreadyadopted",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "adopted",
+          "alreadyAdopted",
+          "failed",
+          "results"
+        ],
+        "title": "AdoptOut",
+        "type": "object"
+      },
+      "AdoptResultOut": {
+        "properties": {
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errorcode"
+          },
+          "errorMessage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errormessage"
+          },
+          "publicQuestionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publicquestionid"
+          },
+          "sourceQuestionId": {
+            "format": "uuid",
+            "title": "Sourcequestionid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "adopted",
+              "already_adopted",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceQuestionId",
+          "status",
+          "publicQuestionId"
+        ],
+        "title": "AdoptResultOut",
+        "type": "object"
+      },
       "AdoptedOut": {
         "properties": {
           "adopted": {
@@ -6779,6 +6889,26 @@
         "title": "Page[PlatformUserOut]",
         "type": "object"
       },
+      "Page_PublicQuestionOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicQuestionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[PublicQuestionOut]",
+        "type": "object"
+      },
       "Page_QuestionOut_": {
         "properties": {
           "items": {
@@ -6817,6 +6947,26 @@
           "pagination"
         ],
         "title": "Page[SchoolAssignmentOut]",
+        "type": "object"
+      },
+      "Page_SchoolCandidateOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SchoolCandidateOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[SchoolCandidateOut]",
         "type": "object"
       },
       "Page_SchoolInvitationOut_": {
@@ -7283,6 +7433,117 @@
         "title": "PaperPreset",
         "type": "string"
       },
+      "PaperPresetDefinition": {
+        "additionalProperties": false,
+        "properties": {
+          "compact": {
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "description": {
+            "maxLength": 200,
+            "title": "Description",
+            "type": "string"
+          },
+          "infoFields": {
+            "items": {
+              "maxLength": 20,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Infofields",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "notice": {
+            "maxLength": 1000,
+            "title": "Notice",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/PresetSectionDefinition"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Sections",
+            "type": "array"
+          },
+          "style": {
+            "$ref": "#/components/schemas/PaperStyleDefinition"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "style",
+          "compact",
+          "notice",
+          "infoFields",
+          "sections"
+        ],
+        "title": "PaperPresetDefinition",
+        "type": "object"
+      },
+      "PaperPresetVersionOut": {
+        "description": "教师端可读的一个预设版本（已发布或已停用；草稿从不出现）。\n\n``status = retired`` 的版本只用于解析旧试卷，不应出现在新建试卷的选择里。",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/PaperPresetDefinition"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaperPresetVersionStatus"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "version",
+          "status",
+          "definition"
+        ],
+        "title": "PaperPresetVersionOut",
+        "type": "object"
+      },
+      "PaperPresetVersionStatus": {
+        "description": "阶段 14 R6：试卷版式预设的版本状态（运营发布，线上只读 published 的最大 version）。",
+        "enum": [
+          "draft",
+          "published",
+          "retired"
+        ],
+        "title": "PaperPresetVersionStatus",
+        "type": "string"
+      },
+      "PaperPresetsOut": {
+        "properties": {
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/PaperPresetVersionOut"
+            },
+            "title": "Presets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "presets"
+        ],
+        "title": "PaperPresetsOut",
+        "type": "object"
+      },
       "PaperPrintDataOut": {
         "properties": {
           "id": {
@@ -7401,6 +7662,18 @@
           "presetKey": {
             "$ref": "#/components/schemas/PaperPreset"
           },
+          "presetVersion": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presetversion"
+          },
           "sections": {
             "items": {
               "$ref": "#/components/schemas/PaperSectionIO"
@@ -7446,6 +7719,512 @@
           "sections"
         ],
         "title": "PaperSettingsIO",
+        "type": "object"
+      },
+      "PaperStyleDefinition": {
+        "additionalProperties": false,
+        "description": "``paper-style.ts::PaperStyle``，字段与顺序逐一对应。",
+        "properties": {
+          "bindingText": {
+            "maxLength": 500,
+            "title": "Bindingtext",
+            "type": "string"
+          },
+          "bodyFont": {
+            "maxLength": 500,
+            "title": "Bodyfont",
+            "type": "string"
+          },
+          "bodySize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bodysize"
+          },
+          "candidateInfoGap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Candidateinfogap"
+          },
+          "candidateInfoSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Candidateinfosize"
+          },
+          "columns": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Columns",
+            "type": "integer"
+          },
+          "footerText": {
+            "maxLength": 500,
+            "title": "Footertext",
+            "type": "string"
+          },
+          "headerBottomSpacing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Headerbottomspacing"
+          },
+          "headerDivider": {
+            "enum": [
+              "none",
+              "single",
+              "double"
+            ],
+            "title": "Headerdivider",
+            "type": "string"
+          },
+          "headerLabel": {
+            "maxLength": 500,
+            "title": "Headerlabel",
+            "type": "string"
+          },
+          "headerStyle": {
+            "enum": [
+              "exam",
+              "classic",
+              "minimal",
+              "none"
+            ],
+            "title": "Headerstyle",
+            "type": "string"
+          },
+          "infoStyle": {
+            "enum": [
+              "line",
+              "boxed"
+            ],
+            "title": "Infostyle",
+            "type": "string"
+          },
+          "letterSpacing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Letterspacing"
+          },
+          "lineHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Lineheight"
+          },
+          "marginBottom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Marginbottom"
+          },
+          "marginLeft": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Marginleft"
+          },
+          "marginRight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Marginright"
+          },
+          "marginTop": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Margintop"
+          },
+          "noticeMarginBottom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Noticemarginbottom"
+          },
+          "noticeMarginTop": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Noticemargintop"
+          },
+          "noticeStyle": {
+            "enum": [
+              "boxed",
+              "plain",
+              "hidden"
+            ],
+            "title": "Noticestyle",
+            "type": "string"
+          },
+          "optionColumns": {
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "title": "Optioncolumns",
+            "type": "integer"
+          },
+          "orientation": {
+            "enum": [
+              "portrait",
+              "landscape"
+            ],
+            "title": "Orientation",
+            "type": "string"
+          },
+          "pageSize": {
+            "enum": [
+              "A4",
+              "A3"
+            ],
+            "title": "Pagesize",
+            "type": "string"
+          },
+          "questionGap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Questiongap"
+          },
+          "questionIndent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Questionindent"
+          },
+          "questionNumberSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Questionnumbersize"
+          },
+          "questionNumberStyle": {
+            "enum": [
+              "decimal",
+              "parenthesized",
+              "chinese"
+            ],
+            "title": "Questionnumberstyle",
+            "type": "string"
+          },
+          "scoreStyle": {
+            "enum": [
+              "inline",
+              "right",
+              "hidden"
+            ],
+            "title": "Scorestyle",
+            "type": "string"
+          },
+          "sectionDivider": {
+            "enum": [
+              "none",
+              "single"
+            ],
+            "title": "Sectiondivider",
+            "type": "string"
+          },
+          "sectionGap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Sectiongap"
+          },
+          "sectionHeadingGap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Sectionheadinggap"
+          },
+          "sectionHeadingPadding": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Sectionheadingpadding"
+          },
+          "sectionTitleSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Sectiontitlesize"
+          },
+          "sectionTitleWeight": {
+            "enum": [
+              400,
+              500,
+              700
+            ],
+            "title": "Sectiontitleweight",
+            "type": "integer"
+          },
+          "showBindingLine": {
+            "title": "Showbindingline",
+            "type": "boolean"
+          },
+          "showPageNumber": {
+            "title": "Showpagenumber",
+            "type": "boolean"
+          },
+          "subtitleLetterSpacing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Subtitleletterspacing"
+          },
+          "subtitleSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Subtitlesize"
+          },
+          "subtitleWeight": {
+            "enum": [
+              400,
+              500,
+              700
+            ],
+            "title": "Subtitleweight",
+            "type": "integer"
+          },
+          "titleAlign": {
+            "enum": [
+              "left",
+              "center",
+              "right"
+            ],
+            "title": "Titlealign",
+            "type": "string"
+          },
+          "titleFont": {
+            "maxLength": 500,
+            "title": "Titlefont",
+            "type": "string"
+          },
+          "titleItalic": {
+            "title": "Titleitalic",
+            "type": "boolean"
+          },
+          "titleLetterSpacing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Titleletterspacing"
+          },
+          "titleLineHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Titlelineheight"
+          },
+          "titleMarginBottom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Titlemarginbottom"
+          },
+          "titleSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Titlesize"
+          },
+          "titleUnderline": {
+            "title": "Titleunderline",
+            "type": "boolean"
+          },
+          "titleWeight": {
+            "enum": [
+              400,
+              500,
+              700
+            ],
+            "title": "Titleweight",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pageSize",
+          "orientation",
+          "columns",
+          "marginTop",
+          "marginRight",
+          "marginBottom",
+          "marginLeft",
+          "bodyFont",
+          "bodySize",
+          "lineHeight",
+          "letterSpacing",
+          "titleFont",
+          "titleSize",
+          "titleWeight",
+          "titleLetterSpacing",
+          "titleLineHeight",
+          "titleMarginBottom",
+          "titleItalic",
+          "titleUnderline",
+          "subtitleSize",
+          "subtitleWeight",
+          "subtitleLetterSpacing",
+          "sectionTitleSize",
+          "sectionTitleWeight",
+          "sectionHeadingGap",
+          "sectionHeadingPadding",
+          "sectionDivider",
+          "titleAlign",
+          "headerStyle",
+          "headerDivider",
+          "headerBottomSpacing",
+          "headerLabel",
+          "infoStyle",
+          "candidateInfoSize",
+          "candidateInfoGap",
+          "noticeStyle",
+          "noticeMarginTop",
+          "noticeMarginBottom",
+          "showBindingLine",
+          "bindingText",
+          "questionGap",
+          "sectionGap",
+          "questionNumberStyle",
+          "questionNumberSize",
+          "questionIndent",
+          "optionColumns",
+          "scoreStyle",
+          "footerText",
+          "showPageNumber"
+        ],
+        "title": "PaperStyleDefinition",
         "type": "object"
       },
       "PaperSummaryOut": {
@@ -7949,6 +8728,75 @@
           "apiKey"
         ],
         "title": "PlatformModelProfileIn",
+        "type": "object"
+      },
+      "PlatformPresetVersionOut": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdby"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/PaperPresetDefinition"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaperPresetVersionStatus"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "version",
+          "status",
+          "definition",
+          "note",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "PlatformPresetVersionOut",
         "type": "object"
       },
       "PlatformQuotaBreachOut": {
@@ -9009,6 +9857,125 @@
         "title": "PracticeTagOut",
         "type": "object"
       },
+      "PresetSectionDefinition": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptedTypes": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionType"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Acceptedtypes",
+            "type": "array"
+          },
+          "defaultScore": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "ge": 0,
+            "le": 100,
+            "title": "Defaultscore"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "scoreSequence": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "ge": 0,
+              "le": 100
+            },
+            "maxItems": 200,
+            "title": "Scoresequence",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "acceptedTypes",
+          "defaultScore",
+          "scoreSequence"
+        ],
+        "title": "PresetSectionDefinition",
+        "type": "object"
+      },
+      "PresetVersionCreateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/PaperPresetDefinition"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "title": "PresetVersionCreateIn",
+        "type": "object"
+      },
+      "PresetVersionPatchIn": {
+        "additionalProperties": false,
+        "description": "只改草稿：``definition``、``note`` 缺省 = 不动；``note`` 显式 ``null`` = 清空。",
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaperPresetDefinition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "PresetVersionPatchIn",
+        "type": "object"
+      },
       "PrintAssetOut": {
         "properties": {
           "height": {
@@ -9284,6 +10251,505 @@
         ],
         "title": "PrintVariant",
         "type": "string"
+      },
+      "PublicQuestionDetailOut": {
+        "properties": {
+          "adoptedFromId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedfromid"
+          },
+          "adoptedFromTenantId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedfromtenantid"
+          },
+          "adoptedFromTenantName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedfromtenantname"
+          },
+          "analysis": {
+            "title": "Analysis",
+            "type": "string"
+          },
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "answerStatus": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "assignmentItemCount": {
+            "title": "Assignmentitemcount",
+            "type": "integer"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "merge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionMergeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mergeOptOut": {
+            "default": false,
+            "title": "Mergeoptout",
+            "type": "boolean"
+          },
+          "needsHumanReview": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needshumanreview"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "pageNumber": {
+            "title": "Pagenumber",
+            "type": "integer"
+          },
+          "paperItemCount": {
+            "title": "Paperitemcount",
+            "type": "integer"
+          },
+          "publicStatus": {
+            "enum": [
+              "public",
+              "taken_down"
+            ],
+            "title": "Publicstatus",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "sectionId": {
+            "format": "uuid",
+            "title": "Sectionid",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/QuestionStatus"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/QuestionVisibility"
+          }
+        },
+        "required": [
+          "id",
+          "documentId",
+          "sectionId",
+          "number",
+          "type",
+          "stem",
+          "options",
+          "answer",
+          "analysis",
+          "answerStatus",
+          "pageNumber",
+          "bbox",
+          "status",
+          "needsHumanReview",
+          "confidence",
+          "score",
+          "visibility",
+          "folderId",
+          "publicStatus",
+          "adoptedFromId",
+          "adoptedFromTenantId",
+          "adoptedFromTenantName",
+          "paperItemCount",
+          "assignmentItemCount",
+          "subject",
+          "grade",
+          "assets"
+        ],
+        "title": "PublicQuestionDetailOut",
+        "type": "object"
+      },
+      "PublicQuestionOut": {
+        "properties": {
+          "adoptedAt": {
+            "format": "date-time",
+            "title": "Adoptedat",
+            "type": "string"
+          },
+          "adoptedFromId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedfromid"
+          },
+          "adoptedFromTenantId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedfromtenantid"
+          },
+          "adoptedFromTenantName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedfromtenantname"
+          },
+          "assignmentItemCount": {
+            "title": "Assignmentitemcount",
+            "type": "integer"
+          },
+          "documentId": {
+            "format": "uuid",
+            "title": "Documentid",
+            "type": "string"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "paperItemCount": {
+            "title": "Paperitemcount",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "public",
+              "taken_down"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stemPreview": {
+            "title": "Stempreview",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "documentId",
+          "number",
+          "type",
+          "stemPreview",
+          "subject",
+          "grade",
+          "status",
+          "adoptedFromId",
+          "adoptedFromTenantId",
+          "adoptedFromTenantName",
+          "paperItemCount",
+          "assignmentItemCount",
+          "adoptedAt",
+          "updatedAt"
+        ],
+        "title": "PublicQuestionOut",
+        "type": "object"
+      },
+      "PublicQuestionPatchIn": {
+        "additionalProperties": false,
+        "description": "公共题的内容修正：题干 / 选项 / 答案 / 解析 / 题型 / 分值 / 标签（按名整集替换）。\n\n不开放题号、分节、状态——公共题恒为已通过，没有审核流程。",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "stem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stem"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "PublicQuestionPatchIn",
+        "type": "object"
+      },
+      "PublicQuestionStatusOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "public",
+              "taken_down"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "changed"
+        ],
+        "title": "PublicQuestionStatusOut",
+        "type": "object"
       },
       "PublishIn": {
         "additionalProperties": false,
@@ -12382,6 +13848,92 @@
         "title": "SchoolAssignmentTeacherOut",
         "type": "object"
       },
+      "SchoolCandidateOut": {
+        "properties": {
+          "adoptedQuestionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedquestionid"
+          },
+          "answerStatus": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "sharedAt": {
+            "format": "date-time",
+            "title": "Sharedat",
+            "type": "string"
+          },
+          "stemPreview": {
+            "title": "Stempreview",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "tenantId": {
+            "format": "uuid",
+            "title": "Tenantid",
+            "type": "string"
+          },
+          "tenantName": {
+            "title": "Tenantname",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/QuestionType"
+          }
+        },
+        "required": [
+          "id",
+          "tenantId",
+          "tenantName",
+          "number",
+          "type",
+          "stemPreview",
+          "answerStatus",
+          "subject",
+          "grade",
+          "sharedAt",
+          "adoptedQuestionId"
+        ],
+        "title": "SchoolCandidateOut",
+        "type": "object"
+      },
       "SchoolClassesOut": {
         "properties": {
           "items": {
@@ -14004,6 +15556,219 @@
           "pendingCount"
         ],
         "title": "SubmitResultOut",
+        "type": "object"
+      },
+      "TagCatalogCreateIn": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          },
+          "sortOrder": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sortorder"
+          },
+          "stage": {
+            "enum": [
+              "primary",
+              "middle",
+              "high"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "stage",
+          "name"
+        ],
+        "title": "TagCatalogCreateIn",
+        "type": "object"
+      },
+      "TagCatalogItemOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          },
+          "readOnly": {
+            "title": "Readonly",
+            "type": "boolean"
+          },
+          "retired": {
+            "title": "Retired",
+            "type": "boolean"
+          },
+          "retiredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retiredat"
+          },
+          "scope": {
+            "enum": [
+              "platform",
+              "school"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "sortOrder": {
+            "title": "Sortorder",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "primary",
+              "middle",
+              "high"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "usageCount": {
+            "title": "Usagecount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "stage",
+          "name",
+          "parentId",
+          "sortOrder",
+          "retired",
+          "retiredAt",
+          "usageCount",
+          "readOnly",
+          "scope"
+        ],
+        "title": "TagCatalogItemOut",
+        "type": "object"
+      },
+      "TagCatalogListOut": {
+        "description": "扁平列表，按 学科 / 学段 / 同级顺序 / 名称 排；前端按 ``parentId`` 拼树。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TagCatalogItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TagCatalogListOut",
+        "type": "object"
+      },
+      "TagCatalogPatchIn": {
+        "description": "只处理请求里出现的字段；``parentId: null`` 表示挪到根，不传表示不动。",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          },
+          "retired": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired"
+          },
+          "sortOrder": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sortorder"
+          }
+        },
+        "title": "TagCatalogPatchIn",
         "type": "object"
       },
       "TagOut": {
@@ -17789,6 +19554,22 @@
                 }
               ],
               "title": "Answerstatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "mine",
+                "school",
+                "public"
+              ],
+              "title": "Scope",
+              "type": "string"
             }
           },
           {
@@ -22303,6 +24084,72 @@
         ]
       }
     },
+    "/paper-presets": {
+      "get": {
+        "operationId": "listPaperPresets",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperPresetsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "组卷预设的全部可用版本（已发布 + 已停用，按 key、version 升序）",
+        "tags": [
+          "paper-presets"
+        ]
+      }
+    },
     "/paper-templates": {
       "get": {
         "operationId": "listPaperTemplates",
@@ -24012,6 +25859,807 @@
         ]
       }
     },
+    "/platform/paper-presets": {
+      "get": {
+        "operationId": "listPlatformPaperPresets",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlatformPresetVersionOut"
+                  },
+                  "title": "Response Listplatformpaperpresets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "全部预设版本（含草稿与已停用），按 key、version 升序",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/paper-presets/{key}/versions": {
+      "post": {
+        "description": "``definition`` 必须逐字段符合前端 ``PaperStyle`` 等形状：未知键、缺键、取值不对 → 422。",
+        "operationId": "createPlatformPaperPresetVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetVersionCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformPresetVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "为某套预设新建草稿版本（version = 当前最大 + 1）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/paper-presets/{key}/versions/{version}": {
+      "patch": {
+        "operationId": "updatePlatformPaperPresetDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetVersionPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformPresetVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "编辑草稿版本的定义或备注（非草稿 → 409 preset_version_not_draft）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/paper-presets/{key}/versions/{version}/publish": {
+      "post": {
+        "operationId": "publishPlatformPaperPresetVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformPresetVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "发布草稿版本（此后新建试卷用最大的已发布版本）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/paper-presets/{key}/versions/{version}/retire": {
+      "post": {
+        "operationId": "retirePlatformPaperPresetVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformPresetVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "停用已发布版本（不能停用一套预设唯一的已发布版本）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/public-questions": {
+      "get": {
+        "operationId": "listPublicQuestions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "public",
+                    "taken_down"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "primary",
+                    "middle",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PublicQuestionOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "平台公共题库（在架与已下架，含来源学校与引用数）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/public-questions/adopt": {
+      "post": {
+        "description": "逐题一个事务：一道失败只让这一道 ``failed``，其余照常。\n\n失败码：不存在 / 不是校本题 → ``not_found``；未入库 → ``question_not_in_bank``；\n题图缺失 → ``adopt_asset_missing``。审计 ``public_question.adopt`` 每道新采纳的一条。",
+        "operationId": "adoptPublicQuestions",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdoptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "采纳校本题进平台公共题库（逐题独立、幂等）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/public-questions/{question_id}": {
+      "get": {
+        "operationId": "getPublicQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicQuestionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "公共题详情（题干、选项、答案、解析、题图、来源学校、引用数）",
+        "tags": [
+          "platform"
+        ]
+      },
+      "patch": {
+        "description": "内容字段交给租户侧 ``PATCH /questions/{id}`` 的同一份实现\n（``_apply_question_update``，平台租户上下文）；\n标签按名整集替换（平台租户的 ``tags`` 行 get-or-create）。引用它的试卷打印时读到的就是修正后的内容\n（引用而非复制）；已布置作业用的是布置时的快照，不受影响。",
+        "operationId": "updatePublicQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicQuestionPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicQuestionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "修正公共题内容（题干 / 选项 / 答案 / 解析 / 题型 / 分值 / 标签）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/public-questions/{question_id}/republish": {
+      "post": {
+        "operationId": "republishPublicQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicQuestionStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "重新上架已下架的公共题",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/public-questions/{question_id}/takedown": {
+      "post": {
+        "operationId": "takedownPublicQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicQuestionStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "下架公共题（新组卷不可再选，已进卷 / 已布置的照常可用）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
     "/platform/quotas": {
       "get": {
         "operationId": "listPlatformQuotas",
@@ -24112,6 +26760,444 @@
           }
         },
         "summary": "全租户配额总览（已用/上限）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/school-questions": {
+      "get": {
+        "operationId": "listPlatformSchoolQuestions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenantId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenantid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "primary",
+                    "middle",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "query",
+            "name": "adopted",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Adopted"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SchoolCandidateOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "跨租户的待采纳校本题（标注是否已采纳）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tag-catalog": {
+      "get": {
+        "operationId": "listPlatformTagCatalog",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "primary",
+                    "middle",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCatalogListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "平台标签目录",
+        "tags": [
+          "platform"
+        ]
+      },
+      "post": {
+        "operationId": "createPlatformTag",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagCatalogCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCatalogItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新增平台标签",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tag-catalog/{tag_id}": {
+      "delete": {
+        "operationId": "deletePlatformTag",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除未被使用的平台标签",
+        "tags": [
+          "platform"
+        ]
+      },
+      "patch": {
+        "operationId": "updatePlatformTag",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagCatalogPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCatalogItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改名 / 排序 / 调整上级 / 停用或恢复平台标签",
         "tags": [
           "platform"
         ]
@@ -29541,6 +32627,336 @@
           }
         },
         "summary": "教师使用情况：上传、入库题、组卷、布置作业、模型调用",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/tag-catalog": {
+      "get": {
+        "operationId": "listSchoolTagCatalog",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "primary",
+                    "middle",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCatalogListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "本校可用标签目录（平台标签只读 + 本校扩充）",
+        "tags": [
+          "school"
+        ]
+      },
+      "post": {
+        "operationId": "createSchoolTag",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagCatalogCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCatalogItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新增本校标签",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/tag-catalog/{tag_id}": {
+      "delete": {
+        "operationId": "deleteSchoolTag",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除未被使用的本校标签",
+        "tags": [
+          "school"
+        ]
+      },
+      "patch": {
+        "operationId": "updateSchoolTag",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagCatalogPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCatalogItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "改名 / 排序 / 调整上级 / 停用或恢复本校标签",
         "tags": [
           "school"
         ]
