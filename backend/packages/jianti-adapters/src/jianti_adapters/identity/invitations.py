@@ -5,7 +5,10 @@
 留下的是一个无害的孤儿 Casdoor 账号，下次同邮箱邀请会按邮箱找到并复用它。
 
 ``accept_pending_for_user`` 由 ``/auth/exchange`` 与 ``/auth/refresh`` 在 upsert_user 之后调用：
-按邮箱（忽略大小写）或预建的 ``casdoor_id`` 匹配未过期的待接受邀请，写入 ``tenant_members``。
+**只**按创建邀请时记下的 ``casdoor_id`` 匹配未过期的待接受邀请，写入 ``tenant_members``（终审 I1）。
+不按邮箱匹配：Casdoor 的资料邮箱用户自己能改、不验证，按邮箱接受等于谁把邮箱改成被邀请人的就能进校。
+所以 ``create`` 必须存下 ``casdoor_id``——新建账号用建号回读的 id，已有账号用按邮箱查到的 id；两者都拿不到
+就在写库前抛 ``CasdoorAdminError``，绝不留一条「谁都接不了、或只能按邮箱接」的邀请。
 """
 
 from __future__ import annotations
@@ -13,16 +16,17 @@ from __future__ import annotations
 import re
 import secrets
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.enums import InvitationStatus, MembershipRole, MembershipStatus, UserPool
 from jianti_adapters.db.models.identity import Invitation, TenantMember, User
 from jianti_core.errors import (
+    CasdoorAdminError,
     CasdoorAdminUnavailableError,
     InvitationExistsError,
     InvitationExpiredError,
@@ -49,8 +53,8 @@ class InvitationCreated:
     invitation: Invitation
     #: 邀请令牌明文，只此一次（库里只有哈希）。
     token: str
-    #: 新建 Casdoor 账号时的一次性初始密码；账号已存在时为 ``None``。**绝不落库、不进日志。**
-    initial_password: str | None
+    #: 新建 Casdoor 账号时的一次性初始密码；账号已存在时为 ``None``。**绝不落库、不进日志、不进 repr。**
+    initial_password: str | None = field(repr=False)
     casdoor_username: str | None
 
 
@@ -120,6 +124,9 @@ class InvitationService:
                 password=initial_password,
             )
             username = ref.username
+        if not ref.casdoor_id:
+            # 接受只认 ``casdoor_id``（I1）：拿不到就不建这条邀请，而不是存一条只能靠邮箱接受的。
+            raise CasdoorAdminError(reason="missing_user_id")
 
         token = generate_token()
         invitation = Invitation(
@@ -174,14 +181,15 @@ class InvitationService:
         """登录时调用。只对业务池用户生效；返回本次被接受的邀请。"""
         if user.pool is not UserPool.BIZ:
             return []
-        conditions = [Invitation.casdoor_id == user.casdoor_id]
-        if user.email:
-            conditions.append(func.lower(Invitation.email) == normalize_email(user.email))
+        # 只认创建时存下的 Casdoor 账号 id（I1）；同邮箱的另一个账号不被接纳。
         pending = list(
             (
                 await session.execute(
                     select(Invitation)
-                    .where(Invitation.status == InvitationStatus.PENDING, or_(*conditions))
+                    .where(
+                        Invitation.status == InvitationStatus.PENDING,
+                        Invitation.casdoor_id == user.casdoor_id,
+                    )
                     .order_by(Invitation.created_at, Invitation.id)
                 )
             ).scalars()

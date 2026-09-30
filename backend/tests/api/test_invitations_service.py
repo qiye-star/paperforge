@@ -22,8 +22,9 @@ from jianti_adapters.auth.oidc import TokenResponse
 from jianti_adapters.auth.sync import get_user_by_casdoor_id
 from jianti_adapters.db.enums import InvitationStatus, MembershipRole, MembershipStatus, UserPool, UserStatus
 from jianti_adapters.db.models.identity import Invitation, TenantMember, User
-from jianti_adapters.identity.invitations import InvitationService
+from jianti_adapters.identity.invitations import InvitationCreated, InvitationService
 from jianti_core.errors import (
+    CasdoorAdminError,
     CasdoorAdminUnavailableError,
     InvitationExistsError,
     InvitationExpiredError,
@@ -32,7 +33,7 @@ from jianti_core.errors import (
 )
 from jianti_core.time import now
 from jianti_domains.identity.invitations import hash_token
-from jianti_domains.identity.ports import CasdoorAdminPort
+from jianti_domains.identity.ports import CasdoorAdminPort, CasdoorUserRef
 from tests.api.conftest import SeededTeacher
 
 ORG = "jianti-biz"
@@ -233,13 +234,16 @@ async def _new_user(
     return user
 
 
-async def test_accept_matches_by_email_case_insensitively_and_adds_member(
+async def test_accept_matches_by_stored_casdoor_id_and_adds_member(
     session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
 ) -> None:
     fake = FakeCasdoorAdmin()
     async with session_factory() as session:
         created = await _create(session, fake, seeded_teacher, role=MembershipRole.SCHOOL_ADMIN)
-        user = await _new_user(session, casdoor_id="someone-else", email="NEW.TEACHER@example.COM")
+        assert created.invitation.casdoor_id
+        user = await _new_user(
+            session, casdoor_id=created.invitation.casdoor_id, email="NEW.TEACHER@example.COM"
+        )
         accepted = await svc.accept_pending_for_user(session, user)
         await session.commit()
         assert [i.id for i in accepted] == [created.invitation.id]
@@ -256,6 +260,21 @@ async def test_accept_matches_by_email_case_insensitively_and_adds_member(
         assert await svc.accept_pending_for_user(session, user) == []
 
 
+async def test_accept_does_not_admit_a_different_account_with_the_same_email(
+    session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
+) -> None:
+    """终审 I1：业务池用户把 Casdoor 资料邮箱改成被邀请人的地址，不能因此成为那所学校的校管。"""
+    fake = FakeCasdoorAdmin()
+    async with session_factory() as session:
+        created = await _create(session, fake, seeded_teacher, role=MembershipRole.SCHOOL_ADMIN)
+        intruder = await _new_user(session, casdoor_id="someone-else", email="NEW.TEACHER@example.COM")
+        assert await svc.accept_pending_for_user(session, intruder) == []
+        await session.commit()
+        assert await session.get(TenantMember, (seeded_teacher.home_tenant.id, intruder.id)) is None
+        await session.refresh(created.invitation)
+        assert created.invitation.status is InvitationStatus.PENDING
+
+
 async def test_accept_matches_by_casdoor_id_even_with_different_email(
     session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
 ) -> None:
@@ -264,6 +283,33 @@ async def test_accept_matches_by_casdoor_id_even_with_different_email(
         created = await _create(session, fake, seeded_teacher)
         user = await _new_user(session, casdoor_id=created.invitation.casdoor_id or "", email="other@x.cn")
         assert len(await svc.accept_pending_for_user(session, user)) == 1
+
+
+async def test_create_without_resolvable_casdoor_id_fails_before_writing(
+    session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
+) -> None:
+    """按邮箱找到了已有账号却拿不到 id：类型化 502，不写一条只能按邮箱接受的邀请。"""
+
+    class NoIdCasdoorAdmin(FakeCasdoorAdmin):
+        async def find_user_by_email(self, organization: str, email: str) -> CasdoorUserRef | None:
+            return CasdoorUserRef(casdoor_id="", username="ghost")
+
+    async with session_factory() as session:
+        with pytest.raises(CasdoorAdminError) as info:
+            await _create(session, NoIdCasdoorAdmin(), seeded_teacher)
+        assert info.value.code == "casdoor_admin_failed"
+        await session.rollback()
+        assert (await session.execute(select(Invitation))).first() is None
+
+
+def test_invitation_created_repr_hides_the_initial_password() -> None:
+    created = InvitationCreated(
+        invitation=Invitation(email="x@example.com"),
+        token="tok",
+        initial_password="Sup3r-Secret-Pw!",
+        casdoor_username="x",
+    )
+    assert "Sup3r-Secret-Pw!" not in repr(created)
 
 
 async def test_accept_skips_expired_revoked_and_ops_pool(
@@ -280,9 +326,11 @@ async def test_accept_skips_expired_revoked_and_ops_pool(
         ops_inv = await _create(session, fake, seeded_teacher, email="o@x.cn")
         await session.commit()
 
-        u_exp = await _new_user(session, casdoor_id="u1", email="e@x.cn")
-        u_rev = await _new_user(session, casdoor_id="u2", email="r@x.cn")
-        u_ops = await _new_user(session, casdoor_id="u3", email="o@x.cn", pool=UserPool.OPS)
+        u_exp = await _new_user(session, casdoor_id=expired.invitation.casdoor_id or "", email="e@x.cn")
+        u_rev = await _new_user(session, casdoor_id=revoked.invitation.casdoor_id or "", email="r@x.cn")
+        u_ops = await _new_user(
+            session, casdoor_id=ops_inv.invitation.casdoor_id or "", email="o@x.cn", pool=UserPool.OPS
+        )
         assert await svc.accept_pending_for_user(session, u_exp) == []
         assert await svc.accept_pending_for_user(session, u_rev) == []
         assert await svc.accept_pending_for_user(session, u_ops) == []
@@ -297,6 +345,13 @@ async def test_accept_keeps_active_role_and_disabled_status(
     session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
 ) -> None:
     fake = FakeCasdoorAdmin()
+    # seeded_teacher 在 Casdoor 里已有账号：邀请按邮箱找到它、存下它的 id（I1：接受只认这个 id）。
+    fake.users[(ORG, "teacher-demo")] = {
+        "id": seeded_teacher.user.casdoor_id,
+        "email": "teacher@example.com",
+        "display_name": "示例教师",
+        "forbidden": False,
+    }
     async with session_factory() as session:
         await _create(
             session, fake, seeded_teacher, email="teacher@example.com", role=MembershipRole.SCHOOL_ADMIN
@@ -413,9 +468,17 @@ async def test_refresh_also_accepts_pending_invitation(
     patched_auth["claims"] = _claims("late-joiner", "late@example.com")
     assert (await client.post("/auth/exchange", json=_EXCHANGE_BODY)).json()["tenants"] == []
 
+    fake = FakeCasdoorAdmin()
+    fake.users[(ORG, "late-joiner")] = {
+        "id": "late-joiner",
+        "email": "late@example.com",
+        "display_name": "late",
+        "forbidden": False,
+    }
     async with session_factory() as session:
-        await _create(session, FakeCasdoorAdmin(), seeded_teacher, email="late@example.com")
+        created = await _create(session, fake, seeded_teacher, email="late@example.com")
         await session.commit()
+    assert created.invitation.casdoor_id == "late-joiner"
 
     client.cookies.set("jianti_refresh_teacher", "rt")
     response = await client.post("/auth/refresh", json={"app": "teacher"})
