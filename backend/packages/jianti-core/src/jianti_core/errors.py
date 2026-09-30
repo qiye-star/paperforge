@@ -1000,3 +1000,25 @@ class PresetLastPublishedError(ConflictError):
 
     code = "preset_last_published"
     default_message = "该预设至少要保留一个已发布版本"
+
+
+# ── 阶段 14 R1：重置密码 ──────────────────────────────────────────────
+class CannotResetSelfError(ConflictError):
+    """不能重置自己的密码（在账号服务里自行修改）。"""
+
+    code = "cannot_reset_self"
+    default_message = "不能重置自己的密码，请在账号中心自行修改"
+
+
+class UserNotResettableError(ValidationError):
+    """在账号服务里找不到这个本地用户对应的账号，无法重置密码。"""
+
+    code = "user_not_resettable"
+    default_message = "找不到该用户在账号服务中的账号，无法重置密码"
+
+
+class StudentHasNoAccountError(ValidationError):
+    """这名学生还没有关联登录账号（``students.user_id`` 为空），没有密码可重置。"""
+
+    code = "student_has_no_account"
+    default_message = "该学生还没有关联登录账号"

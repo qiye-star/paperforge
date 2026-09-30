@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import jianti_api.routers.platform as platform_router
 from jianti_adapters.auth.casdoor_admin import FakeCasdoorAdmin
+from jianti_adapters.db.enums import UserPool, UserStatus
 from jianti_adapters.db.models.billing import ModelProfile
 from jianti_adapters.db.models.identity import User
 from jianti_adapters.models.probe import ConnectionTestResult
@@ -212,3 +213,55 @@ async def test_platform_tenant_creation_only_exposes_documented_initial_password
         response = await client.get(path, headers=headers)
         assert_no_secrets(response)
         assert body["initialPassword"] not in response.text, path
+
+
+async def test_password_reset_only_exposes_documented_initial_password(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    seeded_teacher: SeededTeacher,
+    seeded_school_admin: User,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with session_factory() as session:
+        session.add(
+            User(
+                casdoor_id="u-ops-admin",
+                email="ops@example.com",
+                display_name="示例运营",
+                pool=UserPool.OPS,
+                status=UserStatus.ACTIVE,
+            )
+        )
+        await session.commit()
+    fake = FakeCasdoorAdmin()
+    fake.users[("jianti-biz", "teacher-demo")] = {
+        "id": seeded_teacher.user.casdoor_id,
+        "email": seeded_teacher.user.email,
+        "display_name": "示例教师",
+        "forbidden": False,
+    }
+    app.dependency_overrides[get_casdoor_admin] = lambda: fake
+    ops = _ops(mint_token)
+    school = {"Authorization": f"Bearer {mint_token(sub=seeded_school_admin.casdoor_id)}"}
+
+    passwords: list[str] = []
+    for path, headers in (
+        (f"/platform/users/{seeded_teacher.user.id}/reset-password", ops),
+        (f"/school/members/{seeded_teacher.user.id}/reset-password", school),
+    ):
+        response = await client.post(path, headers=headers)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert set(body) == {"userId", "initialPassword"}
+        assert response.headers["cache-control"] == "no-store"
+        passwords.append(body["initialPassword"])
+
+    # 之后任何读取（含两处审计日志、用户目录、成员列表）都不带出明文密码。
+    for path, headers in (
+        ("/platform/audit-logs", ops),
+        ("/platform/users", ops),
+        ("/school/audit-logs", school),
+        ("/school/members", school),
+    ):
+        response = await client.get(path, headers=headers)
+        assert_no_secrets(response, forbidden_values=tuple(passwords))

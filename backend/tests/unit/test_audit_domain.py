@@ -21,6 +21,7 @@ R7_ACTIONS = {
     "tenant.update",
     "public_question.republish",
     "public_question.update",
+    "user.reset_password",
 }  # fmt: skip
 
 

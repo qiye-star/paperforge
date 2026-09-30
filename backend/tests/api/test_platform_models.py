@@ -181,3 +181,4 @@ _BIZ_BLOCKED_REQUESTS += [  # 阶段 14 D3：预设版本化
     ("POST", "/platform/paper-presets/zhongkao_math/versions/1/publish"),
     ("POST", "/platform/paper-presets/zhongkao_math/versions/1/retire"),
 ]
+_BIZ_BLOCKED_REQUESTS.append(("POST", f"/platform/users/{uuid4()}/reset-password"))  # 阶段 14 R1

@@ -49,13 +49,14 @@ class CasdoorAdminClient:
         *,
         params: dict[str, str] | None = None,
         json: dict[str, Any] | None = None,
+        data: dict[str, str] | None = None,
     ) -> Any:
         query = {"clientId": self._client_id, "clientSecret": self._client_secret, **(params or {})}
         try:
             async with httpx.AsyncClient(
                 base_url=self._base_url, timeout=self._timeout, transport=self._transport
             ) as client:
-                response = await client.request(method, path, params=query, json=json)
+                response = await client.request(method, path, params=query, json=json, data=data)
         except httpx.HTTPError as exc:
             # 不带 str(exc)：httpx 异常文本里可能含完整 URL（含 clientSecret）。
             raise CasdoorAdminError(reason=type(exc).__name__) from None
@@ -121,6 +122,27 @@ class CasdoorAdminClient:
         user = await self._get_user({"owner": organization, "email": email})
         return None if user is None else self._ref(user)
 
+    async def find_user_by_id(self, organization: str, casdoor_id: str) -> CasdoorUserRef | None:
+        user = await self._get_user({"userId": casdoor_id})
+        # userId 查询不限组织：必须核对 owner，运营池 / 业务池的账号不许互相串门（R2）。
+        if user is None or user.get("owner", organization) != organization:
+            return None
+        return self._ref(user)
+
+    async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
+        # Casdoor 的 set-password 读 form 字段；oldPassword 留空表示管理员直接设置。
+        # 密码只放请求体，绝不进 URL / 异常 / 日志。
+        await self._call(
+            "POST",
+            "/api/set-password",
+            data={
+                "userOwner": organization,
+                "userName": username,
+                "oldPassword": "",
+                "newPassword": new_password,
+            },
+        )
+
     async def set_forbidden(self, organization: str, username: str, forbidden: bool) -> None:
         user_id = f"{organization}/{username}"
         user = await self._get_user({"id": user_id})
@@ -142,6 +164,12 @@ class UnconfiguredCasdoorAdmin:
         raise CasdoorAdminUnavailableError()
 
     async def set_forbidden(self, organization: str, username: str, forbidden: bool) -> None:
+        raise CasdoorAdminUnavailableError()
+
+    async def find_user_by_id(self, organization: str, casdoor_id: str) -> CasdoorUserRef | None:
+        raise CasdoorAdminUnavailableError()
+
+    async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
         raise CasdoorAdminUnavailableError()
 
 
@@ -202,6 +230,27 @@ class FakeCasdoorAdmin:
         if user is None:
             raise CasdoorAdminError(reason="user_not_found")
         user["forbidden"] = forbidden
+
+    async def find_user_by_id(self, organization: str, casdoor_id: str) -> CasdoorUserRef | None:
+        self.calls.append(("find_user_by_id", {"organization": organization, "casdoor_id": casdoor_id}))
+        self._maybe_fail()
+        for (org, username), user in self.users.items():
+            if org == organization and user["id"] == casdoor_id:
+                return CasdoorUserRef(casdoor_id=user["id"], username=username)
+        return None
+
+    async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
+        self.calls.append(
+            (
+                "set_password",
+                {"organization": organization, "username": username, "new_password": new_password},
+            )
+        )
+        self._maybe_fail()
+        user = self.users.get((organization, username))
+        if user is None:
+            raise CasdoorAdminError(reason="user_not_found")
+        user["password"] = new_password
 
     def calls_named(self, name: str) -> list[dict[str, Any]]:
         return [kwargs for call, kwargs in self.calls if call == name]

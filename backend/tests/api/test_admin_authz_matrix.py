@@ -92,6 +92,7 @@ POLICY: dict[str, frozenset[str]] = {
     "listPlatformUsers": _OPS_ONLY,
     "disablePlatformUser": _OPS_ONLY,
     "enablePlatformUser": _OPS_ONLY,
+    "resetPlatformUserPassword": _OPS_ONLY,
     "getPlatformHealth": _OPS_ONLY,
     "listPlatformTenants": _OPS_ONLY,
     "createPlatformTenant": _OPS_ONLY,
@@ -125,6 +126,8 @@ POLICY: dict[str, frozenset[str]] = {
     "revokeSchoolInvitation": _SA_ONLY,
     "disableSchoolMember": _SA_ONLY,
     "enableSchoolMember": _SA_ONLY,
+    "resetSchoolMemberPassword": _SA_ONLY,
+    "resetStudentPassword": _SA_TEACHER,
     "replaceClassTeachers": _SA_ONLY,
     "listSchoolQuestions": _SA_ONLY,
     "takedownSchoolQuestions": _SA_ONLY,
@@ -157,6 +160,7 @@ CROSS_EXACT = frozenset(
     {
         "disableSchoolMember",
         "enableSchoolMember",
+        "resetSchoolMemberPassword",
         "replaceClassTeachers",
         "importClassRoster",
         "getSchoolQuestion",
@@ -351,7 +355,7 @@ async def world(
 
 # ── 请求构造 ──────────────────────────────────────────────────────────
 
-_FIXED_IDS = {name: uuid4() for name in ("profile_id", "invitation_id", "tag_id")}
+_FIXED_IDS = {name: uuid4() for name in ("profile_id", "invitation_id", "tag_id", "student_id")}
 
 
 def _fill_path(endpoint: Endpoint, w: World) -> str:
