@@ -63,13 +63,14 @@ async def _create(
 
 
 async def _actions(factory: SessionFactory, tenant_id: str) -> list[str]:
+    """该租户的审计动作，**排序后**返回（顺序无关）。
+
+    同一请求里连写的两条审计行 ``created_at`` 可能相同（时钟分辨率），主键是随机 uuid4，
+    没有可用的次序键——断言顺序会随机失败。这里只断言集合与条数。
+    """
     async with factory() as session:
-        rows = await session.execute(
-            select(AuditLog.action)
-            .where(AuditLog.tenant_id == UUID(tenant_id))
-            .order_by(AuditLog.created_at, AuditLog.id)
-        )
-        return [r for (r,) in rows]
+        rows = await session.execute(select(AuditLog.action).where(AuditLog.tenant_id == UUID(tenant_id)))
+        return sorted(r for (r,) in rows)
 
 
 # ── 创建 ─────────────────────────────────────────────────────────────
@@ -108,7 +109,7 @@ async def test_create_school_tenant_with_admin_invitation(
         row = await session.get(Tenant, UUID(tenant["id"]))
         assert row is not None
         assert row.casdoor_org == "jianti-biz"
-    assert await _actions(session_factory, tenant["id"]) == ["tenant.create", "tenant_admin.invite"]
+    assert await _actions(session_factory, tenant["id"]) == sorted(["tenant.create", "tenant_admin.invite"])
 
 
 async def test_create_personal_tenant_uses_personal_teacher_mode(
@@ -198,12 +199,9 @@ async def test_disable_then_enable_round_trip_with_audit(
     got = await client.get(f"/platform/tenants/{tenant_id}", headers=headers)
     assert got.status_code == 200
     assert got.json()["status"] == "active"
-    assert await _actions(session_factory, tenant_id) == [
-        "tenant.create",
-        "tenant_admin.invite",
-        "tenant.disable",
-        "tenant.enable",
-    ]
+    assert await _actions(session_factory, tenant_id) == sorted(
+        ["tenant.create", "tenant_admin.invite", "tenant.disable", "tenant.enable"]
+    )
 
 
 async def test_disabled_tenant_blocks_teacher_next_request_but_keeps_rows(
