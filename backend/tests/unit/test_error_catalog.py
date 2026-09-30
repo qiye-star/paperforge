@@ -76,6 +76,23 @@ def test_stage13_error_code_maps_to_expected_class_status_and_retryable(
     assert cls.retryable is retryable
 
 
+# docs/plan/14 R2：阶段 14 A2 新增的两个停用强制错误码。
+_STAGE14_CODE_TABLE: dict[str, tuple[type[JiantiError], int]] = {
+    "account_disabled": (errors_module.AccountDisabledError, 403),
+    "tenant_disabled": (errors_module.TenantDisabledError, 403),
+}
+
+
+@pytest.mark.parametrize(("code", "expected"), _STAGE14_CODE_TABLE.items(), ids=list(_STAGE14_CODE_TABLE))
+def test_stage14_error_code_maps_to_expected_class_and_status(
+    code: str, expected: tuple[type[JiantiError], int]
+) -> None:
+    cls, status = expected
+    assert cls.code == code
+    assert cls.status == status
+    assert cls.retryable is False
+
+
 def test_assignment_missing_answers_carries_count_in_extra() -> None:
     """``extra.missingAnswerCount`` 是布置确认框的数据来源（响应层把键转成 camelCase）。"""
     exc = errors_module.AssignmentMissingAnswersError(missing_answer_count=2)

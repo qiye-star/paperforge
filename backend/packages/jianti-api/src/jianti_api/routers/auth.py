@@ -18,7 +18,7 @@ from jianti_adapters.auth.oidc import authorization_endpoint, exchange_code, log
 from jianti_adapters.auth.sync import upsert_user
 from jianti_adapters.auth.verify import verify_token
 from jianti_adapters.db.models.identity import User
-from jianti_api.deps import current_user, get_session
+from jianti_api.deps import current_user, ensure_has_usable_tenant, ensure_user_active, get_session
 from jianti_api.schemas import CamelModel
 from jianti_core.config import settings
 from jianti_core.errors import NotFoundError, UnauthenticatedError
@@ -149,7 +149,10 @@ async def exchange(
     )
     claims = await verify_token(tokens.access_token)
     user = await upsert_user(session, claims)
-    memberships = await SqlMembershipPort(session).list_for_user(user.id)
+    # 阶段 14 R2：停用账号 / 全部空间被停用 → 类型化 403，且不发 refresh cookie；
+    # 响应里的空间列表只含 active 租户（list_for_user 已过滤）。
+    ensure_user_active(user)
+    memberships = await ensure_has_usable_tenant(session, user)
 
     _set_refresh_cookie(response, payload.app, tokens.refresh_token)
     return ExchangeResponse(
@@ -190,7 +193,9 @@ async def refresh(
     tokens = await refresh_tokens(app, refresh_token=refresh_token)
     claims = await verify_token(tokens.access_token)
     # docs/rebuild/05 §5：每次刷新也要重新 upsert——姓名/邮箱可能在 Casdoor 那边被改过。
-    await upsert_user(session, claims)
+    user = await upsert_user(session, claims)
+    ensure_user_active(user)
+    await ensure_has_usable_tenant(session, user)
 
     # Casdoor 不一定在刷新响应里给新的 refresh_token（取决于是否启用轮换），
     # 没给就沿用旧的，不能把 cookie 清空。

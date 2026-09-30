@@ -68,6 +68,25 @@ class ForbiddenError(JiantiError):
     default_message = "没有权限执行该操作"
 
 
+class AccountDisabledError(JiantiError):
+    """账号被运营/校管停用（``users.status != active``）。阶段 14 R2：在 ``current_user`` 处强制，
+    访问令牌到期前仍有效，但下一个请求即失效。与 ``ForbiddenError`` 分开 code，前端据此展示"账号已停用"。
+    """
+
+    code, status = "account_disabled", 403
+    default_message = "账号已被停用"
+
+
+class TenantDisabledError(JiantiError):
+    """用户有成员关系，但所属空间全部被停用或软删除。阶段 14 R1/R2。
+
+    与 ``ForbiddenError``（"账号尚未加入任何空间"）分开：这里数据行仍在，只是空间被停用。
+    """
+
+    code, status = "tenant_disabled", 403
+    default_message = "所在空间已被停用"
+
+
 class NotFoundError(JiantiError):
     """不存在，**或者**无权访问。
 
