@@ -34,6 +34,7 @@ from jianti_adapters.auth.claims import TokenClaims
 from jianti_adapters.auth.membership import SqlMembershipPort
 from jianti_adapters.auth.sync import get_user_by_casdoor_id
 from jianti_adapters.auth.verify import is_ops_organization, verify_token
+from jianti_adapters.db.enums import UserStatus
 from jianti_adapters.db.models.identity import User
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.models.factory import get_model_discovery, get_model_gateway
@@ -47,7 +48,13 @@ from jianti_adapters.models.repository import (
 from jianti_adapters.queue.pool import get_task_queue
 from jianti_adapters.queue.progress import ProgressBus
 from jianti_adapters.storage.factory import get_storage
-from jianti_core.errors import ForbiddenError, NotFoundError, UnauthenticatedError
+from jianti_core.errors import (
+    AccountDisabledError,
+    ForbiddenError,
+    NotFoundError,
+    TenantDisabledError,
+    UnauthenticatedError,
+)
 from jianti_core.logging import tenant_id_var
 from jianti_core.types import TenantContext
 from jianti_domains.billing.ports import ModelListingPort
@@ -186,7 +193,28 @@ async def current_user(
     user = await get_user_by_casdoor_id(session, claims.sub)
     if user is None:
         raise UnauthenticatedError("账号尚未完成登录同步，请重新登录")
+    ensure_user_active(user)
     return user
+
+
+def ensure_user_active(user: User) -> None:
+    """阶段 14 R2：被停用的账号一律 403 ``account_disabled``。``/auth/exchange``、``/auth/refresh``
+    与 ``current_user`` 共用，口径唯一。
+    """
+    if user.status != UserStatus.ACTIVE:
+        raise AccountDisabledError()
+
+
+async def ensure_has_usable_tenant(session: AsyncSession, user: User) -> list[Membership]:
+    """返回用户的可用（active 租户）成员关系；有成员行但全部被停用/软删除 → ``tenant_disabled``。
+
+    没有任何成员行（运营用户、尚未加入空间）不算停用，原样返回空列表。
+    """
+    port = SqlMembershipPort(session)
+    memberships = list(await port.list_for_user(user.id))
+    if not memberships and await port.list_blocked_tenant_ids(user.id):
+        raise TenantDisabledError()
+    return memberships
 
 
 async def current_tenant(
@@ -200,8 +228,12 @@ async def current_tenant(
     的毛病换了个名字。不传时取第一个成员关系（单租户用户免传）；传了但不是成员 → 404，
     不是成员本身没有"该资源"的概念，回 404 而不是"你无权访问"更符合"不泄露资源是否存在"。
     """
-    memberships = await SqlMembershipPort(session).list_for_user(user.id)
+    port = SqlMembershipPort(session)
+    memberships = await port.list_for_user(user.id)
     if not memberships:
+        # 阶段 14 R2：有成员行但空间全被停用/软删除 → tenant_disabled，与"哪都没加入"区分。
+        if await port.list_blocked_tenant_ids(user.id):
+            raise TenantDisabledError()
         raise ForbiddenError("账号尚未加入任何空间")
     chosen: Membership | None
     if x_tenant_id is None:
@@ -209,6 +241,9 @@ async def current_tenant(
     else:
         chosen = next((m for m in memberships if m.tenant_id == x_tenant_id), None)
         if chosen is None:
+            # 显式指名一个被停用的租户：是成员 → tenant_disabled；不是成员 → 404（不泄露存在性）。
+            if x_tenant_id in await port.list_blocked_tenant_ids(user.id):
+                raise TenantDisabledError()
             raise NotFoundError()
     # 鉴权通过之后才知道租户是谁，比 RequestContextMiddleware 的 request_id_var 晚一步设置；
     # 这样 jianti_adapters 深处的日志（比如一条慢查询告警）也能带上 tenantId。
@@ -216,13 +251,20 @@ async def current_tenant(
     return TenantContext(tenant_id=chosen.tenant_id, role=chosen.role, user_id=user.id)
 
 
-async def require_ops(claims: Annotated[TokenClaims, Depends(current_claims)]) -> TokenClaims:
+async def require_ops(
+    claims: Annotated[TokenClaims, Depends(current_claims)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TokenClaims:
     """运营端点的准入闸门。**404 不是 403**——不让业务池用户探测出运营接口的存在。
 
     刻意只依赖到 ``current_claims``，不经过 ``current_tenant``：运营账号没有 tenant_members
     行，若经过 current_tenant 会被误判成"账号尚未加入任何空间"（403），把 404 语义弄错。
     """
     if not is_ops_organization(claims):
+        raise NotFoundError()
+    # 阶段 14 R2：运营用户被停用 → 同样 404。没有本地镜像行仍放行（运营账号未必 exchange 过）。
+    ops_user = await get_user_by_casdoor_id(session, claims.sub)
+    if ops_user is not None and ops_user.status != UserStatus.ACTIVE:
         raise NotFoundError()
     return claims
 
