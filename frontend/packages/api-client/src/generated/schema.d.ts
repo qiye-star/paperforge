@@ -2048,6 +2048,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/school-questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 待采纳池里一道校本题的详情与溯源链
+         * @description 只认「别校（非平台）、``school``、已入库」的题，其余一律 404（私人题运营看不到）。
+         */
+        get: operations["getPlatformSchoolQuestion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/tag-catalog": {
         parameters: {
             query?: never;
@@ -2148,6 +2168,23 @@ export interface paths {
         put?: never;
         /** 启用租户 */
         post: operations["enablePlatformTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/tenants/{tenant_id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 租户人员与班级关系 */
+        get: operations["getPlatformTenantPeople"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2291,6 +2328,23 @@ export interface paths {
         put?: never;
         /** 启用用户 */
         post: operations["enablePlatformUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/users/{user_id}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 运营重置任一账号的密码 */
+        post: operations["resetPlatformUserPassword"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3161,6 +3215,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/school/members/{user_id}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 学校管理员重置本校教师的密码 */
+        post: operations["resetSchoolMemberPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本校人员与班级关系 */
+        get: operations["getSchoolPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/school/questions": {
         parameters: {
             query?: never;
@@ -3274,6 +3362,23 @@ export interface paths {
         get: operations["getSchoolReportTeachers"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/students/{student_id}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重置学生账号的密码 */
+        post: operations["resetStudentPassword"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7130,10 +7235,102 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** PasswordResetOut */
+        PasswordResetOut: {
+            /**
+             * Initialpassword
+             * @description 新的一次性初始密码，仅本次响应可见
+             */
+            initialPassword: string;
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
         /** PauseQueueRequest */
         PauseQueueRequest: {
             /** Reason */
             reason?: string | null;
+        };
+        /** PeopleClassOut */
+        PeopleClassOut: {
+            /** Archived */
+            archived: boolean;
+            /** Grade */
+            grade: string;
+            /** Headteacherid */
+            headTeacherId: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Linkedstudentcount */
+            linkedStudentCount: number;
+            /** Name */
+            name: string;
+            /** Schoolyear */
+            schoolYear: string;
+            /** Studentcount */
+            studentCount: number;
+            /** Subject */
+            subject?: string | null;
+        };
+        /** PeopleCountsOut */
+        PeopleCountsOut: {
+            /** Admins */
+            admins: number;
+            /** Classes */
+            classes: number;
+            /** Studentsrosteronly */
+            studentsRosterOnly: number;
+            /** Studentswithaccount */
+            studentsWithAccount: number;
+            /** Teachers */
+            teachers: number;
+        };
+        /** PeopleMemberOut */
+        PeopleMemberOut: {
+            /** Displayname */
+            displayName: string;
+            /** Email */
+            email: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "school_admin" | "teacher" | "student";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "invited" | "disabled";
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
+        /** PeopleTeacherClassOut */
+        PeopleTeacherClassOut: {
+            /**
+             * Classid
+             * Format: uuid
+             */
+            classId: string;
+            /** Ishead */
+            isHead: boolean;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "lead" | "assistant";
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
         };
         /**
          * PlatformDiscoverIn
@@ -7770,6 +7967,7 @@ export interface components {
             subject: string | null;
             /** Tags */
             tags?: components["schemas"]["TagOut"][];
+            trace: components["schemas"]["QuestionTraceOut"];
             type: components["schemas"]["QuestionType"];
             visibility: components["schemas"]["QuestionVisibility"];
         };
@@ -7804,6 +8002,8 @@ export interface components {
             number: string;
             /** Paperitemcount */
             paperItemCount: number;
+            /** Sourcelabel */
+            sourceLabel?: string | null;
             /**
              * Status
              * @enum {string}
@@ -8402,6 +8602,12 @@ export interface components {
         QuestionTagsUpdateRequest: {
             /** Names */
             names: string[];
+        };
+        /** QuestionTraceOut */
+        QuestionTraceOut: {
+            references: components["schemas"]["TraceReferencesOut"];
+            /** Steps */
+            steps: components["schemas"]["TraceStepOut"][];
         };
         /**
          * QuestionType
@@ -9052,6 +9258,78 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /**
+         * SchoolCandidateDetailOut
+         * @description 待采纳池里一道校本题的详情（运营）：完整题目 + 来源学校 + 溯源链。
+         */
+        SchoolCandidateDetailOut: {
+            /** Adoptedquestionid */
+            adoptedQuestionId: string | null;
+            /** Analysis */
+            analysis: string;
+            /** Answer */
+            answer: string;
+            answerStatus: components["schemas"]["AnswerStatus"];
+            /** Assets */
+            assets: components["schemas"]["QuestionAssetOut"][];
+            bbox: components["schemas"]["BBox"] | null;
+            /** Confidence */
+            confidence: number;
+            /**
+             * Documentid
+             * Format: uuid
+             */
+            documentId: string;
+            /** Folderid */
+            folderId: string | null;
+            /** Grade */
+            grade: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            merge?: components["schemas"]["QuestionMergeOut"] | null;
+            /**
+             * Mergeoptout
+             * @default false
+             */
+            mergeOptOut: boolean;
+            /** Needshumanreview */
+            needsHumanReview: boolean | null;
+            /** Number */
+            number: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][] | null;
+            /** Pagenumber */
+            pageNumber: number;
+            /** Score */
+            score: number;
+            /**
+             * Sectionid
+             * Format: uuid
+             */
+            sectionId: string;
+            /** Sources */
+            sources?: components["schemas"]["QuestionSourceOut"][];
+            status: components["schemas"]["QuestionStatus"];
+            /** Stem */
+            stem: string;
+            /** Subject */
+            subject: string | null;
+            /** Tags */
+            tags?: components["schemas"]["TagOut"][];
+            /**
+             * Tenantid
+             * Format: uuid
+             */
+            tenantId: string;
+            /** Tenantname */
+            tenantName: string;
+            trace: components["schemas"]["QuestionTraceOut"];
+            type: components["schemas"]["QuestionType"];
+            visibility: components["schemas"]["QuestionVisibility"];
+        };
         /** SchoolCandidateOut */
         SchoolCandidateOut: {
             /** Adoptedquestionid */
@@ -9071,6 +9349,8 @@ export interface components {
              * Format: date-time
              */
             sharedAt: string;
+            /** Sourcelabel */
+            sourceLabel?: string | null;
             /** Stempreview */
             stemPreview: string;
             /** Subject */
@@ -9249,6 +9529,7 @@ export interface components {
             subject: string | null;
             /** Tags */
             tags?: components["schemas"]["TagOut"][];
+            trace: components["schemas"]["QuestionTraceOut"];
             type: components["schemas"]["QuestionType"];
             visibility: components["schemas"]["QuestionVisibility"];
         };
@@ -9277,6 +9558,8 @@ export interface components {
              * Format: date-time
              */
             sharedAt: string;
+            /** Sourcelabel */
+            sourceLabel?: string | null;
             /** Stempreview */
             stemPreview: string;
             /** Subject */
@@ -9865,6 +10148,18 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** TenantPeopleOut */
+        TenantPeopleOut: {
+            /** Classes */
+            classes: components["schemas"]["PeopleClassOut"][];
+            counts: components["schemas"]["PeopleCountsOut"];
+            /** Members */
+            members: components["schemas"]["PeopleMemberOut"][];
+            /** Teacherclasses */
+            teacherClasses: components["schemas"]["PeopleTeacherClassOut"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /** TenantQuotaIn */
         TenantQuotaIn: {
             /** Maxinputtokens */
@@ -9920,6 +10215,91 @@ export interface components {
         TenantUpdateIn: {
             /** Name */
             name: string;
+        };
+        /** TraceAssignmentRefOut */
+        TraceAssignmentRefOut: {
+            /**
+             * Assignmentid
+             * Format: uuid
+             */
+            assignmentId: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Tenantname */
+            tenantName: string | null;
+            /** Title */
+            title: string;
+        };
+        /** TraceDetailOut */
+        TraceDetailOut: {
+            /** Assignmentcount */
+            assignmentCount?: number | null;
+            /** Documentid */
+            documentId?: string | null;
+            /** Documentname */
+            documentName?: string | null;
+            /** Pagenumber */
+            pageNumber?: number | null;
+            /** Papercount */
+            paperCount?: number | null;
+            /** Questionnumber */
+            questionNumber?: string | null;
+            /** Schoolcount */
+            schoolCount?: number | null;
+            /** Schoolname */
+            schoolName?: string | null;
+            /** Sectionname */
+            sectionName?: string | null;
+            /** Sourcedeleted */
+            sourceDeleted?: boolean | null;
+        };
+        /** TracePaperRefOut */
+        TracePaperRefOut: {
+            /** Creatorname */
+            creatorName: string | null;
+            /**
+             * Paperid
+             * Format: uuid
+             */
+            paperId: string;
+            /** Tenantname */
+            tenantName: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /** TraceReferencesOut */
+        TraceReferencesOut: {
+            /** Assignments */
+            assignments: components["schemas"]["TraceAssignmentRefOut"][];
+            /** Papers */
+            papers: components["schemas"]["TracePaperRefOut"][];
+            /** Totalassignments */
+            totalAssignments: number;
+            /** Totalpapers */
+            totalPapers: number;
+        };
+        /** TraceStepOut */
+        TraceStepOut: {
+            /** Actor */
+            actor: string | null;
+            /** At */
+            at: string | null;
+            detail: components["schemas"]["TraceDetailOut"];
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "source_school" | "uploaded" | "reviewed" | "shared" | "adopted" | "referenced";
+            /** Title */
+            title: string;
         };
         /** UpdateSubmissionCommentIn */
         UpdateSubmissionCommentIn: {
@@ -14389,6 +14769,39 @@ export interface operations {
             };
         };
     };
+    getPlatformSchoolQuestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolCandidateDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listPlatformTagCatalog: {
         parameters: {
             query?: {
@@ -14736,6 +15149,41 @@ export interface operations {
             };
         };
     };
+    getPlatformTenantPeople: {
+        parameters: {
+            query?: {
+                includeArchived?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPeopleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listTenantQuotas: {
         parameters: {
             query?: never;
@@ -15035,6 +15483,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlatformUserStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resetPlatformUserPassword: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetOut"];
                 };
             };
             /** @description Validation Error */
@@ -16475,6 +16956,74 @@ export interface operations {
             };
         };
     };
+    resetSchoolMemberPassword: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSchoolPeople: {
+        parameters: {
+            query?: {
+                includeArchived?: boolean;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPeopleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listSchoolQuestions: {
         parameters: {
             query?: {
@@ -16721,6 +17270,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SchoolTeachersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resetStudentPassword: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetOut"];
                 };
             };
             /** @description Validation Error */
