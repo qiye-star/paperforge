@@ -916,3 +916,11 @@ class ClassTeachersInvalidError(ValidationError):
 
     code = "class_teachers_invalid"
     default_message = "任教名单不合法"
+# ── 阶段 14 C2：名册导入 ──────────────────────────────────────────────
+class RosterInvalidError(ValidationError):
+    """名册 CSV 有错（格式 / 逐行校验，或与花名册冲突 ``reason=rename_not_allowed``）。
+    真实导入遇到任何一条错误都不写任何数据；``extra.errors`` 是**全部**行错误
+    （``line`` / ``field`` / ``code`` / ``message`` / 可选 ``reason``），前端按行渲染。
+    """
+    code, status = "roster_invalid", 422
+    default_message = "名册文件有错误，请修改后重新导入"
