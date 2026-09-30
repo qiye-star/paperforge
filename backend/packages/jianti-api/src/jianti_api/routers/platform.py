@@ -47,13 +47,12 @@ from jianti_api.deps import get_session, require_ops
 from jianti_api.platform_models_schemas import RepriceIn
 from jianti_api.routers.models import ModelProfileOut, ModelProfileUpdateIn, ModelTestResultOut
 from jianti_api.schemas import CamelModel
-from jianti_core.errors import NotFoundError, NotImplementedYetError
+from jianti_core.errors import NotFoundError
 from jianti_core.time import now
 from jianti_core.types import PLATFORM_TENANT_ID
 from jianti_domains.audit import AuditAction
 from jianti_domains.billing.base_url import normalize_base_url
 from jianti_domains.billing.periods import period_bounds, reprice_window
-from jianti_domains.billing.periods import period_bounds
 from jianti_domains.billing.profiles import mask_secret
 from jianti_domains.billing.quota import QuotaOnExceed, QuotaPeriod
 from jianti_domains.model_calls import ModelProfileScope, ModelProtocol
