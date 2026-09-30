@@ -33,8 +33,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { usePaperPrintData } from "@jianti/api-client";
-import { buildPaperSheetModel, type SheetVariant } from "@jianti/domain";
+import { usePaperPresets, usePaperPrintData } from "@jianti/api-client";
+import { buildPaperSheetModel, resolvePreset, type SheetVariant } from "@jianti/domain";
 
 import { describePaperError } from "./paperErrors";
 import { PaperSheet } from "./PaperSheet";
@@ -61,7 +61,13 @@ export function PrintPage({ variant }: PrintPageProps) {
 function PrintPageView({ paperId, variant }: { paperId: string; variant: SheetVariant }) {
   const [searchParams] = useSearchParams();
   const query = usePaperPrintData(paperId, variant);
-  const data = query.data;
+  const presetsQuery = usePaperPresets();
+  const presetVersions = presetsQuery.data?.presets;
+  const fetched = query.data;
+  // 阶段 14 D3：按试卷记录的预设版本排版。非 v1 的卷要等预设拉回来（或拉取失败回落 v1）再出页面、再自动打印，
+  // 免得先按 v1 排版就弹打印对话框；v1 卷（含旧卷）不用等。
+  const needsPresets = (fetched?.settings.presetVersion ?? 1) > 1;
+  const data = fetched && (!needsPresets || !presetsQuery.isPending) ? fetched : undefined;
 
   const rootRef = useRef<HTMLElement | null>(null);
   /** 「这次 `data` 更新之后要不要试着打印」——初次数据到达（除非 `?autoprint=0`）与每次「重新打印」都置 true。 */
@@ -86,14 +92,16 @@ function PrintPageView({ paperId, variant }: { paperId: string; variant: SheetVa
 
   const model = useMemo(() => {
     if (!data) return null;
+    const settings = settingsFromIO(data.settings);
     return buildPaperSheetModel({
       title: data.title,
       subtitle: data.subtitle,
-      settings: settingsFromIO(data.settings),
+      settings,
       ...fromPrintData(data),
       variant,
+      preset: resolvePreset(settings.presetKey, settings.presetVersion, presetVersions),
     });
-  }, [data, variant]);
+  }, [data, variant, presetVersions]);
 
   useEffect(() => {
     if (!data) return;

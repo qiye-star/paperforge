@@ -957,3 +957,16 @@ class AdoptAssetMissingError(ConflictError):
     ``extra.key`` 是缺失的源对象 key。"""
     code = "adopt_asset_missing"
     default_message = "源题的图片文件缺失，无法采纳"
+# ── 阶段 14 D3：预设版本化 ────────────────────────────────────────────
+class PresetVersionNotDraftError(ConflictError):
+    """只有草稿版本可以编辑或发布。"""
+    code = "preset_version_not_draft"
+    default_message = "只有草稿版本可以编辑或发布"
+class PresetVersionNotPublishedError(ConflictError):
+    """只有已发布版本可以停用。"""
+    code = "preset_version_not_published"
+    default_message = "只有已发布的版本可以停用"
+class PresetLastPublishedError(ConflictError):
+    """停用会让这套预设不剩任何已发布版本（新建试卷将无版本可用）。"""
+    code = "preset_last_published"
+    default_message = "该预设至少要保留一个已发布版本"

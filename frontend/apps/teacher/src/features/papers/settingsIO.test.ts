@@ -48,6 +48,7 @@ describe("settingsFromIO", () => {
     expect(result).toEqual({
       version: 1,
       presetKey: "zhongkao_math",
+      presetVersion: 1,
       subject: "数学",
       stage: "middle",
       columns: 2,

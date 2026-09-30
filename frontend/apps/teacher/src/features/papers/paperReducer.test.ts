@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { PaperSectionSettings, PaperSettings } from "@jianti/domain";
+import { newPaperSettings, presetByKey, type FetchedPreset, type PaperSectionSettings, type PaperSettings } from "@jianti/domain";
 import type { BankQuestion, Paper, PaperTemplate } from "@jianti/api-client";
 
 import { deriveSaveStatus, PAPER_ITEM_LIMIT, paperFingerprint, paperReducer, toWriteBody, type PaperDraft } from "./paperReducer";
@@ -66,6 +66,7 @@ function section(over: Partial<PaperSectionSettings> & { id: string }): PaperSec
 const CLASSROOM_QUIZ_SETTINGS: PaperSettings = {
   version: 1,
   presetKey: "classroom_quiz",
+  presetVersion: 1,
   subject: "数学",
   stage: "middle",
   columns: 1,
@@ -707,5 +708,121 @@ describe("paperFingerprint / deriveSaveStatus", () => {
       failed: false,
     });
     expect(status).toBe("saved");
+  });
+});
+
+// ---- 阶段 14 D3：预设版本 -------------------------------------------------
+
+/** 课堂测试 v2 / 日常作业 v2：换了名字、注意事项和板块，方便断言取的是哪一版。 */
+function v2(key: "classroom_quiz" | "daily_homework", status = "published"): FetchedPreset {
+  const { key: _key, ...definition } = presetByKey(key);
+  void _key;
+  return {
+    key,
+    version: 2,
+    status,
+    definition: {
+      ...definition,
+      name: `${key} v2`,
+      notice: `${key} v2 注意事项`,
+      sections: [{ id: "only", title: "唯一板块", acceptedTypes: ["single", "answer"], defaultScore: 3, scoreSequence: [] }],
+    },
+  };
+}
+
+function savedPaper(presetVersion: number | undefined): Paper {
+  return {
+    id: "p-1",
+    folderId: null,
+    title: "卷",
+    subtitle: "",
+    settings: { ...CLASSROOM_QUIZ_SETTINGS, presetVersion },
+    items: [],
+    totalScore: 0,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+}
+
+describe("presetVersion", () => {
+  it("hydrate：服务端没给版本 = 1；给了原样带上；toWriteBody 写回", () => {
+    const legacy = paperReducer(emptyDraft(), { type: "hydrate", paper: savedPaper(undefined) });
+    expect(legacy.settings.presetVersion).toBe(1);
+    expect(toWriteBody(legacy).settings.presetVersion).toBe(1);
+    const v3 = paperReducer(emptyDraft(), { type: "hydrate", paper: savedPaper(3) });
+    expect(v3.settings.presetVersion).toBe(3);
+    expect(toWriteBody(v3).settings.presetVersion).toBe(3);
+  });
+
+  it("hydrate 保留已经拉到的预设缓存", () => {
+    const presets = [v2("classroom_quiz")];
+    const state = paperReducer(emptyDraft({ presets }), { type: "hydrate", paper: savedPaper(1) });
+    expect(state.presets).toBe(presets);
+  });
+
+  it("setPreset：换预设 = 该键最新已发布版本；没有更新版本 = 1", () => {
+    const presets = [v2("daily_homework")];
+    const withPresets = paperReducer(emptyDraft(), { type: "setPresets", presets });
+    const picked = paperReducer(withPresets, { type: "setPreset", value: "daily_homework" });
+    expect(picked.settings.presetKey).toBe("daily_homework");
+    expect(picked.settings.presetVersion).toBe(2);
+    expect(picked.settings.notice).toBe("daily_homework v2 注意事项");
+
+    const noUpdate = paperReducer(withPresets, { type: "setPreset", value: "classroom_quiz" });
+    expect(noUpdate.settings.presetVersion).toBe(1);
+  });
+
+  it("setPreset：已停用 / 草稿版本不会被选为最新", () => {
+    const state = paperReducer(emptyDraft(), { type: "setPresets", presets: [v2("daily_homework", "retired")] });
+    expect(paperReducer(state, { type: "setPreset", value: "daily_homework" }).settings.presetVersion).toBe(1);
+  });
+
+  it("resetSectionsToPreset 按本卷记录的版本重置板块（旧卷仍是 v1，v2 卷用 v2）", () => {
+    const presets = [v2("classroom_quiz")];
+    const onV1 = paperReducer(emptyDraft({ presets }), { type: "resetSectionsToPreset" });
+    expect(onV1.settings.sections.map((section) => section.id)).toEqual(["objective", "subjective"]);
+    const onV2 = paperReducer(emptyDraft({ presets, settings: { ...CLASSROOM_QUIZ_SETTINGS, presetVersion: 2 } }), {
+      type: "resetSectionsToPreset",
+    });
+    expect(onV2.settings.sections.map((section) => section.id)).toEqual(["only"]);
+  });
+
+  it("setPresets：没动过的新卷就地换成最新版（版本、板块、注意事项）", () => {
+    const fresh = emptyDraft({ settings: newPaperSettings("数学", "middle", "classroom_quiz") });
+    const state = paperReducer(fresh, { type: "setPresets", presets: [v2("classroom_quiz")] });
+    expect(state.settings.presetVersion).toBe(2);
+    expect(state.settings.sections.map((section) => section.id)).toEqual(["only"]);
+    expect(state.settings.notice).toBe("classroom_quiz v2 注意事项");
+  });
+
+  it("setPresets：已经有题 / 改过设置 / 已保存的卷不动，只更新缓存", () => {
+    const presets = [v2("classroom_quiz")];
+    const withItem = paperReducer(emptyDraft(), { type: "addQuestions", questions: [makeQuestion({ id: "q1" })] });
+    expect(paperReducer(withItem, { type: "setPresets", presets }).settings).toBe(withItem.settings);
+
+    const edited = paperReducer(emptyDraft(), { type: "setNotice", value: "我改过" });
+    const afterEdit = paperReducer(edited, { type: "setPresets", presets });
+    expect(afterEdit.settings).toBe(edited.settings);
+    expect(afterEdit.presets).toBe(presets);
+
+    const saved = emptyDraft({ paperId: "p-1" });
+    expect(paperReducer(saved, { type: "setPresets", presets }).settings).toBe(saved.settings);
+  });
+
+  it("applyTemplate：同一个预设键沿用本卷版本，换键取新键最新版本", () => {
+    const presets = [v2("daily_homework")];
+    const base = emptyDraft({ presets, settings: { ...CLASSROOM_QUIZ_SETTINGS, presetVersion: 5 } });
+    const template = (presetKey: PaperTemplate["presetKey"]): PaperTemplate => ({
+      id: "t",
+      name: "模板",
+      subject: "数学",
+      stage: "middle",
+      presetKey,
+      adjustables: { columns: 1, showCandidateInfo: true, notice: "", sections: CLASSROOM_QUIZ_SETTINGS.sections },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    });
+    expect(paperReducer(base, { type: "applyTemplate", template: template("classroom_quiz") }).settings.presetVersion).toBe(5);
+    expect(paperReducer(base, { type: "applyTemplate", template: template("daily_homework") }).settings.presetVersion).toBe(2);
   });
 });

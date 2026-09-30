@@ -19,10 +19,17 @@ import { ChevronLeft } from "lucide-react";
 import { resolveInitialPaperQuestions } from "@jianti/domain";
 import { ConfirmDialog, useEducationScope } from "@jianti/ui";
 
-import { ApiError, fetchApprovedQuestions, usePaper, type BankQuestion, type Paper } from "@jianti/api-client";
+import {
+  ApiError,
+  fetchApprovedQuestions,
+  usePaper,
+  usePaperPresets,
+  type BankQuestion,
+  type Paper,
+} from "@jianti/api-client";
 
 import { BuilderSettings } from "./BuilderSettings";
-import { canMoveItem, newPaperDraft, saveStatusLabel } from "./builderModel";
+import { canMoveItem, isNewDraftEdited, newPaperDraft, saveStatusLabel } from "./builderModel";
 import { ItemToolbar } from "./ItemToolbar";
 import { describePaperError } from "./paperErrors";
 import { PaperPreview } from "./PaperPreview";
@@ -61,8 +68,14 @@ interface WorkspaceProps {
 function BuilderWorkspace({ createDraft, openedSaved, initialIds, initialUnavailable }: WorkspaceProps) {
   const navigate = useNavigate();
   const [initial] = useState(createDraft);
-  const [pristine] = useState(() => paperFingerprint(initial));
   const [draft, dispatch] = useReducer(paperReducer, initial);
+  // 阶段 14 D3：预设版本。拉到（或刷新）后进草稿；拉取失败不阻断组卷，按内置 v1 排版。
+  const presetsQuery = usePaperPresets();
+  const presetVersions = presetsQuery.data?.presets;
+  const presetsSettled = !presetsQuery.isPending;
+  useEffect(() => {
+    if (presetVersions) dispatch({ type: "setPresets", presets: presetVersions });
+  }, [presetVersions]);
   const saver = usePaperSave(draft);
   const { markSaved } = saver;
 
@@ -89,6 +102,8 @@ function BuilderWorkspace({ createDraft, openedSaved, initialIds, initialUnavail
   const [idsToLoad] = useState(initialIds);
   useEffect(() => {
     if (idsToLoad.length === 0) return;
+    // 新卷要等预设拉回来（或拉取失败）再加题：`setPresets` 只在「还没有题」时把新卷换成最新版预设。
+    if (!presetsSettled) return;
     let cancelled = false;
     fetchApprovedQuestions(idsToLoad)
       .then((questions) => {
@@ -108,14 +123,14 @@ function BuilderWorkspace({ createDraft, openedSaved, initialIds, initialUnavail
     return () => {
       cancelled = true;
     };
-  }, [idsToLoad]);
+  }, [idsToLoad, presetsSettled]);
 
   // ---- 未保存判断与离开拦截 ------------------------------------------------------------------------
   const fingerprint = paperFingerprint(draft);
   const unsaved =
     saver.savedFingerprint !== null
       ? fingerprint !== saver.savedFingerprint
-      : draft.items.length > 0 || fingerprint !== pristine;
+      : isNewDraftEdited(draft, initial);
   const unsavedRef = useRef(unsaved);
   const bypassRef = useRef(false);
   useEffect(() => {
@@ -286,13 +301,14 @@ function BuilderWorkspace({ createDraft, openedSaved, initialIds, initialUnavail
 
 function NewPaperBuilder() {
   const { subject, stage } = useEducationScope();
+  const presets = usePaperPresets().data?.presets;
   const [searchParams] = useSearchParams();
   const idsParam = searchParams.get("ids") ?? "";
   // 教学范围从本机存储恢复是异步的（首帧是默认值）；新卷的学科学段跟着它，恢复后重建草稿。
   return (
     <BuilderWorkspace
       key={`${subject}|${stage}|${idsParam}`}
-      createDraft={() => newPaperDraft(subject, stage)}
+      createDraft={() => newPaperDraft(subject, stage, presets)}
       openedSaved={false}
       initialIds={parseIds(idsParam)}
       initialUnavailable={[]}
@@ -305,15 +321,25 @@ function SavedPaperBuilder({ paperId }: { paperId: string }) {
   // 教师一保存就把改名冲回去。所以挂载时一定重取（`refetchOnMount: "always"`），并且只用**挂载之后**
   // 取回来的那份建草稿（`isFetchedAfterMount && !isFetching`）。
   const paper = usePaper(paperId, { refetchOnMount: "always" });
+  const presetsQuery = usePaperPresets();
+  const presets = presetsQuery.data?.presets;
   // 只用第一次拿到的新数据建草稿：保存后 `["papers"]` 被失效重取，不能把教师正在改的草稿冲掉。
   const [opened, setOpened] = useState<Paper | null>(null);
   const fresh = paper.isFetchedAfterMount && !paper.isFetching && !paper.isError;
   if (paper.data && fresh && opened === null) setOpened(paper.data);
 
-  if (opened) {
+  // 记录了非 v1 版本的旧卷要等预设拉回来（或拉取失败）再打开，免得先按 v1 排一帧再跳；v1 卷不用等。
+  const waitingForPresets = (opened?.settings.presetVersion ?? 1) > 1 && presetsQuery.isPending;
+
+  if (opened && !waitingForPresets) {
     return (
       <BuilderWorkspace
-        createDraft={() => paperReducer(newPaperDraft(opened.settings.subject, opened.settings.stage), { type: "hydrate", paper: opened })}
+        createDraft={() =>
+          paperReducer(newPaperDraft(opened.settings.subject, opened.settings.stage, presets), {
+            type: "hydrate",
+            paper: opened,
+          })
+        }
         openedSaved
         initialIds={[]}
         initialUnavailable={opened.items.filter((item) => !item.inBank).map((item) => item.questionId)}

@@ -173,4 +173,10 @@ _BIZ_BLOCKED_REQUESTS += [  # 阶段 14 D1：平台公共题库
     ("PATCH", f"/platform/public-questions/{uuid4()}"),
     ("POST", f"/platform/public-questions/{uuid4()}/takedown"),
     ("POST", f"/platform/public-questions/{uuid4()}/republish"),
+_BIZ_BLOCKED_REQUESTS += [  # 阶段 14 D3：预设版本化
+    ("GET", "/platform/paper-presets"),
+    ("POST", "/platform/paper-presets/zhongkao_math/versions"),
+    ("PATCH", "/platform/paper-presets/zhongkao_math/versions/1"),
+    ("POST", "/platform/paper-presets/zhongkao_math/versions/1/publish"),
+    ("POST", "/platform/paper-presets/zhongkao_math/versions/1/retire"),
 ]

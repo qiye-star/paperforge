@@ -18,6 +18,7 @@ import { createMemoryRouter, RouterProvider, useLocation } from "react-router";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
 import { createQueryClient, type BankOverview, type Paper } from "@jianti/api-client";
+import { presetByKey } from "@jianti/domain";
 
 import { buttonByText, click, createMount, flush, typeInto, type Mounted } from "../settings/shared/domTestUtils";
 import { newPaperDraft } from "./builderModel";
@@ -180,6 +181,7 @@ beforeEach(() => {
   installFetch();
   on("GET", "/api/bank/overview", () => jsonResponse(emptyOverview()));
   on("GET", "/api/paper-templates", () => jsonResponse([]));
+  on("GET", "/api/paper-presets", () => jsonResponse({ presets: [] }));
   on("GET", "/api/questions/approved", () => jsonResponse([Q1, Q2]));
   openSpy = vi.fn(() => null);
   vi.stubGlobal("open", openSpy);
@@ -445,5 +447,106 @@ describe("PaperBuilderPage：已保存的卷", () => {
     await act(async () => {
       await Promise.resolve();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 阶段 14 D3：预设版本化——试卷按创建时记录的版本渲染，新卷用最新已发布版本
+// ---------------------------------------------------------------------------
+
+/** 中考数学 v2：只把标题字号改成 30pt，其余照 v1。 */
+function zhongkaoV2(status: "published" | "retired" | "draft" = "published") {
+  const { key, ...definition } = presetByKey("zhongkao_math");
+  return {
+    key,
+    version: 2,
+    status,
+    definition: {
+      ...definition,
+      name: "中考数学（新版）",
+      style: { ...definition.style, titleSize: 30 },
+      sections: definition.sections.map((section) => ({ ...section })),
+    },
+  };
+}
+
+describe("PaperBuilderPage：预设版本", () => {
+  const titleSize = () => query<HTMLElement>(".paper-sheet")!.style.getPropertyValue("--paper-title-size");
+
+  it("旧卷记录 v1：发布了 v2 也仍按 v1 排版", async () => {
+    on("GET", "/api/paper-presets", () => jsonResponse({ presets: [zhongkaoV2()] }));
+    on("GET", "/api/papers/p-1", () =>
+      jsonResponse(savedPaper({ settings: makeSettings({ presetKey: "zhongkao_math", presetVersion: 1 }) })),
+    );
+    await renderAt("/papers/p-1");
+    expect(titleSize()).toBe("22pt");
+  });
+
+  it("没有记录版本的旧卷（服务端缺省读作 1）按 v1", async () => {
+    on("GET", "/api/paper-presets", () => jsonResponse({ presets: [zhongkaoV2()] }));
+    const legacy = makeSettings({ presetKey: "zhongkao_math" });
+    delete legacy.presetVersion;
+    on("GET", "/api/papers/p-1", () => jsonResponse(savedPaper({ settings: legacy })));
+    await renderAt("/papers/p-1");
+    expect(titleSize()).toBe("22pt");
+  });
+
+  it("卷记录 v2：按 v2 排版，保存时原样带回 presetVersion 2", async () => {
+    on("GET", "/api/paper-presets", () => jsonResponse({ presets: [zhongkaoV2("retired")] }));
+    on("GET", "/api/papers/p-1", () =>
+      jsonResponse(savedPaper({ settings: makeSettings({ presetKey: "zhongkao_math", presetVersion: 2 }) })),
+    );
+    on("PUT", "/api/papers/p-1", () =>
+      jsonResponse(savedPaper({ settings: makeSettings({ presetKey: "zhongkao_math", presetVersion: 2 }) })),
+    );
+    await renderAt("/papers/p-1");
+    expect(titleSize()).toBe("30pt"); // 已停用的版本仍用来解析旧卷
+    await typeInto(query('input[aria-label="试卷标题"]'), "改过的标题");
+    await click(buttonByText(mounted.container, "保存到卷库"));
+    await flush();
+    const puts = callsTo("PUT", "/api/papers/p-1");
+    expect(puts).toHaveLength(1);
+    expect((puts[0]!.body as { settings: { presetVersion: number } }).settings.presetVersion).toBe(2);
+  });
+
+  it("新卷用最新已发布版本：按 v2 排版，保存请求带 presetVersion 2", async () => {
+    on("GET", "/api/paper-presets", () => jsonResponse({ presets: [zhongkaoV2()] }));
+    on("POST", "/api/papers", () => jsonResponse(savedPaper({ id: "p-new", folderId: null }), 201));
+    await renderAt("/papers/new?ids=q-2,q-1");
+    expect(titleSize()).toBe("30pt");
+    await click(buttonByText(mounted.container, "保存到卷库"));
+    await flush();
+    await flush();
+    const posts = callsTo("POST", "/api/papers");
+    expect((posts[0]!.body as { settings: { presetVersion: number } }).settings.presetVersion).toBe(2);
+  });
+
+  it("草稿版本不用于新卷", async () => {
+    on("GET", "/api/paper-presets", () => jsonResponse({ presets: [zhongkaoV2("draft")] }));
+    await renderAt("/papers/new?ids=q-2,q-1");
+    expect(titleSize()).toBe("22pt");
+  });
+
+  it("预设拉取失败不阻断：记录 v2 的旧卷回落 v1 排版，页面照常可编辑", async () => {
+    on("GET", "/api/paper-presets", () => problem(404, "not_found"));
+    on("GET", "/api/papers/p-1", () =>
+      jsonResponse(savedPaper({ settings: makeSettings({ presetKey: "zhongkao_math", presetVersion: 2 }) })),
+    );
+    await renderAt("/papers/p-1");
+    await flush();
+    expect(titleSize()).toBe("22pt");
+    expect(query('input[aria-label="试卷标题"]')).not.toBeNull();
+  });
+
+  it("新卷拉取失败：内置 v1，保存带 presetVersion 1", async () => {
+    on("GET", "/api/paper-presets", () => problem(404, "not_found"));
+    on("POST", "/api/papers", () => jsonResponse(savedPaper({ id: "p-new", folderId: null }), 201));
+    await renderAt("/papers/new?ids=q-2,q-1");
+    expect(titleSize()).toBe("22pt");
+    await click(buttonByText(mounted.container, "保存到卷库"));
+    await flush();
+    await flush();
+    const posts = callsTo("POST", "/api/papers");
+    expect((posts[0]!.body as { settings: { presetVersion: number } }).settings.presetVersion).toBe(1);
   });
 });

@@ -81,6 +81,7 @@ export * from "./question-source";
 // 卷面渲染模型（R7/R12/R13/R25）、组卷条目的纯操作（R4/R7/R21）。
 export * from "./paper/paper-style";
 export * from "./paper/paper-presets";
+export * from "./paper/paper-preset-resolve";
 export * from "./paper/paper-numbering";
 export * from "./paper/paper-sheet-model";
 export * from "./paper/paper-items";

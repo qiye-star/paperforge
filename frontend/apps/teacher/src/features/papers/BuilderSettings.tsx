@@ -63,6 +63,8 @@ export function BuilderSettings({
               subject={settings.subject}
               stage={settings.stage}
               presetKey={settings.presetKey}
+              presetVersion={settings.presetVersion}
+              presets={draft.presets}
               templateName={templateName}
               onPickPreset={onPickPreset}
               onPickTemplate={onPickTemplate}

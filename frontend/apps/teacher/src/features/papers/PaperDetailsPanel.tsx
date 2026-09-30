@@ -16,10 +16,11 @@ import {
   useTeacherMode,
   useDeletePaper,
   usePaper,
+  usePaperPresets,
   useUpdatePaperMeta,
   type components,
 } from "@jianti/api-client";
-import { buildPaperSheetModel, formatScore, presetByKey, stageLabel, type DraftItem } from "@jianti/domain";
+import { buildPaperSheetModel, formatScore, presetByKey, resolvePreset, stageLabel, type DraftItem, type FetchedPreset } from "@jianti/domain";
 
 import { AssignDialog } from "../assignments/AssignDialog";
 import { MoveDialog, type MoveTarget } from "./MoveDialog";
@@ -48,7 +49,7 @@ export type PaperDetailsPanelProps = {
 
 type DialogKind = "rename" | "move" | "delete" | "assign" | null;
 
-function useThumbnailModel(paper: Paper | undefined) {
+function useThumbnailModel(paper: Paper | undefined, presets: readonly FetchedPreset[] | undefined) {
   return useMemo(() => {
     if (!paper) return null;
     const questions: Record<string, BankQuestion> = {};
@@ -58,22 +59,26 @@ function useThumbnailModel(paper: Paper | undefined) {
       items.push({ questionId: item.questionId, sectionId: item.sectionId, score: item.score });
     }
     const inputs = fromDraft(items, questions);
+    const settings = settingsFromIO(paper.settings);
     return buildPaperSheetModel({
       title: paper.title,
       subtitle: paper.subtitle,
-      settings: settingsFromIO(paper.settings),
+      settings,
       items: inputs.items,
       materials: inputs.materials,
       variant: "student",
+      // 缩略图也按这份卷记录的预设版本渲染（阶段 14 D3）。
+      preset: resolvePreset(settings.presetKey, settings.presetVersion, presets),
     });
-  }, [paper]);
+  }, [paper, presets]);
 }
 
 function Details({ summary, folders, onSelect, onDeleted }: PaperDetailsPanelProps & { summary: PaperSummary }) {
   const [dialog, setDialog] = useState<DialogKind>(null);
   const paperQuery = usePaper(summary.id);
   const paper = paperQuery.data?.id === summary.id ? paperQuery.data : undefined;
-  const model = useThumbnailModel(paper);
+  const presetVersions = usePaperPresets().data?.presets;
+  const model = useThumbnailModel(paper, presetVersions);
   const updateMeta = useUpdatePaperMeta();
   const deletePaper = useDeletePaper();
   const copyPaper = useCopyPaper();

@@ -52,7 +52,13 @@ from jianti_domains.enums import AnswerStatus, AssetRole, QuestionType
 from jianti_domains.papers.items import MAX_ITEMS, ItemSpec
 from jianti_domains.papers.presets import PaperPreset
 from jianti_domains.papers.print_view import PrintAsset, PrintVariant, strip_for_variant
-from jianti_domains.papers.settings import PaperSettings, SectionSettings, resolve_section, settings_to_stored
+from jianti_domains.papers.settings import (
+    DEFAULT_PRESET_VERSION,
+    PaperSettings,
+    SectionSettings,
+    resolve_section,
+    settings_to_stored,
+)
 from jianti_domains.papers.smart_fill import FillSection, plan_smart_fill
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import PRINT_PRESIGN_TTL_SECONDS
@@ -100,6 +106,9 @@ class PaperSettingsIO(CamelModel):
 
     version: Literal[1]
     preset_key: PaperPreset
+    #: 试卷创建时采用的预设版本（阶段 14 D3）。入参可省略：新建 = 该键最大已发布版本，保存 =
+    #: 沿用本卷已记录的版本（换了 ``presetKey`` 则取新键的最大已发布版本）；出参恒有值，缺省 1。
+    preset_version: Annotated[int, Field(strict=True, ge=1)] | None = None
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
     stage: EducationStage
     columns: Literal[1, 2]
@@ -126,6 +135,7 @@ def settings_from_io(settings: PaperSettingsIO) -> PaperSettings:
         columns=settings.columns,
         show_candidate_info=settings.show_candidate_info,
         notice=settings.notice,
+        preset_version=settings.preset_version or DEFAULT_PRESET_VERSION,
         sections=tuple(
             SectionSettings(
                 id=section.id,

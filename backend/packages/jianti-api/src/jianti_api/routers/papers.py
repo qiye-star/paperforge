@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.db.models.papers import Paper
+from jianti_adapters.papers.preset_repository import SqlPresetRepository
 from jianti_adapters.papers.repository import (
     check_question_availability,
     copy_paper,
@@ -29,6 +31,7 @@ from jianti_adapters.papers.repository import (
     get_folder,
     load_library,
     load_paper,
+    paper_settings,
     summarize,
     write_items,
 )
@@ -50,12 +53,13 @@ from jianti_api.paper_schemas import (
     settings_from_io,
     summary_out,
 )
+from jianti_core.errors import ValidationError
 from jianti_core.time import now
 from jianti_core.types import TenantContext
 from jianti_domains.identity.policy import Action
 from jianti_domains.papers.items import ItemSpec, check_items
 from jianti_domains.papers.print_view import PrintVariant
-from jianti_domains.papers.settings import settings_to_stored
+from jianti_domains.papers.settings import PaperSettings, settings_to_stored
 from jianti_domains.ports import StoragePort
 
 router = APIRouter(tags=["papers"])
@@ -106,8 +110,14 @@ async def _validated_write(
     payload: PaperWriteIn,
     *,
     keep: frozenset[UUID],
+    existing: PaperSettings | None = None,
 ) -> tuple[list[ItemSpec], dict[str, object]]:
-    """可用性（R8）+ 领域条目规则；返回 ``(item_specs, stored_settings)``。"""
+    """可用性（R8）+ 领域条目规则 + 预设版本；返回 ``(item_specs, stored_settings)``。
+
+    预设版本（阶段 14 D3）：入参给了就必须可用（v1 恒可用，其余须是已发布/已停用的版本，否则
+    422 ``preset_version_unavailable``）；没给：保存且 ``presetKey`` 没变 = 沿用本卷已记录的版本，
+    其余（新建、换了预设）= 该键此刻最大的已发布版本。
+    """
     specs = payload.item_specs()
     material_of = await check_question_availability(
         session,
@@ -117,8 +127,27 @@ async def _validated_write(
         keep=keep,
     )
     settings = settings_from_io(payload.settings)
+    settings = replace(settings, preset_version=await _resolve_preset_version(session, payload, existing))
     check_items(specs, section_ids=[section.id for section in settings.sections], material_of=material_of)
     return specs, settings_to_stored(settings)
+
+
+async def _resolve_preset_version(
+    session: AsyncSession, payload: PaperWriteIn, existing: PaperSettings | None
+) -> int:
+    presets = SqlPresetRepository(session)
+    key = payload.settings.preset_key.value
+    requested = payload.settings.preset_version
+    if requested is None:
+        if existing is not None and existing.preset_key == payload.settings.preset_key:
+            return existing.preset_version
+        return await presets.latest_published_version(key)
+    if existing is not None and existing.preset_key == payload.settings.preset_key:
+        if requested == existing.preset_version:
+            return requested
+    if not await presets.version_usable(key, requested):
+        raise ValidationError("该预设版本不可用", reason="preset_version_unavailable")
+    return requested
 
 
 @router.post(
@@ -192,7 +221,9 @@ async def save_paper(
     """
     record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper_id, for_update=True)
     keep = frozenset(item.question_id for item in record.items)
-    specs, stored = await _validated_write(session, ctx, payload, keep=keep)
+    specs, stored = await _validated_write(
+        session, ctx, payload, keep=keep, existing=paper_settings(record.paper)
+    )
     paper = record.paper
     paper.title = payload.title
     paper.subtitle = payload.subtitle

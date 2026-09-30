@@ -25,6 +25,8 @@
 > （`insertItems`/`moveUnit`/`moveToSection`/`redistribute`，R4 初始分、R7 材料整组移动、R21 按预设重排），
 > 各自配 `.test.ts` 与 `__golden__/`（黄金测试钉住四套预设逐字段等于旧实现）。
 
+> **14 D3（预设版本化）**：`paper/paper-preset-resolve.ts`——`resolvePreset(key, version, fetched)` 优先用 `GET /paper-presets` 拉回来的 `(key, version)` 定义，找不到（拉取失败 / 版本未知）回落内置 v1 常量，永不抛错；`latestPublishedVersion`/`latestPresets`/`newPaperSettingsFor` 供新卷用最新已发布版本。`PaperSettings.presetVersion?`（缺省 = 1）；`effectiveStyle(settings, preset?)`、`buildPaperSheetModel({ preset? })` 接受解析出来的预设。`PAPER_PRESETS` 仍是 v1 冻结常量，且与后端 `preset_v1.json` 由 `paper-preset-v1.test.ts`（前）+ `test_paper_preset_v1_json.py`（后）钉死一致；改了常量必须 `pnpm --filter @jianti/domain dump:paper-presets` 重新生成并提交 JSON。
+
 ## `pdf/`：双路解析路径 A（08b）
 
 浏览器渲染 PDF 页面（`pdfjs-dist`，教师端上传流程，见 `docs/rebuild/10`）时顺手产出的

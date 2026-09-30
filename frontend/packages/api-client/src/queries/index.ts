@@ -48,6 +48,8 @@ export * from "./variations";
 export * from "./papers";
 export * from "./paperFolders";
 export * from "./paperTemplates";
+// 阶段 14 D3：组卷预设版本（租户只读）。
+export * from "./paperPresets";
 // docs/rebuild/13 §4.1（Task 9）：班级、作业、批改、学生作答、错题、练习。
 export * from "./classes";
 export * from "./assignments";

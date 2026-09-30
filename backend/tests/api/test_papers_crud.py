@@ -142,7 +142,7 @@ async def test_create_then_get_roundtrip(
     assert [i["questionId"] for i in paper["items"]] == [str(q2.id), str(q1.id)]  # 顺序 = 请求顺序
     assert paper["totalScore"] == 6.5
     assert paper["folderId"] is None
-    assert paper["settings"] == body["settings"]
+    assert paper["settings"] == {**body["settings"], "presetVersion": 1}  # 阶段 14 D3：服务端补记版本
 
     got = await client.get(f"/papers/{paper['id']}", headers=_auth(mint_token))
     assert got.status_code == 200, got.text

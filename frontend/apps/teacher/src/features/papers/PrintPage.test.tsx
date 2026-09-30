@@ -17,9 +17,10 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
 import { createQueryClient } from "@jianti/api-client";
+import { presetByKey } from "@jianti/domain";
 
 import { buttonByText, click, createMount, flush, type Mounted } from "../settings/shared/domTestUtils";
-import { makePrintAsset, makePrintData, makePrintItem, type PaperPrintData } from "./paperFixtures";
+import { makePrintAsset, makePrintData, makePrintItem, makeSettings, type PaperPrintData } from "./paperFixtures";
 import { PrintPage } from "./PrintPage";
 
 // ---------------------------------------------------------------------------
@@ -152,6 +153,7 @@ beforeEach(() => {
   on("GET", "/api/papers/p-1/print-data", (call) =>
     jsonResponse(printData({ variant: (call.url.searchParams.get("variant") as "student" | "answers") ?? "student" })),
   );
+  on("GET", "/api/paper-presets", () => jsonResponse({ presets: [] }));
   printSpy = vi.fn();
   vi.stubGlobal("print", printSpy);
 });
@@ -386,5 +388,62 @@ describe("PrintPage——错误态", () => {
     await waitFor(() => toolbarText().includes("试卷不存在或已被删除"), "错误文案已展示");
 
     expect(printSpy).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 阶段 14 D3：按试卷记录的预设版本排版
+// ---------------------------------------------------------------------------
+
+/** 课堂测试 v2：标题字号 33pt（v1 是 20pt）。 */
+function quizV2(status: "published" | "retired" = "published") {
+  const { key, ...definition } = presetByKey("classroom_quiz");
+  return { key, version: 2, status, definition: { ...definition, style: { ...definition.style, titleSize: 33 } } };
+}
+
+function titleSize(): string {
+  return mounted.container.querySelector<HTMLElement>(".paper-sheet")!.style.getPropertyValue("--paper-title-size");
+}
+
+describe("PrintPage——预设版本", () => {
+  it("卷记录 v2：等预设拉回来后按 v2 排版，并且只在那之后才自动打印", async () => {
+    on("GET", "/api/paper-presets", () => jsonResponse({ presets: [quizV2("retired")] }));
+    on("GET", "/api/papers/p-1/print-data", () =>
+      jsonResponse(printData({ settings: makeSettings({ presetKey: "classroom_quiz", presetVersion: 2 }) })),
+    );
+    await renderPage();
+    await waitFor(() => firstImage() !== null, "卷面出现");
+    expect(titleSize()).toBe("33pt");
+    expect(printSpy).not.toHaveBeenCalled();
+    await dispatch(firstImage()!, "load");
+    await waitFor(() => printSpy.mock.calls.length === 1, "题图加载后打印");
+  });
+
+  it("卷记录 v1（或没有记录）：仍按 v1，即使已有更新的版本", async () => {
+    on("GET", "/api/paper-presets", () => jsonResponse({ presets: [quizV2()] }));
+    const legacy = makeSettings({ presetKey: "classroom_quiz" });
+    delete legacy.presetVersion;
+    on("GET", "/api/papers/p-1/print-data", () => jsonResponse(printData({ settings: legacy })));
+    await renderPage("/papers/p-1/print?autoprint=0");
+    await waitFor(() => firstImage() !== null, "卷面出现");
+    expect(titleSize()).toBe("20pt");
+  });
+
+  it("预设拉取失败：记录 v2 的卷回落内置 v1 排版，不阻断打印页", async () => {
+    on("GET", "/api/paper-presets", () =>
+      ({
+        ok: false,
+        status: 404,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({ type: "about:blank", title: "x", status: 404, code: "not_found", detail: "x", extra: {}, retryable: false }),
+        text: async () => "{}",
+      }) as unknown as Response,
+    );
+    on("GET", "/api/papers/p-1/print-data", () =>
+      jsonResponse(printData({ settings: makeSettings({ presetKey: "classroom_quiz", presetVersion: 2 }) })),
+    );
+    await renderPage("/papers/p-1/print?autoprint=0");
+    await waitFor(() => firstImage() !== null, "卷面出现");
+    expect(titleSize()).toBe("20pt");
   });
 });

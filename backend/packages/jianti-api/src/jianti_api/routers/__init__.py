@@ -86,6 +86,7 @@ from jianti_api.routers import (
     health,
     models,
     paper_folders,
+    paper_presets,
     paper_templates,
     papers,
     platform,
@@ -95,6 +96,7 @@ from jianti_api.routers import (
     platform_models_extra,
     platform_tag_catalog,
     platform_public_bank,
+    platform_paper_presets,
     platform_tenants,
     platform_users,
     question_folders,
@@ -192,6 +194,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     school_tag_catalog.router,
     # 14 阶段 D1：运营端平台公共题库（/platform/school-questions、/platform/public-questions*）。
     platform_public_bank.router,
+    # 14 阶段 D3：组卷预设版本化。/platform/paper-presets* 为运营端；GET /paper-presets 租户可读。
+    platform_paper_presets.router,
+    paper_presets.router,
 )
 
 __all__ = [
@@ -208,6 +213,7 @@ __all__ = [
     "health",
     "models",
     "paper_folders",
+    "paper_presets",
     "paper_templates",
     "papers",
     "platform",
@@ -217,6 +223,7 @@ __all__ = [
     "platform_models_extra",
     "platform_tag_catalog",
     "platform_public_bank",
+    "platform_paper_presets",
     "platform_tenants",
     "question_folders",
     "question_visibility",

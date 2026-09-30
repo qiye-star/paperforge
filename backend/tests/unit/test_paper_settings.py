@@ -6,6 +6,8 @@ import copy
 from decimal import Decimal
 from typing import Any
 
+import pytest
+
 from jianti_api.paper_schemas import settings_to_io
 from jianti_domains.enums import QuestionType
 from jianti_domains.papers.presets import FALLBACK_PRESET, PaperPreset
@@ -297,3 +299,34 @@ def test_resolve_section_returns_matching_id() -> None:
 def test_resolve_section_falls_back_to_first_section() -> None:
     settings = _settings(sections=FALLBACK_SECTIONS)
     assert resolve_section("does-not-exist", settings) == FALLBACK_SECTIONS[0].id
+
+
+# ── 阶段 14 D3：presetVersion ─────────────────────────────────────────
+
+
+def test_preset_version_roundtrips_and_is_stored_camel_case() -> None:
+    settings = _settings(preset_version=3)
+    stored = settings_to_stored(settings)
+    assert stored["presetVersion"] == 3
+    assert settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle").preset_version == 3
+
+
+def test_missing_preset_version_reads_as_v1_without_falling_back() -> None:
+    stored = settings_to_stored(_non_fallback_settings())
+    del stored["presetVersion"]
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.preset_version == 1
+    assert restored.preset_key == _non_fallback_settings().preset_key  # 没有因此整体回落
+
+
+@pytest.mark.parametrize("bad", [None, 0, -2, "2", 1.5, True, [], {}])
+def test_garbage_preset_version_reads_as_v1(bad: object) -> None:
+    stored = settings_to_stored(_non_fallback_settings())
+    stored["presetVersion"] = bad
+    restored = settings_from_stored(stored, fallback_subject="数学", fallback_stage="middle")
+    assert restored.preset_version == 1
+    assert restored.preset_key == _non_fallback_settings().preset_key
+
+
+def test_fallback_settings_use_v1() -> None:
+    assert settings_from_stored({}, fallback_subject="数学", fallback_stage="middle").preset_version == 1
