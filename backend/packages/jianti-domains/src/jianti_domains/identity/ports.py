@@ -39,3 +39,34 @@ class MembershipPort(Protocol):
         顺序漂移会让同一个用户每次请求落到不同租户——那是最难查的一类 bug。
         """
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class CasdoorUserRef:
+    """Casdoor 用户的引用。``casdoor_id`` 即其 token 的 ``sub``（= 本地 ``users.casdoor_id``）。"""
+
+    casdoor_id: str
+    username: str
+
+
+class CasdoorAdminPort(Protocol):
+    """Casdoor 管理 API 的最小面（阶段 14 A4）。零 IO 声明，由 adapters 实现。
+
+    ``organization`` 由调用方传入（业务池 ``settings.casdoor_org_biz``），端口自己不猜——
+    这样运营池/业务池的隔离（Casdoor 两个池）不会因为端口内部的默认值被悄悄绕开。
+    失败一律抛类型化的 ``CasdoorAdminError``/``CasdoorAdminUnavailableError``。
+    """
+
+    async def create_user(
+        self,
+        *,
+        organization: str,
+        username: str,
+        display_name: str,
+        email: str,
+        password: str,
+    ) -> CasdoorUserRef: ...
+
+    async def find_user_by_email(self, organization: str, email: str) -> CasdoorUserRef | None: ...
+
+    async def set_forbidden(self, organization: str, username: str, forbidden: bool) -> None: ...

@@ -18,6 +18,7 @@ from jianti_adapters.auth.oidc import authorization_endpoint, exchange_code, log
 from jianti_adapters.auth.sync import upsert_user
 from jianti_adapters.auth.verify import verify_token
 from jianti_adapters.db.models.identity import User
+from jianti_adapters.identity.invitations import InvitationService
 from jianti_api.deps import current_user, ensure_has_usable_tenant, ensure_user_active, get_session
 from jianti_api.schemas import CamelModel
 from jianti_core.config import settings
@@ -150,8 +151,9 @@ async def exchange(
     claims = await verify_token(tokens.access_token)
     user = await upsert_user(session, claims)
     # 阶段 14 R2：停用账号 / 全部空间被停用 → 类型化 403，且不发 refresh cookie；
-    # 响应里的空间列表只含 active 租户（list_for_user 已过滤）。
+    # 阶段 14 A4：首次登录按邮箱/casdoor_id 接受待处理邀请，必须在检查可用空间之前。
     ensure_user_active(user)
+    await InvitationService().accept_pending_for_user(session, user)
     memberships = await ensure_has_usable_tenant(session, user)
 
     _set_refresh_cookie(response, payload.app, tokens.refresh_token)
@@ -195,6 +197,7 @@ async def refresh(
     # docs/rebuild/05 §5：每次刷新也要重新 upsert——姓名/邮箱可能在 Casdoor 那边被改过。
     user = await upsert_user(session, claims)
     ensure_user_active(user)
+    await InvitationService().accept_pending_for_user(session, user)
     await ensure_has_usable_tenant(session, user)
 
     # Casdoor 不一定在刷新响应里给新的 refresh_token（取决于是否启用轮换），

@@ -30,6 +30,7 @@ from uuid import UUID
 from fastapi import Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.auth.casdoor_admin import CasdoorAdminClient, UnconfiguredCasdoorAdmin
 from jianti_adapters.auth.claims import TokenClaims
 from jianti_adapters.auth.membership import SqlMembershipPort
 from jianti_adapters.auth.sync import get_user_by_casdoor_id
@@ -48,6 +49,7 @@ from jianti_adapters.models.repository import (
 from jianti_adapters.queue.pool import get_task_queue
 from jianti_adapters.queue.progress import ProgressBus
 from jianti_adapters.storage.factory import get_storage
+from jianti_core.config import settings
 from jianti_core.errors import (
     AccountDisabledError,
     ForbiddenError,
@@ -59,7 +61,7 @@ from jianti_core.logging import tenant_id_var
 from jianti_core.types import TenantContext
 from jianti_domains.billing.ports import ModelListingPort
 from jianti_domains.identity.policy import Action, can
-from jianti_domains.identity.ports import Membership
+from jianti_domains.identity.ports import CasdoorAdminPort, Membership
 from jianti_domains.ports import ModelPort, StoragePort, TaskQueuePort
 
 _BEARER_PREFIX = "Bearer "
@@ -80,6 +82,23 @@ async def storage() -> StoragePort:
     ``InMemoryStorage()``，跟 ``get_session`` 的覆盖方式一致。
     """
     return get_storage()
+
+
+async def get_casdoor_admin() -> CasdoorAdminPort:
+    """Casdoor 管理 API 端口（阶段 14 A4）。未配置 ``CASDOOR_MGMT_CLIENT_ID/SECRET`` 时返回桩，
+
+    桩的任何调用都抛 503 ``casdoor_admin_unavailable``——不静默降级。测试用
+    ``app.dependency_overrides[get_casdoor_admin]`` 覆盖成 ``FakeCasdoorAdmin()``。
+    """
+    client_id = settings.casdoor_mgmt_client_id
+    secret = settings.casdoor_mgmt_client_secret
+    if not client_id or secret is None or not secret.get_secret_value():
+        return UnconfiguredCasdoorAdmin()
+    return CasdoorAdminClient(
+        base_url=settings.casdoor_endpoint,
+        client_id=client_id,
+        client_secret=secret.get_secret_value(),
+    )
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
