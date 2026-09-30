@@ -107,4 +107,6 @@ export const qk = {
   platformAuditLogs: (query: Record<string, unknown>) => ["platform", "audit-logs", query] as const,
   schoolAuditLogs: (query: Record<string, unknown>) => ["school", "audit-logs", query] as const,
   schoolOverview: (query: Record<string, unknown>) => ["school", "overview", query] as const,
+  // 14-FC2：任教教师选择器的候选（GET /school/members?role=teacher，全量翻页）；["school","members"] 是写操作的失效前缀。
+  classTeacherOptions: () => ["school", "members", "class-teacher-options"] as const,
 } as const;

@@ -72,3 +72,6 @@ export * from "./platformModels";
 export * from "./schoolMembers";
 export * from "./audit";
 export * from "./schoolOverview";
+// 14-FC2：名册 CSV 导入（multipart）与班级任教教师（校管）。
+export * from "./rosterImport";
+export * from "./schoolClassTeachers";

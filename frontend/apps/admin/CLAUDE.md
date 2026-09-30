@@ -44,6 +44,15 @@ admin **不用** `<RequireAuth>`（那个组件无条件自动跳单一 `app`，
 - 测试：`vitest` + `happy-dom`（`vitest.config.ts`/`src/test-setup.ts`，同 student），`nav.test.ts`、`roleGate.test.tsx`、`guards.test.tsx`。
 - 表格分页用 `@jianti/ui` 的 `DataTable`/`Pager`。
 
+## 14-FC2：班级与学生（校管，`features/classes/`）
+
+- `ClassesPage`（列表 + 学年/年级/已归档/名称筛选 + 新建）→ `ClassDetailSheet`（编辑/归档、任教教师面板、名册表、手工加人/关联账号）。
+- `RosterImportDialog`：模板下载 → 选文件（2MB 预检）→ 自动 `dryRun` 预览（有错显示全部行错误表且无确认键）→ 仅名册/带账号 → 结果。
+  带账号的初始密码只在本组件 state 里、显示期间不可 Esc/遮罩/×关闭（只能「我已保存」）、关闭即清空并 `reset()` mutation（`gcTime: 0`）。
+  `casdoor_admin_unavailable`（预览或真实导入的 503）会把「带账号」置灰。CSV 生成与下载在 `csvFiles.ts`（BOM、转义、公式防护只作用于用户提供的列，初始密码原样）。
+- `ClassTeachersDialog`：`PUT /school/classes/{id}/teachers`，候选来自 `GET /school/members?role=teacher`（`useSchoolTeacherOptions`），当前任教从成员的 `classes[]` 反推。
+- api-client 新增 `queries/rosterImport.ts`（multipart，真实导入不重试）与 `queries/schoolClassTeachers.ts`。
+
 ## 最重要的一条
 
 **菜单隐藏不是安全措施。** 每个端点都必须有服务端校验（`require(action)` 依赖）。前端按角色隐藏菜单只是体验优化。
