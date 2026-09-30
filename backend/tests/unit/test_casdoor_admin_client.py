@@ -184,3 +184,43 @@ def test_json_formatter_redacts_msg() -> None:
         "jianti.x", logging.WARNING, __file__, 1, f"url ?clientSecret={_SECRET}", None, None
     )
     assert _SECRET not in JsonFormatter().format(record)
+
+
+async def test_set_password_posts_form_body_and_keeps_password_out_of_the_url() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "ok", "data": "Affected"})
+
+    await _client(handler).set_password(organization="jianti-biz", username="amy", new_password="NewPw-9999")
+    (req,) = seen
+    assert req.method == "POST" and req.url.path == "/api/set-password"
+    assert "NewPw-9999" not in str(req.url)
+    form = dict(httpx.QueryParams(req.content.decode()))
+    assert form == {
+        "userOwner": "jianti-biz",
+        "userName": "amy",
+        "oldPassword": "",
+        "newPassword": "NewPw-9999",
+    }
+
+
+async def test_find_user_by_id_checks_owner_so_pools_cannot_cross() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["userId"] == "uuid-1"
+        return httpx.Response(
+            200, json={"status": "ok", "data": {"id": "uuid-1", "name": "amy", "owner": "jianti-ops"}}
+        )
+
+    client = _client(handler)
+    assert await client.find_user_by_id("jianti-biz", "uuid-1") is None
+    ref = await client.find_user_by_id("jianti-ops", "uuid-1")
+    assert ref is not None and ref.username == "amy"
+
+
+async def test_find_user_by_id_returns_none_when_missing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "ok", "data": None})
+
+    assert await _client(handler).find_user_by_id("jianti-biz", "nope") is None

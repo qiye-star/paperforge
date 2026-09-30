@@ -117,6 +117,7 @@ from jianti_api.routers import (
     tags,
     tenant,
     usage,
+    user_password,
     variations,
 )
 
@@ -202,6 +203,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 14 阶段 R2：人员与班级关系图（运营 /platform/tenants/{id}/people、校管 /school/people）。
     platform_tenant_people.router,
     school_people.router,
+    # 14 阶段 R1：重置密码（运营 / 校管教师 / 学生三个端点，见 user_password.py）。
+    user_password.platform_router,
+    user_password.school_router,
 )
 
 __all__ = [
@@ -248,5 +252,6 @@ __all__ = [
     "tags",
     "tenant",
     "usage",
+    "user_password",
     "variations",
 ]

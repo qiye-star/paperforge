@@ -183,3 +183,4 @@ _BIZ_BLOCKED_REQUESTS += [  # 阶段 14 D3：预设版本化
 ]
 _BIZ_BLOCKED_REQUESTS.append(("GET", f"/platform/tenants/{uuid4()}/people"))  # 阶段 14 R2
 _BIZ_BLOCKED_REQUESTS.append(("GET", f"/platform/school-questions/{uuid4()}"))  # 阶段 14 R3
+_BIZ_BLOCKED_REQUESTS.append(("POST", f"/platform/users/{uuid4()}/reset-password"))  # 阶段 14 R1

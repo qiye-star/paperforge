@@ -227,6 +227,13 @@ class ClassesRepository:
             raise DuplicateNameError() from exc
         return klass
 
+    async def get_student(self, student_id: UUID) -> Student | None:
+        return (
+            await self._session.execute(
+                select(Student).where(Student.tenant_id == self._tenant_id, Student.id == student_id)
+            )
+        ).scalar_one_or_none()
+
     async def student_class_ids(self, student_id: UUID) -> frozenset[UUID]:
         """这名学生当前所在的全部班级（含已归档的班——归档班的作业历史同样挂在这条学生行上）。"""
         rows = await self._session.execute(

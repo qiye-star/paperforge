@@ -23,6 +23,7 @@ R7_ACTIONS = {
     "public_question.update",
     "question.share",
     "question.unshare",
+    "user.reset_password",
 }  # fmt: skip
 
 

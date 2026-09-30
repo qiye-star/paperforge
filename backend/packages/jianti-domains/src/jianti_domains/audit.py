@@ -47,6 +47,7 @@ class AuditAction(StrEnum):
     PUBLIC_QUESTION_UPDATE = "public_question.update"
     QUESTION_SHARE = "question.share"
     QUESTION_UNSHARE = "question.unshare"
+    USER_RESET_PASSWORD = "user.reset_password"  # noqa: S105
 
 
 AuditActorPool = Literal["biz", "ops"]
