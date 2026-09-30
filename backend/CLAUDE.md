@@ -172,7 +172,11 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > - 新依赖 `python-multipart`（名册导入）；新 CLI `jianti-admin purge-tenants`（默认演练）、`jianti-admin seed-paper-presets`。
 > - `/healthz` 只返回 `{"status":"ok"}`；`GET /platform/health` 聚合 DB/Redis/MinIO/队列/磁盘/模型。
 > - 测试：`tests/api/test_admin_authz_matrix.py` 从 `ALL_ROUTERS` 遍历全部新增端点 × 各角色（新路由缺 POLICY 条目会失败）；新增 `/platform/*` 端点仍要追加进
->   `test_platform_models.py::_BIZ_BLOCKED_REQUESTS`。宿主 `jianti_test` 已升到 `0021`，停在旧 head 的并行分支需先 `alembic downgrade 0020`。
+>   `test_platform_models.py::_BIZ_BLOCKED_REQUESTS`。宿主 `jianti_test` 已升到 `0022`，停在旧 head 的并行分支需先 `alembic downgrade 0021`。
+> - 终审修复（Z3）：原卷归上传者所有——`jianti_api/document_access.py::owned_document_conditions` 是文档端点 / 答案卷来源 /
+>   `files_acl` 写分支的唯一归属谓词（教师只碰自己上传的，别人的 404）；迁移 `0022` 把去重唯一索引收窄到
+>   `tenant_id + created_by + checksum`。题目写路径只给有效创建者（`created_by_condition`），校管读文档对象只放行本校 `school`
+>   或已被引用的题图；邀请接受只认 `casdoor_id`；派发查询排除停用 / 软删租户。
 > - 已知问题与未验证项（Casdoor 管理 API 语义、真实栈验收）见 `docs/rebuild/14` 执行记录。
 
 ## 依赖方向（由工具强制，不靠自觉）

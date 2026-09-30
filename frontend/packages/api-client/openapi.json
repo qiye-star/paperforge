@@ -24951,7 +24951,7 @@
     },
     "/papers/{paper_id}/copy": {
       "post": {
-        "description": "设置与条目原样复制，条目不做题库可用性校验——复制的是快照（R23）。标题超过 120 字时先截原标题。",
+        "description": "设置与条目原样复制（R23）。标题超过 120 字时先截原标题。条目里有此刻对调用方不可见的题\n（已下架的公共题、已取消共享的同校题）→ 422 ``paper_question_unavailable``（终审 M2，R5：新卷里的题\n都是新加入）。",
         "operationId": "copyPaper",
         "parameters": [
           {
@@ -26474,7 +26474,7 @@
         ]
       },
       "patch": {
-        "description": "内容字段交给租户侧 ``PATCH /questions/{id}`` 的同一份实现\n（``_apply_question_update``，平台租户上下文）；\n标签按名整集替换（平台租户的 ``tags`` 行 get-or-create）。引用它的试卷打印时读到的就是修正后的内容\n（引用而非复制）；已布置作业用的是布置时的快照，不受影响。",
+        "description": "内容字段交给租户侧 ``PATCH /questions/{id}`` 的同一份实现\n（``_apply_question_update``，平台租户上下文）；\n标签按名整集替换（平台租户的 ``tags`` 行 get-or-create）。引用它的试卷打印时读到的就是修正后的内容\n（引用而非复制）；已布置作业用的是布置时的快照，不受影响。\n\n写一条 ``public_question.update`` 审计（终审 M10，与采纳 / 下架 / 上架同口径），``detail.fields``\n只记改了哪些字段名，不记内容。",
         "operationId": "updatePublicQuestion",
         "parameters": [
           {
@@ -29427,7 +29427,7 @@
     },
     "/questions/{question_id}/assets/{asset_id}": {
       "delete": {
-        "description": "204，**只删 ``question_assets`` 行**——``crop_key``/``source_key`` 指向的存储对象\n\n故意不在这里同步删除。06 §4.6 的对象回收是 mark-sweep：``question_assets`` 的两列都在\nGC 的引用台账（``admin/gc_objects.py`` 的 ``REFERENCED_KEY_SOURCES``）里，行一删，对象\n就在下一次 ``jianti-admin gc-objects`` 时按 24 小时宽限期被回收。同步删有两条具体的\n坏处：一次 HTTP 请求被追加一次可能超时/失败的存储往返（还要决定\"行删了、对象删失败\"\n怎么办），以及一旦删错了行，对象已经不可能恢复——而拖延回收只是多占一天存储。",
+        "description": "204，**只删 ``question_assets`` 行**——``crop_key``/``source_key`` 指向的存储对象\n\n故意不在这里同步删除。06 §4.6 的对象回收是 mark-sweep：``question_assets`` 的两列都在\nGC 的引用台账（``admin/gc_objects.py`` 的 ``REFERENCED_KEY_SOURCES``）里，行一删，对象\n就在下一次 ``jianti-admin gc-objects`` 时按 24 小时宽限期被回收。同步删有两条具体的\n坏处：一次 HTTP 请求被追加一次可能超时/失败的存储往返（还要决定\"行删了、对象删失败\"\n怎么办），以及一旦删错了行，对象已经不可能恢复——而拖延回收只是多占一天存储。\n\n终审 I2：与改图 / 加图同一道门——只有题目的有效创建者能删，别人（含同校共享题）一律 404。",
         "operationId": "deleteQuestionAsset",
         "parameters": [
           {

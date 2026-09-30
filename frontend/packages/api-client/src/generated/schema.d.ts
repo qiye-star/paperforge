@@ -1613,7 +1613,9 @@ export interface paths {
         put?: never;
         /**
          * 复制一份试卷（标题加「（副本）」，同文件夹）
-         * @description 设置与条目原样复制，条目不做题库可用性校验——复制的是快照（R23）。标题超过 120 字时先截原标题。
+         * @description 设置与条目原样复制（R23）。标题超过 120 字时先截原标题。条目里有此刻对调用方不可见的题
+         *     （已下架的公共题、已取消共享的同校题）→ 422 ``paper_question_unavailable``（终审 M2，R5：新卷里的题
+         *     都是新加入）。
          */
         post: operations["copyPaper"];
         delete?: never;
@@ -1971,6 +1973,9 @@ export interface paths {
          *     （``_apply_question_update``，平台租户上下文）；
          *     标签按名整集替换（平台租户的 ``tags`` 行 get-or-create）。引用它的试卷打印时读到的就是修正后的内容
          *     （引用而非复制）；已布置作业用的是布置时的快照，不受影响。
+         *
+         *     写一条 ``public_question.update`` 审计（终审 M10，与采纳 / 下架 / 上架同口径），``detail.fields``
+         *     只记改了哪些字段名，不记内容。
          */
         patch: operations["updatePublicQuestion"];
         trace?: never;
@@ -2609,6 +2614,8 @@ export interface paths {
          *     就在下一次 ``jianti-admin gc-objects`` 时按 24 小时宽限期被回收。同步删有两条具体的
          *     坏处：一次 HTTP 请求被追加一次可能超时/失败的存储往返（还要决定"行删了、对象删失败"
          *     怎么办），以及一旦删错了行，对象已经不可能恢复——而拖延回收只是多占一天存储。
+         *
+         *     终审 I2：与改图 / 加图同一道门——只有题目的有效创建者能删，别人（含同校共享题）一律 404。
          */
         delete: operations["deleteQuestionAsset"];
         options?: never;
