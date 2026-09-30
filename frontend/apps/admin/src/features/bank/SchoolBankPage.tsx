@@ -1,7 +1,7 @@
 /**
  * `/school-bank` 校本题库（docs/plan/14 Wave C · C3，docs/rebuild/14 §3.3；仅学校管理员）。
  *
- * - 「校本题」页签：列表（题干预览 / 题型 / 创建者 / 共享时间 / 标签），教师与关键词筛选，分页；点题干开详情侧拉面板。
+ * - 「校本题」页签：列表（题干预览与来源 / 题型 / 创建者 / 共享时间 / 标签），教师与关键词筛选，分页；点整行（键盘：题干按钮）开详情侧拉面板（含来源时间线与引用）。
  * - 多选后浮动操作条「下架」：先确认（说明改回私有、不删除、已入卷的题不受影响），再可选填原因，一次 POST。
  * - 「贡献量」页签：每位教师共享 / 入库量的条形列表。
  * 权限由服务端逐端点校验（教师访问 /school/* 得 404）；这里只做展示与流程。
@@ -35,6 +35,7 @@ import {
 } from "@jianti/ui";
 
 import { contributionBars, describeTakedownError, PAGE_SIZE, selectionState, sharedTimeText, takedownBody, toggleOne, togglePage } from "./bankModel";
+import { SchoolLoadError } from "../shared/SchoolLoadError";
 import { ContributionsPanel } from "./ContributionsPanel";
 import { SchoolQuestionSheet } from "./SchoolQuestionSheet";
 import "./bank.css";
@@ -142,20 +143,26 @@ export default function SchoolBankPage() {
         />
       ),
       render: (row) => (
-        <Checkbox
-          ariaLabel={`选择第 ${row.number} 题`}
-          checked={selected.has(row.id)}
-          onChange={() => setSelected((current) => toggleOne(current, row.id))}
-        />
+        // 勾选不能冒泡成「打开详情」。
+        <span onClick={(event) => event.stopPropagation()}>
+          <Checkbox
+            ariaLabel={`选择第 ${row.number} 题`}
+            checked={selected.has(row.id)}
+            onChange={() => setSelected((current) => toggleOne(current, row.id))}
+          />
+        </span>
       ),
     },
     {
       key: "stem",
       header: "题干",
       render: (row) => (
-        <button type="button" className="school-bank-stem" data-open-question={row.id} onClick={() => setDetailId(row.id)}>
-          <MathText text={row.stemPreview} />
-        </button>
+        <>
+          <button type="button" className="school-bank-stem" data-open-question={row.id} onClick={() => setDetailId(row.id)}>
+            <MathText text={row.stemPreview} />
+          </button>
+          {row.sourceLabel ? <span className="school-bank-source">{row.sourceLabel}</span> : null}
+        </>
       ),
     },
     {
@@ -256,12 +263,7 @@ export default function SchoolBankPage() {
           </div>
 
           {questionsQuery.isError ? (
-            <div className="form-error school-bank-error" role="alert">
-              <span>校本题列表读取失败，请检查网络后重试。</span>
-              <button type="button" className="btn btn-small" onClick={() => void questionsQuery.refetch()}>
-                重试
-              </button>
-            </div>
+            <SchoolLoadError title="校本题列表读取失败" onRetry={() => void questionsQuery.refetch()} />
           ) : (
             <>
               <DataTable
@@ -273,6 +275,7 @@ export default function SchoolBankPage() {
                 loadingLabel="正在读取校本题…"
                 stale={questionsQuery.isPlaceholderData}
                 minWidth="760px"
+                onRowClick={(row) => setDetailId(row.id)}
                 empty={emptyState}
               />
               {pagination && pagination.pageCount > 1 ? (

@@ -10,7 +10,32 @@
 .invite-form { display: grid; gap: 12px; }
 .invite-form .field, .invite-dialog .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .invite-lead { margin: 0 0 10px; font-size: 14px; line-height: 1.7; color: var(--text); }
-.invite-once-note { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.6; }
-.invite-secret-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 8px; }
-.invite-secret-label { color: var(--text-3); font-size: 13px; }
-.invite-secret-value { min-width: 0; padding: 6px 8px; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font-family: var(--font-mono); font-size: 13px; user-select: all; }
+
+/* 14-G2：教师与学生 */
+.users-panel { display: grid; gap: 12px; align-content: start; }
+.user-open { padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.user-open:hover { color: var(--primary); }
+.user-open:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
+.row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.reset-secret-lead { margin: 0 0 10px; color: var(--text); font-size: 14px; line-height: 1.7; }
+
+.people-sheet-body { display: grid; gap: 14px; align-content: start; padding: 4px 2px 16px; }
+.people-sheet-tools { display: flex; justify-content: flex-end; }
+.people-note { margin: 0; color: var(--text-3); font-size: 12px; }
+.people-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.people-count { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.people-count-label { color: var(--text-3); font-size: 13px; }
+.people-count-value { color: var(--text); font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.people-count small { color: var(--text-3); font-size: 12px; }
+
+.teacher-detail { display: grid; gap: 16px; padding: 4px 2px 16px; }
+.teacher-detail h3 { margin: 0 0 8px; color: var(--text-3); font-family: inherit; font-size: 12px; font-weight: 600; }
+.teacher-facts { display: grid; gap: 8px; margin: 0; }
+.teacher-facts div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; font-size: 13px; }
+.teacher-facts dt { color: var(--text-3); }
+.teacher-facts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.teacher-graph { margin-bottom: 10px; }
+.teacher-classes { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.teacher-classes li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+.teacher-classes small { color: var(--text-3); font-size: 12px; }
+.teacher-sheet-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

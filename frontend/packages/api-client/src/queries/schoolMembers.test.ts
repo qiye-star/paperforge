@@ -72,13 +72,14 @@ describe("school members requests", () => {
     ]);
   });
 
-  it("invalidates the members and invitations prefixes and keys sit under them", () => {
+  it("invalidates the members, invitations and people prefixes and keys sit under them", () => {
     const client = new QueryClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     invalidateSchoolMembers(client);
     expect(spy.mock.calls.map((call) => call[0]?.queryKey)).toEqual([
       ["school", "members"],
       ["school", "invitations"],
+      ["school", "people"],
     ]);
     expect(qk.schoolMembers({}).slice(0, 2)).toEqual(["school", "members"]);
     expect(qk.schoolInvitations({}).slice(0, 2)).toEqual(["school", "invitations"]);

@@ -31,6 +31,15 @@
 .school-bank-options b { flex: none; min-width: 1.4em; color: var(--text-2); font-weight: 600; }
 .school-bank-sheet-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* 来源时间线与引用清单（14-G2） */
+.school-bank-refs { display: grid; gap: 12px; }
+.school-bank-refs h4 { margin: 0 0 4px; color: var(--text-2); font-family: inherit; font-size: 13px; font-weight: 600; }
+.school-bank-refs ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.school-bank-refs li { display: grid; gap: 1px; font-size: 13px; }
+.school-bank-refs li b { color: var(--text); font-weight: 600; }
+.school-bank-refs li small, .school-bank-refs p { margin: 0; color: var(--text-3); font-size: 12px; }
+.school-bank-source { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; }
+
 /* 贡献量条形列表 */
 .school-bank-contrib { padding: 18px 20px; }
 .school-bank-contrib-total { margin: 0 0 14px; color: var(--text-2); font-size: 13px; }

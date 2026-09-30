@@ -117,6 +117,8 @@ export const qk = {
   schoolQuestions: (query: Record<string, unknown>) => ["school", "bank", "list", query] as const,
   schoolQuestion: (id: string) => ["school", "bank", "detail", id] as const,
   schoolContributions: () => ["school", "bank", "contributions"] as const,
+  // 14-G2：校管人员关系（GET /school/people）。成员 / 名册写操作按 ["school","people"] 前缀失效。
+  schoolPeople: (includeArchived: boolean) => ["school", "people", includeArchived] as const,
   schoolAssignments: (query: Record<string, unknown>) => ["school", "assignments", query] as const,
   schoolReport: (kind: "overview" | "classes" | "mastery" | "teachers", query: Record<string, unknown>) =>
     ["school", "reports", kind, query] as const,

@@ -1,0 +1,7 @@
+/* 校管概览（14-G2）：与教师端 / 学生端同一套视觉。只引用令牌，字号 >= 12px，字重 <= 600，无渐变。 */
+.overview-page[data-overview-audience="school"] .overview-metric { transition: border-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.overview-page[data-overview-audience="school"] .overview-metric-value { font-size: 26px; }
+.overview-page[data-overview-audience="school"] .overview-shortcuts .btn { display: inline-flex; align-items: center; gap: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .overview-page[data-overview-audience="school"] .overview-metric { transition: none; }
+}

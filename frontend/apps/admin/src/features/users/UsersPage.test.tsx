@@ -30,6 +30,8 @@ vi.mock("@jianti/api-client", async (importOriginal) => {
     useDisableSchoolMember: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useEnableSchoolMember: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useRevokeSchoolInvitation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useSchoolPeople: () => ({ data: undefined, isPending: true, isError: false }),
+    useSchoolMemberResetPassword: () => ({ mutateAsync: vi.fn(), isPending: false, reset: vi.fn() }),
   };
 });
 vi.mock("../../audience", () => ({ useAudience: () => h.audience.current }));

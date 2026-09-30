@@ -64,6 +64,7 @@ export async function enableSchoolMember(userId: string): Promise<SchoolMemberSt
 export function invalidateSchoolMembers(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ["school", "members"] });
   void queryClient.invalidateQueries({ queryKey: ["school", "invitations"] });
+  void queryClient.invalidateQueries({ queryKey: ["school", "people"] });
 }
 
 export function useSchoolMembers(query: SchoolMembersQuery) {
