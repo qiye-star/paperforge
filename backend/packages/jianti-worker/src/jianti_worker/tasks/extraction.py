@@ -48,6 +48,7 @@ from jianti_adapters.models.factory import get_model_gateway
 from jianti_adapters.models.metered import MeteredModel
 from jianti_adapters.models.registry import resolve_profile
 from jianti_adapters.models.repository import ScopedQuotaRepository, ScopedUsageRepository
+from jianti_adapters.platform.tenant_guard import document_tenant_is_serving
 from jianti_adapters.queue.circuit import record_extraction_failure
 from jianti_adapters.queue.lease import ClaimedJob, claim_job
 from jianti_adapters.storage.factory import get_storage
@@ -99,6 +100,13 @@ async def extract_document(ctx: dict[str, Any], document_id: str) -> str:
 async def _extract_document(ctx: dict[str, Any], document_id: str) -> str:
     worker_id: str = ctx["worker_id"]
     doc_id = UUID(document_id)
+
+    # 第 2.5 步（阶段 14 B1）：租户被停用/软删除 → 不领租约、不调模型，任务行留在队列里
+    # （启用/恢复后照常调度）。已在途的模型调用不受影响。
+    async with session_scope() as session:
+        if not await document_tenant_is_serving(session, doc_id):
+            logger.info("租户已停用，识题任务短路：document_id=%s", doc_id)
+            return "tenant_disabled"
 
     # 第 3 步：自己领取租约——一个独立的短事务，claim_job 内部第一条语句是按租户的
     # 咨询锁（见 jianti_adapters.queue.lease 模块 docstring）。

@@ -114,6 +114,25 @@ def test_stage14_a4_error_code_maps_to_expected_class_status_and_retryable(
     assert (cls.code, cls.status, cls.retryable) == (code, status, retryable)
 
 
+# docs/plan/14 B1：租户生命周期错误码。
+_STAGE14_B1_CODE_TABLE: dict[str, tuple[type[JiantiError], int]] = {
+    "tenant_name_mismatch": (errors_module.TenantNameMismatchError, 422),
+    "tenant_deleted": (errors_module.TenantDeletedError, 409),
+    "tenant_not_deleted": (errors_module.TenantNotDeletedError, 409),
+    "tenant_restore_window_passed": (errors_module.TenantRestoreWindowPassedError, 409),
+}
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"), _STAGE14_B1_CODE_TABLE.items(), ids=list(_STAGE14_B1_CODE_TABLE)
+)
+def test_stage14_b1_error_code_maps_to_expected_class_and_status(
+    code: str, expected: tuple[type[JiantiError], int]
+) -> None:
+    cls, status = expected
+    assert (cls.code, cls.status, cls.retryable) == (code, status, False)
+
+
 def test_assignment_missing_answers_carries_count_in_extra() -> None:
     """``extra.missingAnswerCount`` 是布置确认框的数据来源（响应层把键转成 camelCase）。"""
     exc = errors_module.AssignmentMissingAnswersError(missing_answer_count=2)

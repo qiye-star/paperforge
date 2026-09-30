@@ -1,6 +1,6 @@
 """``/platform/*``：全部挂 ``require_ops``，业务池 token 一律 404（jianti-api/CLAUDE.md）。
 
-**本阶段除了既有的最小探针 ``GET /platform/tenants`` 外，新增模型池与配额的薄 CRUD**
+**本阶段新增模型池与配额的薄 CRUD（租户列表/生命周期已挪到 ``platform_tenants.py``，14 B1）**
 （07 §6.3）——目标 2「平台模型池与租户自带 Key 两条路径都能用」要求有一条真实路径能建出
 ``scope='platform'`` 的配置，否则没有任何入口。全部复用 ``routers/models.py`` 的
 response model（``ModelProfileOut``/``ModelTestResultOut``），14 阶段替换这个文件的
@@ -51,27 +51,6 @@ from jianti_domains.billing.quota import QuotaOnExceed, QuotaPeriod
 from jianti_domains.model_calls import ModelProfileScope, ModelProtocol
 
 router = APIRouter(prefix="/platform", tags=["platform"], dependencies=[Depends(require_ops)])
-
-
-class TenantOut(CamelModel):
-    id: UUID
-    name: str
-    kind: str
-    status: str
-
-
-class TenantListResponse(CamelModel):
-    items: list[TenantOut]
-
-
-@router.get("/tenants", response_model=TenantListResponse, operation_id="listPlatformTenantsProbe")
-async def list_tenants(
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> TenantListResponse:
-    rows = (await session.execute(select(Tenant).order_by(Tenant.name))).scalars().all()
-    return TenantListResponse(
-        items=[TenantOut(id=t.id, name=t.name, kind=t.kind.value, status=t.status.value) for t in rows]
-    )
 
 
 # ── 平台模型池（07 §6.3）────────────────────────────────────────────────

@@ -42,6 +42,7 @@ class AuditAction(StrEnum):
     USER_DISABLE = "user.disable"
     USER_ENABLE = "user.enable"
     TAG_CATALOG_CHANGE = "tag_catalog.change"
+    TENANT_UPDATE = "tenant.update"
 
 
 AuditActorPool = Literal["biz", "ops"]
