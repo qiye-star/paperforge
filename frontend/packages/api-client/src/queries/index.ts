@@ -59,3 +59,5 @@ export * from "./practice";
 export * from "./commentTemplates";
 // 09c §7.9：题库就地编辑取一道题的完整字段。
 export * from "./questions";
+// 14-FB4：运营端系统健康。
+export * from "./platformHealth";

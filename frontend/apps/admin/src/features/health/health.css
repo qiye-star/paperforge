@@ -1,0 +1,35 @@
+/* 系统健康页（14-FB4）：只用色板变量；红色只出现在 down 的「需要运营处理」上。 */
+.health-page { display: grid; gap: 20px; }
+.health-updated { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.health-banner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.health-banner strong { font-size: 15px; font-weight: 600; }
+.health-banner p { margin: 2px 0 0; color: var(--text-3); font-size: 12px; }
+.health-banner.tone-ok { border-color: var(--success-line); background: var(--success-soft); }
+.health-banner.tone-degraded { border-color: var(--notice-line); background: var(--notice-soft); }
+.health-banner.tone-down { border-color: var(--attention-line); background: var(--attention-soft); }
+
+.health-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.health-card { display: grid; gap: 8px; align-content: start; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.health-card header { display: flex; align-items: center; gap: 8px; }
+.health-card h3 { margin: 0; font-size: 14px; font-weight: 600; flex: 1; min-width: 0; }
+.health-card .health-status-text { font-size: 12px; color: var(--text-3); }
+.health-card.tone-down .health-status-text { color: var(--attention-text); }
+.health-card.tone-degraded .health-status-text { color: var(--notice); }
+.health-card.tone-ok .health-status-text { color: var(--success); }
+.health-detail { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.health-latency { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.health-metrics { display: grid; gap: 4px; margin: 0; }
+.health-metrics div { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.health-metrics dt { color: var(--text-3); }
+.health-metrics dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.health-section { display: grid; gap: 10px; }
+.health-section h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.health-section-head { display: flex; align-items: center; gap: 8px; }
+.health-queue-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.health-stale-flag { color: var(--notice); font-size: 12px; }
+
+@media (max-width: 640px) {
+  .health-banner { align-items: flex-start; }
+}

@@ -87,4 +87,6 @@ export const qk = {
   // 13 追加需求「评语模板」：按类别（逐题 / 总评）分条目缓存；不传 kind 是两类共用的前缀。
   commentTemplates: (kind?: CommentTemplateKind) =>
     kind ? (["commentTemplates", kind] as const) : (["commentTemplates"] as const),
+  // 14-FB4：运营端系统健康（GET /platform/health）。
+  platformHealth: () => ["platform", "health"] as const,
 } as const;
