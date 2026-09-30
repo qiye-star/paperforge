@@ -161,3 +161,7 @@ _BIZ_BLOCKED_REQUESTS += [
     ("POST", f"/platform/users/{uuid4()}/enable"),
 ]
 _BIZ_BLOCKED_REQUESTS.append(("GET", "/platform/health"))  # 阶段 14 B5
+_BIZ_BLOCKED_REQUESTS.append(("GET", "/platform/tag-catalog"))  # 阶段 14 D2
+_BIZ_BLOCKED_REQUESTS.append(("POST", "/platform/tag-catalog"))
+_BIZ_BLOCKED_REQUESTS.append(("PATCH", f"/platform/tag-catalog/{uuid4()}"))
+_BIZ_BLOCKED_REQUESTS.append(("DELETE", f"/platform/tag-catalog/{uuid4()}"))

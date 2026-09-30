@@ -55,6 +55,7 @@ from sqlalchemy import ColumnElement, CursorResult, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.admin.tag_catalog import load_catalog_vocabulary
 from jianti_adapters.bank.diagram_raster import render_diagram_png
 from jianti_adapters.bank.question_groups import main_question_id_for
 from jianti_adapters.bank.search_repository import load_teacher_profile
@@ -77,7 +78,6 @@ from jianti_adapters.db.models.bank import (
     Question,
     QuestionAsset,
     QuestionTag,
-    TagCatalog,
     VariationCandidate,
     VariationRun,
 )
@@ -394,28 +394,23 @@ async def _pick_profile(
 async def allowed_tags_for(
     session: AsyncSession, *, tenant_id: UUID, subject: str | None, grade: str | None
 ) -> tuple[str, ...]:
-    """命题模型可选的标签（旧 ``getTagCatalog``）：情境预置标签 + 本租户 ``tag_catalog`` 里同学科
+    """命题模型可选的标签（旧 ``getTagCatalog``）：情境预置标签 + 平台租户与本租户 ``tag_catalog`` 里同学科
 
-    同学段的自定义标签。学段 = ``stage_from_grade(文档年级)``；自定义目录按码点排序（旧 ``ORDER BY
+    同学段的在用标签（阶段 14 D2；已停用的名字从结果里去掉）。学段 = ``stage_from_grade(文档年级)``；自定义目录按码点排序（旧 ``ORDER BY
     name`` 是 SQLite 二进制序，R12）；学科为空时自定义目录取不到（旧 ``subject = NULL`` 不匹配任何
     行），预置标签按数学（旧实现未知学科回落数学）。
     """
     stage = stage_from_grade(grade)
     custom: list[str] = []
+    retired: tuple[str, ...] = ()
     if subject:
-        custom = sorted(
-            (
-                await session.execute(
-                    select(TagCatalog.name).where(
-                        TagCatalog.tenant_id == tenant_id,
-                        TagCatalog.subject == subject,
-                        TagCatalog.stage == stage,
-                    )
-                )
-            ).scalars()
+        catalog = (await load_catalog_vocabulary(session, tenant_id=tenant_id, stage=stage, subject=subject)).get(
+            subject
         )
+        if catalog is not None:
+            custom, retired = list(catalog.active), catalog.retired
     profile = await load_teacher_profile(session, tenant_id=tenant_id)
-    return allowed_variation_tags(subject or "数学", stage, profile, custom)
+    return allowed_variation_tags(subject or "数学", stage, profile, custom, retired)
 
 
 # ── 运行的状态写入 ─────────────────────────────────────────────────────────
