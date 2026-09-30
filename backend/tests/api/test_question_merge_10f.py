@@ -381,7 +381,9 @@ async def test_repeated_fingerprints_inside_a_document_and_other_teachers_never_
     colleague = mint_token(sub=seeded_second_teacher.casdoor_id)
     theirs = await seed("c.pdf", [Q("6", _STEM_2)], owner_id=seeded_second_teacher.id)
     await _approve(client, colleague, theirs["document"])
-    detail = await client.get(f"/questions/{theirs['6']}", headers=_auth(token))
+    # 用同事自己的令牌读：老师 A 已经读不到同事的私人题（A5b 可见性收紧，404）。
+    assert (await client.get(f"/questions/{theirs['6']}", headers=_auth(token))).status_code == 404
+    detail = await client.get(f"/questions/{theirs['6']}", headers=_auth(colleague))
     assert detail.json()["merge"] is None
 
 

@@ -61,6 +61,7 @@ async def seeded_10d(
     async with session_factory() as session:
         document = Document(
             tenant_id=home,
+            created_by=seeded_teacher.user.id,
             name="10d 样卷",
             mime_type="application/pdf",
             page_count=2,

@@ -134,10 +134,11 @@ async def main_question_id_for(session: AsyncSession, *, tenant_id: UUID, questi
                 QuestionMergeGroup,
                 and_(
                     QuestionMergeGroup.id == Question.merge_group_id,
-                    QuestionMergeGroup.tenant_id == tenant_id,
+                    QuestionMergeGroup.tenant_id == Question.tenant_id,
                 ),
             )
-            .where(Question.tenant_id == tenant_id, Question.id == question_id)
+            # 平台公共题（A5b）也可以做变式来源；可见性由调用方随后的 ``load_variation_source`` 把关。
+            .where(Question.tenant_id.in_({tenant_id, PLATFORM_TENANT_ID}), Question.id == question_id)
         )
     ).one_or_none()
     if row is None:

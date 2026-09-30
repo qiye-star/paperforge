@@ -42,6 +42,7 @@ from jianti_adapters.db.enums import (
     DocumentStatus,
     QuestionStatus,
     QuestionType,
+    QuestionVisibility,
     VariationDiagramMode,
     VariationQualityMode,
     VariationRunStatus,
@@ -147,6 +148,8 @@ async def _seed_source(engine: AsyncEngine, tenant_id: UUID) -> tuple[UUID, UUID
             bbox={"x": 0, "y": 0, "width": 100, "height": 100},
             status=QuestionStatus.APPROVED,
             needs_human_review=False,
+            # school：这些用例的调用方没有用户身份（user_id=None），private 题对谁都不可见（A5b）。
+            visibility=QuestionVisibility.SCHOOL,
         )
         profile = ModelProfile(
             tenant_id=tenant_id,

@@ -107,12 +107,19 @@ async def seeded(
     async with session_factory() as session:
         document = Document(
             tenant_id=home,
+            created_by=seeded_teacher.user.id,
             name="2021答案",
             mime_type="application/pdf",
             page_count=1,
             status=DocumentStatus.REVIEWING,
         )
-        other_document = Document(tenant_id=home, name="另一份卷", mime_type="application/pdf", page_count=1)
+        other_document = Document(
+            tenant_id=home,
+            created_by=seeded_teacher.user.id,
+            name="另一份卷",
+            mime_type="application/pdf",
+            page_count=1,
+        )
         foreign_document = Document(
             tenant_id=foreign, name="他校卷", mime_type="application/pdf", page_count=1
         )

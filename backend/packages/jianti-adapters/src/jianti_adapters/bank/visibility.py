@@ -33,10 +33,12 @@ join ``documents``。
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Final
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, and_, exists, false, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from jianti_adapters.bank.question_groups import QuestionEntity
@@ -159,12 +161,45 @@ def visible_card_condition(
     return or_(question.merge_group_id.is_(None), is_main, ~better_member)
 
 
+async def get_visible_question(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, question_id: UUID
+) -> Question | None:
+    """按 id 取一道对 ``(tenant_id, user_id)`` 可见的题；不存在 / 不可见（含同校别人的私人题）→ ``None``。
+
+    题目详情 / 编辑 / 题图 / 标签等「按题 id」的端点都走它，由调用方翻成 404（不是 403，不泄露存在性）。
+    """
+    return (
+        await session.execute(
+            select(Question).where(Question.id == question_id, question_visible_condition(tenant_id, user_id))
+        )
+    ).scalar_one_or_none()
+
+
+async def visible_question_ids(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, ids: Collection[UUID]
+) -> frozenset[UUID]:
+    """``ids`` 里对 ``(tenant_id, user_id)`` 可见的那些（批量移动 / 删除用：不可见的按「不存在」处理）。"""
+    if not ids:
+        return frozenset()
+    return frozenset(
+        (
+            await session.execute(
+                select(Question.id).where(
+                    Question.id.in_(list(ids)), question_visible_condition(tenant_id, user_id)
+                )
+            )
+        ).scalars()
+    )
+
+
 __all__ = [
     "PUBLIC_VISIBILITY",
     "created_by_condition",
+    "get_visible_question",
     "question_visible_condition",
     "readable_tenant_ids",
     "referenced_by_tenant_condition",
     "shared_visible_condition",
     "visible_card_condition",
+    "visible_question_ids",
 ]

@@ -27,6 +27,7 @@ from jianti_adapters.bank.question_groups import (
     load_provenance,
     load_source_rows,
 )
+from jianti_adapters.bank.visibility import visible_question_ids
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
@@ -114,7 +115,7 @@ from jianti_core.errors import (
     ValidationError,
 )
 from jianti_core.time import now
-from jianti_core.types import TenantContext
+from jianti_core.types import Role, TenantContext
 from jianti_domains.bank.variations import GENERATED_DOCUMENT_MIME
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.document_dedup import (
@@ -2680,9 +2681,15 @@ async def _merge_targets_out(
     targets: dict[UUID, MergeTarget] = await find_merge_targets(
         session, tenant_id=ctx.tenant_id, document=document, questions=questions
     )
-    rows = await load_source_rows(
-        session, tenant_id=ctx.tenant_id, question_ids=[target.question_id for target in targets.values()]
+    # 合并目标可能是同校别的老师的私人题：对调用方不可见的目标不出现（A5b）。
+    visible = await visible_question_ids(
+        session,
+        tenant_id=ctx.tenant_id,
+        user_id=ctx.user_id,
+        ids=[target.question_id for target in targets.values()],
     )
+    targets = {qid: target for qid, target in targets.items() if target.question_id in visible}
+    rows = await load_source_rows(session, tenant_id=ctx.tenant_id, question_ids=list(visible))
     return {
         question_id: MergeTargetOut(
             question_id=target.question_id,
@@ -2760,6 +2767,10 @@ async def get_document_review(
     查询仍带 ``tenant_id`` 谓词（深度防御，不依赖调用方记得过滤）。
     """
     document = await _get_document_or_404(session, ctx, document_id)
+    if ctx.role is Role.TEACHER and document.created_by != ctx.user_id:
+        # 题目可见性收紧（A5b）：审核台是上传者的工作区——页图、原卷、每道题的私人内容都在这一份载荷里。
+        # 同校别的老师即使能看到其中几道 ``school`` 题，也只能经题库看，不能打开别人的审核台（404）。
+        raise NotFoundError()
 
     pages = list(
         (

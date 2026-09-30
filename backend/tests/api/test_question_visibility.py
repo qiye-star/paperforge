@@ -19,9 +19,10 @@ from uuid import UUID, uuid4
 
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from jianti_adapters.bank.snapshots import load_variation_source
 from jianti_adapters.db.enums import (
     AssetKind,
     AssetRole,
@@ -34,7 +35,7 @@ from jianti_adapters.db.enums import (
     UserPool,
     UserStatus,
 )
-from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionMergeGroup
+from jianti_adapters.db.models.bank import Question, QuestionAsset, QuestionFolder, QuestionMergeGroup
 from jianti_adapters.db.models.identity import TenantMember, User
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_core.types import PLATFORM_TENANT_ID
@@ -48,6 +49,7 @@ BBOX = {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}
 
 class VisEnv(NamedTuple):
     home: UUID
+    a_document: UUID
     teacher_a: str
     teacher_b: str
     teacher_c: str  # 别的学校（seeded_teacher.other_tenant）
@@ -179,6 +181,7 @@ async def vis_env(
         await session.commit()
         return VisEnv(
             home=home,
+            a_document=doc_a.id,
             teacher_a=seeded_teacher.user.casdoor_id,
             teacher_b=seeded_second_teacher.casdoor_id,
             teacher_c=teacher_c.casdoor_id,
@@ -472,3 +475,208 @@ async def test_merge_group_card_falls_back_to_a_member_the_caller_can_see(
     await _set_visibility(session_factory, vis_env.a_private, QuestionVisibility.SCHOOL)
     ids_b, _ = await _overview_ids(client, token_b)
     assert str(vis_env.a_private) in ids_b and str(vis_env.b_private) not in ids_b
+
+
+# ── A5b：按题 id 的读写端点 / 审核台 / 批量 / 变式来源 / 文件签名 ─────────────────────
+
+
+async def test_question_detail_and_edits_treat_a_colleagues_private_question_as_missing(
+    client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv
+) -> None:
+    token_a = mint_token(sub=vis_env.teacher_a)
+    token_b = mint_token(sub=vis_env.teacher_b)
+    a_id = vis_env.a_private
+
+    assert (await client.get(f"/questions/{a_id}", headers=_auth(token_b))).status_code == 404
+    assert (await client.get(f"/questions/{a_id}", headers=_auth(token_a))).status_code == 200
+    # 挂在 B 的卷里、但 created_by = A 的题：A 可读，B 不可读。
+    other_id = vis_env.a_in_b_document
+    assert (await client.get(f"/questions/{other_id}", headers=_auth(token_b))).status_code == 404
+    assert (await client.get(f"/questions/{other_id}", headers=_auth(token_a))).status_code == 200
+
+    patched = await client.patch(f"/questions/{a_id}", json={"stem": "B 改的"}, headers=_auth(token_b))
+    assert patched.status_code == 404
+    tagged = await client.put(f"/questions/{a_id}/tags", json={"names": ["x"]}, headers=_auth(token_b))
+    assert tagged.status_code == 404
+    assert (await client.get(f"/questions/{a_id}/assets", headers=_auth(token_b))).status_code == 404
+    assert (await client.post(f"/questions/{a_id}/merge/opt-out", headers=_auth(token_b))).status_code == 404
+    batch = await client.post(
+        "/questions/batch-update",
+        json={"updates": [{"questionId": str(a_id), "stem": "B 改的"}]},
+        headers=_auth(token_b),
+    )
+    assert batch.status_code == 404
+    # 没被改动。
+    read = await client.get(f"/questions/{a_id}", headers=_auth(token_a))
+    assert read.json()["stem"] == "A 的卷 第 1 题"
+
+    ok = await client.patch(f"/questions/{a_id}", json={"stem": "A 改的"}, headers=_auth(token_a))
+    assert ok.status_code == 200, ok.text
+
+
+async def test_question_detail_follows_school_and_platform_visibility(
+    client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv, session_factory: SessionFactory
+) -> None:
+    token_b = mint_token(sub=vis_env.teacher_b)
+    token_c = mint_token(sub=vis_env.teacher_c)
+    await _set_visibility(session_factory, vis_env.a_private, QuestionVisibility.SCHOOL)
+    assert (await client.get(f"/questions/{vis_env.a_private}", headers=_auth(token_b))).status_code == 200
+    assert (await client.get(f"/questions/{vis_env.a_private}", headers=_auth(token_c))).status_code == 404
+
+    public = await client.get(f"/questions/{vis_env.platform_public}", headers=_auth(token_c))
+    assert public.status_code == 200, public.text
+    assert public.json()["id"] == str(vis_env.platform_public)
+    private = await client.get(f"/questions/{vis_env.platform_private}", headers=_auth(token_c))
+    assert private.status_code == 404
+    # 平台公共题可读但不可就地编辑。
+    edited = await client.patch(
+        f"/questions/{vis_env.platform_public}", json={"stem": "改"}, headers=_auth(token_c)
+    )
+    assert edited.status_code == 404
+
+
+async def _question_rows(session_factory: SessionFactory, ids: list[UUID]) -> dict[UUID, UUID | None]:
+    async with session_factory() as session:
+        rows = (
+            await session.execute(select(Question.id, Question.folder_id).where(Question.id.in_(ids)))
+        ).all()
+    return {row[0]: row[1] for row in rows}
+
+
+async def test_batch_move_and_delete_treat_invisible_ids_as_missing(
+    client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv, session_factory: SessionFactory
+) -> None:
+    token_b = mint_token(sub=vis_env.teacher_b)
+    a_id, b_id = str(vis_env.a_private), str(vis_env.b_private)
+    for path, body in (
+        ("/questions/batch-move", {"ids": [a_id], "folderId": None}),
+        ("/questions/batch-move", {"ids": [b_id, a_id], "folderId": None}),
+        ("/questions/batch-delete", {"ids": [a_id]}),
+        ("/questions/batch-delete", {"ids": [b_id, a_id]}),
+    ):
+        response = await client.post(path, json=body, headers=_auth(token_b))
+        assert response.status_code == 404, (path, body)
+    # 整批 404：B 自己的那道也没被删。
+    assert set(await _question_rows(session_factory, [vis_env.a_private, vis_env.b_private])) == {
+        vis_env.a_private,
+        vis_env.b_private,
+    }
+
+
+async def test_batch_move_expansion_skips_members_the_caller_cannot_see(
+    client: AsyncClient,
+    mint_token: MintTokenFn,
+    vis_env: VisEnv,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
+) -> None:
+    async with session_factory() as session:
+        group = QuestionMergeGroup(
+            tenant_id=vis_env.home,
+            owner_id=seeded_teacher.user.id,
+            fingerprint="e" * 64,
+            main_question_id=vis_env.a_private,
+        )
+        session.add(group)
+        await session.flush()
+        folder = QuestionFolder(tenant_id=vis_env.home, parent_id=None, name="B 的夹")
+        session.add(folder)
+        await session.execute(
+            update(Question)
+            .where(Question.id.in_([vis_env.a_private, vis_env.b_private]))
+            .values(merge_group_id=group.id)
+        )
+        await session.commit()
+        folder_id = folder.id
+    token_b = mint_token(sub=vis_env.teacher_b)
+    moved = await client.post(
+        "/questions/batch-move",
+        json={"ids": [str(vis_env.b_private)], "folderId": str(folder_id)},
+        headers=_auth(token_b),
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["moved"] == 1  # 整组展开，但 A 的私人成员不被牵连
+    folders = await _question_rows(session_factory, [vis_env.a_private, vis_env.b_private])
+    assert folders[vis_env.b_private] == folder_id
+    assert folders[vis_env.a_private] is None
+
+
+async def test_document_review_is_only_for_the_uploader(
+    client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv, seeded_school_admin: User
+) -> None:
+    path = f"/documents/{vis_env.a_document}/review"
+    assert (await client.get(path, headers=_auth(mint_token(sub=vis_env.teacher_a)))).status_code == 200
+    assert (await client.get(path, headers=_auth(mint_token(sub=vis_env.teacher_b)))).status_code == 404
+    # 校管没有 QUESTION_APPROVE，审核台本来就 404（规则不变）。
+    admin = mint_token(sub=seeded_school_admin.casdoor_id)
+    assert (await client.get(path, headers=_auth(admin))).status_code == 404
+
+
+async def test_variation_source_follows_the_visibility_predicate(
+    session_factory: SessionFactory,
+    vis_env: VisEnv,
+    seeded_teacher: SeededTeacher,
+    seeded_second_teacher: User,
+) -> None:
+    async def load(question_id: UUID, user_id: UUID) -> Any:
+        async with session_factory() as session:
+            return await load_variation_source(
+                session,
+                tenant_id=vis_env.home,
+                question_id=question_id,
+                check_visibility=True,
+                user_id=user_id,
+            )
+
+    assert await load(vis_env.a_private, seeded_teacher.user.id) is not None
+    assert await load(vis_env.a_private, seeded_second_teacher.id) is None
+    public = await load(vis_env.platform_public, seeded_second_teacher.id)
+    assert public is not None
+    assert public.document.tenant_id == PLATFORM_TENANT_ID
+    assert await load(vis_env.platform_private, seeded_second_teacher.id) is None
+    # 不带可见性检查时仍只看租户（内部重读 / 既有调用点）。
+    async with session_factory() as session:
+        plain = await load_variation_source(session, tenant_id=vis_env.home, question_id=vis_env.a_private)
+    assert plain is not None
+
+
+async def test_variation_generation_rejects_a_colleagues_private_source(
+    client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv
+) -> None:
+    body = {
+        "questionId": str(vis_env.a_private),
+        "count": 2,
+        "difficulty": "similar",
+        "focus": "",
+        "instructions": "",
+        "qualityMode": "reviewed",
+        "diagramMode": "auto",
+        "idempotencyKey": "vis-" + "a" * 20,
+    }
+    response = await client.post("/variations", json=body, headers=_auth(mint_token(sub=vis_env.teacher_b)))
+    assert response.status_code == 404, response.text
+
+
+async def test_file_urls_for_a_colleagues_private_question_and_document_are_404(
+    client: AsyncClient, mint_token: MintTokenFn, vis_env: VisEnv, session_factory: SessionFactory
+) -> None:
+    token_a = mint_token(sub=vis_env.teacher_a)
+    token_b = mint_token(sub=vis_env.teacher_b)
+    key = vis_env.a_private_key
+    assert (await client.get("/files/url", params={"key": key}, headers=_auth(token_a))).status_code == 200
+    assert (await client.get("/files/url", params={"key": key}, headers=_auth(token_b))).status_code == 404
+    # 同一份文档里的其它对象（原卷 / 页图）：上传者之外的老师一律 404。
+    original = f"documents/{vis_env.a_document}/original/source.pdf"
+    assert (
+        await client.get("/files/url", params={"key": original}, headers=_auth(token_a))
+    ).status_code == 200
+    assert (
+        await client.get("/files/url", params={"key": original}, headers=_auth(token_b))
+    ).status_code == 404
+
+    # 改成 school 后题图对 B 可读，原卷仍不行。
+    await _set_visibility(session_factory, vis_env.a_private, QuestionVisibility.SCHOOL)
+    assert (await client.get("/files/url", params={"key": key}, headers=_auth(token_b))).status_code == 200
+    assert (
+        await client.get("/files/url", params={"key": original}, headers=_auth(token_b))
+    ).status_code == 404
