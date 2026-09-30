@@ -135,3 +135,50 @@ async def test_audit_helper_for_ops_claims_resolves_user_or_none(
         )
     assert known.actor_pool == unknown.actor_pool == "ops"
     assert known.actor_user_id == seeded_teacher.user.id and unknown.actor_user_id is None
+
+
+async def test_list_until_actor_filters_and_names(
+    session_factory: async_sessionmaker[AsyncSession], seeded_teacher: SeededTeacher
+) -> None:
+    home = seeded_teacher.home_tenant.id
+    actor = seeded_teacher.user.id
+    async with session_factory() as session:
+        events = []
+        for who in (actor, None, actor):
+            events.append(
+                await repo.record(
+                    session,
+                    tenant_id=home,
+                    actor_user_id=who,
+                    actor_pool="biz",
+                    action=AuditAction.MEMBER_INVITE,
+                    target_type="user",
+                    target_id=None,
+                )
+            )
+        base = now()
+        for offset, event in enumerate(events):
+            await session.execute(
+                update(AuditLog)
+                .where(AuditLog.id == event.id)
+                .values(created_at=base + timedelta(minutes=offset))
+            )
+        await session.commit()
+
+        upto = await repo.list_logs(session, tenant_id=home, until=base + timedelta(minutes=1))
+        assert upto.total == 2 and [e.id for e in upto.items] == [events[1].id, events[0].id]
+
+        mine = await repo.list_logs(session, tenant_id=home, actor_user_id=actor)
+        assert mine.total == 2 and [e.id for e in mine.items] == [events[2].id, events[0].id]
+
+        both = await repo.list_logs(
+            session, tenant_id=home, actor_user_id=actor, until=base + timedelta(minutes=1)
+        )
+        assert both.total == 1 and both.items[0].id == events[0].id
+
+        rows, total = await repo.list_logs_with_names(
+            session, tenant_id=home, limit=2, offset=1, actor_user_id=None
+        )
+        assert total == 3 and [r.event.id for r in rows] == [events[1].id, events[0].id]
+        assert rows[0].actor_display_name is None and rows[1].actor_display_name == "示例教师"
+        assert {r.tenant_name for r in rows} == {"示例一中"}

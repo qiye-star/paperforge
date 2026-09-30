@@ -6,7 +6,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from jianti_api.pagination import Page
+from jianti_adapters.audit.repository import AuditLogRow
+from jianti_api.pagination import PageParams
 from jianti_api.schemas import CamelModel
 
 
@@ -26,8 +27,37 @@ class AuditLogItemOut(CamelModel):
     created_at: datetime
 
 
-class AuditLogsOut(CamelModel):
-    """分页的审计日志列表。"""
+class PlatformAuditLogListParams(PageParams):
+    tenant_id: UUID | None = None
+    action: str | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+    actor_user_id: UUID | None = None
 
-    items: list[AuditLogItemOut]
-    pagination: Page
+
+class SchoolAuditLogListParams(PageParams):
+    """学校端没有 ``tenantId``：租户永远取自当前请求上下文。"""
+
+    action: str | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+    actor_user_id: UUID | None = None
+
+
+def audit_row_out(row: AuditLogRow) -> AuditLogItemOut:
+    e = row.event
+    if e.id is None or e.created_at is None:  # 持久化过的行必有，仅为类型收窄
+        raise ValueError("audit event is not persisted")
+    return AuditLogItemOut(
+        id=e.id,
+        tenant_id=e.tenant_id,
+        tenant_name=row.tenant_name or "",
+        actor_user_id=e.actor_user_id,
+        actor_display_name=row.actor_display_name,
+        actor_pool=str(e.actor_pool),
+        action=e.action,
+        target_type=e.target_type,
+        target_id=e.target_id,
+        detail=dict(e.detail),
+        created_at=e.created_at,
+    )
