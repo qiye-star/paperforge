@@ -18,7 +18,7 @@ type Schemas = components["schemas"];
 
 export type SchoolAssignment = Schemas["SchoolAssignmentOut"];
 export type SchoolAssignmentPage = Schemas["Page_SchoolAssignmentOut_"];
-export type SchoolOverview = Schemas["SchoolOverviewOut"];
+import type { SchoolOverview } from "./schoolOverview";
 export type SchoolClasses = Schemas["SchoolClassesOut"];
 export type SchoolClassReport = Schemas["ClassReportOut"];
 export type SchoolMastery = Schemas["SchoolMasteryOut"];
