@@ -64,3 +64,5 @@ export * from "./platformHealth";
 // 14 Wave B（FB1）：平台运营的租户与用户管理。
 export * from "./platformTenants";
 export * from "./platformUsers";
+// docs/plan/14 Wave B（FB3）：运营配额与账单。
+export * from "./platformBilling";

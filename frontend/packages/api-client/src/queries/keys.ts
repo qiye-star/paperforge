@@ -93,4 +93,9 @@ export const qk = {
   platformTenants: (query: Record<string, unknown>) => ["platform", "tenants", "list", query] as const,
   platformTenant: (id: string) => ["platform", "tenants", id] as const,
   platformUsers: (query: Record<string, unknown>) => ["platform", "users", "list", query] as const,
+  // docs/plan/14 Wave B（FB3）：运营配额与账单。`platformQuotas()` 是列表 key 的公共前缀，改/删配额后整体失效。
+  platformQuotas: () => ["platform", "quotas"] as const,
+  platformQuotaList: (query: Record<string, unknown>) => ["platform", "quotas", "list", query] as const,
+  platformUsage: (month: string, tenantId?: string) => ["platform", "usage", month, tenantId ?? null] as const,
+  platformTenantOptions: () => ["platform", "tenant-options"] as const,
 } as const;

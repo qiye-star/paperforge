@@ -1,0 +1,48 @@
+/* 14-FB3 配额：只引用令牌（09b/09c）。琥珀 = --notice；红圈只给正在阻断的租户。 */
+.quotas-page > * + * { margin-top: 16px; }
+.quota-section { padding: 16px 18px; }
+.quota-toolbar { display: flex; margin-bottom: 12px; }
+.quota-toolbar .input { max-width: 280px; }
+
+.quota-explain { display: flex; align-items: flex-start; gap: 8px; margin: 16px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-2); color: var(--text-2); font-size: 12px; line-height: 1.6; }
+.quota-explain svg { flex: none; margin-top: 2px; color: var(--text-3); }
+.quota-summary-blocking { display: inline-flex; align-items: center; gap: 6px; color: var(--attention-text); }
+
+.quota-tenant { display: grid; gap: 4px; }
+.quota-tenant-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.quota-blocking { display: inline-flex; align-items: center; gap: 4px; color: var(--attention-text); font-size: 12px; font-weight: 600; }
+.quota-period-cell { display: grid; gap: 2px; white-space: nowrap; }
+.quota-period-cell small { color: var(--text-3); font-size: 12px; }
+.quota-actions { display: inline-flex; gap: 6px; }
+.quota-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.quota-meter { display: grid; gap: 5px; min-width: 120px; }
+.quota-meter-text { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quota-meter-text b { color: var(--text); font-weight: 600; }
+.quota-meter-text span { color: var(--text-3); }
+.quota-meter.is-notice .quota-meter-text b { color: var(--notice); }
+.quota-meter.is-notice .progress > span { background: var(--notice); }
+.quota-meter.is-blocking .quota-meter-text b { color: var(--attention-text); }
+.quota-meter.is-blocking .progress > span { background: var(--attention); }
+
+.quota-form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 100%; }
+.quota-form-body { display: grid; align-content: start; gap: 16px; padding: 18px 20px; }
+.quota-form-body .field { display: grid; gap: 6px; min-width: 0; }
+.quota-form-body .field > span, .quota-form-body .field > label { color: var(--text-2); font-size: 12px; font-weight: 500; }
+.quota-form-tenant { display: flex; align-items: center; gap: 8px; margin: 0; }
+.quota-form-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line-2); background: var(--surface); }
+
+.quota-banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--notice-line); border-radius: var(--radius-card); background: var(--notice-soft); color: var(--notice); font-size: 12px; font-weight: 600; }
+.quota-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.quota-card { display: grid; gap: 12px; padding: 16px; }
+.quota-card > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.quota-card > header strong { font-size: 13px; }
+.quota-card > header small { margin-left: auto; color: var(--text-3); font-size: 12px; }
+.quota-card-row { display: grid; gap: 4px; }
+.quota-card-row > span { color: var(--text-3); font-size: 12px; font-weight: 600; }
+.quota-footnote { margin: 0; font-size: 12px; }
+
+@media (max-width: 650px) {
+  .quota-card-grid { grid-template-columns: 1fr; }
+  .quota-section { padding: 12px; }
+}
