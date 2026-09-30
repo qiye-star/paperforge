@@ -4,8 +4,9 @@ router 级的 ``require_ops``，不是 ``require(Action.X)``：``require()`` 的
 ``current_tenant``，而运营账号没有 ``tenant_members`` 行，会先撞上 403「账号尚未加入任何
 空间」，把本该是 404 的语义弄错（``jianti_api/deps.py`` 已在其 docstring 里正面解释）。
 又因为 ``TenantContext.role`` 永远取自 ``MembershipRole``（没有 ``platform_admin``），
-这五个 Action 在任何走 ``require()`` 的租户域端点上都**结构上不可达**——本测试把这个
-不变量钉死，07 阶段没有新增任何 Action（``docs/rebuild/07`` 执行记录里明确记了这一条）。
+这七个 Action 在任何走 ``require()`` 的租户域端点上都**结构上不可达**——本测试把这个
+不变量钉死，07 阶段没有新增任何 Action；14 阶段新增的
+``PRESET_MANAGE`` / ``PLATFORM_USER_MANAGE`` 同属此集合。
 """
 
 from __future__ import annotations
@@ -23,11 +24,13 @@ OPS_ONLY_ACTIONS = frozenset(
         Action.MODEL_POOL_MANAGE,
         Action.QUOTA_MANAGE,
         Action.SYSTEM_HEALTH_VIEW,
+        Action.PRESET_MANAGE,
+        Action.PLATFORM_USER_MANAGE,
     }
 )
 
 
-def test_ops_only_action_set_is_exactly_these_five() -> None:
+def test_ops_only_action_set_is_exactly_these_seven() -> None:
     """从矩阵本身推导一遍，与手写的 ``OPS_ONLY_ACTIONS`` 比对——矩阵改了这条测试就会红，
 
     不需要每次手动同步第二份清单。
@@ -42,7 +45,7 @@ def test_ops_only_action_set_is_exactly_these_five() -> None:
 
 
 def test_ops_only_actions_are_unreachable_for_every_business_role() -> None:
-    """这五个 Action 的唯一执行点是 ``require_ops``（router 级），不是 ``require()``——
+    """这七个 Action 的唯一执行点是 ``require_ops``（router 级），不是 ``require()``——
 
     对三个业务角色而言，``can()`` 恒为 False，``require(action)`` 恒 404。
     """

@@ -1,4 +1,4 @@
-"""权限矩阵单测：覆盖 docs/rebuild/01 §3 的**每一格**（27 行 × 4 角色 = 108 格）。
+"""权限矩阵单测：覆盖 docs/rebuild/01 §3 的**每一格**（32 行 × 4 角色 = 128 格）。
 
 做法不是把矩阵再抄一遍成断言——那样只是把同一份数据写两遍，代码抄错时测试会跟着抄错。
 这里把 01 §3 的三张 **markdown 表格原样**贴进来（``_DOC_TABLES``），测试在运行时解析
@@ -36,6 +36,7 @@ _DOC_TABLES = """
 | 维护平台公共题库 | ● | ○ | ○ | ○ |
 | 生成变式题 | ○ | ○ | ● | ○ |
 | 删除题目 | ○ | ◐ 仅校本库 | ◐ 仅自己创建 | ○ |
+| 管理本校题目（下架/退回） | ○ | ● | ○ | ○ |
 
 ### 3.2 组卷与作业
 
@@ -63,6 +64,10 @@ _DOC_TABLES = """
 | 设置租户配额 | ● | ○ | ○ | ○ |
 | 查看用量与账单 | ● 全平台 | ● 本校 | ◐ 个人 | ○ |
 | 查看系统健康 | ● | ○ | ○ | ○ |
+| 查看本校学情报表 | ○ | ● | ○ | ○ |
+| 维护标签目录 | ● | ● 仅本校 | ○ | ○ |
+| 维护组卷预设 | ● | ○ | ○ | ○ |
+| 管理平台运营账号 | ● | ○ | ○ | ○ |
 """
 
 #: 文档里的中文行标 → Action。**这是唯一的人工映射**，也是矩阵里唯一没法自动比对的一环，
@@ -79,6 +84,7 @@ _ROW_TO_ACTION: dict[str, Action] = {
     "维护平台公共题库": Action.PUBLIC_BANK_MANAGE,
     "生成变式题": Action.VARIATION_GENERATE,
     "删除题目": Action.QUESTION_DELETE,
+    "管理本校题目（下架/退回）": Action.QUESTION_MODERATE_SCHOOL,
     # 3.2 组卷与作业
     "组卷 / 编辑试卷": Action.PAPER_CREATE,
     "打印试卷与解析卷": Action.PAPER_PRINT,
@@ -98,6 +104,10 @@ _ROW_TO_ACTION: dict[str, Action] = {
     "设置租户配额": Action.QUOTA_MANAGE,
     "查看用量与账单": Action.USAGE_VIEW,
     "查看系统健康": Action.SYSTEM_HEALTH_VIEW,
+    "查看本校学情报表": Action.SCHOOL_REPORT_VIEW,
+    "维护标签目录": Action.TAG_CATALOG_MANAGE,
+    "维护组卷预设": Action.PRESET_MANAGE,
+    "管理平台运营账号": Action.PLATFORM_USER_MANAGE,
 }
 
 #: 文档表头的列序：平台运营 / 学校管理员 / 教师 / 学生
@@ -134,12 +144,12 @@ _DOC_CELLS = _parse_doc_tables()
 
 
 def test_doc_tables_parsed_completely() -> None:
-    """解析器本身的自检：27 行 × 4 列 = 108 格，一格不少。
+    """解析器本身的自检：32 行 × 4 列 = 128 格，一格不少。
 
     没有这条的话，解析器悄悄漏掉整张表，下面的逐格测试会变成空跑而依然全绿。
     """
-    assert len(_DOC_CELLS) == 108
-    assert len({label for label, _, _ in _DOC_CELLS}) == 27
+    assert len(_DOC_CELLS) == 128
+    assert len({label for label, _, _ in _DOC_CELLS}) == 32
 
 
 def test_every_action_maps_to_exactly_one_doc_row() -> None:
@@ -155,7 +165,7 @@ def test_every_action_maps_to_exactly_one_doc_row() -> None:
     [pytest.param(label, role, expected, id=f"{label}-{role.value}") for label, role, expected in _DOC_CELLS],
 )
 def test_matrix_cell_matches_doc(label: str, role: Role, expected: Decision) -> None:
-    """108 格逐格比对 ``decide()`` 与 01 §3 的表格。"""
+    """128 格逐格比对 ``decide()`` 与 01 §3 的表格。"""
     assert decide(role, _ROW_TO_ACTION[label]) is expected
 
 

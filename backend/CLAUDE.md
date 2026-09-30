@@ -6,14 +6,15 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 06（后端骨架与 API 契约）、07（模型网关与计量计费）已执行。**
 > `jianti_core`/`jianti_domains`/`jianti_adapters.db`（40 张表 + 3 个 Alembic 迁移 +
 > 触发器与视图）均已落地；05 新增 `jianti_adapters/auth/`（Casdoor JWT 校验、JWKS 缓存、
-> OIDC token 交换/刷新、用户镜像同步）、`jianti_domains/identity/policy.py`（27 个
-> Action 覆盖 `docs/rebuild/01` 权限矩阵全部 108 格）、`jianti_api/{deps,errors,
+> OIDC token 交换/刷新、用户镜像同步）、`jianti_domains/identity/policy.py`（32 个
+> Action 覆盖 `docs/rebuild/01` 权限矩阵全部 128 格；14 阶段 A6 由 27 增至 32）、`jianti_api/{deps,errors,
 > routers/auth, routers/platform}`、`jianti-admin seed-demo`。
 >
 > 06 新增：RFC7807 错误信封（`jianti_api/errors.py` + `jianti_core/errors.py` 约 30 个
 > 类，覆盖旧系统 14 条错误码对照表全部）、`RequestContextMiddleware`（request id/access
 > log/500 兜底）、统一分页 `{items,pagination}`（`jianti_api/pagination.py`）、
-> 3 个真实端点 + 9 个契约占位（`jianti_core.errors.NotImplementedYetError`，
+> 3 个真实端点 + 契约占位（`jianti_core.errors.NotImplementedYetError`；随后各阶段陆续实现，
+> 目前仅剩 `POST /platform/model-profiles/{id}/reprice` 与 `GET /platform/usage` 两个，待 14 阶段 B 任务落地，
 > `grep -rn NotImplementedYetError` 是完整 TODO 清单）、`make contract`/`contract-check`
 > 契约管线、存储层全部（`jianti_domains/storage_keys.py` 的 key 语法与穿越防护、
 > `jianti_domains/ports.py::StoragePort`、`jianti_adapters/storage/`
