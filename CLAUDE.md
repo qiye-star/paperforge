@@ -18,7 +18,7 @@ Casdoor + Docker Compose/MinIO）。目前两套代码并存：
 | 目录 | 状态 | 说明 |
 |---|---|---|
 | `app/` `components/` `lib/` `db/` `drizzle/` `tests/` `scripts/` | **运行中的旧系统** | Next.js 单体，仍是唯一可用版本。整个迁移期作为**参考实现**保留，直到重构文档 15 阶段才下线 |
-| `backend/` `frontend/` `deploy/` | **新系统进行中** | 02～06 阶段已执行（仓库骨架、数据模型、认证与多租户、API 契约与存储），各自 `CLAUDE.md` 记录当前落地范围；07 起尚未开始 |
+| `backend/` `frontend/` `deploy/` | **新系统进行中** | 02～14 阶段已执行（含 13c；14 = B 端运营与学校管理，2026-09-30，真实栈验收清单尚未勾选），各自 `CLAUDE.md` 记录当前落地范围；15 起尚未开始 |
 | `docs/rebuild/` | **重构文档（权威）** | 16 份实施手册，串行执行 |
 
 **动手前先读 [`docs/rebuild/00-ROADMAP.md`](docs/rebuild/00-ROADMAP.md)** —— 16 条已拍板的决策、

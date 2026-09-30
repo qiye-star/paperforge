@@ -64,6 +64,10 @@
 > `print_view.py`（`PrintVariant`/`strip_for_variant`，R12——学生变体去答案与答案图，答案变体的材料只留标题、
 > 不留正文，D2）。
 
+> 14（`docs/rebuild/14` 执行记录）：新增 `audit.py`（`AuditAction`、`scrub_detail`，零 IO）、`identity/ports.py::CasdoorAdminPort`、`identity/invitations.py`（token/哈希/7 天过期/状态流转/初始密码）、
+> `identity/policy.py`（`Action` 27 → 32）、`bank/public_bank.py`（公共题合成文档命名等纯规则）、`papers/preset_definition.py` + `preset_v1.json`（与前端 v1 黄金一致）、
+> `teaching/roster_csv.py`（名册 CSV，收集全部行错误）、`teaching/school_reports.py`（校级报表纯逻辑）。`bank/access.py::can_delete_question` 对 `visibility=public` 恒否。
+
 ## 结构
 
 ```

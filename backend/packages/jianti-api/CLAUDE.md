@@ -61,6 +61,12 @@
 > 先于参数路径）；新 `routers/paper_folders.py`（建/改/删）、`routers/paper_templates.py`（CRUD，重名 409 `duplicate_name`）；
 > `bank_schemas.py` 的题图与材料图模型新增可空 `width`/`height`（供前端 R13 图片选项排版按最大高宽比统一尺寸）。
 
+> 14（`docs/rebuild/14` 执行记录）：新路由文件一任务一个——`routers/platform_{tenants,users,billing,health,audit,models_extra,public_bank,tag_catalog,paper_presets}.py`
+> （`APIRouter(prefix="/platform", dependencies=[Depends(require_ops)])`，业务池令牌一律 404）、`routers/school_{members,audit,bank,reports,tag_catalog}.py`（`require(Action.*)`，
+> 全部 `ctx.tenant_id` 约束）、`roster_import.py`（multipart，需要 `python-multipart`）、`question_visibility.py`（教师共享 / 取消共享）、`paper_presets.py`（租户读预设）；
+> schema 在各自的 `*_schemas.py`；`audit.py::audit()` 是写审计的唯一入口，写操作调用它；`deps.py` 新增 `get_casdoor_admin`（缺凭据返回 503 桩）、`ensure_user_active`、
+> `ensure_has_usable_tenant`、`health_redis`，`current_tenant` 对停用 / 软删租户抛 `tenant_disabled`。`files_acl.py` 的读路径放宽到 `{本租户, 平台}` 并按可见性谓词逐对象授权。
+
 ## 结构
 
 ```
@@ -89,12 +95,12 @@ src/jianti_api/
 ```
 /healthz          真实（02 落地，06 补齐 response_model/operation_id）
 /auth              真实（05）
-/platform          真实（05 骨架 + 07 增量）；挂 require_ops 在 router 级 dependencies；
-                   model-profile CRUD/test、租户配额 list/upsert 真实；
-                   repricePlatformModelProfileUsage/getPlatformUsageSummary 占位（14）
+/platform          真实（05 骨架 + 07 增量 + 14 全部）；挂 require_ops 在 router 级 dependencies；
+                   platform.py 只留 model-profile CRUD/test/reprice 与租户配额 upsert/delete，
+                   其余按主题拆到 platform_*.py（租户/用户/账单/健康/审计/模型增量/公共题库/标签/预设，14）
 /questions         真实（11）：listQuestions/getQuestion/listApprovedQuestions/moveQuestionsToFolder/
                    batchDeleteQuestions，全部按整组展开（R19）
-/documents         getDocument/confirmPageUpload 真实；review/delete 占位
+/documents         真实（08~10f）：上传、入队、审核组合、材料、游离图、删除等
 /bank              真实（11）：getBankOverview/updateTeacherProfile
 /question-folders  真实（11）：建/改/删/移
 /variations        真实（11）：生成/`by-key`查询/按 id 查询/采用/放弃
@@ -103,7 +109,8 @@ src/jianti_api/
 /paper-folders     真实（12）：建/改/删
 /paper-templates   真实（12）：CRUD，重名 409 duplicate_name
 /paper-library     真实（12）：getPaperLibrary
-/tenant            占位（501 not_implemented），写路径留给 14
+/tenant            真实：GET /tenant/settings（没有写路径）
+/school            真实（14）：members/invitations/classes teachers/questions/contributions/assignments/reports/audit-logs/tag-catalog
 /files             真实：createUploadTicket（预签名 POST）/ createDownloadUrl
 /models            真实（07）：listModelProfiles/createModelProfile/setDefaultModelProfile/
                    updateModelProfile/deleteModelProfile/testModelProfile，全部
@@ -113,7 +120,7 @@ src/jianti_api/
                    require(Action.USAGE_VIEW)；getQuotaStatus 是 ◐ 的显式例外
                    （教师能看租户级 limits/used 聚合，看不到别人的明细）
 
-classes / assignments / submissions / practice   预留，13/14 阶段再建文件
+classes / assignments / submissions / student / practice / comment-templates   真实（13/13c）；名册导入 `POST /classes/{id}/roster/import`（14）
 ```
 
 ## 硬规则
@@ -122,7 +129,8 @@ classes / assignments / submissions / practice   预留，13/14 阶段再建文�
 - 统一分页响应 `{items, pagination}`，`pageSize` 上限 100；**query 依赖模型必须是端点唯一的 query 字段**——FastAPI 只在 `Annotated[Model, Query()]` 是唯一 query 参数时才展开成独立字段，混入裸 query 参数会得到一个要求传整个 JSON 对象的诡异 422
 - **字面量路径必须声明在参数路径之前**（`/questions/approved` 要早于 `/questions/{id}`），否则会被参数路由先吃掉，返回一个误导性的 422 而不是命中真正的处理器
 - 错误响应是 RFC7807 风格（`type`/`title`/`status`/`code`/`detail`/`instance`/`requestId`/`retryable`/`extra`），业务代码只认 `code`
-- 契约占位端点用 `jianti_core.errors.NotImplementedYetError(stage="NN")`，保留真实的 `Depends(require(action))`——鉴权契约从第一天就是活的
+- 契约占位端点用 `jianti_core.errors.NotImplementedYetError(stage="NN")`，保留真实的 `Depends(require(action))`——鉴权契约从第一天就是活的（14 之后没有剩余占位）
+- 新增 `/platform/*` 端点要追加进 `tests/api/test_platform_models.py::_BIZ_BLOCKED_REQUESTS`，并登记进 `tests/api/test_admin_authz_matrix.py` 的 POLICY（新路由缺条目会失败）
 - **不要用 DELETE 携带 JSON body**（旧系统有两处，已改为 POST）
 - 契约变更后跑 `make contract`（仓库根），`make contract-check` 额外做 `git diff --exit-code`
 

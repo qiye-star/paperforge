@@ -55,13 +55,19 @@
 > `print_repository.py`（打印数据装配：按 `variant` 裁剪材料/答案图、题图与材料图批量预签名，600 秒 TTL）；
 > `files_acl.py::sign_document_download_urls` 新增 `expires` 关键字参数供打印复用。
 
+> 14（`docs/rebuild/14` 执行记录）：新增 `audit/`（`SqlAuditRepository`）、`identity/invitations.py`（`InvitationService`）、`auth/casdoor_admin.py`
+> （`CasdoorAdminClient`/`UnconfiguredCasdoorAdmin`/`FakeCasdoorAdmin`，只连 `CASDOOR_ENDPOINT`，失败统一 502 且不带 URL/响应体）、`platform/`（租户与用户仓储、
+> `tenant_guard.py` worker 短路）、`school/members_repository.py`、`bank/{visibility,public_bank,school_bank}.py`（**`visibility.py` 是题目可见性的唯一谓词来源**）、
+> `papers/preset_repository.py`、`teaching/{roster_import,school_report_repository}.py`、`admin/{purge_tenants,seed_paper_presets,health,tag_catalog}.py`；
+> `auth/membership.py` 的 `list_for_user` 过滤停用 / 软删租户。
+
 ## 结构
 
 ```
 src/jianti_adapters/
 ├─ db/         SQLAlchemy 模型、会话、仓储实现
 ├─ storage/    MinIO（真实）与内存（测试替身），实现 StoragePort ——已执行
-├─ admin/      运维命令：repairs.py（04）、seed_demo.py（05）、gc_objects.py（06）、reprice.py（07）
+├─ admin/      运维命令：repairs.py（04）、seed_demo.py（05）、gc_objects.py（06）、reprice.py（07）、purge_tenants.py / seed_paper_presets.py（14）
 ├─ models/     三协议模型网关，实现 ModelPort ——已执行（07）
 ├─ queue/      arq 侧的租约/调度 SQL：lease/maintenance/circuit/events/progress/pool ——已执行（08）
 ├─ ingestion/  识题仓储 + 图片裁剪：repository.py（SqlExtractionRepository，实现

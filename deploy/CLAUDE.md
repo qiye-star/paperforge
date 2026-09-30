@@ -111,7 +111,8 @@ diff <(grep -oE '^[A-Z][A-Z0-9_]*' deploy/.env.example | sort -u) \
 后端建号（邀请教师、名册带账号导入）与停用同步 `isForbidden` 要调 Casdoor 管理 API。
 在你自己的 Casdoor 里**另建一个应用**（不要复用四个登录应用），赋予管理 `jianti-biz`
 组织用户的权限（admin API），把它的 Client ID / Secret 填进这两个变量。两者留空 =
-未配置，相关接口返回 503 `casdoor_admin_unavailable`，**不会静默降级**。后端只连
+未配置，相关接口返回 503 `casdoor_admin_unavailable`，**不会静默降级**（依赖它的功能：新租户初始管理员、邀请教师、名册「带账号」导入、用户停用同步 `isForbidden`）。
+具体权限项与 API 语义以你 Casdoor 版本为准，**尚未对真实实例验证**（见 `docs/rebuild/14` 执行记录）。后端只连
 `CASDOOR_ENDPOINT`（不接受任何用户提供的地址）。密钥按 Casdoor 约定放在请求 query
 里，所以 `jianti_core.logging` 对 `httpx`/`httpcore` 日志与 JSON 日志都做了
 `clientSecret=…` 脱敏；排障时也不要把带 query 的请求 URL 贴出去。
@@ -155,6 +156,9 @@ cd deploy
 docker compose up -d --build
 docker compose ps                       # redis / api / worker / web 全部 healthy
 docker compose logs -f api
+docker compose run --rm api alembic upgrade head                 # 迁移（阶段 14 起到 0021）
+docker compose run --rm api jianti-admin seed-paper-presets       # 迁移后跑一次：组卷预设 v1 播种（幂等）
+docker compose run --rm api jianti-admin purge-tenants            # 软删除满 90 天的租户：默认只演练；确认后加 --apply --yes，再跑 gc-objects
 set -a && source .env && set +a && ./scripts/healthcheck.sh   # 自动跑一遍验收清单里能自动化的部分
 ./scripts/reset-data.sh                 # 清空 jianti 应用数据（开发用，需输入 RESET 确认）
 ```

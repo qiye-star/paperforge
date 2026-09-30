@@ -16,12 +16,16 @@
 > `classify_document`（学科判定 + 标签分类，计量用途 `tagging`），失败只记日志不影响识题结果（租约丢失/取消照常上抛）；
 > `admin_cli.py` 新增 `seed-tag-catalog`。
 
+> 14（`docs/rebuild/14` 执行记录）：`admin_cli.py` 新增 `purge-tenants`（软删除满 90 天的租户，默认演练，`--apply` 必须配 `--yes`）与 `seed-paper-presets`（组卷预设 v1 播种）；
+> `extract_document`、`grade_submission` 在领租约之前调用 `jianti_adapters.platform.tenant_guard`，租户停用 / 软删时直接返回 `"tenant_disabled"`（不领租约、不调模型、任务行留在队列）。
+
 ## 结构
 
 ```
 src/jianti_worker/
 ├─ admin_cli.py  jianti-admin 入口：repair（04）/seed-demo（05）/gc-objects（06）/
-│                reprice（07）四个子命令，实现体都在 jianti_adapters.admin.*
+│                reprice（07）等子命令（另有 seed-tag-catalog、backfill-*、purge-tenants、
+│                seed-paper-presets），实现体都在 jianti_adapters.admin.*
 ├─ settings.py   arq WorkerSettings：把下面三个模块的产出装配成真实 worker 进程（08）
 ├─ lifecycle.py  on_startup / on_job_start / on_job_end / on_shutdown（08）——
 │                on_shutdown 是优雅退出主动释放租约的落点

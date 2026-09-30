@@ -14,8 +14,8 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 类，覆盖旧系统 14 条错误码对照表全部）、`RequestContextMiddleware`（request id/access
 > log/500 兜底）、统一分页 `{items,pagination}`（`jianti_api/pagination.py`）、
 > 3 个真实端点 + 契约占位（`jianti_core.errors.NotImplementedYetError`；随后各阶段陆续实现，
-> 目前仅剩 `POST /platform/model-profiles/{id}/reprice` 与 `GET /platform/usage` 两个，待 14 阶段 B 任务落地，
-> `grep -rn NotImplementedYetError` 是完整 TODO 清单）、`make contract`/`contract-check`
+> 14 阶段已全部落地，现在没有剩余占位；
+> 以后新增契约先行端点仍用它，`grep -rn NotImplementedYetError` 是完整 TODO 清单）、`make contract`/`contract-check`
 > 契约管线、存储层全部（`jianti_domains/storage_keys.py` 的 key 语法与穿越防护、
 > `jianti_domains/ports.py::StoragePort`、`jianti_adapters/storage/`
 > 的 `MinioStorage`/`InMemoryStorage`/图片校验、`/files` 预签名端点、对象回收
@@ -28,7 +28,7 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > 三级降级阶梯、假流式回退；`MeteredModel` 计量装饰器；AES-GCM 密钥加密；SSRF 防护；
 > `ScriptedModel` 假实现）+ `jianti_api/routers/{models,usage}.py`（六个租户域端点 +
 > 三个用量端点）+ `/platform/*` 增量（model-profile CRUD、租户配额 upsert，重算/
-> 跨租户用量汇总仍是 14 阶段占位）+ `jianti-admin reprice`（历史用量重算 CLI，`docs/rebuild/07`
+> 跨租户用量汇总已在 14 阶段落地）+ `jianti-admin reprice`（历史用量重算 CLI，`docs/rebuild/07`
 > §4.4/§7）。执行记录见 `docs/rebuild/07` 文末。
 >
 > 08 新增：识题服务层（`jianti_domains/ingestion/`：schema/prompts/stream_parser/
@@ -148,6 +148,33 @@ Python 后端，uv workspace，5 个可独立安装的包。
 > （`mode = assignment_retry` + `assignment_id`），判题 / 错题 / 两轮自判复用自主练习；解锁 = 老师开着 ∧ 已交卷 ∧ 答案已公布
 > （按策略读时计算）；教师端三个只读视图不受公布策略限制。
 
+> **14（2026-09-30，`docs/rebuild/14` 文末执行记录；计划 `docs/plan/14-B端-运营与学校管理-实施计划.md`）**：B 端运营与学校管理，后端为主。
+> - 迁移 `0021`（`tenants.deleted_at`、新表 `invitations`/`audit_logs`/`paper_preset_versions`、`model_profiles.is_default`、
+>   `tag_catalog.parent_id/sort_order/retired_at`、`questions.adopted_from_id`；新表均 `tenant_id NOT NULL` + RESTRICT）。
+> - `Action` 27 → 32（`QUESTION_MODERATE_SCHOOL`/`SCHOOL_REPORT_VIEW`/`TAG_CATALOG_MANAGE`/`PRESET_MANAGE`/`PLATFORM_USER_MANAGE`），矩阵仍 128 格。
+> - 新错误类（`jianti_core/errors.py` 末尾，`test_error_catalog` 有表）：`account_disabled`/`tenant_disabled` 403；`casdoor_admin_unavailable` 503、
+>   `casdoor_admin_failed` 502；`invitation_*` 四个；`cannot_disable_self`、`tenant_name_mismatch`/`tenant_deleted`/`tenant_not_deleted`/
+>   `tenant_restore_window_passed`、`last_school_admin`、`class_teachers_invalid`、`roster_invalid`、`question_not_in_bank`、`tag_in_use`/`tag_name_taken`/
+>   `tag_parent_invalid`、`adopt_asset_missing`、`preset_version_not_draft`/`preset_version_not_published`/`preset_last_published`、`model_profile_disabled`。
+> - 新模块：`jianti_domains/audit.py`（`AuditAction`、`scrub_detail`）、`identity/{ports.py::CasdoorAdminPort,invitations.py}`、`bank/public_bank.py`、
+>   `papers/{preset_definition.py,preset_v1.json}`、`teaching/{roster_csv.py,school_reports.py}`；`jianti_adapters/{audit/,identity/invitations.py,
+>   auth/casdoor_admin.py,platform/,school/,bank/{visibility,public_bank,school_bank}.py,papers/preset_repository.py,teaching/{roster_import,school_report_repository}.py,
+>   admin/{purge_tenants,seed_paper_presets,health,tag_catalog}.py}`；`jianti_api/audit.py::audit()` + 一任务一个的 `routers/{platform_*,school_*,roster_import,
+>   question_visibility,paper_presets}.py`（`/platform/*` 挂 `require_ops`，`/school/*` 走 `require(Action.*)`），schema 各在 `jianti_api/*_schemas.py`。
+>   **不再有契约占位端点**（`NotImplementedYetError` 类保留供以后契约先行用）。
+> - **可见性谓词是单点**：`jianti_adapters/bank/visibility.py::question_visible_condition(tenant_id, user_id)` = 自己创建 ∪ 同租户 `school` ∪ 平台 `public`；
+>   题库 / 组卷 / 打印 / 作业快照 / 练习池 / `files_acl` / `bucket_for` / 按题 id 的端点都走它，新增读取题目的查询不要自己写租户谓词。已进卷 / 作业的题只看
+>   `tenant ∈ {本租户, 平台}`（R5，下架不影响旧卷）。
+> - 公共题 = 采纳时复制到平台租户（`bank/public_bank.py::adopt_question`，`adopted_from_id` 反查与幂等）；租户侧按 `question_id` 引用；没有删除端点。
+> - 停用强制：`membership.list_for_user` 过滤 `tenants.status/deleted_at`，`current_user` 查 `users.status`，worker 入口 `platform/tenant_guard.py` 短路。
+> - Casdoor 管理 API：`Settings.casdoor_mgmt_client_id/secret`（`CASDOOR_MGMT_CLIENT_ID/SECRET`，可空；`deps.get_casdoor_admin()` 缺凭据返回 503 桩，测试用
+>   `FakeCasdoorAdmin` + `dependency_overrides`）；`jianti_core.logging` 对 `httpx`/`httpcore` 与 JSON 日志脱敏 `clientSecret=…`。
+> - 新依赖 `python-multipart`（名册导入）；新 CLI `jianti-admin purge-tenants`（默认演练）、`jianti-admin seed-paper-presets`。
+> - `/healthz` 只返回 `{"status":"ok"}`；`GET /platform/health` 聚合 DB/Redis/MinIO/队列/磁盘/模型。
+> - 测试：`tests/api/test_admin_authz_matrix.py` 从 `ALL_ROUTERS` 遍历全部新增端点 × 各角色（新路由缺 POLICY 条目会失败）；新增 `/platform/*` 端点仍要追加进
+>   `test_platform_models.py::_BIZ_BLOCKED_REQUESTS`。宿主 `jianti_test` 已升到 `0021`，停在旧 head 的并行分支需先 `alembic downgrade 0020`。
+> - 已知问题与未验证项（Casdoor 管理 API 语义、真实栈验收）见 `docs/rebuild/14` 执行记录。
+
 ## 依赖方向（由工具强制，不靠自觉）
 
 ```
@@ -191,6 +218,8 @@ uv run jianti-admin backfill-creator --tenant-id <id> --user-id <id>   # 补记�
 uv run jianti-admin backfill-fingerprints --tenant-id <id>             # 补逐页文字指纹（docs/rebuild/10f §三，默认 dry-run）
 uv run jianti-admin backfill-merge --tenant-id <id>                    # 补题目指纹、建合并组（docs/rebuild/10f §四，默认演练）
 uv run jianti-admin backfill-merge --tenant-id <id> --rebuild          # 题目指纹版本升级后重建合并组（保留拆开标记与指定的主版本）
+uv run jianti-admin seed-paper-presets                                 # 组卷预设 v1 播种（14 D3，幂等，迁移后跑一次）
+uv run jianti-admin purge-tenants                                      # 软删除满 90 天的租户演练清单（14 B1；--apply --yes 才真删）
 uv run uvicorn jianti_api.main:app --reload --port 8000
 uv run arq jianti_worker.settings.WorkerSettings
 ```
@@ -252,3 +281,4 @@ uv run alembic upgrade head
 | API 契约、错误模型、存储 | `docs/rebuild/06` |
 | 模型网关与计量 | `docs/rebuild/07` |
 | 异步任务与识题管道 | `docs/rebuild/08` |
+| B 端运营与学校管理（审计、邀请、可见性、公共题库、预设版本） | `docs/rebuild/14`（执行记录）、`docs/plan/14-B端-运营与学校管理-实施计划.md` |

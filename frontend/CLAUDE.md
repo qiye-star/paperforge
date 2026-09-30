@@ -6,7 +6,7 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > 前端骨架与设计系统（docs/rebuild/09）已执行。** 三个 app 都接好了登录壳
 > （`<RequireAuth>`/admin 自己的 `<AdminGate>` + 双入口 `<LoginChoice>`）、共享
 > `<AppShell>`/`<AccountMenu>`（`@jianti/ui`）、通用 `http.ts`/`errors.ts`/查询层
-> （`@jianti/api-client`）。业务页面仍是 `PlaceholderPage` 占位，实施见 10~14 阶段文档；
+> （`@jianti/api-client`）。业务页面在 09 当时是 `PlaceholderPage` 占位，10~14 阶段已逐步落地（截至 14 三个 app 均无占位页，见下面各阶段段落）；
 > 具体范围收窄与已知缺口见 `docs/rebuild/09-前端骨架与设计系统.md`（teacherMode 写路径、
 > 学段/学科服务端化都留给 10 阶段——后端契约要么还没实现要么压根没有对应字段）。
 > 三个 `vite.config.ts` 的 `base` 已按 03 阶段的 Nginx 路由表配好，见下表。
@@ -92,6 +92,17 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > （`src/nav.ts`）、`AdminGate` 依次恢复 `admin`/`admin-ops` 会话、角色门 + 路由级守卫、全部页面 lazy 占位、vitest 测试基建；
 > `@jianti/ui` 新增通用 `DataTable`/`Pager`（`styles/components/data-table.css`）；`@jianti/api-client` 的 `useShellSession`
 > 增加 `{ tenantSettings: false }` 选项（运营会话跳过租户设置请求）。
+
+> **14（2026-09-30，`docs/rebuild/14` 文末执行记录）**：`apps/admin` 15 个页面全部落地（运营 / 校管两套菜单，路由表见 `apps/admin/CLAUDE.md`），不再有占位页。
+> `@jianti/ui` 新增通用 `DataTable`/`Pager`（所有列表页）与从教师端提升的 `src/model/{PriceFields,ProviderAvatar,TemplatePicker,ModelPicker,providerLogos}`
+> （`@lobehub/icons-static-svg` 依赖随之从 teacher 挪到 ui；ui 用结构类型，不 import api-client）；`@jianti/domain` 新增 `model/{price,discoveryWarnings}.ts`
+> 与 `paper/paper-preset-resolve.ts`（`resolvePreset`/`latestPublishedVersion`/`newPaperSettingsFor`：优先 DB 定义、失败回落内置 v1）。
+> `@jianti/api-client` 新增 `queries/` 模块：`platformTenants`/`platformUsers`/`platformModels`/`platformBilling`/`platformHealth`/`platformPublicBank`/
+> `platformPaperPresets`/`tagCatalog`/`audit`/`schoolMembers`/`schoolOverview`/`schoolBank`/`schoolReports`/`schoolClassTeachers`/`rosterImport`/`paperPresets`/
+> `questionVisibility`（对应 `qk.*`）；一次性初始密码相关的 mutation 一律 `gcTime: 0`，见 `apps/admin/CLAUDE.md`「一次性初始密码」。教师端：题库页
+> 「全部/我的/校本/公共」范围切换（`SearchBar` 可选 `scope`）、批量「共享到校本库 / 取消共享」、`OriginBadge` 徽标、组卷 / 打印按试卷记录的预设版本渲染
+> （`usePaperPresets` 失败立刻回落 v1，不阻断组卷）。`apps/admin/vitest.config.ts` 设 `testTimeout: 20000`。
+> 生成类型缺字段时先 `make contract`（如后端新增 `isDefault` 会让教师端两处模型配置夹具 `tsc` 报错）。
 
 ## 结构与端口
 
