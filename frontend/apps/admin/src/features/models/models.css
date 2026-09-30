@@ -1,0 +1,73 @@
+/* ============================================================
+   运营端模型池（docs/plan/14 Wave B · B3）——只新增类，只引用令牌。
+   卡片、编辑器、价格框沿用 @jianti/ui 的 .model-* / .price-* / .security-note。
+   ============================================================ */
+
+.model-pool-page { max-width: 1380px; padding-top: 29px; }
+.pool-notice { margin: -9px 0 18px; }
+.pool-section { margin-top: 24px; }
+.pool-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pool-list-error { display: grid; justify-items: center; gap: 8px; }
+.pool-list-error p { margin: 0; }
+
+/* ---- 卡片 ---- */
+.pool-card.disabled { background: var(--surface-2); }
+.pool-card.disabled .model-profile-copy strong,
+.pool-card.disabled .model-profile-copy p { color: var(--text-3); }
+.pool-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.pool-card-main { min-width: 0; display: flex; align-items: flex-start; gap: 11px; }
+.pool-default-pill { padding: 2px 7px; font-size: 12px; }
+.pool-card-facts { display: flex; flex-wrap: wrap; gap: 5px 13px; margin: 10px 0 0; color: var(--text-2); font-size: 12px; }
+.pool-card-facts .yes { color: var(--green-dark); font-weight: 600; }
+.pool-card-facts .no { color: var(--notice); font-weight: 600; }
+.pool-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.model-profile-footer { flex-wrap: wrap; }
+.pool-test-state { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; }
+
+/* 启用 / 停用开关 */
+.pool-switch {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; padding: 3px 9px 3px 4px;
+  border: 1px solid var(--line); border-radius: 99px; background: var(--surface); color: var(--text-2);
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.pool-switch:disabled { opacity: .55; cursor: default; }
+.pool-switch-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--line-strong); transition: background .15s ease; }
+.pool-switch[aria-checked="true"] { border-color: var(--primary-line); background: var(--primary-soft); color: var(--primary-hover); }
+.pool-switch[aria-checked="true"] .pool-switch-knob { background: var(--primary); }
+.pool-switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* 卡片内反馈：失败一律琥珀，不用朱红（朱红只留给需要人处理的事） */
+.pool-feedback { display: flex; align-items: flex-start; gap: 6px; margin: 9px 0 0; padding: 7px 9px; border-radius: var(--radius); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.pool-feedback.ok { background: var(--bg); color: var(--primary-hover); }
+.pool-feedback.attention-soft { background: var(--notice-soft); color: var(--notice); }
+
+/* ---- 重算历史用量 ---- */
+.reprice-body { display: grid; gap: 12px; }
+.reprice-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.reprice-range label { display: grid; gap: 5px; }
+.reprice-range label > span { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.reprice-range input {
+  width: 100%; min-width: 0; height: 38px; border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 0 10px; background: var(--surface); color: var(--text); font-size: 12px;
+}
+.reprice-range input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); outline: none; }
+.reprice-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.reprice-summary > div { padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-2); }
+.reprice-summary dt { color: var(--text-3); font-size: 12px; }
+.reprice-summary dd { margin: 4px 0 0; color: var(--text); font-size: 14px; font-weight: 600; }
+.reprice-notice {
+  display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid var(--notice-line);
+  border-radius: var(--radius-card); background: var(--notice-soft); color: var(--notice); font-size: 12px; line-height: 1.55;
+}
+.reprice-notice strong { font-size: 12px; font-weight: 600; }
+.reprice-notice p { margin: 3px 0 0; }
+.reprice-done { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--primary-hover); font-size: 12px; }
+.reprice-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 900px) {
+  .pool-list { grid-template-columns: 1fr; }
+  .reprice-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+  .reprice-range { grid-template-columns: 1fr; }
+}

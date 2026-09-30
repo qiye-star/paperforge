@@ -3,8 +3,10 @@
  * （docs/rebuild/10c §2.2）。当前值与所选模型的参考价不一致时，在框下给出「参考价 ¥x」与
  * 「使用参考价」——编辑已有配置时选了新模型，**只提示不覆盖**。
  */
-import { formatPriceNumber, parsePriceInput } from "../shared/format";
-import { PRICE_FIELDS, type EditorErrors, type PriceField, type PriceMap } from "./editorState";
+import { formatPriceNumber, parsePriceInput, PRICE_FIELDS, type PriceField, type PriceMap } from "@jianti/domain";
+
+/** 字段名 → 错误文案；只认四个价格字段，其余键（如 displayName）忽略。 */
+export type PriceFieldErrors = Partial<Record<string, string>>;
 
 const LABELS: Readonly<Record<PriceField, { label: string; placeholder: string }>> = {
   inputPricePerMillion: { label: "输入", placeholder: "选填" },
@@ -15,7 +17,7 @@ const LABELS: Readonly<Record<PriceField, { label: string; placeholder: string }
 
 interface PriceFieldsProps {
   values: PriceMap<string>;
-  errors: EditorErrors;
+  errors: PriceFieldErrors;
   referencePrices: PriceMap<number | null> | null;
   usdToCnyRate: number | null;
   onChange: (field: PriceField, value: string) => void;

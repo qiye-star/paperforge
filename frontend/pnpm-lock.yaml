@@ -157,9 +157,6 @@ importers:
       '@jianti/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@lobehub/icons-static-svg':
-        specifier: 1.95.1
-        version: 1.95.1
       '@tanstack/react-query':
         specifier: ^5.62.7
         version: 5.103.2(react@19.3.0)
@@ -268,6 +265,9 @@ importers:
       '@jianti/domain':
         specifier: workspace:*
         version: link:../domain
+      '@lobehub/icons-static-svg':
+        specifier: 1.95.1
+        version: 1.95.1
       katex:
         specifier: ^0.16.11
         version: 0.16.47

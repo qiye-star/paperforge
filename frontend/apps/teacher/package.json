@@ -14,7 +14,6 @@
     "@jianti/api-client": "workspace:*",
     "@jianti/domain": "workspace:*",
     "@jianti/ui": "workspace:*",
-    "@lobehub/icons-static-svg": "1.95.1",
     "@tanstack/react-query": "^5.62.7",
     "lucide-react": "^0.468.0",
     "motion": "^13.4.4",

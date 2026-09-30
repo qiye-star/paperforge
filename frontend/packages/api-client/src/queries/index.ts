@@ -66,3 +66,5 @@ export * from "./platformTenants";
 export * from "./platformUsers";
 // docs/plan/14 Wave B（FB3）：运营配额与账单。
 export * from "./platformBilling";
+// 14-FB2：运营端模型池。
+export * from "./platformModels";

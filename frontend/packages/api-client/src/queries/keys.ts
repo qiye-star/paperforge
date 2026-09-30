@@ -98,4 +98,7 @@ export const qk = {
   platformQuotaList: (query: Record<string, unknown>) => ["platform", "quotas", "list", query] as const,
   platformUsage: (month: string, tenantId?: string) => ["platform", "usage", month, tenantId ?? null] as const,
   platformTenantOptions: () => ["platform", "tenant-options"] as const,
+  // 14-FB2：运营端模型池（/platform/model-profiles、/platform/models/presets）。API Key 永不进 key。
+  platformModelProfiles: () => ["platform", "model-profiles"] as const,
+  platformModelPresets: () => ["platform", "model-presets"] as const,
 } as const;
