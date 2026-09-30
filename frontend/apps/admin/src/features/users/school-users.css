@@ -1,0 +1,16 @@
+/*
+ * 校管教师管理（14 Wave C / FC1）。只引用令牌，字号 >= 12px，字重 <= 600，无渐变；
+ * 停用 / 过期用琥珀或灰，不用红（红圈只表示需要人处理）。
+ */
+.users-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+.users-tabs { display: flex; align-items: center; gap: 12px; }
+.member-classes { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.member-classes li { padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 12px; }
+.users-row-muted { color: var(--placeholder); }
+.invite-form { display: grid; gap: 12px; }
+.invite-form .field, .invite-dialog .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
+.invite-lead { margin: 0 0 10px; font-size: 14px; line-height: 1.7; color: var(--text); }
+.invite-once-note { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.6; }
+.invite-secret-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 8px; }
+.invite-secret-label { color: var(--text-3); font-size: 13px; }
+.invite-secret-value { min-width: 0; padding: 6px 8px; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font-family: var(--font-mono); font-size: 13px; user-select: all; }

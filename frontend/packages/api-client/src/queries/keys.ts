@@ -101,4 +101,10 @@ export const qk = {
   // 14-FB2：运营端模型池（/platform/model-profiles、/platform/models/presets）。API Key 永不进 key。
   platformModelProfiles: () => ["platform", "model-profiles"] as const,
   platformModelPresets: () => ["platform", "model-presets"] as const,
+  // 14 Wave C（FC1）：校管教师管理、审计、概览。["school","members"]、["school","invitations"] 是写操作的失效前缀。
+  schoolMembers: (query: Record<string, unknown>) => ["school", "members", "list", query] as const,
+  schoolInvitations: (query: Record<string, unknown>) => ["school", "invitations", "list", query] as const,
+  platformAuditLogs: (query: Record<string, unknown>) => ["platform", "audit-logs", query] as const,
+  schoolAuditLogs: (query: Record<string, unknown>) => ["school", "audit-logs", query] as const,
+  schoolOverview: (query: Record<string, unknown>) => ["school", "overview", query] as const,
 } as const;

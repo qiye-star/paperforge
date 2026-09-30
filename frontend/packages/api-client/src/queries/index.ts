@@ -68,3 +68,7 @@ export * from "./platformUsers";
 export * from "./platformBilling";
 // 14-FB2：运营端模型池。
 export * from "./platformModels";
+// 14 Wave C（FC1）：校管教师管理、审计日志、校管概览。
+export * from "./schoolMembers";
+export * from "./audit";
+export * from "./schoolOverview";

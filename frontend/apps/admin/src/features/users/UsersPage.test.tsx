@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   usePlatformTenants: vi.fn(),
   useDisablePlatformUser: vi.fn(),
   useEnablePlatformUser: vi.fn(),
+  useSchoolMembers: vi.fn(),
+  useSchoolInvitations: vi.fn(),
   audience: { current: "ops" as "ops" | "school" | null },
 }));
 
@@ -22,6 +24,12 @@ vi.mock("@jianti/api-client", async (importOriginal) => {
     usePlatformTenants: h.usePlatformTenants,
     useDisablePlatformUser: h.useDisablePlatformUser,
     useEnablePlatformUser: h.useEnablePlatformUser,
+    useSchoolMembers: h.useSchoolMembers,
+    useSchoolInvitations: h.useSchoolInvitations,
+    useCreateSchoolInvitation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useDisableSchoolMember: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useEnableSchoolMember: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useRevokeSchoolInvitation: () => ({ mutateAsync: vi.fn(), isPending: false }),
   };
 });
 vi.mock("../../audience", () => ({ useAudience: () => h.audience.current }));
@@ -74,6 +82,9 @@ beforeEach(() => {
     data: { items: [{ id: "t-1", name: "实验中学" }], pagination: { page: 1, pageSize: 100, total: 1, pageCount: 1 } },
   });
   listOf([user({})]);
+  const emptySchoolList = { data: { items: [], pagination: { page: 1, pageSize: 20, total: 0, pageCount: 0 } }, isPending: false, isError: false, isPlaceholderData: false, refetch: vi.fn() };
+  h.useSchoolMembers.mockReturnValue(emptySchoolList);
+  h.useSchoolInvitations.mockReturnValue(emptySchoolList);
 });
 
 afterEach(async () => {
@@ -83,7 +94,7 @@ afterEach(async () => {
 });
 
 describe("UsersPage", () => {
-  it("renders the ops view for ops and the school placeholder branch for school admins", async () => {
+  it("renders the ops view for ops and the school teacher-management branch for school admins", async () => {
     await mounted.render(<UsersPage />);
     expect(mounted.container.textContent).toContain("李老师");
     expect(h.usePlatformUsers).toHaveBeenCalled();
@@ -93,6 +104,7 @@ describe("UsersPage", () => {
     await mounted.render(<UsersPage />);
     expect(mounted.container.textContent).not.toContain("李老师");
     expect(h.usePlatformUsers).not.toHaveBeenCalled();
+    expect(h.useSchoolMembers).toHaveBeenCalled();
   });
 
   it("wires q / tenant / pool / status filters into the query", async () => {
