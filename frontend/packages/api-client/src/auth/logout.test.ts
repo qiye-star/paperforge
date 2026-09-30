@@ -35,15 +35,31 @@ describe("退出登录", () => {
     __resetSessionForTests();
   });
 
-  it("登出请求带上当前 access token 作为 idTokenHint，再跳到后端给的 Casdoor 登出地址", async () => {
-    setSession("student", { accessToken: "tok-1", expiresIn: 3600, user: USER, tenants: [] });
-    fetchMock.mockResolvedValue(json({ logoutUrl: "https://casdoor.example/api/logout?id_token_hint=tok-1" }));
+  it("登出前先刷新一次，用刚签发的 access token 作 idTokenHint（内存里的旧令牌可能已不在 Casdoor 令牌表里）", async () => {
+    setSession("student", { accessToken: "tok-old", expiresIn: 3600, user: USER, tenants: [] });
+    fetchMock
+      .mockResolvedValueOnce(json({ accessToken: "tok-fresh", expiresIn: 3600 }))
+      .mockResolvedValueOnce(json({ logoutUrl: "https://casdoor.example/api/logout?id_token_hint=tok-fresh" }));
 
     await logout("student", "/");
 
-    const body = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body));
-    expect(body).toEqual({ app: "student", returnTo: "/", idTokenHint: "tok-1" });
-    expect(assign).toHaveBeenCalledWith("https://casdoor.example/api/logout?id_token_hint=tok-1");
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("/auth/refresh");
+    const body = JSON.parse(String(fetchMock.mock.calls[1]![1]!.body));
+    expect(body).toEqual({ app: "student", returnTo: "/", idTokenHint: "tok-fresh" });
+    expect(assign).toHaveBeenCalledWith("https://casdoor.example/api/logout?id_token_hint=tok-fresh");
+  });
+
+  it("刷新失败（cookie 已失效）→ 不带 hint，后端不给登出地址，只清本地会话回本站，不去 Casdoor", async () => {
+    setSession("student", { accessToken: "tok-old", expiresIn: 3600, user: USER, tenants: [] });
+    fetchMock
+      .mockResolvedValueOnce(json({ code: "unauthenticated" }, 401))
+      .mockResolvedValueOnce(json({ logoutUrl: null }));
+
+    await logout("student", "/");
+
+    const body = JSON.parse(String(fetchMock.mock.calls[1]![1]!.body));
+    expect(body).toEqual({ app: "student", returnTo: "/" });
+    expect(assign).toHaveBeenCalledWith("/");
   });
 
   it("后端不给登出地址（没有 token）就回本站，不去 Casdoor", async () => {
