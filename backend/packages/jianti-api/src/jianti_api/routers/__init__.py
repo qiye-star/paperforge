@@ -89,9 +89,11 @@ from jianti_api.routers import (
     paper_templates,
     papers,
     platform,
+    platform_audit,
     question_folders,
     questions,
     queue,
+    school_audit,
     student,
     student_learning,
     submissions,
@@ -105,6 +107,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     health.router,
     auth.router,
     platform.router,
+    platform_audit.router,
     questions.router,
     # 10 阶段 Task 14B：题目标签的两个端点——``GET /tags``（租户词表）与
     # ``PUT /questions/{id}/tags``（按名 get-or-create 后整集替换）。``/tags`` 不是
@@ -153,6 +156,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     submissions.router,
     # 13 追加需求：评语模板（``/comment-templates``，独立前缀，与其余 router 无冲突）。
     comment_templates.router,
+    # 14 阶段 Task B6：学校审计日志（``/school/audit-logs``，学校管理员专用）。
+    school_audit.router,
 )
 
 __all__ = [
@@ -172,9 +177,11 @@ __all__ = [
     "paper_templates",
     "papers",
     "platform",
+    "platform_audit",
     "question_folders",
     "questions",
     "queue",
+    "school_audit",
     "student",
     "student_learning",
     "submissions",

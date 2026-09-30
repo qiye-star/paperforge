@@ -35,6 +35,7 @@ _BIZ_BLOCKED_REQUESTS: list[tuple[str, str]] = [
     ("GET", f"/platform/tenants/{uuid4()}/quotas"),
     ("PUT", f"/platform/tenants/{uuid4()}/quotas/month"),
     ("GET", "/platform/usage"),
+    ("GET", "/platform/audit-logs"),
 ]
 
 
