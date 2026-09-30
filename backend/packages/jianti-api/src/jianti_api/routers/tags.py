@@ -49,7 +49,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.tags import get_or_create_tags, normalize_tag_names
-from jianti_adapters.bank.visibility import get_visible_question
+from jianti_adapters.bank.visibility import created_by_condition
 from jianti_adapters.db.enums import TagSource
 from jianti_adapters.db.models.bank import Question, QuestionTag, QuestionTagSuggestion, Tag
 from jianti_api.deps import get_session, require
@@ -69,17 +69,21 @@ _MAX_REPLACE_ATTEMPTS: Final[int] = 3
 
 
 async def _writable_question(session: AsyncSession, ctx: TenantContext, question_id: UUID) -> Question | None:
-    """题目的租户作用域读取 + 可见性（A5b）：同校别的老师的私人题与「不存在」同响应；平台题不可编辑。
+    """改标签 / 采纳或忽略建议取题：本租户 + 调用方是**有效创建者**（终审 I2，与 ``questions.py`` 同口径）。
 
+    同校共享（``school``）的题对非创建者只读，与别的老师的私人题一样「不存在」（404）；平台题不可编辑。
     各模块自带一个小函数，而不是 import ``questions.py`` 的下划线私有名（``documents.py`` 只 import
     ``questions.py`` 的公开名，这条边界保持不变）。
     """
-    question = await get_visible_question(
-        session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, question_id=question_id
-    )
-    if question is None or question.tenant_id != ctx.tenant_id:
-        return None
-    return question
+    return (
+        await session.execute(
+            select(Question).where(
+                Question.id == question_id,
+                Question.tenant_id == ctx.tenant_id,
+                created_by_condition(ctx.user_id),
+            )
+        )
+    ).scalar_one_or_none()
 
 
 class QuestionTagsUpdateRequest(CamelModel):

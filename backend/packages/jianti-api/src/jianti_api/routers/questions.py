@@ -39,6 +39,7 @@ from jianti_adapters.bank.question_groups import (
 )
 from jianti_adapters.bank.search_repository import cards_for_ids, list_cards
 from jianti_adapters.bank.visibility import (
+    created_by_condition,
     get_visible_question,
     question_visible_condition,
     visible_card_condition,
@@ -162,17 +163,35 @@ class _QuestionRepository(TenantRepository[Question]):
     model = Question
 
 
-async def _writable_question(session: AsyncSession, ctx: TenantContext, question_id: UUID) -> Question | None:
-    """编辑 / 题图 / 合并 / 重识别等**写**路径取题：本租户 + 对调用方可见（A5b）。
-
-    同校别的老师的私人题与「不存在」同响应（调用方翻成 404）；平台公共题不属于本租户，不能就地编辑。
-    """
+async def _readable_own_tenant_question(
+    session: AsyncSession, ctx: TenantContext, question_id: UUID
+) -> Question | None:
+    """本租户 + 对调用方可见（A5b）的题：只读的附属列表（题图列表）用。平台公共题不在此列（M3，已知问题）。"""
     question = await get_visible_question(
         session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, question_id=question_id
     )
     if question is None or question.tenant_id != ctx.tenant_id:
         return None
     return question
+
+
+async def _writable_question(session: AsyncSession, ctx: TenantContext, question_id: UUID) -> Question | None:
+    """编辑 / 题图 / 合并 / 重识别 / 标签等**写**路径取题：本租户 + 调用方是**有效创建者**（终审 I2）。
+
+    共享到校本库（``school``）只是让同校老师**看到**、能组卷，不是把编辑权交出去——同校别的老师改题干、
+    改状态、换图、拆组都与「不存在」同响应（调用方翻成 404）。学校的管理手段只有下架端点（C3）。平台公共题
+    不属于本租户，不能就地编辑。有效创建者 = ``COALESCE(questions.created_by, documents.created_by)``
+    （``created_by_condition``）。
+    """
+    return (
+        await session.execute(
+            select(Question).where(
+                Question.id == question_id,
+                Question.tenant_id == ctx.tenant_id,
+                created_by_condition(ctx.user_id),
+            )
+        )
+    ).scalar_one_or_none()
 
 
 _SORT_COLUMNS: dict[str, InstrumentedAttribute[Any]] = {
@@ -182,6 +201,23 @@ _SORT_COLUMNS: dict[str, InstrumentedAttribute[Any]] = {
     "id": Question.id,
 }
 _SORT_ALLOWED = frozenset(_SORT_COLUMNS) - {"id"}  # id 由 parse_sort 自动追加，不需要放进白名单
+
+
+async def _own_created_ids(session: AsyncSession, ctx: TenantContext, ids: Sequence[UUID]) -> frozenset[UUID]:
+    """``ids`` 里本租户、调用方是有效创建者的题（终审 I2：批量移动只动自己的题，别人的按「不存在」处理）。"""
+    if not ids:
+        return frozenset()
+    return frozenset(
+        (
+            await session.execute(
+                select(Question.id).where(
+                    Question.tenant_id == ctx.tenant_id,
+                    Question.id.in_(list(ids)),
+                    created_by_condition(ctx.user_id),
+                )
+            )
+        ).scalars()
+    )
 
 
 async def _visible_own_tenant_ids(
@@ -344,14 +380,15 @@ async def move_questions_to_folder(
             raise NotFoundError("目标文件夹不存在")
 
     unique_ids = list(dict.fromkeys(payload.ids))
-    found_ids = await _visible_own_tenant_ids(session, ctx, unique_ids)
+    # 终审 I2：文件夹是题目上的一列、全校共用，挪别人的题（哪怕是共享到校本的）就是改别人的题。
+    found_ids = await _own_created_ids(session, ctx, unique_ids)
     if len(found_ids) != len(unique_ids):
         raise NotFoundError("部分题目不存在或不属于当前教师")
 
     expanded = await expand_to_groups(session, tenant_id=ctx.tenant_id, ids=unique_ids)
 
-    # 合并组按租户建、不分上传者：整组展开时只动对调用方可见的成员，别的老师的私人成员不被牵连（A5b）。
-    movable = await _visible_own_tenant_ids(session, ctx, list(expanded.question_ids))
+    # 合并组按租户建、不分上传者：整组展开时只动调用方自己创建的成员，别的老师的成员不被牵连（A5b / I2）。
+    movable = await _own_created_ids(session, ctx, list(expanded.question_ids))
     await session.execute(
         update(Question)
         .where(Question.tenant_id == ctx.tenant_id, Question.id.in_(movable))
@@ -1016,7 +1053,8 @@ async def batch_update_questions(
                 select(Question).where(
                     Question.tenant_id == ctx.tenant_id,
                     Question.id.in_(question_ids),
-                    question_visible_condition(ctx.tenant_id, ctx.user_id),
+                    # 终审 I2：只改自己创建的题；同校共享题对非创建者与「不存在」同响应。
+                    created_by_condition(ctx.user_id),
                 )
             )
         )
@@ -1401,7 +1439,7 @@ async def list_question_assets(
     哈希（``docs/rebuild/11``）都依赖这个顺序。这里返回的是**未分页的完整列表**：一道题的
     资产个数是个位数，分页只会让前端多一次拼装。
     """
-    question = await _writable_question(session, ctx, question_id)
+    question = await _readable_own_tenant_question(session, ctx, question_id)
     if question is None:
         raise NotFoundError()
     assets = list(
@@ -1622,7 +1660,11 @@ async def delete_question_asset(
     就在下一次 ``jianti-admin gc-objects`` 时按 24 小时宽限期被回收。同步删有两条具体的
     坏处：一次 HTTP 请求被追加一次可能超时/失败的存储往返（还要决定"行删了、对象删失败"
     怎么办），以及一旦删错了行，对象已经不可能恢复——而拖延回收只是多占一天存储。
+
+    终审 I2：与改图 / 加图同一道门——只有题目的有效创建者能删，别人（含同校共享题）一律 404。
     """
+    if await _writable_question(session, ctx, question_id) is None:
+        raise NotFoundError()
     asset = await _load_question_asset(session, ctx, question_id=question_id, asset_id=asset_id)
     await session.delete(asset)
     # 10e：这张图若是「绑定待绑定图片」建出来的，那张待绑定图片退回 pending——删掉了图，绑定也就不在了，
