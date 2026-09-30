@@ -7,7 +7,7 @@
  * `returnTo` 走的是 `AdminGate` → `LoginChoice` 那条路，本来就是路由相对路径（不带 `/admin`
  * 前缀），不需要再剥 basename——跟 student 那个回调页不一样，见那边的注释对比。
  */
-import { AuthCallbackError, handleAuthCallback, peekPendingAuthApp } from "@jianti/api-client";
+import { AuthCallbackError, handleAuthCallback, LOGOUT_STATE, peekPendingAuthApp } from "@jianti/api-client";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -22,6 +22,14 @@ export function CallbackPage() {
     let cancelled = false;
     const url = new URL(window.location.href);
     const state = url.searchParams.get("state");
+
+    // Casdoor 登出后带着 state=LOGOUT_STATE、没有 code 回到这里（两个池共用同一个回调页，登出时没有
+    // 「待处理的登录」可反查，见下）。这不是登录失败，直接回登录页；本地会话在 logout() 里已经清掉了。
+    if (!url.searchParams.get("code") && state === LOGOUT_STATE) {
+      navigate("/login", { replace: true });
+      return;
+    }
+
     const resolvedApp = state ? peekPendingAuthApp(CANDIDATE_APPS, state) : null;
 
     if (!resolvedApp) {
