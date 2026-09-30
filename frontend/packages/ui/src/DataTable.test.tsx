@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { DataTable, Pager, type DataTableColumn } from "./DataTable";
-import { clickEl, renderWithUi } from "./test-utils";
+import { clickEl, keyOn, renderWithUi } from "./test-utils";
 
 interface Row { id: string; name: string; count: number }
 const columns: DataTableColumn<Row>[] = [
@@ -50,6 +50,43 @@ describe("DataTable", () => {
     expect(wrap.style.maxHeight).toBe("300px");
     await clickEl(view.container.querySelector("tbody tr"));
     expect(onRowClick).toHaveBeenCalledWith(rows[0]);
+    await view.unmount();
+  });
+});
+
+describe("DataTable 可点击行", () => {
+  it("行可聚焦，聚焦时回车 / 空格触发；行内按钮与勾选的点击、按键不触发整行", async () => {
+    const onRowClick = vi.fn();
+    const inner = vi.fn();
+    const withButton: DataTableColumn<Row>[] = [
+      ...columns,
+      { key: "act", header: "操作", render: (row) => <button type="button" data-act={row.id} onClick={inner}>去</button> },
+      { key: "chk", header: "选", render: (row) => <span role="checkbox" aria-checked="false" tabIndex={0} data-chk={row.id} /> },
+    ];
+    const view = await renderWithUi(<DataTable columns={withButton} rows={rows} rowKey={(row) => row.id} label="x" onRowClick={onRowClick} />);
+    const row = view.container.querySelector("tbody tr") as HTMLElement;
+    expect(row.getAttribute("tabindex")).toBe("0");
+
+    await keyOn(row, "Enter");
+    await keyOn(row, " ");
+    expect(onRowClick).toHaveBeenCalledTimes(2);
+    expect(onRowClick).toHaveBeenLastCalledWith(rows[0]);
+
+    onRowClick.mockClear();
+    await clickEl(view.container.querySelector('[data-act="a"]'));
+    await clickEl(view.container.querySelector('[data-chk="a"]'));
+    await keyOn(view.container.querySelector('[data-act="a"]'), "Enter");
+    expect(inner).toHaveBeenCalledTimes(1);
+    expect(onRowClick).not.toHaveBeenCalled();
+
+    await clickEl(view.container.querySelector("tbody tr td"));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    await view.unmount();
+  });
+
+  it("没有 onRowClick 时行不可聚焦", async () => {
+    const view = await renderWithUi(<DataTable columns={columns} rows={rows} rowKey={(row) => row.id} label="x" />);
+    expect(view.container.querySelector("tbody tr")!.hasAttribute("tabindex")).toBe(false);
     await view.unmount();
   });
 });

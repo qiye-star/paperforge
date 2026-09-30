@@ -130,4 +130,7 @@ export const qk = {
   tagCatalogAll: (scope: "platform" | "school") => ["tag-catalog", scope] as const,
   tagCatalog: (scope: "platform" | "school", query: Record<string, unknown>) => ["tag-catalog", scope, query] as const,
   platformPaperPresets: () => ["platform", "paper-presets"] as const,
+  // 14 G1：运营端租户人员与班级关系（挂在租户前缀下，租户状态变更时一并失效）；待采纳池单题详情。
+  platformTenantPeople: (tenantId: string) => ["platform", "tenants", tenantId, "people"] as const,
+  platformSchoolPoolQuestion: (id: string) => ["platform", "public-bank", "pool-detail", id] as const,
 } as const;

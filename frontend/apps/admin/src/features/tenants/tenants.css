@@ -22,19 +22,26 @@
 .tenant-form { display: grid; gap: 12px; }
 .tenant-form .field, .tenant-dialog .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .tenant-created-lead { margin: 0 0 10px; font-size: 14px; line-height: 1.7; color: var(--text); }
-.tenant-once-note { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.6; }
-.tenant-secret-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 8px; }
-.tenant-secret-label { color: var(--text-3); font-size: 13px; }
-.tenant-secret-value { min-width: 0; padding: 6px 8px; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font-family: var(--font-mono); font-size: 13px; user-select: all; }
-.tenant-secret-value.is-secret { letter-spacing: .02em; }
+.tenant-once-note { margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.6; }
 .tenant-delete-copy { margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
 
 /* ---- 详情抽屉 ---- */
-.tenant-detail { display: grid; gap: 16px; padding: 4px 2px; }
+.tenant-detail { display: grid; gap: 18px; padding: 4px 2px 12px; }
 .tenant-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
-.tenant-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tenant-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
 .tenant-stat { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-2); }
 .tenant-stat span { color: var(--text-3); font-size: 12px; }
 .tenant-stat b { color: var(--text); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tenant-stat b.is-unpriced { color: var(--text-3); font-size: 14px; font-weight: 500; }
 .tenant-note { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.6; }
-.tenant-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tenant-detail-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.tenant-section { display: grid; gap: 10px; }
+.tenant-section h3 { margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
+.tenant-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.tenant-section-sub { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.6; }
+.tenant-section-link { color: var(--primary); font-size: 12px; text-decoration: none; }
+.tenant-section-link:hover { text-decoration: underline; }
+.tenant-member { display: grid; gap: 2px; }
+.tenant-member b { color: var(--text); font-size: 13px; font-weight: 600; }
+.tenant-member small { color: var(--text-3); font-size: 12px; }
+.tenant-inline-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); color: var(--text); font-size: 13px; }

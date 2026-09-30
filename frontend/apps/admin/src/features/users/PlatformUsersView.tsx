@@ -15,6 +15,7 @@ import {
 import { ConfirmDialog, DataTable, PageHeader, Pager, SegmentedControl, Select, useToast, type DataTableColumn, type SelectOption } from "@jianti/ui";
 
 import { describeUserError } from "./errorMessages";
+import { ResetPasswordFlow, type ResetPasswordTarget } from "./ResetPasswordFlow";
 import { EMPTY_USER_FILTERS, formatDate, membershipRoleLabel, poolLabel, usersQuery, type PoolFilter, type UserFilters, type UserStatusFilter } from "./usersModel";
 import "./users.css";
 
@@ -35,6 +36,7 @@ export function PlatformUsersView() {
   const [searchText, setSearchText] = useState("");
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<PlatformUser | null>(null);
+  const [resetTarget, setResetTarget] = useState<ResetPasswordTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
@@ -131,21 +133,33 @@ export function PlatformUsersView() {
       header: "操作",
       align: "end",
       nowrap: true,
-      render: (row) =>
-        row.status === "disabled" ? (
-          <button type="button" className="btn btn-small" disabled={busy} onClick={() => void change(row, "enable")}>
-            启用
+      render: (row) => (
+        <span className="user-actions">
+          <button
+            type="button"
+            className="btn btn-small"
+            data-reset-password={row.id}
+            aria-label={`重置「${row.displayName}」的密码`}
+            onClick={() => setResetTarget({ id: row.id, displayName: row.displayName })}
+          >
+            重置密码
           </button>
-        ) : (
-          <button type="button" className="btn btn-small" disabled={busy} onClick={() => setConfirming(row)}>
-            停用
-          </button>
-        ),
+          {row.status === "disabled" ? (
+            <button type="button" className="btn btn-small" disabled={busy} onClick={() => void change(row, "enable")}>
+              启用
+            </button>
+          ) : (
+            <button type="button" className="btn btn-small" disabled={busy} onClick={() => setConfirming(row)}>
+              停用
+            </button>
+          )}
+        </span>
+      ),
     },
   ];
 
   return (
-    <div className="users-page">
+    <div className="page-shell users-page">
       <PageHeader
         title="用户管理"
         icon={<Users size={20} aria-hidden="true" />}
@@ -207,6 +221,8 @@ export function PlatformUsersView() {
           ) : null}
         </>
       )}
+
+      <ResetPasswordFlow target={resetTarget} onClose={() => setResetTarget(null)} />
 
       <ConfirmDialog
         open={confirming !== null}

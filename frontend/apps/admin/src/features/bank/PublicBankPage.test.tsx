@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   useAdoptPublicQuestions: vi.fn(),
   usePublicQuestions: vi.fn(),
   usePublicQuestion: vi.fn(),
+  useSchoolQuestionDetail: vi.fn(),
   useUpdatePublicQuestion: vi.fn(),
   useTakedownPublicQuestion: vi.fn(),
   useRepublishPublicQuestion: vi.fn(),
@@ -123,6 +124,7 @@ beforeEach(() => {
     ],
   });
   h.usePublicQuestion.mockReturnValue({ data: undefined, isPending: false, isError: false, refetch: vi.fn() });
+  h.useSchoolQuestionDetail.mockReturnValue({ data: undefined, isPending: false, isError: false, refetch: vi.fn() });
   poolOf([pool(), pool({ id: "s-2", number: "5", tenantId: "t-2", tenantName: "育才小学", stemPreview: "解方程", type: "answer" }), pool({ id: "s-3", number: "7", stemPreview: "已采纳的一题", adoptedQuestionId: "p-9" })]);
   libraryOf([publicQuestion(), publicQuestion({ id: "p-2", number: "9", stemPreview: "被下架的题", status: "taken_down", paperItemCount: 0, assignmentItemCount: 0 })]);
 });
@@ -300,6 +302,7 @@ describe("PublicBankPage 修正面板", () => {
     ],
     tags: [{ id: "g-1", name: "一次函数", source: "manual" }],
     assets: [],
+    trace: { steps: [], references: { papers: [], assignments: [], totalPapers: 0, totalAssignments: 0 } },
   };
 
   beforeEach(() => {

@@ -17,6 +17,9 @@ const h = vi.hoisted(() => ({
   useEnablePlatformTenant: vi.fn(),
   useSoftDeletePlatformTenant: vi.fn(),
   useRestorePlatformTenant: vi.fn(),
+  usePlatformTenantPeople: vi.fn(),
+  usePlatformAuditLogs: vi.fn(),
+  usePlatformResetPassword: vi.fn(),
 }));
 
 vi.mock("@jianti/api-client", async (importOriginal) => {
@@ -85,6 +88,9 @@ beforeEach(() => {
   h.useEnablePlatformTenant.mockReturnValue(enable);
   h.useSoftDeletePlatformTenant.mockReturnValue(softDelete);
   h.useRestorePlatformTenant.mockReturnValue(restore);
+  h.usePlatformTenantPeople.mockReturnValue({ data: undefined, isPending: true, isError: false, refetch: vi.fn() });
+  h.usePlatformAuditLogs.mockReturnValue({ data: { items: [], pagination: { page: 1, pageSize: 5, total: 0, pageCount: 0 } }, isPending: false, isError: false });
+  h.usePlatformResetPassword.mockReturnValue(mutation());
   listOf([tenant({})]);
 });
 
@@ -118,7 +124,7 @@ describe("TenantsPage create", () => {
     expect(document.body.textContent).toContain("Once-Pass-9");
     expect(create.reset).not.toHaveBeenCalled();
 
-    await clickEl($body("[data-created-close]"));
+    await clickEl($body("[data-secret-ack]"));
     await flushMotion();
     expect(create.reset).toHaveBeenCalled();
     expect(document.body.textContent).not.toContain("Once-Pass-9");
@@ -193,7 +199,7 @@ describe("TenantsPage detail sheet", () => {
 
   it("shows counts, monthly cost and a quotas link", async () => {
     await openDetail();
-    const detail = $body(".tenant-detail");
+    const detail = $body(".tenant-sheet");
     expect(detail?.textContent).toContain("340");
     expect(detail?.textContent).toContain("¥12.50");
     expect(detail?.querySelector('a[href="/quotas?tenantId=t-1"]')).not.toBeNull();
@@ -201,7 +207,7 @@ describe("TenantsPage detail sheet", () => {
 
   it("requires typing the tenant name before soft-deleting, and sends confirmName", async () => {
     await openDetail();
-    await clickEl(buttonByText($body(".tenant-detail")!, "删除…"));
+    await clickEl(buttonByText($body(".tenant-sheet")!, "删除…"));
     await flushMotion();
 
     const confirm = () => $body<HTMLButtonElement>('.tenant-dialog [data-dialog-confirm]');
@@ -220,7 +226,7 @@ describe("TenantsPage detail sheet", () => {
   it("shows tenant_name_mismatch from the server inside the delete dialog", async () => {
     softDelete.mutateAsync.mockRejectedValue(new ApiError("tenant_name_mismatch", 422, "server text", {}));
     await openDetail();
-    await clickEl(buttonByText($body(".tenant-detail")!, "删除…"));
+    await clickEl(buttonByText($body(".tenant-sheet")!, "删除…"));
     await flushMotion();
     await typeValue($body('.tenant-dialog [data-dialog-input]'), "实验中学");
     await clickEl($body('.tenant-dialog [data-dialog-confirm]'));
@@ -231,7 +237,7 @@ describe("TenantsPage detail sheet", () => {
 
   it("asks for confirmation before disabling, and enables without one", async () => {
     await openDetail();
-    await clickEl(buttonByText($body(".tenant-detail")!, "停用"));
+    await clickEl(buttonByText($body(".tenant-sheet")!, "停用"));
     await flushMotion();
     expect(disable.mutateAsync).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("全部用户将无法登录");
@@ -242,7 +248,7 @@ describe("TenantsPage detail sheet", () => {
   it("enables a disabled tenant directly", async () => {
     listOf([tenant({ status: "disabled" })]);
     await openDetail();
-    await clickEl(buttonByText($body(".tenant-detail")!, "启用"));
+    await clickEl(buttonByText($body(".tenant-sheet")!, "启用"));
     expect(enable.mutateAsync).toHaveBeenCalledWith("t-1");
   });
 });

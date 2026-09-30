@@ -12,6 +12,9 @@ const h = vi.hoisted(() => ({
   useSchoolOverview: vi.fn(),
   useSchoolMembers: vi.fn(),
   useQuotaStatus: vi.fn(),
+  usePlatformHealth: vi.fn(),
+  usePlatformQuotas: vi.fn(),
+  useSchoolQuestionPool: vi.fn(),
   audience: { current: "ops" as "ops" | "school" | null },
 }));
 
@@ -24,6 +27,9 @@ vi.mock("@jianti/api-client", async (importOriginal) => {
     useSchoolOverview: h.useSchoolOverview,
     useSchoolMembers: h.useSchoolMembers,
     useQuotaStatus: h.useQuotaStatus,
+    usePlatformHealth: h.usePlatformHealth,
+    usePlatformQuotas: h.usePlatformQuotas,
+    useSchoolQuestionPool: h.useSchoolQuestionPool,
   };
 });
 vi.mock("../../audience", () => ({ useAudience: () => h.audience.current }));
@@ -37,6 +43,9 @@ beforeEach(() => {
   h.useSchoolOverview.mockReturnValue({ isPending: true, isError: false });
   h.useSchoolMembers.mockReturnValue({ isPending: true, isError: false });
   h.useQuotaStatus.mockReturnValue({ isPending: true, isError: false });
+  h.usePlatformHealth.mockReturnValue({ data: { status: "ok" }, isPending: false, isError: false });
+  h.usePlatformQuotas.mockReturnValue({ data: { items: [], pagination: { page: 1, pageSize: 100, total: 0, pageCount: 0 } }, isPending: false, isError: false });
+  h.useSchoolQuestionPool.mockReturnValue({ data: { items: [], pagination: { page: 1, pageSize: 1, total: 0, pageCount: 0 } }, isPending: false, isError: false });
 });
 afterEach(async () => {
   await mounted.unmount();
@@ -57,6 +66,49 @@ describe("OverviewPage", () => {
     );
     const values = [...mounted.container.querySelectorAll(".overview-metric-value")].map((node) => node.textContent);
     expect(values).toEqual(["7", "5", "2", "41"]);
+  });
+
+  it("the ops page carries page-shell and shows nothing to do when health is fine and nothing is blocked or pending", async () => {
+    h.usePlatformTenants.mockReturnValue(page(1));
+    h.usePlatformUsers.mockReturnValue(page(1));
+    await mounted.render(
+      <MemoryRouter>
+        <OverviewPage />
+      </MemoryRouter>,
+    );
+    expect(mounted.container.querySelector(".page-shell.overview-page")).not.toBeNull();
+    expect(mounted.container.querySelector("[data-attention-clear]")?.textContent).toContain("没有需要处理的事项");
+    expect(mounted.container.querySelector("[data-attention-item]")).toBeNull();
+  });
+
+  it("lists real human-action items: red circle for failed health and blocking quotas, neutral for pending adoption", async () => {
+    h.usePlatformTenants.mockReturnValue(page(1));
+    h.usePlatformUsers.mockReturnValue(page(1));
+    h.usePlatformHealth.mockReturnValue({ data: { status: "down" }, isPending: false, isError: false });
+    h.usePlatformQuotas.mockReturnValue({
+      data: {
+        items: [
+          { tenantId: "t-1", onExceed: "block", breaches: [{ limitName: "max_pages", blocking: true }] },
+          { tenantId: "t-2", onExceed: "warn", breaches: [{ limitName: "max_pages", blocking: false }] },
+        ],
+        pagination: { page: 1, pageSize: 100, total: 2, pageCount: 1 },
+      },
+      isPending: false,
+      isError: false,
+    });
+    h.useSchoolQuestionPool.mockReturnValue({ data: { items: [], pagination: { page: 1, pageSize: 1, total: 5, pageCount: 5 } }, isPending: false, isError: false });
+    await mounted.render(
+      <MemoryRouter>
+        <OverviewPage />
+      </MemoryRouter>,
+    );
+    expect(h.useSchoolQuestionPool).toHaveBeenCalledWith({ page: 1, pageSize: 1, adopted: false });
+    const kinds = Object.fromEntries([...mounted.container.querySelectorAll("[data-attention-item]")].map((li) => [li.getAttribute("data-attention-item"), li.getAttribute("data-attention-kind")]));
+    expect(kinds).toEqual({ health: "attention", quota: "attention", adoption: "queued" });
+    const quota = mounted.container.querySelector('[data-attention-item="quota"]')!;
+    expect(quota.textContent).toContain("1 个租户正被配额阻断");
+    expect(quota.querySelector('a[href="/quotas"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-attention-item="adoption"]')?.textContent).toContain("5 道校本共享题待采纳");
   });
 
   it("does not request platform data for school admins", async () => {

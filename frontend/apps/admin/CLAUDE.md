@@ -63,6 +63,11 @@ admin **不用** `<RequireAuth>`（那个组件无条件自动跳单一 `app`，
 
 涉及组件：`tenants/CreateTenantDialog`、`users/InviteTeacherDialog`、`classes/RosterImportDialog`。改动它们时保持对应的测试（`*.test.tsx`）绿。
 
+14 G1 起，运营端的一次性密码统一走 `@jianti/ui` 的 `OneTimeSecretPanel` + `useOneTimeSecretGuard`（`CreateTenantDialog`、`users/ResetPasswordFlow`）：
+`ResetPasswordFlow` 是「确认（原密码立即失效、新密码只显示一次）→ 密码面板」的完整流程，租户详情抽屉的成员行与用户列表每行共用它；
+错误码映射在 `users/passwordErrors.ts`。租户详情抽屉（`tenants/TenantDetailSheet`）另含人员关系图（纯映射 `tenants/peopleGraph.ts`）与最近操作 Stepper；
+公共题库的两个详情面板共用 `bank/TraceSections`（纯映射 `bank/traceModel.ts`）。`DataTable` 的 `onRowClick` 行现在可聚焦（回车 / 空格），行内按钮与勾选的点击不触发整行。
+
 ## 数据层与共享件
 
 - 查询模块在 `@jianti/api-client/queries/`（`platformTenants` `platformUsers` `platformModels` `platformBilling` `platformHealth` `platformPublicBank` `platformPaperPresets`

@@ -59,7 +59,7 @@ describe("CreateTenantDialog", () => {
     expect(document.body.textContent).toContain("仅显示一次");
     expect(document.body.textContent).toContain("https://jianti.example/admin/login");
 
-    await clickEl($body('button[aria-label="复制初始密码"]'));
+    await clickEl($body("[data-secret-copy]"));
     expect(writeText).toHaveBeenCalledWith("Once-Pass-9");
 
     // 结果视图期间 Esc 不会关闭（避免误触丢密码）。
@@ -69,7 +69,7 @@ describe("CreateTenantDialog", () => {
     expect(document.body.textContent).toContain("Once-Pass-9");
 
     // 只能点「我已保存，关闭」。
-    await clickEl($body("[data-created-close]"));
+    await clickEl($body("[data-secret-ack]"));
     expect(onClose).toHaveBeenCalledTimes(1);
 
     // 父级把 open 置回 false 后，密码不再存在于 DOM。

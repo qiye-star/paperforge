@@ -9,6 +9,7 @@ import { typeLabels } from "@jianti/domain";
 import { usePublicQuestion, useUpdatePublicQuestion, type PublicQuestionDetail } from "@jianti/api-client";
 import { EmptyState, MathText, Select, Sheet, SkeletonRows, useToast } from "@jianti/ui";
 
+import { ReferencesSection, TraceSection } from "./TraceSections";
 import {
   buildPatch,
   describeUpdateError,
@@ -196,6 +197,9 @@ function FormBody({ detail, onClose, onTakedown, onRepublish, busy }: FormBodyPr
             <input className="input" aria-label="标签" value={form.tags} onChange={(event) => set("tags", event.target.value)} />
           </label>
         </div>
+
+        <TraceSection trace={detail.trace} />
+        <ReferencesSection references={detail.trace.references} />
 
         {error ? (
           <p className="form-error" role="alert" data-public-error>

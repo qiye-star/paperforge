@@ -17,6 +17,8 @@
 .public-bank-stem-btn { padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .public-bank-stem-btn:hover { color: var(--primary); }
 .public-bank-stem-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
+.public-bank-stem-cell { display: grid; gap: 2px; min-width: 0; }
+.public-bank-source { overflow: hidden; color: var(--text-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .public-bank-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .public-bank-actions { display: inline-flex; gap: 6px; }
 .public-bank-refs-cell { color: var(--text-2); font-size: 13px; }
@@ -49,6 +51,27 @@
 .public-bank-option-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .public-bank-two { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; }
 .public-bank-sheet-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 0 2px; border-top: 1px solid var(--line); background: var(--surface); }
+
+/* 待采纳题详情面板 + 溯源 / 引用清单（两个面板共用） */
+.pool-sheet { display: grid; gap: 16px; padding: 4px 2px 12px; }
+.pool-sheet h3, .trace-section h3 { margin: 0 0 6px; color: var(--text); font-size: 13px; font-weight: 600; }
+.pool-sheet-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text-2); font-size: 13px; }
+.pool-sheet-math { color: var(--text); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.pool-sheet-images { display: grid; gap: 8px; }
+.pool-sheet-images img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--scan-paper); }
+.pool-sheet-options { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pool-sheet-options li { display: flex; gap: 8px; font-size: 14px; line-height: 1.7; }
+.pool-sheet-options b { min-width: 18px; color: var(--text-2); font-weight: 600; }
+.pool-sheet-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.pool-sheet-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.trace-section { display: grid; gap: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.trace-ref-group h4 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 8px 0 4px; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.trace-ref-group h4 span { color: var(--text-3); font-size: 12px; font-weight: 400; }
+.trace-ref-group ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.trace-ref-group li { display: grid; gap: 1px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-size: 13px; }
+.trace-ref-group li b { color: var(--text); font-weight: 600; }
+.trace-ref-group li small { color: var(--text-3); font-size: 12px; }
+.trace-ref-more { margin: 4px 0 0; color: var(--text-3); font-size: 12px; }
 
 @media (max-width: 650px) {
   .public-bank-count { margin-left: 0; }
