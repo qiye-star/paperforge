@@ -1,0 +1,8 @@
+/* 概览（14 Wave B / FB1）：只引用令牌，字号 >= 12px，字重 <= 600，无渐变。 */
+.overview-page { display: grid; gap: 16px; }
+.overview-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.overview-metric { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); color: var(--text); text-decoration: none; transition: border-color var(--dur-1) var(--ease-out); }
+.overview-metric:hover { border-color: var(--primary); }
+.overview-metric-label { color: var(--text-3); font-size: 13px; }
+.overview-metric-value { color: var(--text); font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.overview-metric small { color: var(--text-3); font-size: 12px; }

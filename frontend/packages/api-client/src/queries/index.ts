@@ -61,3 +61,6 @@ export * from "./commentTemplates";
 export * from "./questions";
 // 14-FB4：运营端系统健康。
 export * from "./platformHealth";
+// 14 Wave B（FB1）：平台运营的租户与用户管理。
+export * from "./platformTenants";
+export * from "./platformUsers";
