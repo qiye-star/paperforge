@@ -1610,6 +1610,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全平台审计日志
+         * @description 列出全平台审计日志，按创建时间新旧排序。平台运营专用。
+         */
+        get: operations["listPlatformAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 系统健康聚合 */
+        get: operations["getPlatformHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/model-profiles": {
         parameters: {
             query?: never;
@@ -1647,8 +1684,35 @@ export interface paths {
         delete: operations["deletePlatformModelProfile"];
         options?: never;
         head?: never;
-        /** 修改平台模型池配置 */
+        /**
+         * 修改平台模型池配置
+         * @description 价格字段出现在请求体里就写（含显式 ``null`` = 清空），不出现才是不改——与租户路由一致。
+         *
+         *     审计只记改了哪些字段名，不记值（尤其不记 API Key）。
+         */
         patch: operations["updatePlatformModelProfile"];
+        trace?: never;
+    };
+    "/platform/model-profiles/{profile_id}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设为平台默认模型
+         * @description 同一事务里先清掉其他平台行的默认标记再置本行（部分唯一索引不允许瞬时两条为真）。
+         *
+         *     只有启用的配置能当默认（停用的 → ``model_profile_disabled``）。
+         */
+        put: operations["setPlatformDefaultModelProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/platform/model-profiles/{profile_id}/reprice": {
@@ -1660,7 +1724,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按当前单价重算历史用量（契约占位，实现见 14；验收用的是 jianti-admin reprice 命令） */
+        /** 按当前单价重算历史用量（默认演练，apply=true 才写） */
         post: operations["repricePlatformModelProfileUsage"];
         delete?: never;
         options?: never;
@@ -1691,6 +1755,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/models/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 拉取服务商模型列表（运营） */
+        post: operations["discoverPlatformModels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/models/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 服务商模板（运营） */
+        get: operations["listPlatformModelPresets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 全租户配额总览（已用/上限） */
+        get: operations["listPlatformQuotas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/tenants": {
         parameters: {
             query?: never;
@@ -1698,10 +1813,63 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Tenants */
-        get: operations["listPlatformTenantsProbe"];
+        /** 租户列表 */
+        get: operations["listPlatformTenants"];
+        put?: never;
+        /** 创建租户并邀请初始管理员 */
+        post: operations["createPlatformTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/tenants/{tenant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 租户详情 */
+        get: operations["getPlatformTenant"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 修改租户名称 */
+        patch: operations["updatePlatformTenant"];
+        trace?: never;
+    };
+    "/platform/tenants/{tenant_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用租户 */
+        post: operations["disablePlatformTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/tenants/{tenant_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启用租户 */
+        post: operations["enablePlatformTenant"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1742,6 +1910,41 @@ export interface paths {
          */
         put: operations["upsertTenantQuota"];
         post?: never;
+        /** 删除租户配额 */
+        delete: operations["deleteTenantQuota"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/tenants/{tenant_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复软删除的租户（90 天内） */
+        post: operations["restorePlatformTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/tenants/{tenant_id}/soft-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 软删除租户（需输入租户名称确认） */
+        post: operations["softDeletePlatformTenant"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1755,10 +1958,61 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 跨租户账单聚合（契约占位，实现见 14） */
+        /** 跨租户用量聚合（租户 x 月 x 模型） */
         get: operations["getPlatformUsageSummary"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 运营端用户列表 */
+        get: operations["listPlatformUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/users/{user_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用用户 */
+        post: operations["disablePlatformUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/users/{user_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启用用户 */
+        post: operations["enablePlatformUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2444,6 +2698,26 @@ export interface paths {
         put?: never;
         /** 恢复识题队列 */
         post: operations["resumeExtractionQueue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/school/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 本校审计日志
+         * @description 列出本校审计日志，按创建时间新旧排序。学校管理员专用。
+         */
+        get: operations["listSchoolAuditLogs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3580,6 +3854,54 @@ export interface components {
             /** Totalscore */
             totalScore: number;
         };
+        /**
+         * AuditLogItemOut
+         * @description 单条审计日志记录。
+         */
+        AuditLogItemOut: {
+            /** Action */
+            action: string;
+            /** Actordisplayname */
+            actorDisplayName: string | null;
+            /** Actorpool */
+            actorPool: string;
+            /** Actoruserid */
+            actorUserId: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Targetid */
+            targetId: string | null;
+            /** Targettype */
+            targetType: string;
+            /**
+             * Tenantid
+             * Format: uuid
+             */
+            tenantId: string;
+            /** Tenantname */
+            tenantName: string;
+        };
+        /**
+         * AuditLogsOut
+         * @description 分页的审计日志列表。
+         */
+        AuditLogsOut: {
+            /** Items */
+            items: components["schemas"]["AuditLogItemOut"][];
+            pagination: components["schemas"]["Page"];
+        };
         /** AuthConfigApp */
         AuthConfigApp: {
             app: components["schemas"]["AppKey"];
@@ -4642,10 +4964,27 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HealthCheckOut
+         * @description 单项检查结果。``detail`` 只有固定短语，不含连接串/主机名/异常原文。
+         */
+        HealthCheckOut: {
+            /** Detail */
+            detail?: string | null;
+            /** Latencyms */
+            latencyMs?: number | null;
+            /** Metrics */
+            metrics?: {
+                [key: string]: number | boolean | string | null;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "down";
+        };
         /** HealthOut */
         HealthOut: {
-            /** Env */
-            env: string;
             /** Status */
             status: string;
         };
@@ -4971,6 +5310,18 @@ export interface components {
             tenantName: string;
         };
         /**
+         * MembershipRole
+         * @description docs/rebuild/01 §2.1 角色标识符。platform_admin 不出现在这里——
+         *     运营用户没有 tenant_members 行（见 users 表注释）。
+         * @enum {string}
+         */
+        MembershipRole: "school_admin" | "teacher" | "student";
+        /**
+         * MembershipStatus
+         * @enum {string}
+         */
+        MembershipStatus: "active" | "invited" | "disabled";
+        /**
          * MergeTargetOut
          * @description 10f §4.5 / §六：审核台上的「入库后合并」——会合并过去的那道题（组的主版本或那道单题）。
          */
@@ -5021,6 +5372,24 @@ export interface components {
          * @enum {string}
          */
         MistakeSource: "assignment" | "practice";
+        /** ModelHealthItemOut */
+        ModelHealthItemOut: {
+            /** Displayname */
+            displayName: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lastteststatus */
+            lastTestStatus: string | null;
+            /** Lasttestedat */
+            lastTestedAt: string | null;
+            /** Model */
+            model: string;
+            /** Stale */
+            stale: boolean;
+        };
         /** ModelPresetListOut */
         ModelPresetListOut: {
             /** Catalogfetchedat */
@@ -5129,6 +5498,8 @@ export interface components {
             id: string;
             /** Inputpricepermillion */
             inputPricePerMillion: number | null;
+            /** Isdefault */
+            isDefault: boolean;
             /** Ismultimodal */
             isMultimodal: boolean;
             /** Lasttestmessage */
@@ -5207,6 +5578,24 @@ export interface components {
             message: string;
             /** Ok */
             ok: boolean;
+        };
+        /** ModelsHealthOut */
+        ModelsHealthOut: {
+            /** Detail */
+            detail?: string | null;
+            /** Items */
+            items?: components["schemas"]["ModelHealthItemOut"][];
+            /** Latencyms */
+            latencyMs?: number | null;
+            /** Metrics */
+            metrics?: {
+                [key: string]: number | boolean | string | null;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "down";
         };
         /**
          * MoveQuestionsRequest
@@ -5340,6 +5729,12 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** Page */
+        Page: {
+            /** Items */
+            items: unknown[];
+            pagination: components["schemas"]["Pagination"];
+        };
         /** Page[AssignmentSummaryOut] */
         Page_AssignmentSummaryOut_: {
             /** Items */
@@ -5352,10 +5747,28 @@ export interface components {
             items: components["schemas"]["DocumentListItemOut"][];
             pagination: components["schemas"]["Pagination"];
         };
+        /** Page[PlatformQuotaOut] */
+        Page_PlatformQuotaOut_: {
+            /** Items */
+            items: components["schemas"]["PlatformQuotaOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[PlatformUserOut] */
+        Page_PlatformUserOut_: {
+            /** Items */
+            items: components["schemas"]["PlatformUserOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
         /** Page[QuestionOut] */
         Page_QuestionOut_: {
             /** Items */
             items: components["schemas"]["QuestionOut"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** Page[TenantAdminOut] */
+        Page_TenantAdminOut_: {
+            /** Items */
+            items: components["schemas"]["TenantAdminOut"][];
             pagination: components["schemas"]["Pagination"];
         };
         /** Page[UsageRecordOut] */
@@ -5690,6 +6103,47 @@ export interface components {
             reason?: string | null;
         };
         /**
+         * PlatformDiscoverIn
+         * @description 要么带表单的 ``baseUrl``（+ ``provider``、可选 ``apiKey``），要么带已保存的 ``profileId``。
+         *
+         *     ``profileId`` 模式下 Key 与地址都取已保存值，不接受请求体覆盖（防止把已存 Key 发去别处）。
+         */
+        PlatformDiscoverIn: {
+            /** Apikey */
+            apiKey?: string | null;
+            /** Baseurl */
+            baseUrl?: string | null;
+            /** Presetid */
+            presetId?: string | null;
+            /** Profileid */
+            profileId?: string | null;
+            provider?: components["schemas"]["ModelProtocol"] | null;
+        };
+        /** PlatformHealthChecksOut */
+        PlatformHealthChecksOut: {
+            database: components["schemas"]["HealthCheckOut"];
+            disk: components["schemas"]["HealthCheckOut"];
+            failedJobs: components["schemas"]["HealthCheckOut"];
+            models: components["schemas"]["ModelsHealthOut"];
+            queue: components["schemas"]["HealthCheckOut"];
+            redis: components["schemas"]["HealthCheckOut"];
+            storage: components["schemas"]["HealthCheckOut"];
+        };
+        /** PlatformHealthOut */
+        PlatformHealthOut: {
+            /**
+             * Checkedat
+             * Format: date-time
+             */
+            checkedAt: string;
+            checks: components["schemas"]["PlatformHealthChecksOut"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "down";
+        };
+        /**
          * PlatformModelProfileIn
          * @description 没有 ``scope`` 字段——这条路径只创建 platform scope，不需要用户指定。
          */
@@ -5722,15 +6176,188 @@ export interface components {
              */
             timeoutMs: number;
         };
+        /** PlatformQuotaBreachOut */
+        PlatformQuotaBreachOut: {
+            /** Blocking */
+            blocking: boolean;
+            /** Limit */
+            limit: number;
+            /** Limitname */
+            limitName: string;
+            /** Used */
+            used: number;
+        };
+        /** PlatformQuotaLimitsOut */
+        PlatformQuotaLimitsOut: {
+            /** Maxinputtokens */
+            maxInputTokens: number | null;
+            /** Maxoutputtokens */
+            maxOutputTokens: number | null;
+            /** Maxpages */
+            maxPages: number | null;
+            /** Maxvariations */
+            maxVariations: number | null;
+        };
+        /** PlatformQuotaOut */
+        PlatformQuotaOut: {
+            /** Breaches */
+            breaches: components["schemas"]["PlatformQuotaBreachOut"][];
+            /** Breaching */
+            breaching: boolean;
+            limits: components["schemas"]["PlatformQuotaLimitsOut"];
+            onExceed: components["schemas"]["QuotaOnExceed"];
+            period: components["schemas"]["QuotaPeriod"];
+            /**
+             * Resetat
+             * Format: date-time
+             */
+            resetAt: string;
+            /**
+             * Tenantid
+             * Format: uuid
+             */
+            tenantId: string;
+            /** Tenantname */
+            tenantName: string;
+            /** Tenantstatus */
+            tenantStatus: string;
+            used: components["schemas"]["PlatformQuotaUsedOut"];
+            /**
+             * Windowend
+             * Format: date-time
+             */
+            windowEnd: string;
+            /**
+             * Windowstart
+             * Format: date-time
+             */
+            windowStart: string;
+        };
+        /** PlatformQuotaUsedOut */
+        PlatformQuotaUsedOut: {
+            /** Inputtokens */
+            inputTokens: number;
+            /** Outputtokens */
+            outputTokens: number;
+            /** Pages */
+            pages: number;
+            /** Variations */
+            variations: number;
+        };
+        /** PlatformUsageRowOut */
+        PlatformUsageRowOut: {
+            /** Cachedtokens */
+            cachedTokens: number;
+            /** Costcny */
+            costCny: number | null;
+            /** Deleted */
+            deleted: boolean;
+            /** Displayname */
+            displayName: string | null;
+            /** Inputtokens */
+            inputTokens: number;
+            /** Model */
+            model: string;
+            /** Month */
+            month: string;
+            /** Outputtokens */
+            outputTokens: number;
+            /** Pages */
+            pages: number;
+            /** Profilekey */
+            profileKey: string;
+            /** Provider */
+            provider: string;
+            scope: components["schemas"]["ModelProfileScope"];
+            /**
+             * Tenantid
+             * Format: uuid
+             */
+            tenantId: string;
+            /** Tenantname */
+            tenantName: string;
+            /** Unpricedrecordcount */
+            unpricedRecordCount: number;
+        };
         /**
-         * PlatformUsageSummaryOut
-         * @description 契约占位——14 §2.4 的"按租户 × 月 × 模型聚合"核心屏幕，本阶段只定形状。
+         * PlatformUsageSubtotalOut
+         * @description 租户 x scope 小计；``tenant_id`` 为 null 时是全平台该 scope 的总计。
          */
+        PlatformUsageSubtotalOut: {
+            /** Cachedtokens */
+            cachedTokens: number;
+            /** Costcny */
+            costCny: number | null;
+            /** Inputtokens */
+            inputTokens: number;
+            /** Outputtokens */
+            outputTokens: number;
+            /** Pages */
+            pages: number;
+            scope: components["schemas"]["ModelProfileScope"];
+            /** Tenantid */
+            tenantId: string | null;
+            /** Tenantname */
+            tenantName: string | null;
+            /** Unpricedrecordcount */
+            unpricedRecordCount: number;
+        };
+        /** PlatformUsageSummaryOut */
         PlatformUsageSummaryOut: {
             /** Items */
-            items: {
-                [key: string]: unknown;
-            }[];
+            items: components["schemas"]["PlatformUsageRowOut"][];
+            /** Month */
+            month: string;
+            /** Subtotals */
+            subtotals: components["schemas"]["PlatformUsageSubtotalOut"][];
+            /** Totals */
+            totals: components["schemas"]["PlatformUsageSubtotalOut"][];
+        };
+        /** PlatformUserMembershipOut */
+        PlatformUserMembershipOut: {
+            role: components["schemas"]["MembershipRole"];
+            status: components["schemas"]["MembershipStatus"];
+            /**
+             * Tenantid
+             * Format: uuid
+             */
+            tenantId: string;
+            /** Tenantname */
+            tenantName: string;
+        };
+        /** PlatformUserOut */
+        PlatformUserOut: {
+            /** Casdoorid */
+            casdoorId: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Displayname */
+            displayName: string;
+            /** Email */
+            email: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Memberships */
+            memberships: components["schemas"]["PlatformUserMembershipOut"][];
+            pool: components["schemas"]["UserPool"];
+            status: components["schemas"]["UserStatus"];
+        };
+        /** PlatformUserStatusOut */
+        PlatformUserStatusOut: {
+            /** Casdoorsynced */
+            casdoorSynced: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["UserStatus"];
         };
         /** PracticeAnswerIn */
         PracticeAnswerIn: {
@@ -6748,13 +7375,36 @@ export interface components {
             tag: string;
         };
         /**
+         * RepriceIn
+         * @description ``from``/``to`` 为上海日历日（含两端）；都不传 = 该配置的全部用量。
+         */
+        RepriceIn: {
+            /**
+             * Apply
+             * @default false
+             */
+            apply: boolean;
+            /** From */
+            from?: string | null;
+            /** Maxrows */
+            maxRows?: number | null;
+            /** To */
+            to?: string | null;
+        };
+        /**
          * RepriceResultOut
-         * @description 契约占位的 response model——07 §4.4 说重算是"一条命令"，验收用的是
+         * @description ``apply=false`` 是演练（只算不写）；命中行数超过 ``maxRows`` 时 ``abortedReason`` 非空、
          *
-         *     ``jianti-admin reprice``（``jianti_adapters/admin/reprice.py``），HTTP 入口本身
-         *     留给 14 阶段的运营后台 UI。这里只把形状定下来，进 OpenAPI 供前端预先对接。
+         *     ``applied=false``、两个合计为 ``null``。``newTotalCny`` 里无单价的行按 0 计（与 CLI 同口径）。
          */
         RepriceResultOut: {
+            /** Abortedreason */
+            abortedReason?: string | null;
+            /**
+             * Applied
+             * @default false
+             */
+            applied: boolean;
             /** Newtotalcny */
             newTotalCny: number | null;
             /** Oldtotalcny */
@@ -7394,13 +8044,19 @@ export interface components {
             /** Title */
             title: string;
         };
-        /** TenantListResponse */
-        TenantListResponse: {
-            /** Items */
-            items: components["schemas"]["TenantOut"][];
-        };
-        /** TenantOut */
-        TenantOut: {
+        /**
+         * TenantAdminOut
+         * @description 运营看到的一行租户。``user_count`` = 有效成员数；``month_usage_cost_cny`` 只算本计费月
+         *     （Asia/Shanghai）平台池调用的已定价成本，没有任何已定价用量时为 ``None``。
+         */
+        TenantAdminOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Deletedat */
+            deletedAt: string | null;
             /**
              * Id
              * Format: uuid
@@ -7408,8 +8064,54 @@ export interface components {
             id: string;
             /** Kind */
             kind: string;
+            /** Monthusagecostcny */
+            monthUsageCostCny: string | null;
             /** Name */
             name: string;
+            /** Papercount */
+            paperCount: number;
+            /** Questioncount */
+            questionCount: number;
+            /** Status */
+            status: string;
+            /** Usercount */
+            userCount: number;
+        };
+        /** TenantCreateIn */
+        TenantCreateIn: {
+            /** Adminemail */
+            adminEmail: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "school" | "personal";
+            /** Name */
+            name: string;
+        };
+        /** TenantCreatedOut */
+        TenantCreatedOut: {
+            /** Initialpassword */
+            initialPassword: string | null;
+            invitation: components["schemas"]["TenantInvitationOut"];
+            tenant: components["schemas"]["TenantAdminOut"];
+        };
+        /** TenantInvitationOut */
+        TenantInvitationOut: {
+            /** Email */
+            email: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Role */
+            role: string;
             /** Status */
             status: string;
         };
@@ -7453,6 +8155,21 @@ export interface components {
         TenantSettingsOut: {
             /** Teachermode */
             teacherMode: string;
+        };
+        /** TenantSoftDeleteIn */
+        TenantSoftDeleteIn: {
+            /** Confirmname */
+            confirmName: string;
+        };
+        /**
+         * TenantStatus
+         * @enum {string}
+         */
+        TenantStatus: "active" | "disabled";
+        /** TenantUpdateIn */
+        TenantUpdateIn: {
+            /** Name */
+            name: string;
         };
         /** UpdateSubmissionCommentIn */
         UpdateSubmissionCommentIn: {
@@ -7665,6 +8382,17 @@ export interface components {
             /** Pool */
             pool: string;
         };
+        /**
+         * UserPool
+         * @description docs/rebuild/05：区分业务池与运营池，是 00-ROADMAP.md 风险 R2 的数据层落点。
+         * @enum {string}
+         */
+        UserPool: "biz" | "ops";
+        /**
+         * UserStatus
+         * @enum {string}
+         */
+        UserStatus: "active" | "disabled";
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -10995,6 +11723,77 @@ export interface operations {
             };
         };
     };
+    listPlatformAuditLogs: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                tenantId?: string | null;
+                action?: string | null;
+                since?: string | null;
+                until?: string | null;
+                actorUserId?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPlatformHealth: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformHealthOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listPlatformModelProfiles: {
         parameters: {
             query?: never;
@@ -11129,7 +11928,7 @@ export interface operations {
             };
         };
     };
-    repricePlatformModelProfileUsage: {
+    setPlatformDefaultModelProfile: {
         parameters: {
             query?: never;
             header?: {
@@ -11141,6 +11940,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    repricePlatformModelProfileUsage: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepriceIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -11195,7 +12031,42 @@ export interface operations {
             };
         };
     };
-    listPlatformTenantsProbe: {
+    discoverPlatformModels: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformDiscoverIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPlatformModelPresets: {
         parameters: {
             query?: never;
             header?: {
@@ -11212,7 +12083,253 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TenantListResponse"];
+                    "application/json": components["schemas"]["ModelPresetListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPlatformQuotas: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                q?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PlatformQuotaOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPlatformTenants: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                q?: string | null;
+                status?: components["schemas"]["TenantStatus"] | null;
+                kind?: ("school" | "personal") | null;
+                includeDeleted?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TenantAdminOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createPlatformTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantCreatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPlatformTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updatePlatformTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disablePlatformTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enablePlatformTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAdminOut"];
                 };
             };
             /** @description Validation Error */
@@ -11297,9 +12414,114 @@ export interface operations {
             };
         };
     };
-    getPlatformUsageSummary: {
+    deleteTenantQuota: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+                period: components["schemas"]["QuotaPeriod"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restorePlatformTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    softDeletePlatformTenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantSoftDeleteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPlatformUsageSummary: {
+        parameters: {
+            query: {
+                month: string;
+                tenantId?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -11315,6 +12537,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlatformUsageSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPlatformUsers: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                q?: string | null;
+                tenantId?: string | null;
+                pool?: components["schemas"]["UserPool"] | null;
+                status?: components["schemas"]["UserStatus"] | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PlatformUserOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disablePlatformUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformUserStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enablePlatformUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformUserStatusOut"];
                 };
             };
             /** @description Validation Error */
@@ -12344,6 +13671,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueueActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSchoolAuditLogs: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                sort?: string | null;
+                action?: string | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogsOut"];
                 };
             };
             /** @description Validation Error */

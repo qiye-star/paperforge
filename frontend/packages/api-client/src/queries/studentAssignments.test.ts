@@ -77,6 +77,7 @@ const MY_ASSIGNMENT: MyAssignment = {
   pastDue: false,
   questionCount: 20,
   answeredCount: 0,
+  retryEnabled: false,
 };
 
 const MY_SUBMISSION: MySubmission = {

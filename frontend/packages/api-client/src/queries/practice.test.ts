@@ -77,6 +77,7 @@ const PRACTICE_SESSION: PracticeSession = {
   questions: [],
   results: null,
   answers: null,
+  retrySubmissionId: null,
 };
 
 describe("fetchPracticeOptions", () => {

@@ -1038,6 +1038,117 @@
         "title": "AssignmentSummaryOut",
         "type": "object"
       },
+      "AuditLogItemOut": {
+        "description": "单条审计日志记录。",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actorDisplayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actordisplayname"
+          },
+          "actorPool": {
+            "title": "Actorpool",
+            "type": "string"
+          },
+          "actorUserId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actoruserid"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "targetId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetid"
+          },
+          "targetType": {
+            "title": "Targettype",
+            "type": "string"
+          },
+          "tenantId": {
+            "format": "uuid",
+            "title": "Tenantid",
+            "type": "string"
+          },
+          "tenantName": {
+            "title": "Tenantname",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenantId",
+          "tenantName",
+          "actorUserId",
+          "actorDisplayName",
+          "actorPool",
+          "action",
+          "targetType",
+          "targetId",
+          "detail",
+          "createdAt"
+        ],
+        "title": "AuditLogItemOut",
+        "type": "object"
+      },
+      "AuditLogsOut": {
+        "description": "分页的审计日志列表。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditLogItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Page"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "AuditLogsOut",
+        "type": "object"
+      },
       "AuthConfigApp": {
         "properties": {
           "app": {
@@ -4110,20 +4221,79 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HealthCheckOut": {
+        "description": "单项检查结果。``detail`` 只有固定短语，不含连接串/主机名/异常原文。",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "latencyMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latencyms"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "HealthCheckOut",
+        "type": "object"
+      },
       "HealthOut": {
         "properties": {
-          "env": {
-            "title": "Env",
-            "type": "string"
-          },
           "status": {
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
-          "status",
-          "env"
+          "status"
         ],
         "title": "HealthOut",
         "type": "object"
@@ -4814,6 +4984,25 @@
         "title": "MembershipOut",
         "type": "object"
       },
+      "MembershipRole": {
+        "description": "docs/rebuild/01 §2.1 角色标识符。platform_admin 不出现在这里——\n运营用户没有 tenant_members 行（见 users 表注释）。",
+        "enum": [
+          "school_admin",
+          "teacher",
+          "student"
+        ],
+        "title": "MembershipRole",
+        "type": "string"
+      },
+      "MembershipStatus": {
+        "enum": [
+          "active",
+          "invited",
+          "disabled"
+        ],
+        "title": "MembershipStatus",
+        "type": "string"
+      },
       "MergeTargetOut": {
         "description": "10f §4.5 / §六：审核台上的「入库后合并」——会合并过去的那道题（组的主版本或那道单题）。",
         "properties": {
@@ -4912,6 +5101,60 @@
         ],
         "title": "MistakeSource",
         "type": "string"
+      },
+      "ModelHealthItemOut": {
+        "properties": {
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lastTestStatus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastteststatus"
+          },
+          "lastTestedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lasttestedat"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "model",
+          "lastTestStatus",
+          "lastTestedAt",
+          "stale"
+        ],
+        "title": "ModelHealthItemOut",
+        "type": "object"
       },
       "ModelPresetListOut": {
         "properties": {
@@ -5252,6 +5495,10 @@
             ],
             "title": "Inputpricepermillion"
           },
+          "isDefault": {
+            "title": "Isdefault",
+            "type": "boolean"
+          },
           "isMultimodal": {
             "title": "Ismultimodal",
             "type": "boolean"
@@ -5342,6 +5589,7 @@
           "apiKeyMask",
           "isMultimodal",
           "enabled",
+          "isDefault",
           "timeoutMs",
           "inputPricePerMillion",
           "outputPricePerMillion",
@@ -5542,6 +5790,76 @@
           "message"
         ],
         "title": "ModelTestResultOut",
+        "type": "object"
+      },
+      "ModelsHealthOut": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelHealthItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "latencyMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latencyms"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ModelsHealthOut",
         "type": "object"
       },
       "MoveQuestionsRequest": {
@@ -5923,6 +6241,24 @@
         "title": "MySubmissionOut",
         "type": "object"
       },
+      "Page": {
+        "properties": {
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
       "Page_AssignmentSummaryOut_": {
         "properties": {
           "items": {
@@ -5963,6 +6299,46 @@
         "title": "Page[DocumentListItemOut]",
         "type": "object"
       },
+      "Page_PlatformQuotaOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformQuotaOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[PlatformQuotaOut]",
+        "type": "object"
+      },
+      "Page_PlatformUserOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformUserOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[PlatformUserOut]",
+        "type": "object"
+      },
       "Page_QuestionOut_": {
         "properties": {
           "items": {
@@ -5981,6 +6357,26 @@
           "pagination"
         ],
         "title": "Page[QuestionOut]",
+        "type": "object"
+      },
+      "Page_TenantAdminOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TenantAdminOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "title": "Page[TenantAdminOut]",
         "type": "object"
       },
       "Page_UsageRecordOut_": {
@@ -6808,6 +7204,137 @@
         "title": "PauseQueueRequest",
         "type": "object"
       },
+      "PlatformDiscoverIn": {
+        "additionalProperties": false,
+        "description": "要么带表单的 ``baseUrl``（+ ``provider``、可选 ``apiKey``），要么带已保存的 ``profileId``。\n\n``profileId`` 模式下 Key 与地址都取已保存值，不接受请求体覆盖（防止把已存 Key 发去别处）。",
+        "properties": {
+          "apiKey": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikey"
+          },
+          "baseUrl": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseurl"
+          },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presetid"
+          },
+          "profileId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profileid"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelProtocol"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "PlatformDiscoverIn",
+        "type": "object"
+      },
+      "PlatformHealthChecksOut": {
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/HealthCheckOut"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/HealthCheckOut"
+          },
+          "failedJobs": {
+            "$ref": "#/components/schemas/HealthCheckOut"
+          },
+          "models": {
+            "$ref": "#/components/schemas/ModelsHealthOut"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/HealthCheckOut"
+          },
+          "redis": {
+            "$ref": "#/components/schemas/HealthCheckOut"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/HealthCheckOut"
+          }
+        },
+        "required": [
+          "database",
+          "redis",
+          "storage",
+          "queue",
+          "failedJobs",
+          "disk",
+          "models"
+        ],
+        "title": "PlatformHealthChecksOut",
+        "type": "object"
+      },
+      "PlatformHealthOut": {
+        "properties": {
+          "checkedAt": {
+            "format": "date-time",
+            "title": "Checkedat",
+            "type": "string"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/PlatformHealthChecksOut"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "checkedAt",
+          "checks"
+        ],
+        "title": "PlatformHealthOut",
+        "type": "object"
+      },
       "PlatformModelProfileIn": {
         "additionalProperties": false,
         "description": "没有 ``scope`` 字段——这条路径只创建 platform scope，不需要用户指定。",
@@ -6904,22 +7431,504 @@
         "title": "PlatformModelProfileIn",
         "type": "object"
       },
+      "PlatformQuotaBreachOut": {
+        "properties": {
+          "blocking": {
+            "title": "Blocking",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "limitName": {
+            "title": "Limitname",
+            "type": "string"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limitName",
+          "used",
+          "limit",
+          "blocking"
+        ],
+        "title": "PlatformQuotaBreachOut",
+        "type": "object"
+      },
+      "PlatformQuotaLimitsOut": {
+        "properties": {
+          "maxInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxinputtokens"
+          },
+          "maxOutputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxoutputtokens"
+          },
+          "maxPages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxpages"
+          },
+          "maxVariations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxvariations"
+          }
+        },
+        "required": [
+          "maxInputTokens",
+          "maxOutputTokens",
+          "maxPages",
+          "maxVariations"
+        ],
+        "title": "PlatformQuotaLimitsOut",
+        "type": "object"
+      },
+      "PlatformQuotaOut": {
+        "properties": {
+          "breaches": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformQuotaBreachOut"
+            },
+            "title": "Breaches",
+            "type": "array"
+          },
+          "breaching": {
+            "title": "Breaching",
+            "type": "boolean"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/PlatformQuotaLimitsOut"
+          },
+          "onExceed": {
+            "$ref": "#/components/schemas/QuotaOnExceed"
+          },
+          "period": {
+            "$ref": "#/components/schemas/QuotaPeriod"
+          },
+          "resetAt": {
+            "format": "date-time",
+            "title": "Resetat",
+            "type": "string"
+          },
+          "tenantId": {
+            "format": "uuid",
+            "title": "Tenantid",
+            "type": "string"
+          },
+          "tenantName": {
+            "title": "Tenantname",
+            "type": "string"
+          },
+          "tenantStatus": {
+            "title": "Tenantstatus",
+            "type": "string"
+          },
+          "used": {
+            "$ref": "#/components/schemas/PlatformQuotaUsedOut"
+          },
+          "windowEnd": {
+            "format": "date-time",
+            "title": "Windowend",
+            "type": "string"
+          },
+          "windowStart": {
+            "format": "date-time",
+            "title": "Windowstart",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenantId",
+          "tenantName",
+          "tenantStatus",
+          "period",
+          "onExceed",
+          "windowStart",
+          "windowEnd",
+          "resetAt",
+          "limits",
+          "used",
+          "breaches",
+          "breaching"
+        ],
+        "title": "PlatformQuotaOut",
+        "type": "object"
+      },
+      "PlatformQuotaUsedOut": {
+        "properties": {
+          "inputTokens": {
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "outputTokens": {
+            "title": "Outputtokens",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "variations": {
+            "title": "Variations",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inputTokens",
+          "outputTokens",
+          "pages",
+          "variations"
+        ],
+        "title": "PlatformQuotaUsedOut",
+        "type": "object"
+      },
+      "PlatformUsageRowOut": {
+        "properties": {
+          "cachedTokens": {
+            "title": "Cachedtokens",
+            "type": "integer"
+          },
+          "costCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costcny"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "inputTokens": {
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "outputTokens": {
+            "title": "Outputtokens",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "profileKey": {
+            "title": "Profilekey",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ModelProfileScope"
+          },
+          "tenantId": {
+            "format": "uuid",
+            "title": "Tenantid",
+            "type": "string"
+          },
+          "tenantName": {
+            "title": "Tenantname",
+            "type": "string"
+          },
+          "unpricedRecordCount": {
+            "title": "Unpricedrecordcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tenantId",
+          "tenantName",
+          "scope",
+          "month",
+          "profileKey",
+          "displayName",
+          "provider",
+          "model",
+          "deleted",
+          "inputTokens",
+          "outputTokens",
+          "cachedTokens",
+          "pages",
+          "costCny",
+          "unpricedRecordCount"
+        ],
+        "title": "PlatformUsageRowOut",
+        "type": "object"
+      },
+      "PlatformUsageSubtotalOut": {
+        "description": "租户 x scope 小计；``tenant_id`` 为 null 时是全平台该 scope 的总计。",
+        "properties": {
+          "cachedTokens": {
+            "title": "Cachedtokens",
+            "type": "integer"
+          },
+          "costCny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costcny"
+          },
+          "inputTokens": {
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "outputTokens": {
+            "title": "Outputtokens",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ModelProfileScope"
+          },
+          "tenantId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenantid"
+          },
+          "tenantName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenantname"
+          },
+          "unpricedRecordCount": {
+            "title": "Unpricedrecordcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tenantId",
+          "tenantName",
+          "scope",
+          "inputTokens",
+          "outputTokens",
+          "cachedTokens",
+          "pages",
+          "costCny",
+          "unpricedRecordCount"
+        ],
+        "title": "PlatformUsageSubtotalOut",
+        "type": "object"
+      },
       "PlatformUsageSummaryOut": {
-        "description": "契约占位——14 §2.4 的\"按租户 × 月 × 模型聚合\"核心屏幕，本阶段只定形状。",
         "properties": {
           "items": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/PlatformUsageRowOut"
             },
             "title": "Items",
+            "type": "array"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "subtotals": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformUsageSubtotalOut"
+            },
+            "title": "Subtotals",
+            "type": "array"
+          },
+          "totals": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformUsageSubtotalOut"
+            },
+            "title": "Totals",
             "type": "array"
           }
         },
         "required": [
-          "items"
+          "month",
+          "items",
+          "subtotals",
+          "totals"
         ],
         "title": "PlatformUsageSummaryOut",
+        "type": "object"
+      },
+      "PlatformUserMembershipOut": {
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/MembershipRole"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MembershipStatus"
+          },
+          "tenantId": {
+            "format": "uuid",
+            "title": "Tenantid",
+            "type": "string"
+          },
+          "tenantName": {
+            "title": "Tenantname",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenantId",
+          "tenantName",
+          "role",
+          "status"
+        ],
+        "title": "PlatformUserMembershipOut",
+        "type": "object"
+      },
+      "PlatformUserOut": {
+        "properties": {
+          "casdoorId": {
+            "title": "Casdoorid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformUserMembershipOut"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
+          "pool": {
+            "$ref": "#/components/schemas/UserPool"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          }
+        },
+        "required": [
+          "id",
+          "casdoorId",
+          "email",
+          "displayName",
+          "pool",
+          "status",
+          "createdAt",
+          "memberships"
+        ],
+        "title": "PlatformUserOut",
+        "type": "object"
+      },
+      "PlatformUserStatusOut": {
+        "properties": {
+          "casdoorSynced": {
+            "title": "Casdoorsynced",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "casdoorSynced"
+        ],
+        "title": "PlatformUserStatusOut",
         "type": "object"
       },
       "PracticeAnswerIn": {
@@ -9661,9 +10670,75 @@
         "title": "ReportTagOut",
         "type": "object"
       },
-      "RepriceResultOut": {
-        "description": "契约占位的 response model——07 §4.4 说重算是\"一条命令\"，验收用的是\n\n``jianti-admin reprice``（``jianti_adapters/admin/reprice.py``），HTTP 入口本身\n留给 14 阶段的运营后台 UI。这里只把形状定下来，进 OpenAPI 供前端预先对接。",
+      "RepriceIn": {
+        "additionalProperties": false,
+        "description": "``from``/``to`` 为上海日历日（含两端）；都不传 = 该配置的全部用量。",
         "properties": {
+          "apply": {
+            "default": false,
+            "title": "Apply",
+            "type": "boolean"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "maxRows": {
+            "anyOf": [
+              {
+                "maximum": 10000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxrows"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "title": "RepriceIn",
+        "type": "object"
+      },
+      "RepriceResultOut": {
+        "description": "``apply=false`` 是演练（只算不写）；命中行数超过 ``maxRows`` 时 ``abortedReason`` 非空、\n\n``applied=false``、两个合计为 ``null``。``newTotalCny`` 里无单价的行按 0 计（与 CLI 同口径）。",
+        "properties": {
+          "abortedReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abortedreason"
+          },
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
           "newTotalCny": {
             "anyOf": [
               {
@@ -11520,24 +12595,26 @@
         "title": "TemplateSectionIO",
         "type": "object"
       },
-      "TenantListResponse": {
+      "TenantAdminOut": {
+        "description": "运营看到的一行租户。``user_count`` = 有效成员数；``month_usage_cost_cny`` 只算本计费月\n（Asia/Shanghai）平台池调用的已定价成本，没有任何已定价用量时为 ``None``。",
         "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TenantOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "TenantListResponse",
-        "type": "object"
-      },
-      "TenantOut": {
-        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "deletedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletedat"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -11547,8 +12624,133 @@
             "title": "Kind",
             "type": "string"
           },
+          "monthUsageCostCny": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthusagecostcny"
+          },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "paperCount": {
+            "title": "Papercount",
+            "type": "integer"
+          },
+          "questionCount": {
+            "title": "Questioncount",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "userCount": {
+            "title": "Usercount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "createdAt",
+          "deletedAt",
+          "userCount",
+          "questionCount",
+          "paperCount",
+          "monthUsageCostCny"
+        ],
+        "title": "TenantAdminOut",
+        "type": "object"
+      },
+      "TenantCreateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "adminEmail": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Adminemail",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "school",
+              "personal"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "adminEmail"
+        ],
+        "title": "TenantCreateIn",
+        "type": "object"
+      },
+      "TenantCreatedOut": {
+        "properties": {
+          "initialPassword": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initialpassword"
+          },
+          "invitation": {
+            "$ref": "#/components/schemas/TenantInvitationOut"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/TenantAdminOut"
+          }
+        },
+        "required": [
+          "tenant",
+          "invitation",
+          "initialPassword"
+        ],
+        "title": "TenantCreatedOut",
+        "type": "object"
+      },
+      "TenantInvitationOut": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
             "type": "string"
           },
           "status": {
@@ -11558,11 +12760,12 @@
         },
         "required": [
           "id",
-          "name",
-          "kind",
-          "status"
+          "email",
+          "role",
+          "status",
+          "expiresAt"
         ],
-        "title": "TenantOut",
+        "title": "TenantInvitationOut",
         "type": "object"
       },
       "TenantQuotaIn": {
@@ -11571,6 +12774,7 @@
           "maxInputTokens": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -11582,6 +12786,7 @@
           "maxOutputTokens": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -11593,6 +12798,7 @@
           "maxPages": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -11604,6 +12810,7 @@
           "maxVariations": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -11717,6 +12924,44 @@
           "teacherMode"
         ],
         "title": "TenantSettingsOut",
+        "type": "object"
+      },
+      "TenantSoftDeleteIn": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmName": {
+            "title": "Confirmname",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmName"
+        ],
+        "title": "TenantSoftDeleteIn",
+        "type": "object"
+      },
+      "TenantStatus": {
+        "enum": [
+          "active",
+          "disabled"
+        ],
+        "title": "TenantStatus",
+        "type": "string"
+      },
+      "TenantUpdateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "TenantUpdateIn",
         "type": "object"
       },
       "UpdateSubmissionCommentIn": {
@@ -12438,6 +13683,23 @@
         ],
         "title": "UserOut",
         "type": "object"
+      },
+      "UserPool": {
+        "description": "docs/rebuild/05：区分业务池与运营池，是 00-ROADMAP.md 风险 R2 的数据层落点。",
+        "enum": [
+          "biz",
+          "ops"
+        ],
+        "title": "UserPool",
+        "type": "string"
+      },
+      "UserStatus": {
+        "enum": [
+          "active",
+          "disabled"
+        ],
+        "title": "UserStatus",
+        "type": "string"
       },
       "ValidationError": {
         "properties": {
@@ -20248,6 +21510,227 @@
         ]
       }
     },
+    "/platform/audit-logs": {
+      "get": {
+        "description": "列出全平台审计日志，按创建时间新旧排序。平台运营专用。",
+        "operationId": "listPlatformAuditLogs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenantId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenantid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actorUserId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actoruserid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "全平台审计日志",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/health": {
+      "get": {
+        "operationId": "getPlatformHealth",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformHealthOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "系统健康聚合",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
     "/platform/model-profiles": {
       "get": {
         "operationId": "listPlatformModelProfiles",
@@ -20407,6 +21890,7 @@
         ]
       },
       "patch": {
+        "description": "价格字段出现在请求体里就写（含显式 ``null`` = 清空），不出现才是不改——与租户路由一致。\n\n审计只记改了哪些字段名，不记值（尤其不记 API Key）。",
         "operationId": "updatePlatformModelProfile",
         "parameters": [
           {
@@ -20474,9 +21958,10 @@
         ]
       }
     },
-    "/platform/model-profiles/{profile_id}/reprice": {
-      "post": {
-        "operationId": "repricePlatformModelProfileUsage",
+    "/platform/model-profiles/{profile_id}/default": {
+      "put": {
+        "description": "同一事务里先清掉其他平台行的默认标记再置本行（部分唯一索引不允许瞬时两条为真）。\n\n只有启用的配置能当默认（停用的 → ``model_profile_disabled``）。",
+        "operationId": "setPlatformDefaultModelProfile",
         "parameters": [
           {
             "in": "path",
@@ -20510,6 +21995,75 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/ModelProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "设为平台默认模型",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/model-profiles/{profile_id}/reprice": {
+      "post": {
+        "operationId": "repricePlatformModelProfileUsage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepriceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/RepriceResultOut"
                 }
               }
@@ -20527,7 +22081,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "按当前单价重算历史用量（契约占位，实现见 14；验收用的是 jianti-admin reprice 命令）",
+        "summary": "按当前单价重算历史用量（默认演练，apply=true 才写）",
         "tags": [
           "platform"
         ]
@@ -20593,9 +22147,68 @@
         ]
       }
     },
-    "/platform/tenants": {
+    "/platform/models/discover": {
+      "post": {
+        "operationId": "discoverPlatformModels",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformDiscoverIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverModelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "拉取服务商模型列表（运营）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/models/presets": {
       "get": {
-        "operationId": "listPlatformTenantsProbe",
+        "operationId": "listPlatformModelPresets",
         "parameters": [
           {
             "in": "header",
@@ -20619,7 +22232,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TenantListResponse"
+                  "$ref": "#/components/schemas/ModelPresetListOut"
                 }
               }
             },
@@ -20636,7 +22249,565 @@
             "description": "Validation Error"
           }
         },
-        "summary": "List Tenants",
+        "summary": "服务商模板（运营）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/quotas": {
+      "get": {
+        "operationId": "listPlatformQuotas",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlatformQuotaOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "全租户配额总览（已用/上限）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tenants": {
+      "get": {
+        "operationId": "listPlatformTenants",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TenantStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "school",
+                    "personal"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeDeleted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Includedeleted",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TenantAdminOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "租户列表",
+        "tags": [
+          "platform"
+        ]
+      },
+      "post": {
+        "operationId": "createPlatformTenant",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "创建租户并邀请初始管理员",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tenants/{tenant_id}": {
+      "get": {
+        "operationId": "getPlatformTenant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "租户详情",
+        "tags": [
+          "platform"
+        ]
+      },
+      "patch": {
+        "operationId": "updatePlatformTenant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "修改租户名称",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tenants/{tenant_id}/disable": {
+      "post": {
+        "operationId": "disablePlatformTenant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "停用租户",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tenants/{tenant_id}/enable": {
+      "post": {
+        "operationId": "enablePlatformTenant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "启用租户",
         "tags": [
           "platform"
         ]
@@ -20702,6 +22873,64 @@
       }
     },
     "/platform/tenants/{tenant_id}/quotas/{period}": {
+      "delete": {
+        "operationId": "deleteTenantQuota",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "period",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/QuotaPeriod"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除租户配额",
+        "tags": [
+          "platform"
+        ]
+      },
       "put": {
         "description": "``reset_at`` 服务端算，不接受客户端传值——纯展示字段，真实的配额窗口一律由\n\n``period_bounds()`` 现算（见 ``jianti_domains.billing.quota.TenantQuota`` 的\n模型注释）。这里只是给前端一个\"下次几号刷新\"的提示。",
         "operationId": "upsertTenantQuota",
@@ -20779,10 +23008,165 @@
         ]
       }
     },
+    "/platform/tenants/{tenant_id}/restore": {
+      "post": {
+        "operationId": "restorePlatformTenant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "恢复软删除的租户（90 天内）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/tenants/{tenant_id}/soft-delete": {
+      "post": {
+        "operationId": "softDeletePlatformTenant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tenant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantSoftDeleteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "软删除租户（需输入租户名称确认）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
     "/platform/usage": {
       "get": {
         "operationId": "getPlatformUsageSummary",
         "parameters": [
+          {
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}$",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenantId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenantid"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -20822,7 +23206,279 @@
             "description": "Validation Error"
           }
         },
-        "summary": "跨租户账单聚合（契约占位，实现见 14）",
+        "summary": "跨租户用量聚合（租户 x 月 x 模型）",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/users": {
+      "get": {
+        "operationId": "listPlatformUsers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenantId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenantid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pool",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/UserPool"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pool"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/UserStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlatformUserOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "运营端用户列表",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/users/{user_id}/disable": {
+      "post": {
+        "operationId": "disablePlatformUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformUserStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "停用用户",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/users/{user_id}/enable": {
+      "post": {
+        "operationId": "enablePlatformUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformUserStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "启用用户",
         "tags": [
           "platform"
         ]
@@ -23202,6 +25858,163 @@
         "summary": "恢复识题队列",
         "tags": [
           "queue"
+        ]
+      }
+    },
+    "/school/audit-logs": {
+      "get": {
+        "description": "列出本校审计日志，按创建时间新旧排序。学校管理员专用。",
+        "operationId": "listSchoolAuditLogs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^-?[a-zA-Z][a-zA-Z0-9]*(,-?[a-zA-Z][a-zA-Z0-9]*)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "本校审计日志",
+        "tags": [
+          "school"
         ]
       }
     },
