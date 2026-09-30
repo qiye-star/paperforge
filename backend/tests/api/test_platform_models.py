@@ -40,6 +40,8 @@ _BIZ_BLOCKED_REQUESTS: list[tuple[str, str]] = [
     ("PUT", f"/platform/model-profiles/{uuid4()}/default"),
     ("GET", "/platform/models/presets"),
     ("POST", "/platform/models/discover"),
+    ("GET", "/platform/quotas"),
+    ("DELETE", f"/platform/tenants/{uuid4()}/quotas/month"),
 ]
 
 
@@ -158,3 +160,10 @@ _BIZ_BLOCKED_REQUESTS += [
     ("POST", f"/platform/users/{uuid4()}/enable"),
 ]
 _BIZ_BLOCKED_REQUESTS.append(("GET", "/platform/health"))  # 阶段 14 B5
+async def test_reprice_is_not_implemented_yet(
+    reprice_response = await client.post(
+        f"/platform/model-profiles/{uuid4()}/reprice", headers=_auth(token)
+    )
+    assert reprice_response.status_code == 501
+    assert reprice_response.json()["code"] == "not_implemented"
+    assert reprice_response.json()["extra"]["stage"] == "14"

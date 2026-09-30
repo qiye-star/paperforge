@@ -53,6 +53,7 @@ from jianti_core.types import PLATFORM_TENANT_ID
 from jianti_domains.audit import AuditAction
 from jianti_domains.billing.base_url import normalize_base_url
 from jianti_domains.billing.periods import period_bounds, reprice_window
+from jianti_domains.billing.periods import period_bounds
 from jianti_domains.billing.profiles import mask_secret
 from jianti_domains.billing.quota import QuotaOnExceed, QuotaPeriod
 from jianti_domains.model_calls import ModelProfileScope, ModelProtocol
@@ -394,10 +395,11 @@ class TenantQuotaListOut(CamelModel):
 
 class TenantQuotaIn(CamelModel):
     model_config = ConfigDict(extra="forbid")
-    max_input_tokens: int | None = None
-    max_output_tokens: int | None = None
-    max_pages: int | None = None
-    max_variations: int | None = None
+    #: 限额 ``>= 0``；``None`` 表示不限。
+    max_input_tokens: int | None = Field(None, ge=0)
+    max_output_tokens: int | None = Field(None, ge=0)
+    max_pages: int | None = Field(None, ge=0)
+    max_variations: int | None = Field(None, ge=0)
     on_exceed: QuotaOnExceed = QuotaOnExceed.BLOCK
 
 
@@ -443,6 +445,7 @@ async def upsert_tenant_quota(
     period: QuotaPeriod,
     payload: TenantQuotaIn,
     session: Annotated[AsyncSession, Depends(get_session)],
+    claims: Annotated[TokenClaims, Depends(require_ops)],
 ) -> TenantQuotaOut:
     """``reset_at`` 服务端算，不接受客户端传值——纯展示字段，真实的配额窗口一律由
 
@@ -475,6 +478,22 @@ async def upsert_tenant_quota(
         row.on_exceed = payload.on_exceed
         row.reset_at = window_end
     await session.flush()
+    await audit(
+        session,
+        claims,
+        tenant_id=tenant_id,
+        action=AuditAction.QUOTA_UPSERT,
+        target_type="tenant_quota",
+        target_id=period.value,
+        detail={
+            "period": period.value,
+            "onExceed": payload.on_exceed.value,
+            "maxInputTokens": payload.max_input_tokens,
+            "maxOutputTokens": payload.max_output_tokens,
+            "maxPages": payload.max_pages,
+            "maxVariations": payload.max_variations,
+        },
+    )
     return TenantQuotaOut(
         period=row.period,
         on_exceed=row.on_exceed,
@@ -486,17 +505,32 @@ async def upsert_tenant_quota(
     )
 
 
-class PlatformUsageSummaryOut(CamelModel):
-    """契约占位——14 §2.4 的"按租户 × 月 × 模型聚合"核心屏幕，本阶段只定形状。"""
-
-    items: list[dict[str, object]]
-
-
-@router.get(
-    "/usage",
-    response_model=PlatformUsageSummaryOut,
-    operation_id="getPlatformUsageSummary",
-    summary="跨租户账单聚合（契约占位，实现见 14）",
+@router.delete(
+    "/tenants/{tenant_id}/quotas/{period}",
+    status_code=204,
+    operation_id="deleteTenantQuota",
+    summary="删除租户配额",
 )
-async def get_platform_usage_summary() -> PlatformUsageSummaryOut:
-    raise NotImplementedYetError(stage="14")
+async def delete_tenant_quota(
+    tenant_id: UUID,
+    period: QuotaPeriod,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    claims: Annotated[TokenClaims, Depends(require_ops)],
+) -> None:
+    if await session.get(Tenant, tenant_id) is None:
+        raise NotFoundError()
+    stmt = select(TenantQuota).where(TenantQuota.tenant_id == tenant_id, TenantQuota.period == period)
+    row = (await session.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        raise NotFoundError()
+    await session.delete(row)
+    await session.flush()
+    await audit(
+        session,
+        claims,
+        tenant_id=tenant_id,
+        action=AuditAction.QUOTA_DELETE,
+        target_type="tenant_quota",
+        target_id=period.value,
+        detail={"period": period.value},
+    )
