@@ -14,6 +14,7 @@
     "@jianti/api-client": "workspace:*",
     "@jianti/domain": "workspace:*",
     "@jianti/ui": "workspace:*",
+    "@tanstack/react-query": "^5.62.7",
     "lucide-react": "^0.468.0",
     "motion": "^13.4.4",
     "react": "^19.0.0",
