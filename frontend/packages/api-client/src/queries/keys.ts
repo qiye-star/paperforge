@@ -101,4 +101,6 @@ export const qk = {
   // 14-FB2：运营端模型池（/platform/model-profiles、/platform/models/presets）。API Key 永不进 key。
   platformModelProfiles: () => ["platform", "model-profiles"] as const,
   platformModelPresets: () => ["platform", "model-presets"] as const,
+  // 14-FC2：任教教师选择器的候选（GET /school/members?role=teacher，全量翻页）；["school","members"] 是写操作的失效前缀。
+  classTeacherOptions: () => ["school", "members", "class-teacher-options"] as const,
 } as const;

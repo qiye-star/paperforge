@@ -68,3 +68,6 @@ export * from "./platformUsers";
 export * from "./platformBilling";
 // 14-FB2：运营端模型池。
 export * from "./platformModels";
+// 14-FC2：名册 CSV 导入（multipart）与班级任教教师（校管）。
+export * from "./rosterImport";
+export * from "./schoolClassTeachers";
