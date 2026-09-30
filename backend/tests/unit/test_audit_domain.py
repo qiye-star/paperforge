@@ -18,6 +18,7 @@ R7_ACTIONS = {
     "member.invite", "member.revoke_invite", "member.disable", "member.enable",
     "roster.import", "school_question.takedown", "tenant_admin.invite",
     "user.disable", "user.enable", "tag_catalog.change",
+    "tenant.update",
 }  # fmt: skip
 
 

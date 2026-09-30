@@ -42,6 +42,15 @@ _BIZ_BLOCKED_REQUESTS: list[tuple[str, str]] = [
     ("POST", "/platform/models/discover"),
     ("GET", "/platform/quotas"),
     ("DELETE", f"/platform/tenants/{uuid4()}/quotas/month"),
+    # 14 B1：租户生命周期（详见 test_platform_tenants.py）
+    ("GET", "/platform/tenants"),
+    ("POST", "/platform/tenants"),
+    ("GET", f"/platform/tenants/{uuid4()}"),
+    ("PATCH", f"/platform/tenants/{uuid4()}"),
+    ("POST", f"/platform/tenants/{uuid4()}/disable"),
+    ("POST", f"/platform/tenants/{uuid4()}/enable"),
+    ("POST", f"/platform/tenants/{uuid4()}/soft-delete"),
+    ("POST", f"/platform/tenants/{uuid4()}/restore"),
 ]
 
 

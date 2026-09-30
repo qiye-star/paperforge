@@ -72,6 +72,15 @@
     uv run jianti-admin backfill-merge --tenant-id <id>
     uv run jianti-admin backfill-merge --tenant-id <id> --apply --yes
     uv run jianti-admin backfill-merge --tenant-id <id> --rebuild --apply --yes   # 题目指纹版本升级后
+
+``jianti-admin purge-tenants``：软删除满 90 天的租户真删（阶段 14 B1，``docs/plan/14`` R1），见
+``jianti_adapters.admin.purge_tenants`` 模块文档字符串。默认只演练（列出租户与各表行数），
+``--apply --yes`` 才真正删除，且**两个开关缺一不可**；被外键约束阻塞时整体回滚并列出阻塞项。
+
+用法::
+
+    uv run jianti-admin purge-tenants
+    uv run jianti-admin purge-tenants --apply --yes
 """
 
 from __future__ import annotations
@@ -92,6 +101,7 @@ from jianti_adapters.admin.backfill_creator import (
 from jianti_adapters.admin.backfill_fingerprints import apply_fingerprint_plan, build_fingerprint_plan
 from jianti_adapters.admin.backfill_merge import MergeBackfillResult, rebuild_merge_groups, run_merge_backfill
 from jianti_adapters.admin.gc_objects import apply_gc_plan, build_gc_plan
+from jianti_adapters.admin.purge_tenants import PurgeBlockedError, apply_purge_plan, build_purge_plan
 from jianti_adapters.admin.repairs import REGISTRY, Repair
 from jianti_adapters.admin.reprice import apply_reprice_plan, build_reprice_plan
 from jianti_adapters.admin.seed_demo import (
@@ -415,6 +425,29 @@ async def _run_backfill_merge(tenant_id: UUID, *, rebuild: bool, apply_changes: 
     return 0
 
 
+async def _run_purge_tenants(*, apply_changes: bool) -> int:
+    async with session_scope() as session:
+        plan = await build_purge_plan(session)
+        print(f"清理线：软删除早于 {plan.cutoff.isoformat()} 的租户，共 {len(plan.tenants)} 个")
+        for item in plan.tenants:
+            deleted = item.deleted_at.isoformat()
+            print(f"  {item.tenant_id}  {item.name}  删除于 {deleted}  共 {item.total_rows} 行")
+            for table, count in sorted(item.row_counts.items()):
+                print(f"      {table}: {count}")
+        if not apply_changes:
+            print("[dry-run] 未删除任何数据；确认无误后加 --apply --yes")
+            return 0
+        try:
+            purged = await apply_purge_plan(session, plan)
+        except PurgeBlockedError as exc:
+            for blocker in exc.blockers:
+                print(f"阻塞：租户 {blocker.tenant_id} 在 {blocker.table}：{blocker.reason}", file=sys.stderr)
+            print("已整体回滚，本次未删除任何租户。", file=sys.stderr)
+            return 2
+        print(f"已清理 {len(purged)} 个租户（对象存储里的文件由 gc-objects 回收）")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="jianti-admin")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -507,6 +540,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     merge.add_argument("--apply", action="store_true", help="实际写库，默认只演练（跑完即回滚）")
     merge.add_argument("--yes", action="store_true", help="配合 --apply，确认真的要写库")
+
+    purge = subparsers.add_parser(
+        "purge-tenants", help="真删软删除超过 90 天的租户（阶段 14 B1，默认演练）"
+    )
+    purge.add_argument("--apply", action="store_true", help="实际删除，默认只演练")
+    purge.add_argument("--yes", action="store_true", help="配合 --apply，确认真的要删")
     return parser
 
 
@@ -581,6 +620,12 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(
             _run_backfill_merge(args.tenant_id, rebuild=args.rebuild, apply_changes=args.apply)
         )
+
+    if args.command == "purge-tenants":
+        if args.apply and not args.yes:
+            print("--apply 必须配合 --yes 一起传，防止手滑。", file=sys.stderr)
+            return 2
+        return asyncio.run(_run_purge_tenants(apply_changes=args.apply))
 
     if args.command != "repair":
         parser.print_help()

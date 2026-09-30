@@ -882,3 +882,20 @@ class CannotDisableSelfError(ConflictError):
 
     code = "cannot_disable_self"
     default_message = "不能停用自己的账号"
+# ── 阶段 14 B1：租户生命周期 ──────────────────────────────────────────
+class TenantNameMismatchError(ValidationError):
+    """软删除的二次确认名称与租户名称不一致。"""
+    code = "tenant_name_mismatch"
+    default_message = "确认名称与租户名称不一致"
+class TenantDeletedError(ConflictError):
+    """租户已被软删除：停用/启用/再次删除都无意义，要先恢复。"""
+    code = "tenant_deleted"
+    default_message = "租户已被删除，请先恢复"
+class TenantNotDeletedError(ConflictError):
+    """恢复一个并未被删除的租户。"""
+    code = "tenant_not_deleted"
+    default_message = "租户并未被删除"
+class TenantRestoreWindowPassedError(ConflictError):
+    """软删除超过 90 天，恢复窗口已过（数据随时会被 ``purge-tenants`` 清理）。"""
+    code = "tenant_restore_window_passed"
+    default_message = "已超过 90 天恢复期，无法恢复"

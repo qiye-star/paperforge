@@ -46,6 +46,7 @@ from jianti_adapters.models.factory import get_model_gateway
 from jianti_adapters.models.metered import MeteredModel
 from jianti_adapters.models.registry import resolve_profile
 from jianti_adapters.models.repository import ScopedQuotaRepository, ScopedUsageRepository
+from jianti_adapters.platform.tenant_guard import grading_run_tenant_is_serving
 from jianti_adapters.queue.grading_lease import (
     ClaimedGradingRun,
     claim_grading_run,
@@ -85,6 +86,12 @@ async def grade_submission(ctx: dict[str, Any], run_id: str) -> str:
 
 async def _grade_submission(ctx: dict[str, Any], run_id: UUID) -> str:
     worker_id: str = ctx["worker_id"]
+
+    # 阶段 14 B1：租户被停用/软删除 → 不领租约、不调模型（运行行留着，启用/恢复后照常调度）。
+    async with session_scope() as session:
+        if not await grading_run_tenant_is_serving(session, run_id):
+            logger.info("租户已停用，批改任务短路：run_id=%s", run_id)
+            return "tenant_disabled"
 
     async with session_scope() as session:
         claimed = await claim_grading_run(session, run_id=run_id, worker_id=worker_id, now=now())
