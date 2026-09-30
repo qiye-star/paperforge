@@ -19,6 +19,7 @@ R7_ACTIONS = {
     "roster.import", "school_question.takedown", "tenant_admin.invite",
     "user.disable", "user.enable", "tag_catalog.change",
     "tenant.update",
+    "public_question.republish",
 }  # fmt: skip
 
 

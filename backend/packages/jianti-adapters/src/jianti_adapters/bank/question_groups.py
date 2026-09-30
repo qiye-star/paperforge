@@ -55,6 +55,7 @@ from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_core.errors import ConflictError
 from jianti_core.types import PLATFORM_TENANT_ID
 from jianti_domains.bank.provenance import is_variation_question
+from jianti_domains.bank.public_bank import PUBLIC_BANK_DOCUMENT_MIME
 from jianti_domains.bank.question_groups import (
     MemberFacts,
     ambiguous_fingerprints,
@@ -67,6 +68,9 @@ from jianti_domains.bank.question_groups import (
     should_switch_main_on_join,
 )
 from jianti_domains.bank.variations import GENERATED_DOCUMENT_MIME
+
+#: 永不进合并组的合成文档：变式采用（R21）与平台公共题库（docs/plan/14 D1）。
+_SYNTHETIC_MIMES = frozenset({GENERATED_DOCUMENT_MIME, PUBLIC_BANK_DOCUMENT_MIME})
 
 
 class LeaveReason(StrEnum):
@@ -165,7 +169,7 @@ async def _never_merges(session: AsyncSession, question: Question) -> bool:
     if _is_variation(question):
         return True
     document = await session.get(Document, question.document_id)
-    return document is not None and document.mime_type == GENERATED_DOCUMENT_MIME
+    return document is not None and document.mime_type in _SYNTHETIC_MIMES
 
 
 def _facts(question: Question) -> MemberFacts:
@@ -413,7 +417,7 @@ async def enter_bank_for_document(
 
     变式采用时合成的文档整份跳过（R21，``backfill-merge`` 会遍历到它）：一道题都不算、不计数。
     """
-    if document.mime_type == GENERATED_DOCUMENT_MIME:
+    if document.mime_type in _SYNTHETIC_MIMES:
         return Counter()
     fingerprints = await document_fingerprints(session, tenant_id=tenant_id, document_id=document.id)
     questions = (
@@ -448,7 +452,7 @@ async def enter_bank_for_question(session: AsyncSession, *, tenant_id: UUID, que
         document is None
         or document.tenant_id != tenant_id
         or document.status is not DocumentStatus.COMPLETE
-        or document.mime_type == GENERATED_DOCUMENT_MIME
+        or document.mime_type in _SYNTHETIC_MIMES
     ):
         return
     fingerprints = await document_fingerprints(session, tenant_id=tenant_id, document_id=document.id)

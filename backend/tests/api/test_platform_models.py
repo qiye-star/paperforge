@@ -161,3 +161,12 @@ _BIZ_BLOCKED_REQUESTS += [
     ("POST", f"/platform/users/{uuid4()}/enable"),
 ]
 _BIZ_BLOCKED_REQUESTS.append(("GET", "/platform/health"))  # 阶段 14 B5
+_BIZ_BLOCKED_REQUESTS += [  # 阶段 14 D1：平台公共题库
+    ("GET", "/platform/school-questions"),
+    ("POST", "/platform/public-questions/adopt"),
+    ("GET", "/platform/public-questions"),
+    ("GET", f"/platform/public-questions/{uuid4()}"),
+    ("PATCH", f"/platform/public-questions/{uuid4()}"),
+    ("POST", f"/platform/public-questions/{uuid4()}/takedown"),
+    ("POST", f"/platform/public-questions/{uuid4()}/republish"),
+]

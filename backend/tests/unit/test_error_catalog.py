@@ -253,3 +253,8 @@ def test_model_rate_limited_retry_after_is_an_instance_attribute() -> None:
 def test_stage14_c3_question_not_in_bank_is_422() -> None:
     cls = errors_module.QuestionNotInBankError
     assert (cls.code, cls.status, cls.retryable) == ("question_not_in_bank", 422, False)
+
+
+def test_stage14_d1_adopt_asset_missing_is_409() -> None:
+    cls = errors_module.AdoptAssetMissingError
+    assert (cls.code, cls.status, cls.retryable) == ("adopt_asset_missing", 409, False)

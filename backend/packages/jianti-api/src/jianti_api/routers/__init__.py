@@ -93,6 +93,7 @@ from jianti_api.routers import (
     platform_billing,
     platform_health,
     platform_models_extra,
+    platform_public_bank,
     platform_tenants,
     platform_users,
     question_folders,
@@ -181,6 +182,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     roster_import.router,
     # 14 阶段 C3：校管的校本库管理（/school/questions*、/school/contributions）。
     school_bank.router,
+    # 14 阶段 D1：运营端平台公共题库（/platform/school-questions、/platform/public-questions*）。
+    platform_public_bank.router,
 )
 
 __all__ = [
@@ -204,6 +207,7 @@ __all__ = [
     "platform_billing",
     "platform_health",
     "platform_models_extra",
+    "platform_public_bank",
     "platform_tenants",
     "question_folders",
     "question_visibility",

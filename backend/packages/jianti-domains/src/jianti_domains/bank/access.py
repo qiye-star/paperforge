@@ -35,6 +35,9 @@ from jianti_domains.enums import QuestionVisibility
 def can_delete_question(
     ctx: TenantContext, *, created_by: UUID | None, visibility: QuestionVisibility
 ) -> bool:
+    if visibility is QuestionVisibility.PUBLIC:
+        # 阶段 14 D1：平台公共题只能由运营下架（R5），任何租户角色都不能删（被各租户试卷引用着）。
+        return False
     if ctx.role is Role.TEACHER:
         return created_by == ctx.user_id
     if ctx.role is Role.SCHOOL_ADMIN:

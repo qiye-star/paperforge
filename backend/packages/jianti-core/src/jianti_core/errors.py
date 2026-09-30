@@ -929,3 +929,9 @@ class QuestionNotInBankError(ValidationError):
     """共享到校本库的题必须是已入库（已通过、所属文档已完成审核）的题，``extra.questionIds`` 列出不合格的。"""
     code = "question_not_in_bank"
     default_message = "只有已入库的题目才能共享到校本库"
+# ── 阶段 14 D1：平台公共题库 ──────────────────────────────────────────
+class AdoptAssetMissingError(ConflictError):
+    """采纳时源题的某张题图 / 材料图在对象存储里找不到，整道题不采纳（已复制的对象清掉）。
+    ``extra.key`` 是缺失的源对象 key。"""
+    code = "adopt_asset_missing"
+    default_message = "源题的图片文件缺失，无法采纳"
