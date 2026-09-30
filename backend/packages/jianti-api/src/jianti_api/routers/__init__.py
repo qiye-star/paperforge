@@ -97,6 +97,7 @@ from jianti_api.routers import (
     platform_paper_presets,
     platform_public_bank,
     platform_tag_catalog,
+    platform_tenant_people,
     platform_tenants,
     platform_users,
     question_folders,
@@ -107,6 +108,7 @@ from jianti_api.routers import (
     school_audit,
     school_bank,
     school_members,
+    school_people,
     school_reports,
     school_tag_catalog,
     student,
@@ -197,6 +199,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 14 阶段 D3：组卷预设版本化。/platform/paper-presets* 为运营端；GET /paper-presets 租户可读。
     platform_paper_presets.router,
     paper_presets.router,
+    # 14 阶段 R2：人员与班级关系图（运营 /platform/tenants/{id}/people、校管 /school/people）。
+    platform_tenant_people.router,
+    school_people.router,
 )
 
 __all__ = [
@@ -224,6 +229,7 @@ __all__ = [
     "platform_paper_presets",
     "platform_public_bank",
     "platform_tag_catalog",
+    "platform_tenant_people",
     "platform_tenants",
     "question_folders",
     "question_visibility",
@@ -233,6 +239,7 @@ __all__ = [
     "school_audit",
     "school_bank",
     "school_members",
+    "school_people",
     "school_reports",
     "school_tag_catalog",
     "student",
