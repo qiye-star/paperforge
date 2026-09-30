@@ -22,7 +22,7 @@ describe("nav：两套菜单", () => {
   it("校管菜单：精确的条目与顺序", () => {
     expect(navItemsFor("school").map((item) => [item.to, item.label])).toEqual([
       ["/", "概览"],
-      ["/users", "用户管理（教师）"],
+      ["/users", "教师与学生"],
       ["/classes", "班级与学生"],
       ["/school-bank", "校本题库"],
       ["/tags", "标签体系（本校）"],
@@ -57,7 +57,7 @@ describe("nav：两套菜单", () => {
     expect(canOpen("school", "/health")).toBe(false);
     expect(canOpen("ops", "/health")).toBe(true);
     expect(canOpen("ops", "/nope")).toBe(false);
-    expect(pageTitle("school", "/users")).toBe("用户管理（教师）");
+    expect(pageTitle("school", "/users")).toBe("教师与学生");
     expect(pageTitle("ops", "/users")).toBe("用户管理");
   });
 

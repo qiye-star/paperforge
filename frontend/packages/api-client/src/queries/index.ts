@@ -86,3 +86,6 @@ export * from "./schoolReports";
 export * from "./platformPublicBank";
 export * from "./tagCatalog";
 export * from "./platformPaperPresets";
+// 14-G2：校管人员关系与重置密码。
+export * from "./schoolPeople";
+export * from "./schoolPassword";

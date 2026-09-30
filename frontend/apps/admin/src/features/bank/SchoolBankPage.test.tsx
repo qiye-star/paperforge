@@ -249,6 +249,66 @@ describe("SchoolBankPage 详情与贡献量", () => {
     expect(queryDialog("下架 1 道校本题")).not.toBeNull();
   });
 
+  const DETAIL_WITH_TRACE = (id: string) => ({
+    ...question({ id }),
+    stem: "题干全文",
+    answer: "B",
+    analysis: "",
+    options: [],
+    assets: [],
+    score: 4,
+    tags: [],
+    trace: {
+      steps: [
+        { key: "uploaded", title: "上传原卷", at: "2026-09-18T01:00:00Z", actor: "王老师", detail: { documentName: "八上期中卷", questionNumber: "3", pageNumber: 2 } },
+        { key: "reviewed", title: "审核入库", at: "2026-09-18T02:00:00Z", actor: null, detail: {} },
+        { key: "shared", title: "共享到校本库", at: "2026-09-20T02:05:00Z", actor: "王老师", detail: {} },
+      ],
+      references: {
+        papers: [{ paperId: "p-1", title: "期中复习卷", tenantName: null, creatorName: "李老师", updatedAt: "2026-09-25T03:00:00Z" }],
+        assignments: [],
+        totalPapers: 60,
+        totalAssignments: 0,
+      },
+    },
+  });
+
+  it("点整行（不含勾选框）打开详情；勾选框不会打开详情", async () => {
+    h.useSchoolQuestion.mockImplementation((id: string | null) => ({ data: id ? DETAIL_WITH_TRACE(id) : undefined, isPending: false, isError: false, refetch: vi.fn() }));
+    await mounted.render(<SchoolBankPage />);
+    await clickEl(mounted.container.querySelector('input[type="checkbox"][aria-label="选择第 3 题"], [role="checkbox"][aria-label="选择第 3 题"]'));
+    await flushMotion();
+    expect(document.body.textContent).toContain("已选 1 道");
+    expect($body('[data-question-detail="q-1"]')).toBeNull();
+    const row = mounted.container.querySelector('[data-open-question="q-1"]')!.closest("tr")!;
+    await clickEl(row);
+    await flushMotion();
+    expect($body('[data-question-detail="q-1"]')).not.toBeNull();
+  });
+
+  it("列表行显示 sourceLabel", async () => {
+    listOf([question({ sourceLabel: "八上期中卷 · 第 3 题" })]);
+    await mounted.render(<SchoolBankPage />);
+    expect(mounted.container.textContent).toContain("八上期中卷 · 第 3 题");
+  });
+
+  it("详情用 Stepper 画来源时间线，列出本校引用并提示被截断；不出现学校名", async () => {
+    h.useSchoolQuestion.mockImplementation((id: string | null) => ({ data: id ? DETAIL_WITH_TRACE(id) : undefined, isPending: false, isError: false, refetch: vi.fn() }));
+    await mounted.render(<SchoolBankPage />);
+    await clickEl(mounted.container.querySelector('[data-open-question="q-1"]'));
+    await flushMotion();
+    const trace = $body("[data-question-trace]")!;
+    const items = [...trace.querySelectorAll("ol.ui-stepper > li")];
+    expect(items.map((li) => li.querySelector(".ui-step-title")?.textContent)).toEqual(["上传原卷", "审核入库", "共享到校本库"]);
+    expect(items[2]?.getAttribute("aria-current")).toBe("step");
+    expect(items[0]?.textContent).toContain("王老师 · 八上期中卷 · 第 3 题 · 第 2 页");
+    expect(items[2]?.textContent).toContain("2026-09-20 10:05");
+    const refs = $body("[data-question-references]")!;
+    expect(refs.textContent).toContain("试卷（60）");
+    expect(refs.textContent).toContain("期中复习卷");
+    expect(refs.textContent).toContain("共 60 份，仅列出最近 1 份");
+  });
+
   it("贡献量页签：按共享量排序的条形列表，入库为 0 时占比显示「—」而不是 0%", async () => {
     await mounted.render(<SchoolBankPage />);
     await clickEl([...mounted.container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent?.includes("贡献量")));

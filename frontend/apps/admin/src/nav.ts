@@ -43,7 +43,7 @@ export interface AdminRouteSpec {
 export const ADMIN_ROUTES: readonly AdminRouteSpec[] = [
   { path: "/", icon: LayoutDashboard, variants: { ops: { label: "概览", group: "平台" }, school: { label: "概览", group: "学校" } } },
   { path: "/tenants", icon: Building2, variants: { ops: { label: "租户管理", group: "平台" } } },
-  { path: "/users", icon: Users, variants: { ops: { label: "用户管理", group: "平台" }, school: { label: "用户管理（教师）", group: "学校" } } },
+  { path: "/users", icon: Users, variants: { ops: { label: "用户管理", group: "平台" }, school: { label: "教师与学生", group: "学校" } } },
   { path: "/classes", icon: School, variants: { school: { label: "班级与学生", group: "学校" } } },
   { path: "/public-bank", icon: LibraryBig, variants: { ops: { label: "公共题库", group: "内容" } } },
   { path: "/school-bank", icon: Library, variants: { school: { label: "校本题库", group: "内容" } } },

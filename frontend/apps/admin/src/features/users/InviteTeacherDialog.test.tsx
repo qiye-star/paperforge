@@ -29,7 +29,7 @@ async function fillAndSubmit(email = "li@x.cn") {
 }
 
 describe("InviteTeacherDialog", () => {
-  it("shows the one-time password and login link with copy buttons, cannot be dismissed, and clears on close", async () => {
+  it("shows the one-time password in the shared secret panel with the login link, cannot be dismissed, and clears on close", async () => {
     const create = vi.fn().mockResolvedValue(CREATED);
     const onClose = vi.fn();
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -43,18 +43,17 @@ describe("InviteTeacherDialog", () => {
     expect(document.body.textContent).toContain("仅显示一次");
     expect(document.body.textContent).toContain("https://jianti.example/");
 
-    await clickEl($body('button[aria-label="复制初始密码"]'));
+    await clickEl($body("[data-secret-copy]"));
     expect(writeText).toHaveBeenCalledWith("Once-Pass-7");
-    await clickEl($body('button[aria-label="复制登录链接"]'));
-    expect(writeText).toHaveBeenCalledWith("https://jianti.example/");
 
-    // Esc 不能关。
+    // 右上角 × 被隐藏；Esc 不能关。
+    expect(document.body.querySelector('[aria-label="关闭"]')).toBeNull();
     await keyOn(document.activeElement ?? document.body, "Escape");
     await flushMotion();
     expect(onClose).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("Once-Pass-7");
 
-    await clickEl($body("[data-invite-close]"));
+    await clickEl($body("[data-secret-ack]"));
     expect(onClose).toHaveBeenCalledTimes(1);
 
     await mounted.render(<InviteTeacherDialog open={false} onClose={onClose} create={create} />);
@@ -77,7 +76,7 @@ describe("InviteTeacherDialog", () => {
     await mounted.render(<InviteTeacherDialog open onClose={() => {}} create={vi.fn().mockResolvedValue({ ...CREATED, initialPassword: null })} />);
     await fillAndSubmit();
     expect(document.body.textContent).toContain("账号已存在");
-    expect(document.body.textContent).not.toContain("初始密码仅显示一次");
+    expect(document.body.textContent).not.toContain("仅显示一次");
   });
 
   it.each([

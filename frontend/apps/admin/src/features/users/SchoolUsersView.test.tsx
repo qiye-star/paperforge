@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as ApiClient from "@jianti/api-client";
 import { ApiError, type SchoolInvitation, type SchoolMember } from "@jianti/api-client";
-import { $body, clickEl, createUiMount, flushMotion, typeValue, type UiMounted } from "@jianti/ui/test-utils";
+import { $body, clickEl, confirmIn, createUiMount, dialogByTitle, flushMotion, queryDialog, typeValue, type UiMounted } from "@jianti/ui/test-utils";
 
 const h = vi.hoisted(() => ({
   useSchoolMembers: vi.fn(),
@@ -13,6 +13,11 @@ const h = vi.hoisted(() => ({
   useDisableSchoolMember: vi.fn(),
   useEnableSchoolMember: vi.fn(),
   useRevokeSchoolInvitation: vi.fn(),
+  useSchoolPeople: vi.fn(),
+  useSchoolMemberResetPassword: vi.fn(),
+  useSchoolStudentResetPassword: vi.fn(),
+  useClasses: vi.fn(),
+  useClass: vi.fn(),
 }));
 
 vi.mock("@jianti/api-client", async (importOriginal) => {
@@ -54,7 +59,40 @@ function buttonByText(root: ParentNode, text: string): HTMLButtonElement {
   return hit;
 }
 
+const PEOPLE = {
+  members: [
+    { userId: "a-1", displayName: "管理员甲", email: null, role: "school_admin", status: "active" },
+    { userId: "u-1", displayName: "李老师", email: "li@x.cn", role: "teacher", status: "active" },
+  ],
+  classes: [
+    { id: "c-1", name: "高一 1 班", grade: "高一", schoolYear: "2026-2027", archived: false, headTeacherId: "u-1", studentCount: 42, linkedStudentCount: 1, subject: null },
+  ],
+  teacherClasses: [{ userId: "u-1", classId: "c-1", role: "lead", isHead: true }],
+  counts: { admins: 1, teachers: 1, studentsWithAccount: 1, studentsRosterOnly: 41, classes: 1 },
+  truncated: false,
+};
+const CLASS_LIST = [{ id: "c-1", name: "高一 1 班", grade: "高一", schoolYear: "2026-2027", subject: "数学", archived: false, studentCount: 2, myRole: null }];
+const CLASS_DETAIL = {
+  ...CLASS_LIST[0],
+  students: [
+    { id: "s-1", name: "张三", studentNo: "001", seatNumber: "1", account: { userId: "acc-1", displayName: "zhangsan" } },
+    { id: "s-2", name: "李四", studentNo: "002", seatNumber: null, account: null },
+  ],
+};
+
+function tabByText(text: string): HTMLElement {
+  const hit = [...mounted.container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent?.trim() === text);
+  if (!hit) throw new Error(`找不到页签「${text}」`);
+  return hit;
+}
+
+function buttonLabels(root: ParentNode): (string | undefined)[] {
+  return [...root.querySelectorAll("button")].map((button) => button.textContent?.trim());
+}
+
 let mounted: UiMounted;
+let resetMember: ReturnType<typeof mutation>;
+let resetStudent: ReturnType<typeof mutation>;
 let disable: ReturnType<typeof mutation>;
 let enable: ReturnType<typeof mutation>;
 let revoke: ReturnType<typeof mutation>;
@@ -70,6 +108,13 @@ beforeEach(() => {
   h.useCreateSchoolInvitation.mockReturnValue(mutation());
   h.useSchoolMembers.mockReturnValue(page([member({})]));
   h.useSchoolInvitations.mockReturnValue(page([invitation()]));
+  resetMember = mutation({ userId: "u-1", initialPassword: "Fresh-Pass-9" });
+  resetStudent = mutation({ userId: "acc-1", initialPassword: "Stu-Pass-3" });
+  h.useSchoolMemberResetPassword.mockReturnValue(resetMember);
+  h.useSchoolStudentResetPassword.mockReturnValue(resetStudent);
+  h.useSchoolPeople.mockReturnValue({ data: PEOPLE, isPending: false, isError: false, refetch: vi.fn() });
+  h.useClasses.mockReturnValue({ data: CLASS_LIST, isPending: false, isError: false, refetch: vi.fn() });
+  h.useClass.mockReturnValue({ data: CLASS_DETAIL, isPending: false, isError: false, refetch: vi.fn() });
 });
 afterEach(async () => {
   await mounted.unmount();
@@ -165,5 +210,227 @@ describe("SchoolUsersView", () => {
     await flushMotion();
     expect(create.reset).toHaveBeenCalled();
     expect(document.body.textContent).not.toContain("Once-Pass-7");
+  });
+
+  it("resets a teacher password: confirm, one-time secret panel, and the mutation is cleared when it closes", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(buttonByText(mounted.container, "重置密码"));
+    await flushMotion();
+    expect(resetMember.mutateAsync).not.toHaveBeenCalled();
+    await confirmIn("重置教师密码");
+    expect(resetMember.mutateAsync).toHaveBeenCalledWith("u-1");
+    expect(dialogByTitle("密码已重置").textContent).toContain("Fresh-Pass-9");
+    expect(resetMember.reset).not.toHaveBeenCalled();
+
+    await clickEl($body("[data-secret-ack]"));
+    await flushMotion();
+    expect(resetMember.reset).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Fresh-Pass-9");
+  });
+
+  it("does not offer password reset for administrators or members who have not accepted the invitation", async () => {
+    h.useSchoolMembers.mockReturnValue(
+      page([member({ userId: "a-1", role: "school_admin", displayName: "管理员甲" }), member({ userId: "u-9", status: "invited", displayName: "新老师" })]),
+    );
+    await mounted.render(<SchoolUsersView />);
+    expect(buttonLabels(mounted.container)).not.toContain("重置密码");
+  });
+
+  it("maps reset errors from the server (self reset) to Chinese copy", async () => {
+    resetMember.mutateAsync.mockRejectedValue(new ApiError("cannot_reset_self", 409, "server text", {}));
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(buttonByText(mounted.container, "重置密码"));
+    await flushMotion();
+    await confirmIn("重置教师密码");
+    const text = dialogByTitle("重置教师密码").textContent ?? "";
+    expect(text).toContain("不能重置自己的密码");
+    expect(text).not.toContain("server text");
+  });
+
+  it("opens a teacher detail sheet with the teaching relations from /school/people, including a mini relation graph", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(mounted.container.querySelector('[data-open-teacher="u-1"]'));
+    await flushMotion();
+    const sheet = $body('[data-teacher-detail="u-1"]')!;
+    expect(sheet.textContent).toContain("li@x.cn");
+    expect(sheet.textContent).toContain("高一 1 班");
+    expect(sheet.textContent).toContain("班主任");
+    expect(sheet.textContent).toContain("高一 · 42 人");
+    expect(sheet.querySelectorAll("[data-rg-node]").length).toBe(2);
+  });
+
+  it("row action buttons do not open the detail sheet", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(buttonByText(mounted.container, "停用"));
+    await flushMotion();
+    expect($body("[data-teacher-detail]")).toBeNull();
+  });
+
+  it("students tab: lists a class roster, only linked students get a reset button, and the reset targets the student id", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(tabByText("学生"));
+    await flushMotion();
+    expect(h.useClass).toHaveBeenLastCalledWith("c-1");
+    expect(buttonLabels(mounted.container)).not.toContain("邀请教师");
+    const rows = [...mounted.container.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain("张三");
+    expect(rows[0]!.textContent).toContain("已开通");
+    expect(rows[1]!.textContent).toContain("未开通账号");
+    expect(rows[1]!.querySelector("button")).toBeNull();
+    expect(buttonLabels(mounted.container).filter((label) => label === "重置密码")).toHaveLength(1);
+
+    await clickEl(buttonByText(rows[0] as HTMLElement, "重置密码"));
+    await flushMotion();
+    await confirmIn("重置学生密码");
+    expect(resetStudent.mutateAsync).toHaveBeenCalledWith("s-1");
+    expect(dialogByTitle("密码已重置").textContent).toContain("Stu-Pass-3");
+  });
+
+  it("students tab: a 422 student_has_no_account from the server is explained and the roster is refreshed", async () => {
+    const refetch = vi.fn();
+    h.useClass.mockReturnValue({ data: CLASS_DETAIL, isPending: false, isError: false, refetch });
+    resetStudent.mutateAsync.mockRejectedValue(new ApiError("student_has_no_account", 422, "server text", {}));
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(tabByText("学生"));
+    await flushMotion();
+    await clickEl(buttonByText(mounted.container, "重置密码"));
+    await flushMotion();
+    await confirmIn("重置学生密码");
+    expect(dialogByTitle("重置学生密码").textContent).toContain("该学生还没有账号，先开通账号");
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("students tab: filters the roster by account state", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(tabByText("学生"));
+    await clickEl(buttonByText(mounted.container, "未开通"));
+    const rows = [...mounted.container.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain("李四");
+  });
+
+  it("opens the people relation sheet with counts and a teacher-class graph", async () => {
+    await mounted.render(<SchoolUsersView />);
+    expect(queryDialog("人员关系")).toBeNull();
+    await clickEl(buttonByText(mounted.container, "人员关系"));
+    await flushMotion();
+    const sheet = dialogByTitle("人员关系");
+    expect(sheet.querySelector('[data-people-count="students"]')?.textContent).toContain("已开通账号 1 · 仅名册 41");
+    expect(sheet.querySelector('[data-people-count="students"] .people-count-value')?.textContent).toBe("42");
+    expect(sheet.querySelector('[data-rg-node="t:u-1"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-rg-node="c:c-1"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-rg-node="t:a-1"]')).toBeNull();
+  });
+
+  it("resets a teacher password: confirm, one-time secret panel, and the mutation is cleared when it closes", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(buttonByText(mounted.container, "重置密码"));
+    await flushMotion();
+    expect(resetMember.mutateAsync).not.toHaveBeenCalled();
+    await confirmIn("重置教师密码");
+    expect(resetMember.mutateAsync).toHaveBeenCalledWith("u-1");
+    expect(dialogByTitle("密码已重置").textContent).toContain("Fresh-Pass-9");
+    expect(resetMember.reset).not.toHaveBeenCalled();
+
+    await clickEl($body("[data-secret-ack]"));
+    await flushMotion();
+    expect(resetMember.reset).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Fresh-Pass-9");
+  });
+
+  it("does not offer password reset for administrators or members who have not accepted the invitation", async () => {
+    h.useSchoolMembers.mockReturnValue(
+      page([member({ userId: "a-1", role: "school_admin", displayName: "管理员甲" }), member({ userId: "u-9", status: "invited", displayName: "新老师" })]),
+    );
+    await mounted.render(<SchoolUsersView />);
+    expect(buttonLabels(mounted.container)).not.toContain("重置密码");
+  });
+
+  it("maps reset errors from the server (self reset) to Chinese copy", async () => {
+    resetMember.mutateAsync.mockRejectedValue(new ApiError("cannot_reset_self", 409, "server text", {}));
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(buttonByText(mounted.container, "重置密码"));
+    await flushMotion();
+    await confirmIn("重置教师密码");
+    const text = dialogByTitle("重置教师密码").textContent ?? "";
+    expect(text).toContain("不能重置自己的密码");
+    expect(text).not.toContain("server text");
+  });
+
+  it("opens a teacher detail sheet with the teaching relations from /school/people, including a mini relation graph", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(mounted.container.querySelector('[data-open-teacher="u-1"]'));
+    await flushMotion();
+    const sheet = $body('[data-teacher-detail="u-1"]')!;
+    expect(sheet.textContent).toContain("li@x.cn");
+    expect(sheet.textContent).toContain("高一 1 班");
+    expect(sheet.textContent).toContain("班主任");
+    expect(sheet.textContent).toContain("高一 · 42 人");
+    expect(sheet.querySelectorAll("[data-rg-node]").length).toBe(2);
+  });
+
+  it("row action buttons do not open the detail sheet", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(buttonByText(mounted.container, "停用"));
+    await flushMotion();
+    expect($body("[data-teacher-detail]")).toBeNull();
+  });
+
+  it("students tab: lists a class roster, only linked students get a reset button, and the reset targets the student id", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(tabByText("学生"));
+    await flushMotion();
+    expect(h.useClass).toHaveBeenLastCalledWith("c-1");
+    expect(buttonLabels(mounted.container)).not.toContain("邀请教师");
+    const rows = [...mounted.container.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain("张三");
+    expect(rows[0]!.textContent).toContain("已开通");
+    expect(rows[1]!.textContent).toContain("未开通账号");
+    expect(rows[1]!.querySelector("button")).toBeNull();
+    expect(buttonLabels(mounted.container).filter((label) => label === "重置密码")).toHaveLength(1);
+
+    await clickEl(buttonByText(rows[0] as HTMLElement, "重置密码"));
+    await flushMotion();
+    await confirmIn("重置学生密码");
+    expect(resetStudent.mutateAsync).toHaveBeenCalledWith("s-1");
+    expect(dialogByTitle("密码已重置").textContent).toContain("Stu-Pass-3");
+  });
+
+  it("students tab: a 422 student_has_no_account from the server is explained and the roster is refreshed", async () => {
+    const refetch = vi.fn();
+    h.useClass.mockReturnValue({ data: CLASS_DETAIL, isPending: false, isError: false, refetch });
+    resetStudent.mutateAsync.mockRejectedValue(new ApiError("student_has_no_account", 422, "server text", {}));
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(tabByText("学生"));
+    await flushMotion();
+    await clickEl(buttonByText(mounted.container, "重置密码"));
+    await flushMotion();
+    await confirmIn("重置学生密码");
+    expect(dialogByTitle("重置学生密码").textContent).toContain("该学生还没有账号，先开通账号");
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("students tab: filters the roster by account state", async () => {
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(tabByText("学生"));
+    await clickEl(buttonByText(mounted.container, "未开通"));
+    const rows = [...mounted.container.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain("李四");
+  });
+
+  it("opens the people relation sheet with counts and a teacher-class graph", async () => {
+    await mounted.render(<SchoolUsersView />);
+    expect(queryDialog("人员关系")).toBeNull();
+    await clickEl(buttonByText(mounted.container, "人员关系"));
+    await flushMotion();
+    const sheet = dialogByTitle("人员关系");
+    expect(sheet.querySelector('[data-people-count="students"]')?.textContent).toContain("已开通账号 1 · 仅名册 41");
+    expect(sheet.querySelector('[data-people-count="students"] .people-count-value')?.textContent).toBe("42");
+    expect(sheet.querySelector('[data-rg-node="t:u-1"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-rg-node="c:c-1"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-rg-node="t:a-1"]')).toBeNull();
   });
 });
