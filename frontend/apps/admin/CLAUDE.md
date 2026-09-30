@@ -80,3 +80,10 @@ src/features/
 - **公共题只能下架不能删除**（外键 RESTRICT 会挡住，这是对的）。教师引用公共题是**引用而非复制**，公共题被修正时所有引用它的试卷自动受益。
 - **预设模板要版本化**，改了不能影响已有试卷的排版。
 - CSV 导入保留旧系统的中文表头别名映射（学号/编号/studentno、姓名/name、座号/seat），但解析器用 Python `csv` 模块重写，不要照抄手写的那个。
+
+## 14-FD1：公共题库 / 标签体系 / 预设模板（`features/{bank,presets}/`）
+
+- `PublicBankPage`（运营）：「待采纳」= 跨校校本共享池（来源学校仅此页签显示）+ 多选采纳（一次最多 50 道，逐题结果汇总成功/已采纳/失败并把失败码译成中文）；「公共题库」= 公共/已下架 + 引用数 + `PublicQuestionSheet` 修正面板（PATCH 只发改动字段）+ 下架确认 / 重新上架。**没有删除**。
+- `TagsPage`：同一路径按使用者切换——运营 `/platform/tag-catalog`，校管 `/school/tag-catalog` 合并视图（平台标签「平台标签」锁、只读）。树编辑器 `TagCatalogEditor`（新增下级/同级、改名、上移下移用 `sortOrder` 重排、移到…、停用/恢复、未使用才可删除）；`tag_in_use` 提示条给「改为停用」。纯逻辑在 `tagsModel.ts`。
+- `PresetsPage`（运营）：按预设键分组的版本列表；`PresetEditorSheet` 的样式区是**按定义形状生成的通用键值编辑**（数字/开关/文本，新增样式字段无需改前端），提交前本地校验，服务端 422 的 `extra.errors` 原样列出；发布/停用有确认（发布只影响新建试卷；`preset_last_published` 映射为中文）。
+- api-client：`queries/{platformPublicBank,tagCatalog,platformPaperPresets}.ts`（`tagCatalog` 用 `scope` 参数同时服务运营与校管；预设写操作同时失效教师端 `["paper-presets"]`）。

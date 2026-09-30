@@ -1,0 +1,57 @@
+/*
+ * 公共题库（14 Wave D / FD1）。09b / 09c 规则：只引用令牌、字号 >= 12px、字重 <= 600、无渐变、无表情符号；
+ * 红色（attention）只表示需要人处理——采纳失败行用它。
+ */
+.public-bank-page { display: grid; gap: 14px; align-content: start; }
+.public-bank-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; }
+.public-bank-note { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+
+.public-bank-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.public-bank-search { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text-3); }
+.public-bank-search:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); }
+.public-bank-search input { width: 180px; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.public-bank-search input::placeholder { color: var(--placeholder); }
+.public-bank-count { margin-left: auto; color: var(--text-3); font-size: 12px; }
+
+.public-bank-stem { display: -webkit-box; max-width: 440px; overflow: hidden; color: var(--text); font-size: 13px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.public-bank-stem-btn { padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.public-bank-stem-btn:hover { color: var(--primary); }
+.public-bank-stem-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
+.public-bank-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.public-bank-actions { display: inline-flex; gap: 6px; }
+.public-bank-refs-cell { color: var(--text-2); font-size: 13px; }
+.public-bank-bar-count { color: var(--text-2); font-size: 13px; }
+
+/* 采纳结果 */
+.public-bank-report { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }
+.public-bank-report-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text); font-size: 14px; }
+.public-bank-report-counts { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; color: var(--text-2); font-size: 13px; }
+.public-bank-report-counts b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.public-bank-failures { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.public-bank-failures li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--attention-line); border-radius: var(--radius); background: var(--attention-soft); font-size: 13px; }
+.public-bank-failure-what { color: var(--text); }
+.public-bank-failure-what em { display: block; overflow: hidden; color: var(--text-3); font-size: 12px; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+.public-bank-failure-why { color: var(--attention-text); }
+
+/* 修正面板 */
+.public-bank-detail { display: grid; gap: 14px; padding: 4px 2px 12px; }
+.public-bank-detail .field { display: grid; gap: 6px; min-width: 0; }
+.public-bank-detail .field > span, .public-bank-options legend { color: var(--text-2); font-size: 12px; font-weight: 500; }
+.public-bank-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text-2); font-size: 13px; }
+.public-bank-refs { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.public-bank-refs b { color: var(--text); font-weight: 600; }
+.public-bank-textarea { display: block; height: auto; min-height: 60px; padding: 8px 10px; resize: vertical; line-height: 1.6; }
+.public-bank-preview { padding: 8px 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius); color: var(--text); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.public-bank-images { display: grid; gap: 8px; }
+.public-bank-images img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--scan-paper); }
+.public-bank-options { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.public-bank-options legend { padding: 0; margin-bottom: 6px; }
+.public-bank-option-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.public-bank-two { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; }
+.public-bank-sheet-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 0 2px; border-top: 1px solid var(--line); background: var(--surface); }
+
+@media (max-width: 650px) {
+  .public-bank-count { margin-left: 0; }
+  .public-bank-stem { max-width: 260px; }
+  .public-bank-two { grid-template-columns: 1fr; }
+}
