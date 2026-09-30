@@ -1,0 +1,18 @@
+/* 14-A7 DataTable / Pager：只用令牌。 */
+.ui-table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); transition: opacity .15s ease; }
+.ui-table-wrap.is-stale { opacity: .55; }
+.ui-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ui-table th { padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--text-3); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
+.ui-table td { padding: 10px 12px; border-bottom: 1px solid var(--line-2); color: var(--text-2); vertical-align: top; }
+.ui-table tbody tr:last-child td { border-bottom: 0; }
+.ui-table .is-numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ui-table .is-end { text-align: right; }
+.ui-table .is-nowrap { white-space: nowrap; }
+.ui-table tbody tr.is-clickable { cursor: pointer; }
+.ui-table tbody tr.is-clickable:hover td { background: var(--surface-2); }
+.ui-table-wrap.is-sticky th { position: sticky; top: 0; z-index: 1; }
+
+.ui-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 14px; color: var(--text-3); font-size: 12px; }
+.ui-pager span { font-variant-numeric: tabular-nums; }
+.ui-pager button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 10px; background: var(--surface); color: var(--text); font-size: 12px; cursor: pointer; }
+.ui-pager button:disabled { opacity: .45; cursor: default; }

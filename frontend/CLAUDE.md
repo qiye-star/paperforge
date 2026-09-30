@@ -88,6 +88,11 @@ pnpm workspace：3 个 SPA + 3 个共享包。
 > （`restoreSession`，`<RequireAuth>` 先恢复、恢复不了才跳 Casdoor）与带 `idTokenHint` 的登出（`LOGOUT_STATE` 回跳）。
 > `tokens.css` 新增学生端操作色 `--act-fill`/`--act-fill-hover`/`--act-ring`；`.ui-pop` 层级 90（高于对话框）。
 
+> **14-A7（2026-09-30，`docs/plan/14-B端-运营与学校管理-实施计划.md`）**：`apps/admin` 地基——按 `user.pool` 出运营/校管两套菜单
+> （`src/nav.ts`）、`AdminGate` 依次恢复 `admin`/`admin-ops` 会话、角色门 + 路由级守卫、全部页面 lazy 占位、vitest 测试基建；
+> `@jianti/ui` 新增通用 `DataTable`/`Pager`（`styles/components/data-table.css`）；`@jianti/api-client` 的 `useShellSession`
+> 增加 `{ tenantSettings: false }` 选项（运营会话跳过租户设置请求）。
+
 ## 结构与端口
 
 | 包 | 名称 | 使用者 | dev 端口 | 生产 `base` |

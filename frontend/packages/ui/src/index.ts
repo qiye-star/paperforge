@@ -53,3 +53,4 @@ export * from "./EmptyState";
 export * from "./PageHeader";
 export * from "./ThemeToggle";
 export * from "./shellHues";
+export * from "./DataTable";

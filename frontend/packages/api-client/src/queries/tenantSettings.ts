@@ -39,14 +39,16 @@ export async function fetchTenantSettingsWithFallback(): Promise<TenantSettings>
   }
 }
 
-export function useTenantSettings() {
+export function useTenantSettings(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.tenantSettings(),
     queryFn: fetchTenantSettingsWithFallback,
+    enabled: options.enabled ?? true,
   });
 }
 
-export function useTeacherMode(): { teacherMode: TenantSettings["teacherMode"]; isLoading: boolean } {
-  const { data, isLoading } = useTenantSettings();
+/** `enabled: false` 时不发请求（运营会话没有租户，`/tenant/settings` 注定失败），返回默认值且 isLoading 为 false。 */
+export function useTeacherMode(options: { enabled?: boolean } = {}): { teacherMode: TenantSettings["teacherMode"]; isLoading: boolean } {
+  const { data, isLoading } = useTenantSettings(options);
   return { teacherMode: data?.teacherMode ?? FALLBACK_SETTINGS.teacherMode, isLoading };
 }

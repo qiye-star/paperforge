@@ -29,6 +29,21 @@ admin **不用** `<RequireAuth>`（那个组件无条件自动跳单一 `app`，
 - 登出要知道当前会话是从哪个池子登录的，靠 `@jianti/api-client` 新增的 `getSessionApp()`
   （`useShellSession()` 内部已经处理，`ShellLayout.tsx` 不需要关心）。
 
+## 14-A7：壳、菜单、守卫（2026-09-30）
+
+- `src/nav.ts`：纯数据的菜单/路由权限表（`ADMIN_ROUTES`，每条路由声明 `ops`/`school` 各自的 label 与分组）+ `visibleFor`/
+  `navItemsFor`/`canOpen`/`audienceForPool`。菜单与路由守卫共用这一份数据。使用者类型按 `session.user.pool` 判定
+  （`ops` → 运营，其余 → 校管）。
+- `ShellLayout` 按使用者出两套菜单，调用 `useShellSession({ tenantSettings: false })`（运营会话无租户，不请求
+  `/tenant/settings`；账号菜单在 tenants 为空时显示「未加入任何空间」）。`src/roleGate.tsx` 是角色门：业务池里当前租户身份为
+  `teacher`/`student` 时不渲染页面与菜单，只给说明与出路。
+- `AdminGate`：无会话时先 `restoreSession("admin")` 再 `restoreSession("admin-ops")`（修 F5 掉登录），恢复期间不渲染，
+  两个都失败才去 `/login`。
+- `src/RouteGuard.tsx`：每个路由 `lazy` 分包并包一层 `<RouteGuard path>`，别的使用者的地址显示「没有权限」页；未知路径是
+  「页面不存在」。**这只是体验层，后端逐端点校验。**新增页面 = `nav.ts` 加一条 + `routes.tsx` 的 `PAGE_LOADERS` 加一条（测试断言两表一致）。
+- 测试：`vitest` + `happy-dom`（`vitest.config.ts`/`src/test-setup.ts`，同 student），`nav.test.ts`、`roleGate.test.tsx`、`guards.test.tsx`。
+- 表格分页用 `@jianti/ui` 的 `DataTable`/`Pager`。
+
 ## 最重要的一条
 
 **菜单隐藏不是安全措施。** 每个端点都必须有服务端校验（`require(action)` 依赖）。前端按角色隐藏菜单只是体验优化。

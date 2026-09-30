@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@jianti/api-client": "workspace:*",
@@ -15,6 +16,7 @@
     "@jianti/ui": "workspace:*",
     "@tanstack/react-query": "^5.62.7",
     "lucide-react": "^0.468.0",
+    "motion": "^13.4.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router": "^7.0.1"
@@ -23,7 +25,9 @@
     "@types/react": "^19.0.1",
     "@types/react-dom": "^19.0.1",
     "@vitejs/plugin-react": "^5.0.4",
+    "happy-dom": "^15.11.7",
     "typescript": "^5.7.2",
-    "vite": "^6.0.1"
+    "vite": "^6.0.1",
+    "vitest": "^2.1.9"
   }
 }
