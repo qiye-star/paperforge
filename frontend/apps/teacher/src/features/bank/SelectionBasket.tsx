@@ -18,6 +18,7 @@ import { Link } from "react-router";
 import { AnimatedItem, AnimatedList, MathText, Sheet, useConfirm } from "@jianti/ui";
 import { formatQuestionSource, formatVariationSource, typeLabels } from "@jianti/domain";
 
+import { OriginBadge } from "./OriginBadge";
 import { DELETE_CONFIRM_TITLE, buildDeleteConfirmMessage, type BankQuestionOut } from "./SelectionBar";
 
 export interface SelectionBasketProps {
@@ -53,6 +54,7 @@ function BasketItemText({ question }: { question: BankQuestionOut }) {
       <span className="basket-item-meta">
         {typeLabels[question.type]}
         {generated ? null : ` · 原题号 ${question.number}`}
+        <OriginBadge visibility={question.visibility} />
       </span>
       <p>
         <MathText text={question.stem} />
@@ -64,6 +66,8 @@ function BasketItemText({ question }: { question: BankQuestionOut }) {
 
 export function SelectionBasket({ open, onClose, items, onMove, onRemove, onClear, onDelete }: SelectionBasketProps) {
   const confirm = useConfirm();
+  // 平台公共题在题库里只读：篮子里有公共题时不给「永久删除」（服务端对公共题的删除一律 404）。
+  const canDelete = !items.some((item) => item.visibility === "public");
   const paperHref = `/papers/new?ids=${items.map((item) => item.id).join(",")}`;
 
   async function handlePermanentDelete() {
@@ -104,9 +108,11 @@ export function SelectionBasket({ open, onClose, items, onMove, onRemove, onClea
           <button type="button" className="btn btn-ghost btn-sm basket-clear" onClick={onClear}>
             取消选择
           </button>
-          <button type="button" className="btn btn-ghost btn-sm permanent-delete" onClick={() => void handlePermanentDelete()}>
-            <Trash2 size={12} /> 永久删除
-          </button>
+          {canDelete ? (
+            <button type="button" className="btn btn-ghost btn-sm permanent-delete" onClick={() => void handlePermanentDelete()}>
+              <Trash2 size={12} /> 永久删除
+            </button>
+          ) : null}
           <span className="grow" />
           <Link to={paperHref} className="btn btn-primary">
             <FilePlus2 size={14} /> 去组卷

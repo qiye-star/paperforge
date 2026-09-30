@@ -2,6 +2,7 @@
  * 已选题列表（Task 12，照 J-Builder 右栏「已选 N 题」）：纯 props-in / dispatch-out。
  *
  * - 来源（`formatQuestionSource(sources[0])` +「另见 N 份」）**只在这里显示**，学生卷与解析卷都不印（决策 43）；
+ * - 校本 / 平台公共题（`visibility`）标「校本」「公共」类别色徽标（14 D4；卷面不印，只在这里）；
  * - `inBank = false` 的条目标「已不在题库」（R8：已保存的卷允许原样保留，但新卷 / 保存时服务端会拒绝它）；
  * - 分值非法不派发、标红（`ScoreInput`）；板块下拉 = `setItemSection`（整组搬、分值按 R4 重算）；
  * - 上移 / 下移以单元（一道题或一整组材料题）在板块内移动，到边界禁用（R7）；
@@ -12,7 +13,7 @@ import { formatQuestionSource, type DraftItem, type PaperSectionSettings } from 
 
 import type { BankQuestion } from "@jianti/api-client";
 
-import { stripLeadingQuestionNumber } from "../bank";
+import { OriginBadge, stripLeadingQuestionNumber } from "../bank";
 import { canMoveItem } from "./builderModel";
 import type { PaperAction } from "./paperReducer";
 import { ScoreInput } from "./ScoreInput";
@@ -65,6 +66,7 @@ export function ItemList({ items, questions, sections, selectedQuestionId, unava
           <span className="pb-item-text">
             <span className="pb-item-stem">{stripLeadingQuestionNumber(question?.stem ?? "")}</span>
             <span className="pb-item-source">
+              {question ? <OriginBadge visibility={question.visibility} className="pb-origin" /> : null}
               {source}
               {unavailableIds.has(id) ? <span className="pb-tag pb-tag-attention">已不在题库</span> : null}
             </span>

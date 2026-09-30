@@ -19,7 +19,7 @@
  * 是否需要确认完全一致。
  */
 import { Link } from "react-router";
-import { FilePlus2, Trash2, X } from "lucide-react";
+import { FilePlus2, Share2, Trash2, Undo2, X } from "lucide-react";
 import type { components } from "@jianti/api-client";
 import { CountUp, FloatingBar, Select, useConfirm } from "@jianti/ui";
 
@@ -32,6 +32,39 @@ export type BankView = "list" | "tiles";
 const UNFILED_OPTION = "unfiled";
 
 export const DELETE_CONFIRM_TITLE = "永久删除已选题目";
+
+/** 14 D4：共享到校本库 / 取消共享的确认文案（批量条与单题快捷操作共用，页面发起确认）。 */
+export const SHARE_CONFIRM_TITLE = "共享到校本库";
+export const UNSHARE_CONFIRM_TITLE = "取消共享";
+
+export function buildShareConfirmMessage(count: number): string {
+  return `把已选的 ${count} 道题共享到校本库？
+
+共享后，同校教师可以在题库的「校本」里看到并使用这些题，学校管理员也可以将它们下架。题目仍归你所有，之后可以随时取消共享。`;
+}
+
+export function buildUnshareConfirmMessage(count: number): string {
+  return `取消共享已选的 ${count} 道题？
+
+取消后同校教师在题库里将看不到这些题；已经被同事组进试卷或作业的，仍可继续使用。`;
+}
+
+/**
+ * 已选题目里能做哪些「范围」操作（纯函数，测试直接调）：
+ * - 有平台公共题 → 都不行（只读）；
+ * - 共享：每道都是私人题；或在「我的」范围（每张卡片都是自己的）里私人 / 校本题混选（对已共享的题是空操作）；
+ * - 取消共享：只在「我的」范围、且每道都是校本题（校本卡片是不是自己的，卡片上没有创建者，只有「我的」范围能确定）。
+ */
+export function selectionCapabilities(
+  selected: readonly BankQuestionOut[],
+  ownedScope: boolean,
+): { readOnly: boolean; canShare: boolean; canUnshare: boolean } {
+  const readOnly = selected.some((question) => question.visibility === "public");
+  if (readOnly || selected.length === 0) return { readOnly, canShare: false, canUnshare: false };
+  const canShare = selected.every((question) => question.visibility === "private" || (ownedScope && question.visibility === "school"));
+  const canUnshare = ownedScope && selected.every((question) => question.visibility === "school");
+  return { readOnly, canShare, canUnshare };
+}
 
 export interface SelectionBarProps {
   folders: QuestionFolderOut[];
@@ -48,6 +81,10 @@ export interface SelectionBarProps {
   onMove: (folderId: string | null) => void;
   /** 确认后才会调用，见文件头注释。 */
   onDelete: () => void;
+  /** 当前范围是「我的」：每张卡片都是自己的，才能对校本题「取消共享」（14 D4）。 */
+  ownedScope?: boolean;
+  /** 共享 / 取消共享（确认由页面发起）；不传则不显示这两个按钮。 */
+  onSetVisibility?: (visibility: "school" | "private") => void;
   onClear: () => void;
 }
 
@@ -90,6 +127,8 @@ export function SelectionBar({
   onMove,
   onDelete,
   onClear,
+  ownedScope = false,
+  onSetVisibility,
 }: SelectionBarProps) {
   const confirm = useConfirm();
   const moveOptions = [
@@ -101,6 +140,8 @@ export function SelectionBar({
         .join(" / "),
     })),
   ];
+
+  const { readOnly, canShare, canUnshare } = selectionCapabilities(selected, ownedScope);
 
   async function handleDelete() {
     if (pending) return;
@@ -126,27 +167,53 @@ export function SelectionBar({
           <span className="linkish">查看、排序</span>
         </button>
         <i className="ui-floatbar-sep" aria-hidden="true" />
-        <span className="move-selected">
-          {/* value 恒为 null：选完回到「移动到…」占位，下一次还能选同一个目标 */}
-          <Select
-            variant="sm"
-            value={null}
-            placeholder="移动到…"
-            ariaLabel={`移动 ${selected.length} 题到`}
+        {readOnly ? null : (
+          <span className="move-selected">
+            {/* value 恒为 null：选完回到「移动到…」占位，下一次还能选同一个目标 */}
+            <Select
+              variant="sm"
+              value={null}
+              placeholder="移动到…"
+              ariaLabel={`移动 ${selected.length} 题到`}
+              disabled={pending}
+              options={moveOptions}
+              searchable={moveOptions.length >= 8 ? "搜索文件夹" : false}
+              onChange={(value) => onMove(value === UNFILED_OPTION ? null : value)}
+            />
+          </span>
+        )}
+        {onSetVisibility && canShare ? (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm share-selected"
+            data-share-selected
             disabled={pending}
-            options={moveOptions}
-            searchable={moveOptions.length >= 8 ? "搜索文件夹" : false}
-            onChange={(value) => onMove(value === UNFILED_OPTION ? null : value)}
-          />
-        </span>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm bank-delete-selected"
-          disabled={pending}
-          onClick={() => void handleDelete()}
-        >
-          <Trash2 size={14} aria-hidden="true" /> 删除
-        </button>
+            onClick={() => onSetVisibility("school")}
+          >
+            <Share2 size={14} aria-hidden="true" /> 共享到校本库
+          </button>
+        ) : null}
+        {onSetVisibility && canUnshare ? (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm share-selected"
+            data-unshare-selected
+            disabled={pending}
+            onClick={() => onSetVisibility("private")}
+          >
+            <Undo2 size={14} aria-hidden="true" /> 取消共享
+          </button>
+        ) : null}
+        {readOnly ? null : (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm bank-delete-selected"
+            disabled={pending}
+            onClick={() => void handleDelete()}
+          >
+            <Trash2 size={14} aria-hidden="true" /> 删除
+          </button>
+        )}
         <Link to={`/papers/new?ids=${selected.map((item) => item.id).join(",")}`} className="btn btn-primary btn-sm">
           <FilePlus2 size={14} aria-hidden="true" /> 去组卷
         </Link>

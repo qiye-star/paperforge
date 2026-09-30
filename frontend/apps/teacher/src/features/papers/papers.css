@@ -147,6 +147,7 @@
 .pb-item-text { min-width: 0; }
 .pb-item-stem { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pb-item-source { display: flex; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
+.pb-item-source .pb-origin { flex: none; height: 20px; margin-right: 6px; }
 .pb-item-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-left: 30px; }
 .pb-item-score { display: inline-flex; align-items: center; gap: 2px; color: var(--text-2); font-size: 12px; }
 .pb-item-group { display: flex; flex-direction: column; align-items: stretch; margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--primary-line); }

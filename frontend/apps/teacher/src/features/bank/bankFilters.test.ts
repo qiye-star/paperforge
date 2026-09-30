@@ -318,3 +318,45 @@ describe("bankEmptyReason", () => {
     expect(bankEmptyReason({ ...base, folderId: "folder-1", q: "  ", tag: "", documentId: "" })).toBe("folder");
   });
 });
+
+describe("题库范围 scope（14 D4）", () => {
+  it("parseBankUrl：mine / school / public 认，all 与乱写的值当默认（不设 scope）", () => {
+    expect(parseBankUrl(new URLSearchParams("scope=mine")).scope).toBe("mine");
+    expect(parseBankUrl(new URLSearchParams("scope=school")).scope).toBe("school");
+    expect(parseBankUrl(new URLSearchParams("scope=public")).scope).toBe("public");
+    expect(parseBankUrl(new URLSearchParams("scope=all")).scope).toBeUndefined();
+    expect(parseBankUrl(new URLSearchParams("scope=whatever")).scope).toBeUndefined();
+    expect(parseBankUrl(new URLSearchParams("")).scope).toBeUndefined();
+  });
+
+  it("toSearchParams：默认（全部）不写 scope，其余原样写回", () => {
+    const state = parseBankUrl(new URLSearchParams(""));
+    expect(toSearchParams(state).has("scope")).toBe(false);
+    expect(toSearchParams({ ...state, scope: "public" }).get("scope")).toBe("public");
+  });
+
+  it("patchBankUrl：换范围回到第 1 页；清成 undefined 回到全部", () => {
+    const state = parseBankUrl(new URLSearchParams("scope=mine&page=3"));
+    const next = patchBankUrl(state, { scope: "school" });
+    expect(next.scope).toBe("school");
+    expect(next.page).toBe(1);
+    expect(patchBankUrl(next, { scope: undefined }).scope).toBeUndefined();
+  });
+
+  it("toBankFilters：只在非默认范围时带 scope（默认请求形状不变、缓存键稳定）", () => {
+    const scope = { subject: "数学", stage: "middle" } as const;
+    expect("scope" in toBankFilters(parseBankUrl(new URLSearchParams("")), scope)).toBe(false);
+    expect(toBankFilters(parseBankUrl(new URLSearchParams("scope=public")), scope).scope).toBe("public");
+  });
+
+  it("范围不算检索条件（不计入「清除 N 项」，也不变成 filtered 空态）；没条件、没文件夹时按范围说话", () => {
+    const mine = parseBankUrl(new URLSearchParams("scope=mine"));
+    expect(activeFilterCount(mine)).toBe(0);
+    expect(bankEmptyReason(mine)).toBe("mine");
+    expect(bankEmptyReason(parseBankUrl(new URLSearchParams("scope=school")))).toBe("school");
+    expect(bankEmptyReason(parseBankUrl(new URLSearchParams("scope=public")))).toBe("public");
+    // 有检索条件仍是 filtered；在文件夹里仍说文件夹
+    expect(bankEmptyReason(parseBankUrl(new URLSearchParams("scope=public&q=函数")))).toBe("filtered");
+    expect(bankEmptyReason(parseBankUrl(new URLSearchParams("scope=mine&folderId=f-1")))).toBe("folder");
+  });
+});

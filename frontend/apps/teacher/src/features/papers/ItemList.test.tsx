@@ -154,3 +154,30 @@ describe("ItemList", () => {
     expect(mounted.container.textContent).toContain("从左边的题库里加入题目");
   });
 });
+
+describe("ItemList 范围徽标（14 D4）", () => {
+  it("公共题、校本题在来源行前标「公共」「校本」；私人题不标；卷面（PaperSheet）不受影响", async () => {
+    const qs = {
+      a: makeBankQuestion({ id: "a", stem: "公共题", visibility: "public" }),
+      b: makeBankQuestion({ id: "b", stem: "校本题", visibility: "school" }),
+      c: makeBankQuestion({ id: "c", stem: "私人题", visibility: "private" }),
+    };
+    await mounted.render(
+      <ItemList
+        items={[
+          { questionId: "a", sectionId: "objective", score: 5 },
+          { questionId: "b", sectionId: "objective", score: 5 },
+          { questionId: "c", sectionId: "objective", score: 5 },
+        ]}
+        questions={qs}
+        sections={sections}
+        selectedQuestionId={null}
+        unavailableIds={new Set()}
+        dispatch={dispatch}
+      />,
+    );
+    expect(row("a").querySelector("[data-origin-badge]")?.textContent).toBe("公共");
+    expect(row("b").querySelector("[data-origin-badge]")?.textContent).toBe("校本");
+    expect(row("c").querySelector("[data-origin-badge]")).toBeNull();
+  });
+});

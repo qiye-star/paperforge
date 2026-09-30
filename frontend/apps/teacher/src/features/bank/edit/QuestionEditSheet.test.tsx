@@ -347,3 +347,37 @@ describe("QuestionEditSheet", () => {
     expect(link?.getAttribute("href")).toBe("/documents/doc-1/review?question=q-5");
   });
 });
+
+describe("QuestionEditSheet 共享快捷操作（14 D4）", () => {
+  it("私人题：有「共享到校本库」，点击回调（题 id、school）；没传 onSetVisibility 则没有", async () => {
+    const onSetVisibility = vi.fn();
+    await renderLoaded({ onSetVisibility });
+    await clickEl(button("共享到校本库"));
+    expect(onSetVisibility).toHaveBeenCalledWith("q-5", "school");
+    expect(sheet().querySelector("[data-unshare-action]")).toBeNull();
+  });
+
+  it("没传 onSetVisibility：面板里没有共享按钮", async () => {
+    await renderLoaded();
+    expect(sheet().querySelector("[data-share-action]")).toBeNull();
+  });
+
+  it("校本题：只有 canUnshare 时才有「取消共享」，回调 private；pending 时禁用", async () => {
+    on("GET", "/api/questions/*", () => jsonResponse(detail({ visibility: "school" })));
+    const onSetVisibility = vi.fn();
+    await renderLoaded({ onSetVisibility });
+    expect(sheet().querySelector("[data-unshare-action]")).toBeNull();
+    expect(sheet().querySelector("[data-share-action]")).toBeNull();
+    await mounted.unmount();
+
+    mounted = createUiMount();
+    await renderLoaded({ onSetVisibility, canUnshare: true, sharePending: true });
+    expect((button("取消共享") as HTMLButtonElement).disabled).toBe(true);
+    await mounted.unmount();
+
+    mounted = createUiMount();
+    await renderLoaded({ onSetVisibility, canUnshare: true });
+    await clickEl(button("取消共享"));
+    expect(onSetVisibility).toHaveBeenCalledWith("q-5", "private");
+  });
+});

@@ -16,6 +16,7 @@ const FIXED_MESSAGES: Readonly<Record<string, string>> = {
   folder_not_empty: "请先移走文件夹中的题目和子文件夹，再删除此文件夹（其中可能有其他学科/学段或尚未入库的题目）",
   folder_depth_exceeded: "题库文件夹最多支持 8 层",
   duplicate_name: "同一位置已有同名文件夹",
+  question_not_in_bank: "所选题目里有还没入库的题（仍在审核中），入库后才能共享到校本库",
   quota_exceeded: "本月变式额度已用完，请联系管理员",
   model_timeout: "模型响应超时，可在模型配置里调大超时后重试",
   // 僵尸扫描写进运行的 errorCode（轮询到 failed 时才会见到，不是 HTTP 错误码）。
@@ -59,4 +60,15 @@ export function describeBankError(error: unknown): string {
   if (DETAIL_PASSTHROUGH_CODES.has(error.code)) return error.detail;
 
   return error.detail ? `操作失败（${error.code}）：${error.detail}` : `操作失败（${error.code}）`;
+}
+
+/**
+ * 共享到校本库 / 取消共享（`POST /questions/visibility`）的错误文案。`not_found`（404）在这个端点上只会是「有题目不存在，或
+ * 不是你自己创建的」——服务端整批校验、一道都没动；别的端点上的 404 语义不同，所以不放进全局 `describeBankError`。
+ */
+export function describeVisibilityError(error: unknown): string {
+  if (error instanceof ApiError && error.code === "not_found") {
+    return "所选题目里有已不存在的题，或不是你创建的题（只能共享 / 取消共享自己的题），这一批都没有改动，请刷新后重试";
+  }
+  return describeBankError(error);
 }

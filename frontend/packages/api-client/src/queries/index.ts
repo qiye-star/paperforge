@@ -42,6 +42,8 @@ export * from "./bank";
 export * from "./questionFolders";
 // docs/rebuild/11 §4.1：题库批量移动 / 删除（R19）。
 export * from "./questionBulk";
+// 14 D4：共享到校本库 / 取消共享。
+export * from "./questionVisibility";
 // docs/rebuild/11 §4.1/§4.3（Task 11b）：变式生成、按运行/幂等键查询、采用与放弃。
 export * from "./variations";
 // docs/rebuild/12 §4.1（Task 9）：试卷读写、卷库文件夹、我的模板。

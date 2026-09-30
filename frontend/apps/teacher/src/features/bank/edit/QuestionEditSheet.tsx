@@ -6,7 +6,7 @@
  * 关上时清掉表单（滑出用的是关上前那一帧的内容），所以再打开同一道题一定是干净的表单。
  * 原卷对照开着时它是这个面板的「伙伴」（`Sheet` 的 `hasCompanion`）：Tab 在两块面板间循环，对照里按 Esc 只收起对照。
  */
-import { ChevronLeft, ChevronRight, PanelLeft, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, PanelLeft, Share2, Undo2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 
@@ -58,6 +58,11 @@ export interface QuestionEditSheetProps {
   onWidthChange: (width: number) => void;
   /** 取到题目详情时回报（刷新打开、卡片不在当前页时，页面用它给原卷对照拼卡片）。 */
   onLoaded?: (detail: QuestionDetail) => void;
+  /** 单题「共享到校本库 / 取消共享」快捷操作（14 D4，确认与请求在页面）；不传则不显示。 */
+  onSetVisibility?: (questionId: string, visibility: "school" | "private") => void;
+  /** 页面确认这是自己的校本题时才给「取消共享」（「我的」范围）。 */
+  canUnshare?: boolean;
+  sharePending?: boolean;
   subject: string;
   stage: EducationStage;
 }
@@ -92,7 +97,7 @@ function subtitleOf(card: EditCard | null, number: string): string {
 }
 
 export function QuestionEditSheet({
-  open, questionId, pageItems, card, compareOpen, onToggleCompare, onNavigate, onClose, onSaved, onDirtyChange, onWidthChange, onLoaded, subject, stage,
+  open, questionId, pageItems, card, compareOpen, onToggleCompare, onNavigate, onClose, onSaved, onDirtyChange, onWidthChange, onLoaded, onSetVisibility, canUnshare = false, sharePending = false, subject, stage,
 }: QuestionEditSheetProps) {
   const detail = useQuestion(open ? questionId : null);
   const saveEdit = useSaveQuestionEdit();
@@ -330,6 +335,16 @@ export function QuestionEditSheet({
         <button ref={compareButtonRef} type="button" className="btn btn-sm" aria-pressed={compareOpen} onClick={onToggleCompare}>
           <PanelLeft size={14} aria-hidden="true" /> 原卷对照
         </button>
+        {onSetVisibility && data?.visibility === "private" ? (
+          <button type="button" className="btn btn-ghost btn-sm" data-share-action disabled={sharePending} onClick={() => onSetVisibility(questionId, "school")}>
+            <Share2 size={14} aria-hidden="true" /> 共享到校本库
+          </button>
+        ) : null}
+        {onSetVisibility && canUnshare && data?.visibility === "school" ? (
+          <button type="button" className="btn btn-ghost btn-sm" data-unshare-action disabled={sharePending} onClick={() => onSetVisibility(questionId, "private")}>
+            <Undo2 size={14} aria-hidden="true" /> 取消共享
+          </button>
+        ) : null}
         {card && reviewable ? (
           <Link className="btn btn-ghost btn-sm" to={reviewQuestionPath(card.documentId, questionId)}>
             在审核台打开
