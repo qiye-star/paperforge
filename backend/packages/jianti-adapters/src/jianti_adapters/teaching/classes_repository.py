@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -263,7 +264,7 @@ class ClassesRepository:
             await self._session.flush()
         elif student.name != name:
             if not may_rename(await self.student_class_ids(student.id)):
-                raise DuplicateNameError("学号已被其他班级的学生使用，姓名不一致")
+                raise DuplicateNameError("学号已被其他班级的学生使用，姓名不一致", reason="name_mismatch")
             student.name = name
 
         already_in_class = (
@@ -276,7 +277,7 @@ class ClassesRepository:
             )
         ).first()
         if already_in_class is not None:
-            raise DuplicateNameError()
+            raise DuplicateNameError("该学生已在本班", reason="duplicate_in_class")
 
         self._session.add(
             ClassStudent(
@@ -286,7 +287,7 @@ class ClassesRepository:
         try:
             await self._session.flush()
         except IntegrityError as exc:
-            raise DuplicateNameError() from exc
+            raise DuplicateNameError("该学生已在本班", reason="duplicate_in_class") from exc
         return student
 
     async def remove_student(self, *, class_id: UUID, student_id: UUID) -> None:
@@ -348,3 +349,118 @@ class ClassesRepository:
         except IntegrityError as exc:
             raise StudentAccountLinkedError() from exc
         return student
+
+
+# ── 名册批量导入（阶段 14 C2）─────────────────────────────────────────────────
+
+
+class RosterOutcome(StrEnum):
+    CREATED = "created"  # 新建花名册行并入班
+    JOINED = "joined"  # 已有花名册行（别的班 / 无班），本次加入本班
+    UPDATED = "updated"  # 已在本班，座号（或经允许的姓名）有变化
+    UNCHANGED = "unchanged"
+
+
+@dataclass(frozen=True, slots=True)
+class RosterSnapshotEntry:
+    student: Student
+    #: 这名学生当前所在的全部班级（含本班）。
+    class_ids: frozenset[UUID]
+    in_class: bool
+    seat_number: str | None
+
+
+_SNAPSHOT_CHUNK = 500
+
+
+class RosterImportRepository(ClassesRepository):
+    """``ClassesRepository`` 的名册导入扩展：批量快照 + 单行 upsert（``add_student`` 语义的非抛出版）。"""
+
+    async def roster_snapshot(
+        self, *, class_id: UUID, student_nos: Sequence[str]
+    ) -> dict[str, RosterSnapshotEntry]:
+        students: dict[UUID, Student] = {}
+        for start in range(0, len(student_nos), _SNAPSHOT_CHUNK):
+            chunk = student_nos[start : start + _SNAPSHOT_CHUNK]
+            rows = await self._session.execute(
+                select(Student).where(Student.tenant_id == self._tenant_id, Student.student_no.in_(chunk))
+            )
+            for student in rows.scalars():
+                students[student.id] = student
+        memberships: dict[UUID, dict[UUID, str | None]] = {}
+        ids = list(students)
+        for start in range(0, len(ids), _SNAPSHOT_CHUNK):
+            chunk_ids = ids[start : start + _SNAPSHOT_CHUNK]
+            rows = await self._session.execute(
+                select(ClassStudent.student_id, ClassStudent.class_id, ClassStudent.seat_number).where(
+                    ClassStudent.tenant_id == self._tenant_id, ClassStudent.student_id.in_(chunk_ids)
+                )
+            )
+            for student_id, member_class_id, seat in rows.all():
+                memberships.setdefault(student_id, {})[member_class_id] = seat
+        snapshot: dict[str, RosterSnapshotEntry] = {}
+        for student in students.values():
+            classes = memberships.get(student.id, {})
+            snapshot[student.student_no] = RosterSnapshotEntry(
+                student=student,
+                class_ids=frozenset(classes),
+                in_class=class_id in classes,
+                seat_number=classes.get(class_id),
+            )
+        return snapshot
+
+    async def import_student(
+        self,
+        *,
+        class_id: UUID,
+        student_no: str,
+        name: str,
+        seat_number: str | None,
+        may_rename: Callable[[frozenset[UUID]], bool],
+    ) -> tuple[Student, RosterOutcome]:
+        student = (
+            await self._session.execute(
+                select(Student).where(Student.tenant_id == self._tenant_id, Student.student_no == student_no)
+            )
+        ).scalar_one_or_none()
+        created = student is None
+        renamed = False
+        if student is None:
+            student = Student(tenant_id=self._tenant_id, student_no=student_no, name=name)
+            self._session.add(student)
+            await self._session.flush()
+        elif student.name != name:
+            if not may_rename(await self.student_class_ids(student.id)):
+                raise DuplicateNameError(
+                    "学号已被其他班级的学生使用，姓名不一致", reason="rename_not_allowed"
+                )
+            student.name = name
+            renamed = True
+
+        membership = (
+            await self._session.execute(
+                select(ClassStudent).where(
+                    ClassStudent.tenant_id == self._tenant_id,
+                    ClassStudent.class_id == class_id,
+                    ClassStudent.student_id == student.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if membership is not None:
+            # 已在本班：只更新座号（CSV 座号为空则保持原值，不清空）。
+            seat_changed = seat_number is not None and membership.seat_number != seat_number
+            if seat_changed:
+                membership.seat_number = seat_number
+            await self._session.flush()
+            return student, RosterOutcome.UPDATED if (seat_changed or renamed) else RosterOutcome.UNCHANGED
+
+        self._session.add(
+            ClassStudent(
+                tenant_id=self._tenant_id, class_id=class_id, student_id=student.id, seat_number=seat_number
+            )
+        )
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            raise DuplicateNameError("该学生已在本班", reason="duplicate_in_class") from exc
+        return student, RosterOutcome.CREATED if created else RosterOutcome.JOINED

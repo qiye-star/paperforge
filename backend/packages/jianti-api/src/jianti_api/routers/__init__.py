@@ -98,6 +98,7 @@ from jianti_api.routers import (
     question_folders,
     questions,
     queue,
+    roster_import,
     school_audit,
     student,
     student_learning,
@@ -169,6 +170,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     comment_templates.router,
     # 14 阶段 Task B6：学校审计日志（``/school/audit-logs``，学校管理员专用）。
     school_audit.router,
+    # 14 阶段 Task C2：名册 CSV 导入（``POST /classes/{id}/roster/import``，租户域端点）。
+    roster_import.router,
 )
 
 __all__ = [
@@ -196,6 +199,7 @@ __all__ = [
     "question_folders",
     "questions",
     "queue",
+    "roster_import",
     "school_audit",
     "student",
     "student_learning",
