@@ -87,4 +87,8 @@ export const qk = {
   // 13 追加需求「评语模板」：按类别（逐题 / 总评）分条目缓存；不传 kind 是两类共用的前缀。
   commentTemplates: (kind?: CommentTemplateKind) =>
     kind ? (["commentTemplates", kind] as const) : (["commentTemplates"] as const),
+  // 14 Wave B（FB1）：平台运营的租户 / 用户列表；["platform","tenants"]、["platform","users"] 是写操作的失效前缀。
+  platformTenants: (query: Record<string, unknown>) => ["platform", "tenants", "list", query] as const,
+  platformTenant: (id: string) => ["platform", "tenants", id] as const,
+  platformUsers: (query: Record<string, unknown>) => ["platform", "users", "list", query] as const,
 } as const;
