@@ -34,7 +34,16 @@ def _auth(mint_token: MintTokenFn) -> dict[str, str]:
     return {"Authorization": f"Bearer {mint_token()}"}
 
 
-async def _document(session: AsyncSession, *, tenant_id: UUID, subject: str, grade: str | None) -> Document:
+async def _document(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    subject: str,
+    grade: str | None,
+    created_by: UUID | None = None,
+) -> Document:
+    """``created_by``：上传者。docs/plan/14 A5 之后私人题只有有效创建者（题 / 文档的 ``created_by``）看得见，
+    home 租户的卷都由 ``seeded_teacher`` 上传。"""
     document = Document(
         tenant_id=tenant_id,
         name=f"卷-{subject}-{grade}",
@@ -43,6 +52,7 @@ async def _document(session: AsyncSession, *, tenant_id: UUID, subject: str, gra
         subject=subject,
         grade=grade,
         status=DocumentStatus.COMPLETE,
+        created_by=created_by,
     )
     session.add(document)
     await session.flush()
@@ -101,16 +111,16 @@ class SmartFillPool:
 
 
 @pytest_asyncio.fixture
-async def smart_fill_pool(
-    session_factory: SessionFactory, seeded_teacher: SeededTeacher
-) -> SmartFillPool:
+async def smart_fill_pool(session_factory: SessionFactory, seeded_teacher: SeededTeacher) -> SmartFillPool:
     """种子：数学初中单选 ×5、解答 ×2，英语单选 ×3，数学高中单选 ×2，空年级数学单选 ×1，
 
     带材料数学单选 ×1（brief Step 5），外加另一租户一道同样合格的题（跨租户隔离）。
     """
     home = seeded_teacher.home_tenant.id
     async with session_factory() as session:
-        math_middle_doc = await _document(session, tenant_id=home, subject="数学", grade="初三")
+        math_middle_doc = await _document(
+            session, tenant_id=home, created_by=seeded_teacher.user.id, subject="数学", grade="初三"
+        )
         math_middle_section = await _section(session, tenant_id=home, document=math_middle_doc)
         math_middle_single = [
             _question(
@@ -133,7 +143,9 @@ async def smart_fill_pool(
             for i in range(2)
         ]
 
-        english_doc = await _document(session, tenant_id=home, subject="英语", grade="初三")
+        english_doc = await _document(
+            session, tenant_id=home, created_by=seeded_teacher.user.id, subject="英语", grade="初三"
+        )
         english_section = await _section(session, tenant_id=home, document=english_doc)
         english_middle_single = [
             _question(
@@ -146,7 +158,9 @@ async def smart_fill_pool(
             for i in range(3)
         ]
 
-        high_doc = await _document(session, tenant_id=home, subject="数学", grade="高一")
+        high_doc = await _document(
+            session, tenant_id=home, created_by=seeded_teacher.user.id, subject="数学", grade="高一"
+        )
         high_section = await _section(session, tenant_id=home, document=high_doc)
         math_high_single = [
             _question(
@@ -159,7 +173,9 @@ async def smart_fill_pool(
             for i in range(2)
         ]
 
-        no_grade_doc = await _document(session, tenant_id=home, subject="数学", grade=None)
+        no_grade_doc = await _document(
+            session, tenant_id=home, created_by=seeded_teacher.user.id, subject="数学", grade=None
+        )
         no_grade_section = await _section(session, tenant_id=home, document=no_grade_doc)
         math_no_grade_single = _question(
             tenant_id=home,
@@ -169,7 +185,9 @@ async def smart_fill_pool(
             qtype=QuestionType.SINGLE,
         )
 
-        material_doc = await _document(session, tenant_id=home, subject="数学", grade="初三")
+        material_doc = await _document(
+            session, tenant_id=home, created_by=seeded_teacher.user.id, subject="数学", grade="初三"
+        )
         material_section = await _section(session, tenant_id=home, document=material_doc)
         material = QuestionMaterial(
             tenant_id=home,
@@ -305,9 +323,7 @@ async def test_selected_question_and_merge_group_members_excluded(
         session.add(group)
         await session.flush()
         await session.execute(
-            update(Question)
-            .where(Question.id.in_([selected.id, partner.id]))
-            .values(merge_group_id=group.id)
+            update(Question).where(Question.id.in_([selected.id, partner.id])).values(merge_group_id=group.id)
         )
         await session.commit()
 

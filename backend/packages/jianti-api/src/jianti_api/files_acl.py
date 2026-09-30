@@ -5,6 +5,13 @@ document id 就放行整个前缀，``crops/``/``pages/``/``generated/`` 之类�
 预签名 URL 天生是**单个对象**的授权，这里的谓词跟旧代码保持一致，只是作用范围收窄了：
 文档归属当前租户才放行，写操作再多一条"资源状态允许写入"的检查。
 
+**平台公共题库（docs/plan/14 A5，R5）**：平台租户的文档对象（在公开桶里）别的租户只能**读**，且只能读「平台里
+对调用方可读的题」挂着的图——题 ``public``（``question_visible_condition`` 的平台一支），或已被调用方租户的试卷
+条目 / 作业题引用（下架之后已进卷的题照常能打印）。原卷、页图、不可读的题的图一律 404，与跨租户同一个口径。
+桶按文档**自己的**租户推（``bucket_for(..., tenant_id=文档的租户)``），不按调用方。同租户的文档对象仍按租户
+放行
+（文档与审核台不在 A5 收紧范围内）。
+
 跨租户/不存在的资源统一 404，不是 403——全系统规则（``docs/rebuild/01`` §2.3、
 ``jianti_core.errors.NotFoundError`` 的说明），旧系统的这个路由也已经是这么做的。
 """
@@ -16,15 +23,21 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.visibility import (
+    question_visible_condition,
+    readable_tenant_ids,
+    referenced_by_tenant_condition,
+)
+from jianti_adapters.db.models.bank import MaterialAsset, Question, QuestionAsset
 from jianti_adapters.db.models.ingestion import Document
 from jianti_adapters.db.models.teaching import Assignment, Student, Submission, SubmissionAnswer
 from jianti_adapters.teaching.students import taught_class_ids
-from jianti_core.errors import NotFoundError, ResourceNotWritableError
+from jianti_core.errors import InvalidStorageKeyError, NotFoundError, ResourceNotWritableError
 from jianti_core.time import now
-from jianti_core.types import Role, TenantContext
+from jianti_core.types import PLATFORM_TENANT_ID, Role, TenantContext
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import (
     PRESIGN_GET_TTL_SECONDS,
@@ -62,16 +75,19 @@ async def _authorize_document_key(
         # 按提交归属签好的 URL（``sign_snapshot_assets``）；作答视图的题图 URL 里带着 documentId，而原卷
         # key 是固定路径——这里不拦，学生就能在发布前拿 ``/files/url`` 签出整份带答案的原卷。
         raise NotFoundError()
+    if not write:
+        buckets = await _authorize_document_reads(
+            session, tenant_id=ctx.tenant_id, parsed={"key": parsed}, role=ctx.role
+        )
+        return buckets["key"]
     document = (
         await session.execute(
-            select(Document).where(
-                Document.id == parsed.document_id, Document.tenant_id == ctx.tenant_id
-            )
+            select(Document).where(Document.id == parsed.document_id, Document.tenant_id == ctx.tenant_id)
         )
     ).scalar_one_or_none()
     if document is None:
         raise NotFoundError()
-    if write and document.source_removed_at is not None:
+    if document.source_removed_at is not None:
         # 移植旧系统"原试卷来源已被删除，不能继续上传页面"的 409（旧系统 source_only 删除后
         # original_key 置空、source_removed_at 打时间戳，见 lib/document-bulk-actions.ts）。
         raise ResourceNotWritableError("原试卷来源已被移除，不能继续上传")
@@ -160,10 +176,13 @@ async def _authorize_document_reads(
     parsed: Mapping[str, DocumentKey],
     role: Role | None = None,
 ) -> dict[str, Bucket]:
-    """一批 ``DocumentKey`` 的读授权：**一条**查询核对它们引用的文档都属于本租户（任一不属于 → 404）。
+    """一批 ``DocumentKey`` 的读授权（``authorize_key(write=False)`` 也走这里）：**一条**查询核对它们引用的
+    文档
+    都属于本租户或平台租户（任一不属于 → 404）；落在平台租户的再过 ``_authorize_platform_reads``（只放行对调
+    用方
+    可读的平台题挂着的图）。桶按文档自己的租户推。
 
-    与逐 key 调 ``authorize_key(write=False)`` 的判定完全相同（读路径只看文档归属，
-    ``source_removed_at`` 只拦写），只是把「每个 key 一次 ``SELECT documents``」合成一次——
+    读路径只看文档归属（``source_removed_at`` 只拦写）；把「每个 key 一次 ``SELECT documents``」合成一次——
     题库一页 30 张卡片、几十张图，不该变成几十条归属查询（docs/rebuild/11 Task 7）。
     """
     document_ids = {key.document_id for key in parsed.values()}
@@ -171,16 +190,79 @@ async def _authorize_document_reads(
         return {}
     if role is Role.STUDENT:
         raise NotFoundError()  # 同 ``_authorize_document_key``：学生无权读 ``documents/`` 前缀（R18）
-    found = set(
-        (
+    owners: dict[UUID, UUID] = {
+        document_id: owner
+        for document_id, owner in (
             await session.execute(
-                select(Document.id).where(Document.tenant_id == tenant_id, Document.id.in_(document_ids))
+                select(Document.id, Document.tenant_id).where(
+                    Document.tenant_id.in_(readable_tenant_ids(tenant_id)), Document.id.in_(document_ids)
+                )
             )
-        ).scalars()
-    )
-    if found != document_ids:
+        ).all()
+    }
+    if set(owners) != document_ids:
         raise NotFoundError()
-    return {key: bucket_for(value, tenant_id=tenant_id) for key, value in parsed.items()}
+    foreign = {key: value for key, value in parsed.items() if owners[value.document_id] != tenant_id}
+    if foreign:
+        await _authorize_platform_reads(session, tenant_id=tenant_id, parsed=foreign)
+    return {key: bucket_for(value, tenant_id=owners[value.document_id]) for key, value in parsed.items()}
+
+
+async def _authorize_platform_reads(
+    session: AsyncSession, *, tenant_id: UUID, parsed: Mapping[str, DocumentKey]
+) -> None:
+    """平台租户文档对象的读授权（R5）：每个 key 必须是「对 ``tenant_id`` 可读的平台题」的题图 / 材料图。
+
+    可读 = ``public``（``question_visible_condition`` 不带用户时，能命中平台题的只有平台 ``public``
+    这一支），或已被本租户的试卷条目 / 作业题引用（``referenced_by_tenant_condition``）。原卷、页图不挂在
+    题上，自然 404。按解析后的 ``DocumentKey`` 比对（``authorize_key`` 只拿得到解析结果）。
+    查询条数固定：可读题 1 + 题图 1 + 材料图 0~1。
+    """
+    document_ids = list({value.document_id for value in parsed.values()})
+    readable = (
+        await session.execute(
+            select(Question.id, Question.material_id).where(
+                Question.tenant_id == PLATFORM_TENANT_ID,
+                Question.document_id.in_(document_ids),
+                or_(question_visible_condition(tenant_id, None), referenced_by_tenant_condition(tenant_id)),
+            )
+        )
+    ).all()
+    question_ids = [question_id for question_id, _material_id in readable]
+    material_ids = list({material_id for _question_id, material_id in readable if material_id is not None})
+    stored: list[str] = []
+    if question_ids:
+        for crop, source in (
+            await session.execute(
+                select(QuestionAsset.crop_key, QuestionAsset.source_key).where(
+                    QuestionAsset.tenant_id == PLATFORM_TENANT_ID, QuestionAsset.question_id.in_(question_ids)
+                )
+            )
+        ).all():
+            stored.extend(key for key in (crop, source) if key)
+    if material_ids:
+        stored.extend(
+            (
+                await session.execute(
+                    select(MaterialAsset.storage_key).where(
+                        MaterialAsset.tenant_id == PLATFORM_TENANT_ID,
+                        MaterialAsset.material_id.in_(material_ids),
+                    )
+                )
+            ).scalars()
+        )
+    allowed = {
+        parsed_key for parsed_key in map(_parse_or_none, stored) if isinstance(parsed_key, DocumentKey)
+    }
+    if any(value not in allowed for value in parsed.values()):
+        raise NotFoundError()
+
+
+def _parse_or_none(key: str) -> StorageKey | None:
+    try:
+        return parse_key(key)
+    except InvalidStorageKeyError:
+        return None
 
 
 async def _presign(
@@ -249,7 +331,8 @@ async def sign_document_download_urls(
     给只拿得到 ``tenant_id``、没有完整 ``TenantContext`` 的组装函数用（``bank_schemas.build_bank_questions``
     ——变式采用在服务函数里调它；``paper_schemas.build_print_data`` 打印题图要 ``expires=
     PRINT_PRESIGN_TTL_SECONDS`` 600 秒，其余调用方原样用默认的 300 秒，不用改调用点）。文档对象的读授权
-    只看租户，与 ``sign_download_urls`` 走同一个 ``_authorize_document_reads``；混进来一个提交对象的 key
+    与 ``sign_download_urls`` 走同一个 ``_authorize_document_reads``（本租户，或平台里可读的题的图）；混进来
+    一个提交对象的 key
     （题目资产上不该出现，脏数据）一律 404。
     """
     parsed: dict[str, DocumentKey] = {}

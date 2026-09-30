@@ -24,6 +24,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.visibility import readable_tenant_ids
 from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
 from jianti_adapters.db.models.teaching import (
     Assignment,
@@ -152,8 +153,8 @@ async def _tags_of(
         select(QuestionTag.question_id, Tag.name)
         .join(Tag, Tag.id == QuestionTag.tag_id)
         .where(
-            QuestionTag.tenant_id == tenant_id,
-            Tag.tenant_id == tenant_id,
+            QuestionTag.tenant_id.in_(readable_tenant_ids(tenant_id)),
+            Tag.tenant_id == QuestionTag.tenant_id,
             QuestionTag.question_id.in_(list(question_ids)),
         )
     )
@@ -188,7 +189,7 @@ async def _swap_picks(
 
     relation: ColumnElement[bool] = Question.parent_question_id.in_(original_ids)
     if all_tags:
-        relation = or_(relation, _tag_condition(tenant_id, all_tags))
+        relation = or_(relation, _tag_condition(all_tags))
     rows = await session.execute(
         _pool_from(select(Question.id, Question.type, Question.parent_question_id))
         .where(
@@ -235,7 +236,7 @@ async def open_or_resume(
             student_id=student_id,
             assignment_id=assignment.id,
             items=items,
-            rng=rng or random.Random()  # noqa: S311 —— 选题随机，非密码学用途,
+            rng=rng or random.Random(),  # noqa: S311 —— 选题随机，非密码学用途,
         )
     else:
         picks = [(item.question_id, item.question_id, False) for item in items]

@@ -47,7 +47,7 @@ router = APIRouter(prefix="/bank", tags=["bank"])
 
 
 class BankStatsOut(CamelModel):
-    #: 本租户任何状态的题目行数（含待审题）。
+    #: 调用方可见的、任何状态的题目行数（含待审题）。
     total: int
     #: 题库卡片数（合并组只算主版本一张）。
     approved: int
@@ -172,7 +172,10 @@ async def get_bank_overview(
     store: Annotated[StoragePort, Depends(storage)],
     params: Annotated[BankOverviewParams, Query()],
 ) -> BankOverviewOut:
-    """列表按全部筛选；``stats`` 是全租户；标签、来源、文件夹计数、分面只按教学范围（学科 + 学段，R5）。
+    """列表按全部筛选；``stats`` 不看筛选；标签、来源、文件夹计数、分面只按教学范围（学科 + 学段，R5）。
+
+    一切题目计数与列表都只含调用方可见的题（docs/plan/14 A5：自己创建 ∪ 本校 ``school`` ∪ 平台 ``public``）；
+    ``stats.papers`` 仍是全租户（试卷不在 E5 收紧范围内，R12）。
 
     查询条数固定（每次防抖后的按键都会打一次）：列表 2、卡片组装 5~9、统计 1、标签 1、来源 1、文件夹 1、
     分面 1、档案 1——与这一页有多少张卡片、每张卡片有多少张图无关。
@@ -192,13 +195,15 @@ async def get_bank_overview(
         page=params.page,
         page_size=params.page_size,
     )
-    rows, total = await search_cards(session, tenant_id=ctx.tenant_id, query=query)
-    items = await build_bank_questions(session, store, tenant_id=ctx.tenant_id, questions=rows)
-    stats = await bank_stats(session, tenant_id=ctx.tenant_id)
-    tags = await scope_tag_names(session, tenant_id=ctx.tenant_id, scope=query.scope)
-    sources = await scope_sources(session, tenant_id=ctx.tenant_id, scope=query.scope)
-    folders = await scope_folders(session, tenant_id=ctx.tenant_id, scope=query.scope)
-    facets = await scope_facets(session, tenant_id=ctx.tenant_id, scope=query.scope)
+    rows, total = await search_cards(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, query=query)
+    items = await build_bank_questions(
+        session, store, tenant_id=ctx.tenant_id, user_id=ctx.user_id, questions=rows
+    )
+    stats = await bank_stats(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id)
+    tags = await scope_tag_names(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, scope=query.scope)
+    sources = await scope_sources(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, scope=query.scope)
+    folders = await scope_folders(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, scope=query.scope)
+    facets = await scope_facets(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, scope=query.scope)
     profile = await load_teacher_profile(session, tenant_id=ctx.tenant_id)
     return BankOverviewOut(
         items=items,

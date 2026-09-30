@@ -32,11 +32,10 @@ from pydantic import AfterValidator, ConfigDict, Field, StringConstraints, model
 from jianti_adapters.db.models.teaching import MistakeBook, PracticeSession
 from jianti_adapters.teaching.practice_repository import PracticeOptions, PracticeOutcome
 from jianti_adapters.teaching.question_snapshots import reveal_snapshot_for_student
-from jianti_adapters.teaching.snapshots import sign_snapshot_assets, strip_snapshot_for_student
+from jianti_adapters.teaching.snapshots import SnapshotSigner, strip_snapshot_for_student
 from jianti_api.schemas import CamelModel
 from jianti_api.student_schemas import StudentQuestionOut
 from jianti_domains.enums import MistakeSource, PracticeMode
-from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import PRESIGN_GET_TTL_SECONDS
 from jianti_domains.taxonomy import EducationStage
 from jianti_domains.teaching.practice import (
@@ -63,17 +62,13 @@ class StudentRevealedQuestionOut(StudentQuestionOut):
     analysis: str | None
 
 
-async def student_question(store: StoragePort, snapshot: dict[str, Any]) -> StudentQuestionOut:
-    signed = await sign_snapshot_assets(
-        store, strip_snapshot_for_student(snapshot), expires=PRESIGN_GET_TTL_SECONDS
-    )
+async def student_question(signer: SnapshotSigner, snapshot: dict[str, Any]) -> StudentQuestionOut:
+    signed = await signer.sign(strip_snapshot_for_student(snapshot), expires=PRESIGN_GET_TTL_SECONDS)
     return StudentQuestionOut.model_validate(signed)
 
 
-async def revealed_question(store: StoragePort, snapshot: dict[str, Any]) -> StudentRevealedQuestionOut:
-    signed = await sign_snapshot_assets(
-        store, reveal_snapshot_for_student(snapshot), expires=PRESIGN_GET_TTL_SECONDS
-    )
+async def revealed_question(signer: SnapshotSigner, snapshot: dict[str, Any]) -> StudentRevealedQuestionOut:
+    signed = await signer.sign(reveal_snapshot_for_student(snapshot), expires=PRESIGN_GET_TTL_SECONDS)
     return StudentRevealedQuestionOut.model_validate(signed)
 
 
@@ -284,11 +279,11 @@ class PracticeSessionOut(CamelModel):
 
 
 async def session_out(
-    store: StoragePort, row: PracticeSession, snapshots: Sequence[tuple[UUID, dict[str, Any]]]
+    signer: SnapshotSigner, row: PracticeSession, snapshots: Sequence[tuple[UUID, dict[str, Any]]]
 ) -> PracticeSessionOut:
     questions = [
         PracticeItemOut(
-            question_id=question_id, position=position, question=await student_question(store, snapshot)
+            question_id=question_id, position=position, question=await student_question(signer, snapshot)
         )
         for position, (question_id, snapshot) in enumerate(snapshots)
     ]

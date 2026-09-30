@@ -11,13 +11,15 @@
 练习一律 404。
 
 隔离（R14）：出题、``practicable``、选项统计、以及出题之后的每一次读题 / 交卷，都过
-``practice_repository.practice_pool_conditions`` 这一处定义——本租户校本库、有标准答案、单选 / 多选 /
+``practice_repository.practice_pool_conditions`` 这一处定义——本租户校本库 + 平台公共题库（14 A5）、
+有标准答案、单选 / 多选 /
 填空、已入库，且不在这名学生任何一份未发布作业里（终审 A-I1，练习交卷会给标准答案）。
 """
 
 from __future__ import annotations
 
-from typing import Annotated
+from collections.abc import Sequence
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -29,6 +31,7 @@ from jianti_adapters.teaching import retry_repository as retries
 from jianti_adapters.teaching.answers_repository import load_my_submission
 from jianti_adapters.teaching.practice_repository import PracticeAnswer, PracticeFilters
 from jianti_adapters.teaching.question_snapshots import load_question_snapshots
+from jianti_adapters.teaching.snapshots import SnapshotSigner, snapshot_signer
 from jianti_adapters.teaching.students import require_current_student, resolve_current_student
 from jianti_api.deps import get_session, require, storage
 from jianti_api.retry_schemas import RetryOverviewOut, overview_out
@@ -63,6 +66,18 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 Store = Annotated[StoragePort, Depends(storage)]
 
 
+async def _signer(
+    session: AsyncSession,
+    store: StoragePort,
+    ctx: TenantContext,
+    snapshots: Sequence[tuple[UUID, dict[str, Any]]],
+) -> SnapshotSigner:
+    """这批快照的签名上下文（平台公共题的图在公开桶，docs/plan/14 A5）。"""
+    return await snapshot_signer(
+        session, store, tenant_id=ctx.tenant_id, snapshots=[snapshot for _question_id, snapshot in snapshots]
+    )
+
+
 # ── 错题本 ───────────────────────────────────────────────────────────────────
 
 
@@ -73,13 +88,14 @@ async def _mistake_out(
     snapshots = dict(
         await load_question_snapshots(session, tenant_id=ctx.tenant_id, question_ids=question_ids)
     )
+    signer = await snapshot_signer(session, store, tenant_id=ctx.tenant_id, snapshots=snapshots.values())
     practicable = await practice_repository.practicable_question_ids(
         session, tenant_id=ctx.tenant_id, student_id=student_id, question_ids=question_ids
     )
     return [
         mistake_out(
             row,
-            await revealed_question(store, snapshots[row.question_id]),
+            await revealed_question(signer, snapshots[row.question_id]),
             practicable=row.question_id in practicable,
         )
         for row in rows
@@ -225,7 +241,7 @@ async def create_practice_session(
         now=now(),
     )
     snapshots = await load_question_snapshots(session, tenant_id=ctx.tenant_id, question_ids=question_ids)
-    return await session_out(store, row, snapshots)
+    return await session_out(await _signer(session, store, ctx, snapshots), row, snapshots)
 
 
 @router.get(
@@ -246,7 +262,7 @@ async def get_practice_session(
         session, tenant_id=ctx.tenant_id, student_id=student.id, session_id=session_id
     )
     snapshots = await practice_repository.load_session_snapshots(session, tenant_id=ctx.tenant_id, row=row)
-    return await session_out(store, row, snapshots)
+    return await session_out(await _signer(session, store, ctx, snapshots), row, snapshots)
 
 
 @router.post(
@@ -337,4 +353,4 @@ async def start_my_retry(
     retries.ensure_unlocked(retries.state_for(record, current))
     row = await retries.open_or_resume(session, record=record, now=current)
     snapshots = await practice_repository.load_session_snapshots(session, tenant_id=ctx.tenant_id, row=row)
-    return await session_out(store, row, snapshots)
+    return await session_out(await _signer(session, store, ctx, snapshots), row, snapshots)

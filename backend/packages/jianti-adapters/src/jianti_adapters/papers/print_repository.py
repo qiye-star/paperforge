@@ -8,6 +8,9 @@
 查询条数固定：``load_paper`` 的两条（试卷 + 条目）+ 题目 1 条 + 题图 1 条，有材料时再加材料正文 /
 材料图各 1 条——与卷里有多少题、多少材料无关。
 
+**平台公共题（docs/plan/14 A5，R5）**：条目可以引用平台租户的题；题、题图、材料都按 ``readable_tenant_ids``
+（本租户 + 平台）取，不看可见性——已进卷的公共题下架后照常打印，同校别的老师的私人题进了卷也照常打印。
+
 ``load_question_assets`` / ``load_materials`` 是公开的：docs/plan/13 的自主练习与错题本按题 id（不经试卷）
 取题图与材料，复用同一套 key 选择（``crop_key`` 优先）与排序，不另写一份。
 """
@@ -22,6 +25,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.visibility import readable_tenant_ids
 from jianti_adapters.db.models.bank import MaterialAsset, Question, QuestionAsset, QuestionMaterial
 from jianti_adapters.papers.repository import PaperRecord, load_paper
 from jianti_domains.enums import AssetRole
@@ -41,7 +45,9 @@ async def _load_questions(
     if not question_ids:
         return {}
     rows = await session.execute(
-        select(Question).where(Question.tenant_id == tenant_id, Question.id.in_(list(question_ids)))
+        select(Question).where(
+            Question.tenant_id.in_(readable_tenant_ids(tenant_id)), Question.id.in_(list(question_ids))
+        )
     )
     return {question.id: question for question in rows.scalars()}
 
@@ -54,7 +60,10 @@ async def load_question_assets(
         return {}
     rows = await session.execute(
         select(QuestionAsset)
-        .where(QuestionAsset.tenant_id == tenant_id, QuestionAsset.question_id.in_(list(question_ids)))
+        .where(
+            QuestionAsset.tenant_id.in_(readable_tenant_ids(tenant_id)),
+            QuestionAsset.question_id.in_(list(question_ids)),
+        )
         .order_by(QuestionAsset.position, QuestionAsset.created_at, QuestionAsset.id)
     )
     assets: dict[UUID, list[PrintAsset]] = {}
@@ -86,13 +95,15 @@ async def load_materials(
         return {}
     content_rows = await session.execute(
         select(QuestionMaterial.id, QuestionMaterial.content).where(
-            QuestionMaterial.tenant_id == tenant_id, QuestionMaterial.id.in_(ids)
+            QuestionMaterial.tenant_id.in_(readable_tenant_ids(tenant_id)), QuestionMaterial.id.in_(ids)
         )
     )
     contents = {material_id: content for material_id, content in content_rows.all()}
     asset_rows = await session.execute(
         select(MaterialAsset)
-        .where(MaterialAsset.tenant_id == tenant_id, MaterialAsset.material_id.in_(ids))
+        .where(
+            MaterialAsset.tenant_id.in_(readable_tenant_ids(tenant_id)), MaterialAsset.material_id.in_(ids)
+        )
         .order_by(MaterialAsset.position, MaterialAsset.created_at, MaterialAsset.id)
     )
     assets: dict[UUID, list[PrintAsset]] = {}
@@ -112,9 +123,7 @@ async def load_materials(
             )
         )
     return {
-        material_id: PrintMaterial(
-            id=material_id, content=content, assets=tuple(assets.get(material_id, ()))
-        )
+        material_id: PrintMaterial(id=material_id, content=content, assets=tuple(assets.get(material_id, ())))
         for material_id, content in contents.items()
     }
 

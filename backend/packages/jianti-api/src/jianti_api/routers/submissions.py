@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jianti_adapters.teaching import answers_repository as answers
 from jianti_adapters.teaching import review_repository as review
 from jianti_adapters.teaching.assignments_repository import load_items
+from jianti_adapters.teaching.snapshots import snapshot_signer
 from jianti_adapters.teaching.students import taught_class_ids
 from jianti_api.deps import get_session, require, storage, task_queue
 from jianti_api.teaching_schemas import (
@@ -71,7 +72,10 @@ async def _view(
     submitted = await answers.load_answers(session, submission_id=submission.id)
     scores = await review.load_scores(session, submission_id=submission.id)
     run = await review.load_grading_run(session, submission_id=submission.id)
-    return await submission_review_out(store, target, items, submitted, scores, run)
+    signer = await snapshot_signer(
+        session, store, tenant_id=submission.tenant_id, snapshots=[item.snapshot for item in items]
+    )
+    return await submission_review_out(store, target, items, submitted, scores, run, signer=signer)
 
 
 @router.get(

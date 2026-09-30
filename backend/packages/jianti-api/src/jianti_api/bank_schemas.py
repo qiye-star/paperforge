@@ -177,17 +177,29 @@ async def _sign(
 
 
 async def build_bank_questions(
-    session: AsyncSession, storage: StoragePort, *, tenant_id: UUID, questions: Sequence[Question]
+    session: AsyncSession,
+    storage: StoragePort,
+    *,
+    tenant_id: UUID,
+    user_id: UUID | None,
+    questions: Sequence[Question],
 ) -> list[BankQuestionOut]:
     """一批题（按传入顺序）→ ``BankQuestionOut``。查询条数固定，不随题数增长：
 
-    标签 1、来源 1~3（``load_provenance``）、文档与节 1、题图 1、有材料时材料 3、签名前的归属校验 0~1。
+    标签 1、来源 1~3（``load_provenance``）、文档与节 1、题图 1、有材料时材料 3、签名前的归属校验 0~3。
+
+    ``questions`` 由调用方选好（题库：A5 可见性；试卷条目：R5 已引用），可以含平台公共题——附属行按
+    ``readable_tenant_ids`` 取；``user_id`` 只用来算材料里「同材料的卡片」（调用方自己的卡片）。
     """
     if not questions:
         return []
-    tags = await load_question_tags(session, [question.id for question in questions], tenant_id=tenant_id)
-    provenance = await load_provenance(session, tenant_id=tenant_id, questions=questions)
-    details = await load_card_details(session, tenant_id=tenant_id, questions=questions)
+    tags = await load_question_tags(
+        session, [question.id for question in questions], tenant_id=tenant_id, include_platform=True
+    )
+    provenance = await load_provenance(
+        session, tenant_id=tenant_id, questions=questions, include_platform=True
+    )
+    details = await load_card_details(session, tenant_id=tenant_id, user_id=user_id, questions=questions)
     urls = await _sign(session, storage, tenant_id=tenant_id, details=details)
 
     items: list[BankQuestionOut] = []

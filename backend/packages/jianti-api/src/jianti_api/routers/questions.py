@@ -30,7 +30,6 @@ from jianti_adapters.bank.bulk import expand_to_groups
 from jianti_adapters.bank.folder_repository import FolderRepository
 from jianti_adapters.bank.question_groups import (
     LeaveReason,
-    card_condition,
     enter_bank_for_question,
     in_group_with_document,
     leave_group,
@@ -39,6 +38,7 @@ from jianti_adapters.bank.question_groups import (
     set_main,
 )
 from jianti_adapters.bank.search_repository import cards_for_ids, list_cards
+from jianti_adapters.bank.visibility import question_visible_condition, visible_card_condition
 from jianti_adapters.db.enums import (
     AnswerSource,
     AnswerStatus,
@@ -190,9 +190,10 @@ async def list_questions(
     )
 
     filters = [
-        Question.tenant_id == ctx.tenant_id,
-        # 10f §4.5：只返回卡片——不在合并组里的题 + 各组的主版本（同一道题在题库里只出现一次）。
-        card_condition(),
+        # docs/plan/14 A5：只返回调用方可见的题（自己创建 ∪ 本校 school ∪ 平台 public）。
+        question_visible_condition(ctx.tenant_id, ctx.user_id),
+        # 10f §4.5：只返回卡片——同一道题在题库里只出现一次；主版本对调用方不可见时换成组内可见的一道（A5）。
+        visible_card_condition(ctx.tenant_id, ctx.user_id),
     ]
     if params.status is not None:
         filters.append(Question.status == params.status)
@@ -210,13 +211,13 @@ async def list_questions(
     rows = (await session.execute(stmt)).scalars().all()
 
     tags_by_question = await load_question_tags(
-        session, [row.id for row in rows], tenant_id=ctx.tenant_id
+        session, [row.id for row in rows], tenant_id=ctx.tenant_id, include_platform=True
     )
-    provenance = await load_provenance(session, tenant_id=ctx.tenant_id, questions=rows)
+    provenance = await load_provenance(
+        session, tenant_id=ctx.tenant_id, questions=rows, include_platform=True
+    )
     return Page[QuestionOut](
-        items=[
-            _question_out(row, tags_by_question.get(row.id, []), provenance.get(row.id)) for row in rows
-        ],
+        items=[_question_out(row, tags_by_question.get(row.id, []), provenance.get(row.id)) for row in rows],
         pagination=Pagination.build(params, total=total),
     )
 
@@ -249,10 +250,14 @@ async def list_approved_questions(
     跳过不存在或不在题库里的。
     """
     if params.ids:
-        rows = await cards_for_ids(session, tenant_id=ctx.tenant_id, ids=params.ids)
+        rows = await cards_for_ids(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, ids=params.ids)
     else:
-        rows = await list_cards(session, tenant_id=ctx.tenant_id, limit=APPROVED_QUESTIONS_LIMIT)
-    return await build_bank_questions(session, store, tenant_id=ctx.tenant_id, questions=rows)
+        rows = await list_cards(
+            session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, limit=APPROVED_QUESTIONS_LIMIT
+        )
+    return await build_bank_questions(
+        session, store, tenant_id=ctx.tenant_id, user_id=ctx.user_id, questions=rows
+    )
 
 
 # ── 批量移动 / 批量删除（docs/rebuild/11 Task 8，R19：卡片＝主版本，操作按整组展开）─────
@@ -309,9 +314,7 @@ async def move_questions_to_folder(
     found_ids = set(
         (
             await session.execute(
-                select(Question.id).where(
-                    Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids)
-                )
+                select(Question.id).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids))
             )
         ).scalars()
     )
@@ -463,9 +466,7 @@ async def batch_delete_questions(
     found_ids = set(
         (
             await session.execute(
-                select(Question.id).where(
-                    Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids)
-                )
+                select(Question.id).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(unique_ids))
             )
         ).scalars()
     )
@@ -544,9 +545,7 @@ async def batch_delete_questions(
     return BatchDeleteResult(deleted=len(question_ids), file_cleanup_failures=failures)
 
 
-@router.get(
-    "/{question_id}", response_model=QuestionOut, operation_id="getQuestion", summary="题目详情"
-)
+@router.get("/{question_id}", response_model=QuestionOut, operation_id="getQuestion", summary="题目详情")
 async def get_question(
     question_id: UUID,
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_SEARCH_OWN))],
@@ -732,9 +731,7 @@ async def _apply_question_update(
             found_tag_ids = set(
                 (
                     await session.execute(
-                        select(Tag.id).where(
-                            Tag.tenant_id == ctx.tenant_id, Tag.id.in_(requested_tag_ids)
-                        )
+                        select(Tag.id).where(Tag.tenant_id == ctx.tenant_id, Tag.id.in_(requested_tag_ids))
                     )
                 )
                 .scalars()
@@ -990,9 +987,7 @@ async def batch_update_questions(
     rows = (
         (
             await session.execute(
-                select(Question).where(
-                    Question.tenant_id == ctx.tenant_id, Question.id.in_(question_ids)
-                )
+                select(Question).where(Question.tenant_id == ctx.tenant_id, Question.id.in_(question_ids))
             )
         )
         .scalars()
@@ -1197,9 +1192,7 @@ def _require_option_key_for_option_role(role: AssetRole, option_key: str | None)
         raise ValidationError("角色为 option 的资产必须绑定 optionKey")
 
 
-async def _next_asset_position(
-    session: AsyncSession, *, tenant_id: UUID, question_id: UUID
-) -> int:
+async def _next_asset_position(session: AsyncSession, *, tenant_id: UUID, question_id: UUID) -> int:
     """追加到末尾：``max(position) + 1``；这道题还没有任何资产时返回 0。
 
     ``position`` 本身**不唯一**（R3 的稳定序是 ``position, created_at, id`` 三键，
@@ -1389,9 +1382,7 @@ async def list_question_assets(
                     QuestionAsset.tenant_id == ctx.tenant_id,
                     QuestionAsset.question_id == question_id,
                 )
-                .order_by(
-                    QuestionAsset.position, QuestionAsset.created_at, QuestionAsset.id
-                )
+                .order_by(QuestionAsset.position, QuestionAsset.created_at, QuestionAsset.id)
             )
         )
         .scalars()
@@ -1575,9 +1566,7 @@ async def update_question_asset(
                 exclude_id=asset_id,
             )
         ):
-            raise ConflictError(
-                f"选项 {result_option_key} 已被本题的另一张图片占用"
-            ) from None
+            raise ConflictError(f"选项 {result_option_key} 已被本题的另一张图片占用") from None
         raise
     await nested.commit()
 
@@ -1995,8 +1984,7 @@ async def _crop_region_image(
         )
     if stat.size > LIMITS[Purpose.PAGE].max_bytes:
         raise PayloadTooLargeError(
-            f"第 {page_number} 页图片超过单页"
-            f" {LIMITS[Purpose.PAGE].max_bytes // (1024 * 1024)}MB 上限",
+            f"第 {page_number} 页图片超过单页 {LIMITS[Purpose.PAGE].max_bytes // (1024 * 1024)}MB 上限",
             page_number=page_number,
         )
     page_bytes = await store.get_bytes(
@@ -2005,9 +1993,7 @@ async def _crop_region_image(
 
     x, y, width, height = safe_extraction_box(validated_bbox)
     try:
-        crop_result = await crop_tool.crop(
-            page_bytes, PercentBox(x=x, y=y, width=width, height=height)
-        )
+        crop_result = await crop_tool.crop(page_bytes, PercentBox(x=x, y=y, width=width, height=height))
     except OSError as exc:
         raise ImageUndecodableError(
             f"第 {page_number} 页的页图无法解码，未能裁出这道题的区域", page_number=page_number
@@ -2072,9 +2058,7 @@ async def _run_reextraction_stream(
                 if first is None and isinstance(record, QuestionRecord):
                     first = record.question
     except TimeoutError as exc:
-        raise ModelTimeoutError(
-            f"窄范围重识别超过 {timeout_seconds:.0f} 秒，已中止"
-        ) from exc
+        raise ModelTimeoutError(f"窄范围重识别超过 {timeout_seconds:.0f} 秒，已中止") from exc
     return first
 
 
@@ -2211,9 +2195,7 @@ async def re_extract_question(
         raise NotFoundError()
     document = (
         await session.execute(
-            select(Document).where(
-                Document.id == question.document_id, Document.tenant_id == ctx.tenant_id
-            )
+            select(Document).where(Document.id == question.document_id, Document.tenant_id == ctx.tenant_id)
         )
     ).scalar_one_or_none()
     if document is None:
@@ -2244,9 +2226,7 @@ async def re_extract_question(
         # 的几个裁剪块，所以它就是 ``len(images)``；下面 ``normalize_question`` 需要的
         # ``page_count`` 是另一个东西（模型输出里的页码要落在什么范围内），那个必须用文档的
         # 真实页数，不能用图片张数——第 7 页的一道题只送 1 张图，拿 1 当上界会把页码钳到 1。
-        text=build_user_text(
-            file_name=document.name, page_count=len(images), page_sizes=page_sizes
-        ),
+        text=build_user_text(file_name=document.name, page_count=len(images), page_sizes=page_sizes),
         images=tuple(images),
         meter=UsageContext(
             # 用途沿用 PAGE_EXTRACTION：``UsagePurpose`` 没有 re_extract 成员，而它的取值要落进
@@ -2285,9 +2265,7 @@ async def re_extract_question(
     text_variant = await _load_variant(
         session, ctx, question_id=question_id, source=ExtractionVariantSource.TEXT
     )
-    text_question = (
-        deserialize_parsed_question(text_variant.payload) if text_variant is not None else None
-    )
+    text_question = deserialize_parsed_question(text_variant.payload) if text_variant is not None else None
     # 没有 text variant 行时，用**文档**是否带路径 A 结果区分两个"视觉单侧"取值，而不是
     # 一律 ``vision_single``——两者说的是两件不同的事（``ExtractionAgreement`` 的定义）：
     #   * ``document.text_parse_result`` 非空 = 路径 A 跑过整卷、却（经 ``_handle_extra``
