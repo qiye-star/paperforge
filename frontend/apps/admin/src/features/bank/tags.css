@@ -1,0 +1,24 @@
+/*
+ * 标签体系（14 Wave D / FD1）。09b / 09c 规则：只引用令牌、字号 >= 12px、字重 <= 600、无渐变、无表情符号。
+ */
+.tags-page { display: grid; gap: 14px; align-content: start; }
+.tags-editor { display: grid; gap: 12px; }
+.tags-vocab-note { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.tags-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.tags-add-root { margin-left: auto; }
+.tags-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0; }
+.tags-notice-actions { display: inline-flex; gap: 6px; }
+
+.tags-tree { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.tags-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 10px 6px calc(10px + var(--depth, 0) * 22px); border-top: 1px solid var(--line); }
+.tags-row:first-child { border-top: 0; }
+.tags-row.is-retired .tags-name-text { color: var(--text-3); text-decoration: line-through; }
+.tags-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; color: var(--text); font-size: 14px; }
+.tags-name svg { color: var(--text-3); }
+.tags-usage { color: var(--text-3); font-size: 12px; }
+.tags-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+
+@media (max-width: 650px) {
+  .tags-add-root { margin-left: 0; }
+  .tags-row { padding-left: calc(10px + var(--depth, 0) * 12px); }
+}

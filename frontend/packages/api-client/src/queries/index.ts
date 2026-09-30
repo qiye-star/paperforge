@@ -82,3 +82,7 @@ export * from "./schoolClassTeachers";
 // 14 Wave C（FC3）：校本题库与学校报表。
 export * from "./schoolBank";
 export * from "./schoolReports";
+// 14 Wave D（FD1）：运营内容——公共题库、标签目录（运营 + 校管）、组卷预设版本管理。
+export * from "./platformPublicBank";
+export * from "./tagCatalog";
+export * from "./platformPaperPresets";

@@ -119,4 +119,12 @@ export const qk = {
   schoolAssignments: (query: Record<string, unknown>) => ["school", "assignments", query] as const,
   schoolReport: (kind: "overview" | "classes" | "mastery" | "teachers", query: Record<string, unknown>) =>
     ["school", "reports", kind, query] as const,
+  // 14 Wave D（FD1）：运营内容——公共题库 / 标签目录 / 组卷预设。各自的第一段是写操作的失效前缀。
+  platformPublicBank: () => ["platform", "public-bank"] as const,
+  platformSchoolPool: (query: Record<string, unknown>) => ["platform", "public-bank", "pool", query] as const,
+  platformPublicQuestions: (query: Record<string, unknown>) => ["platform", "public-bank", "list", query] as const,
+  platformPublicQuestion: (id: string) => ["platform", "public-bank", "detail", id] as const,
+  tagCatalogAll: (scope: "platform" | "school") => ["tag-catalog", scope] as const,
+  tagCatalog: (scope: "platform" | "school", query: Record<string, unknown>) => ["tag-catalog", scope, query] as const,
+  platformPaperPresets: () => ["platform", "paper-presets"] as const,
 } as const;
