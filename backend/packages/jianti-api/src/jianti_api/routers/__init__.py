@@ -92,6 +92,7 @@ from jianti_api.routers import (
     platform_audit,
     platform_users,
     platform_health,
+    platform_models_extra,
     question_folders,
     questions,
     queue,
@@ -112,6 +113,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     platform_audit.router,
     platform_users.router,
     platform_health.router,
+    platform_models_extra.router,
     questions.router,
     # 10 阶段 Task 14B：题目标签的两个端点——``GET /tags``（租户词表）与
     # ``PUT /questions/{id}/tags``（按名 get-or-create 后整集替换）。``/tags`` 不是
@@ -183,6 +185,7 @@ __all__ = [
     "platform",
     "platform_audit",
     "platform_health",
+    "platform_models_extra",
     "question_folders",
     "questions",
     "queue",

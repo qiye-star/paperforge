@@ -28,9 +28,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import ConfigDict, Field
+from pydantic.alias_generators import to_camel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.admin.reprice import apply_reprice_plan, build_reprice_plan
+from jianti_adapters.auth.claims import TokenClaims
 from jianti_adapters.db.enums import ModelTestStatus
 from jianti_adapters.db.models.billing import ModelProfile, TenantQuota
 from jianti_adapters.db.models.identity import Tenant
@@ -39,16 +42,27 @@ from jianti_adapters.models.factory import get_model_gateway
 from jianti_adapters.models.probe import ConnectionTestResult, run_connection_test
 from jianti_adapters.models.registry import resolved_profile_from_row
 from jianti_adapters.models.secret_box import encrypt_secret
+from jianti_api.audit import audit
 from jianti_api.deps import get_session, require_ops
+from jianti_api.platform_models_schemas import RepriceIn
 from jianti_api.routers.models import ModelProfileOut, ModelProfileUpdateIn, ModelTestResultOut
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import NotFoundError, NotImplementedYetError
 from jianti_core.time import now
 from jianti_core.types import PLATFORM_TENANT_ID
-from jianti_domains.billing.periods import period_bounds
+from jianti_domains.audit import AuditAction
+from jianti_domains.billing.base_url import normalize_base_url
+from jianti_domains.billing.periods import period_bounds, reprice_window
 from jianti_domains.billing.profiles import mask_secret
 from jianti_domains.billing.quota import QuotaOnExceed, QuotaPeriod
 from jianti_domains.model_calls import ModelProfileScope, ModelProtocol
+
+_PRICE_FIELDS = (
+    "input_price_per_million",
+    "output_price_per_million",
+    "cached_input_price_per_million",
+    "cached_output_price_per_million",
+)
 
 router = APIRouter(prefix="/platform", tags=["platform"], dependencies=[Depends(require_ops)])
 
@@ -136,11 +150,13 @@ async def list_platform_model_profiles(
 async def create_platform_model_profile(
     payload: PlatformModelProfileIn,
     session: Annotated[AsyncSession, Depends(get_session)],
+    claims: Annotated[TokenClaims, Depends(require_ops)],
 ) -> ModelProfileOut:
     """platform scope 由运营负责，07 §3.3 的 SSRF 私有网段拒绝不对这条路径生效——
 
     运营配的 base URL 默认可信，不像业务池那样可能来自任意教师的输入。
     """
+    base_url = normalize_base_url(payload.base_url)
     config = load_model_gateway_config()
     ciphertext, iv = encrypt_secret(payload.api_key, config)
     row = ModelProfile(
@@ -148,7 +164,7 @@ async def create_platform_model_profile(
         display_name=payload.display_name,
         provider=payload.provider,
         scope=ModelProfileScope.PLATFORM,
-        base_url=payload.base_url.rstrip("/"),
+        base_url=base_url,
         model=payload.model,
         api_key_ciphertext=ciphertext,
         api_key_iv=iv,
@@ -163,6 +179,15 @@ async def create_platform_model_profile(
     )
     session.add(row)
     await session.flush()
+    await audit(
+        session,
+        claims,
+        tenant_id=PLATFORM_TENANT_ID,
+        action=AuditAction.MODEL_PROFILE_CREATE,
+        target_type="model_profile",
+        target_id=row.id,
+        detail={"displayName": row.display_name, "provider": row.provider.value, "model": row.model},
+    )
     return ModelProfileOut.from_platform_row(row)
 
 
@@ -176,36 +201,57 @@ async def update_platform_model_profile(
     profile_id: UUID,
     payload: ModelProfileUpdateIn,
     session: Annotated[AsyncSession, Depends(get_session)],
+    claims: Annotated[TokenClaims, Depends(require_ops)],
 ) -> ModelProfileOut:
+    """价格字段出现在请求体里就写（含显式 ``null`` = 清空），不出现才是不改——与租户路由一致。
+
+    审计只记改了哪些字段名，不记值（尤其不记 API Key）。
+    """
     row = await _get_platform_row(session, profile_id)
+    changed: list[str] = []
     if payload.display_name is not None:
         row.display_name = payload.display_name
+        changed.append("displayName")
+    if payload.provider is not None:
+        row.provider = payload.provider
+        changed.append("provider")
     if payload.base_url is not None:
-        row.base_url = payload.base_url.rstrip("/")
+        row.base_url = normalize_base_url(payload.base_url)
+        changed.append("baseUrl")
     if payload.model is not None:
         row.model = payload.model
+        changed.append("model")
     if payload.api_key is not None:
         config = load_model_gateway_config()
         ciphertext, iv = encrypt_secret(payload.api_key, config)
         row.api_key_ciphertext = ciphertext
         row.api_key_iv = iv
         row.api_key_mask = mask_secret(payload.api_key)
+        changed.append("apiKey")
     if payload.is_multimodal is not None:
         row.is_multimodal = payload.is_multimodal
+        changed.append("isMultimodal")
     if payload.enabled is not None:
         row.enabled = payload.enabled
+        changed.append("enabled")
     if payload.timeout_ms is not None:
         row.timeout_ms = payload.timeout_ms
-    if payload.input_price_per_million is not None:
-        row.input_price_per_million = payload.input_price_per_million
-    if payload.output_price_per_million is not None:
-        row.output_price_per_million = payload.output_price_per_million
-    if payload.cached_input_price_per_million is not None:
-        row.cached_input_price_per_million = payload.cached_input_price_per_million
-    if payload.cached_output_price_per_million is not None:
-        row.cached_output_price_per_million = payload.cached_output_price_per_million
+        changed.append("timeoutMs")
+    for field in _PRICE_FIELDS:
+        if field in payload.model_fields_set:
+            setattr(row, field, getattr(payload, field))
+            changed.append(to_camel(field))
     row.updated_at = now()
     await session.flush()
+    await audit(
+        session,
+        claims,
+        tenant_id=PLATFORM_TENANT_ID,
+        action=AuditAction.MODEL_PROFILE_UPDATE,
+        target_type="model_profile",
+        target_id=row.id,
+        detail={"fields": changed},
+    )
     return ModelProfileOut.from_platform_row(row)
 
 
@@ -218,9 +264,20 @@ async def update_platform_model_profile(
 async def delete_platform_model_profile(
     profile_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
+    claims: Annotated[TokenClaims, Depends(require_ops)],
 ) -> None:
     row = await _get_platform_row(session, profile_id)
+    detail = {"displayName": row.display_name, "model": row.model}
     await session.delete(row)
+    await audit(
+        session,
+        claims,
+        tenant_id=PLATFORM_TENANT_ID,
+        action=AuditAction.MODEL_PROFILE_DELETE,
+        target_type="model_profile",
+        target_id=profile_id,
+        detail=detail,
+    )
 
 
 @router.post(
@@ -249,25 +306,73 @@ async def test_platform_model_profile(
 
 
 class RepriceResultOut(CamelModel):
-    """契约占位的 response model——07 §4.4 说重算是"一条命令"，验收用的是
+    """``apply=false`` 是演练（只算不写）；命中行数超过 ``maxRows`` 时 ``abortedReason`` 非空、
 
-    ``jianti-admin reprice``（``jianti_adapters/admin/reprice.py``），HTTP 入口本身
-    留给 14 阶段的运营后台 UI。这里只把形状定下来，进 OpenAPI 供前端预先对接。
+    ``applied=false``、两个合计为 ``null``。``newTotalCny`` 里无单价的行按 0 计（与 CLI 同口径）。
     """
 
     row_count: int
     old_total_cny: float | None
     new_total_cny: float | None
+    applied: bool = False
+    aborted_reason: str | None = None
+
+
+_DEFAULT_REPRICE_MAX_ROWS = 100_000
 
 
 @router.post(
     "/model-profiles/{profile_id}/reprice",
     response_model=RepriceResultOut,
+    status_code=200,
     operation_id="repricePlatformModelProfileUsage",
-    summary="按当前单价重算历史用量（契约占位，实现见 14；验收用的是 jianti-admin reprice 命令）",
+    summary="按当前单价重算历史用量（默认演练，apply=true 才写）",
 )
-async def reprice_platform_model_profile_usage(profile_id: UUID) -> RepriceResultOut:
-    raise NotImplementedYetError(stage="14")
+async def reprice_platform_model_profile_usage(
+    profile_id: UUID,
+    payload: RepriceIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    claims: Annotated[TokenClaims, Depends(require_ops)],
+) -> RepriceResultOut:
+    await _get_platform_row(session, profile_id)
+    from_iso = payload.from_date.isoformat() if payload.from_date else None
+    to_iso = payload.to_date.isoformat() if payload.to_date else None
+    window = reprice_window(from_iso, to_iso)
+    max_rows = payload.max_rows or _DEFAULT_REPRICE_MAX_ROWS
+    plan = await build_reprice_plan(session, profile_id, window=window, max_rows=max_rows)
+    if plan.aborted_reason is not None:
+        return RepriceResultOut(
+            row_count=plan.row_count,
+            old_total_cny=None,
+            new_total_cny=None,
+            applied=False,
+            aborted_reason=plan.aborted_reason,
+        )
+    applied = False
+    if payload.apply:
+        await apply_reprice_plan(session, plan)
+        applied = True
+        await audit(
+            session,
+            claims,
+            tenant_id=PLATFORM_TENANT_ID,
+            action=AuditAction.MODEL_PROFILE_REPRICE,
+            target_type="model_profile",
+            target_id=profile_id,
+            detail={
+                "rowCount": plan.row_count,
+                "oldTotalCny": str(plan.old_total),
+                "newTotalCny": str(plan.new_total),
+                "from": from_iso,
+                "to": to_iso,
+            },
+        )
+    return RepriceResultOut(
+        row_count=plan.row_count,
+        old_total_cny=float(plan.old_total),
+        new_total_cny=float(plan.new_total),
+        applied=applied,
+    )
 
 
 # ── 租户配额（07 §6.3）──────────────────────────────────────────────────

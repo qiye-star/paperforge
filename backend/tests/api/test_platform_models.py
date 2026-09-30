@@ -36,6 +36,10 @@ _BIZ_BLOCKED_REQUESTS: list[tuple[str, str]] = [
     ("PUT", f"/platform/tenants/{uuid4()}/quotas/month"),
     ("GET", "/platform/usage"),
     ("GET", "/platform/audit-logs"),
+    # B3
+    ("PUT", f"/platform/model-profiles/{uuid4()}/default"),
+    ("GET", "/platform/models/presets"),
+    ("POST", "/platform/models/discover"),
 ]
 
 
@@ -140,18 +144,10 @@ async def test_upsert_quota_for_nonexistent_tenant_is_not_found(
     assert response.status_code == 404
 
 
-async def test_reprice_and_platform_usage_summary_are_not_implemented_yet(
+async def test_platform_usage_summary_is_not_implemented_yet(
     client: AsyncClient, mint_token: MintTokenFn
 ) -> None:
     token = _ops_token(mint_token)
-
-    reprice_response = await client.post(
-        f"/platform/model-profiles/{uuid4()}/reprice", headers=_auth(token)
-    )
-    assert reprice_response.status_code == 501
-    assert reprice_response.json()["code"] == "not_implemented"
-    assert reprice_response.json()["extra"]["stage"] == "14"
-
     usage_response = await client.get("/platform/usage", headers=_auth(token))
     assert usage_response.status_code == 501
     assert usage_response.json()["code"] == "not_implemented"

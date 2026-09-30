@@ -92,6 +92,8 @@ class ModelProfileOut(CamelModel):
     api_key_mask: str | None
     is_multimodal: bool
     enabled: bool
+    #: 平台默认模型标记（仅 platform scope 可能为真，阶段 14 B3）。
+    is_default: bool
     timeout_ms: int
     #: Numeric 列——标 float 不标 Decimal，否则 Pydantic 把它序列化成字符串
     #: （TS 类型退化成 number | string，见 routers/questions.py 的同款注脚）。
@@ -136,6 +138,7 @@ class ModelProfileOut(CamelModel):
             api_key_mask=row.api_key_mask,
             is_multimodal=row.is_multimodal,
             enabled=row.enabled,
+            is_default=row.is_default,
             timeout_ms=row.timeout_ms,
             input_price_per_million=row.input_price_per_million,
             output_price_per_million=row.output_price_per_million,
