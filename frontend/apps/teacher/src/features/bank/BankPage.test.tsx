@@ -1404,3 +1404,204 @@ describe("BankPage——页头", () => {
     expect(query(".ui-skel-rows")).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// 14 D4：题库范围切换、公共题只读、共享到校本库
+// ---------------------------------------------------------------------------
+
+describe("BankPage——题库范围（14 D4）", () => {
+  function scopeRadio(label: string): HTMLButtonElement {
+    const radios = [...document.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="题库范围"] [role="radio"]')];
+    const found = radios.find((radio) => radio.textContent === label);
+    if (!found) throw new Error(`没有「${label}」这个范围`);
+    return found;
+  }
+
+  it("默认「全部」：请求不带 scope，地址栏也不写；四个范围按钮齐全", async () => {
+    await renderPage("/bank");
+    expect(overviewCalls()[0]!.url.searchParams.has("scope")).toBe(false);
+    expect(scopeRadio("全部").getAttribute("aria-checked")).toBe("true");
+    expect(["全部", "我的", "校本", "公共"].every((label) => scopeRadio(label))).toBe(true);
+  });
+
+  it("带 ?scope=mine 进来：首屏请求带 scope=mine、「我的」选中、面包屑根节点随范围变", async () => {
+    await renderPage("/bank?scope=mine");
+    expect(overviewCalls()[0]!.url.searchParams.get("scope")).toBe("mine");
+    expect(scopeRadio("我的").getAttribute("aria-checked")).toBe("true");
+    expect(query(".explorer-addressbar")!.textContent).toContain("我的题库");
+  });
+
+  it("切换范围：地址栏 scope 更新、回到第 1 页、重新请求带新 scope；切回「全部」去掉 scope", async () => {
+    await renderPage("/bank?page=2");
+    await click(scopeRadio("公共"));
+    await waitFor(() => currentParams().get("scope") === "public", "scope=public 进地址栏");
+    await waitFor(() => overviewCalls().some((call) => call.url.searchParams.get("scope") === "public"), "带 scope=public 的请求");
+    const last = overviewCalls().find((call) => call.url.searchParams.get("scope") === "public")!;
+    expect(last.url.searchParams.has("page") ? last.url.searchParams.get("page") : "1").toBe("1");
+    expect(currentParams().has("page")).toBe(false);
+    expect(query(".explorer-addressbar")!.textContent).toContain("公共题库");
+
+    await click(scopeRadio("全部"));
+    await waitFor(() => !currentParams().has("scope"), "scope 从地址栏消失");
+    await waitFor(() => !overviewCalls()[overviewCalls().length - 1]!.url.searchParams.has("scope"), "重新请求不带 scope");
+  });
+
+  it("换到「校本」/「公共」范围时退出当前文件夹（那里没有文件夹内容）", async () => {
+    await renderPage("/bank?folderId=f-1");
+    await click(scopeRadio("校本"));
+    await waitFor(() => currentParams().get("scope") === "school", "scope=school");
+    expect(currentParams().has("folderId")).toBe(false);
+  });
+
+  it("各范围的空态文案不同", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(overview({ items: [], pagination: { page: 1, pageCount: 0, pageSize: 30, total: 0 } })));
+    await renderPage("/bank?scope=public");
+    await waitFor(() => query(".explorer-empty") !== null, "公共空态");
+    expect(query(".explorer-empty")!.textContent).toContain("公共题库暂时还没有题目");
+    await click(scopeRadio("校本"));
+    await waitFor(() => query(".explorer-empty")?.textContent?.includes("校本库里还没有题目") === true, "校本空态");
+    await click(scopeRadio("我的"));
+    await waitFor(() => query(".explorer-empty")?.textContent?.includes("你还没有自己的题目") === true, "我的空态");
+  });
+
+  it("公共题卡片：标「公共」、没有编辑；选中公共题后浮动条没有移动 / 删除 / 共享，只有去组卷", async () => {
+    on("GET", "/api/bank/overview", () =>
+      jsonResponse(
+        overview({
+          items: [
+            makeQuestion({ id: "q-1", stem: "私人题", visibility: "private" }),
+            makeQuestion({ id: "q-2", stem: "公共题", visibility: "public" }),
+          ],
+        }),
+      ),
+    );
+    await renderPage("/bank");
+    expect(query('[data-question-card="q-2"] [data-origin-badge="public"]')?.textContent).toBe("公共");
+    expect(query('[data-question-card="q-1"] [data-origin-badge]')).toBeNull();
+    expect(query('[data-question-card="q-2"] .edit-action')).toBeNull();
+    expect(query('[data-question-card="q-1"] .edit-action')).not.toBeNull();
+
+    await click(query('[data-question-card="q-2"] .question-check'));
+    await flushMotion();
+    expect(query(".bank-selection-bar")).not.toBeNull();
+    expect(query(".bank-selection-bar .move-selected")).toBeNull();
+    expect(query(".bank-delete-selected")).toBeNull();
+    expect(query("[data-share-selected]")).toBeNull();
+    expect(query('.bank-selection-bar a[href="/papers/new?ids=q-2"]')).not.toBeNull();
+
+    // 再选上私人题：仍是混选，仍然只读
+    await click(query('[data-question-card="q-1"] .question-check'));
+    expect(query(".bank-delete-selected")).toBeNull();
+  });
+});
+
+describe("BankPage——共享到校本库（14 D4）", () => {
+  const twoPrivate = () =>
+    overview({
+      items: [
+        makeQuestion({ id: "q-1", stem: "第一题", visibility: "private" }),
+        makeQuestion({ id: "q-2", stem: "第二题", visibility: "private" }),
+      ],
+    });
+
+  it("批量共享：确认框说明同校可见、可被学校管理员下架；确认后 POST，成功提示条数、清选择、重新请求总览", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoPrivate()));
+    on("POST", "/api/questions/visibility", () => jsonResponse({ updated: 2, items: [] }));
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await click(query('[data-question-card="q-2"] .question-check'));
+    const before = overviewCalls().length;
+
+    await click(query("[data-share-selected]"));
+    const dialog = queryDialog("共享到校本库");
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain("同校教师");
+    expect(dialog!.textContent).toContain("学校管理员");
+    expect(callsTo("POST", "/api/questions/visibility")).toHaveLength(0);
+
+    await confirmIn("共享到校本库");
+    await waitFor(() => callsTo("POST", "/api/questions/visibility").length === 1, "共享请求");
+    expect(callsTo("POST", "/api/questions/visibility")[0]!.body).toEqual({ questionIds: ["q-1", "q-2"], visibility: "school" });
+    await waitFor(() => toastText().includes("已共享 2 道题到校本库"), "成功提示");
+    await waitFor(() => overviewCalls().length > before, "共享后重新请求总览");
+    await flushMotion();
+    expect(query(".question-basket-trigger")).toBeNull();
+  });
+
+  it("确认框点取消：不发请求、选择保留", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoPrivate()));
+    on("POST", "/api/questions/visibility", () => jsonResponse({ updated: 2, items: [] }));
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await click(query("[data-share-selected]"));
+    await cancelIn("共享到校本库");
+    await flushMotion();
+    expect(callsTo("POST", "/api/questions/visibility")).toHaveLength(0);
+    expect(query(".question-basket-trigger")).not.toBeNull();
+  });
+
+  it("question_not_in_bank（422）在浮动条上给中文提示，选择保留", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoPrivate()));
+    on("POST", "/api/questions/visibility", () => problem(422, "question_not_in_bank"));
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await click(query("[data-share-selected]"));
+    await confirmIn("共享到校本库");
+    await waitFor(() => query("[data-bulk-actions-error]") !== null, "浮动条错误");
+    expect(query("[data-bulk-actions-error]")!.textContent).toContain("还没入库");
+    expect(query(".question-basket-trigger")).not.toBeNull();
+  });
+
+  it("404（有题不是自己的 / 已不存在）映射成中文，整批没改动的说明", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoPrivate()));
+    on("POST", "/api/questions/visibility", () => problem(404, "not_found", "Not Found"));
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-1"] .question-check'));
+    await click(query("[data-share-selected]"));
+    await confirmIn("共享到校本库");
+    await waitFor(() => query("[data-bulk-actions-error]") !== null, "浮动条错误");
+    const text = query("[data-bulk-actions-error]")!.textContent!;
+    expect(text).toContain("不是你创建的题");
+    expect(text).not.toContain("Not Found");
+  });
+
+  it("取消共享只在「我的」范围里出现：全部范围的校本卡片没有；「我的」里批量取消共享 POST private", async () => {
+    const schoolCards = overview({
+      items: [makeQuestion({ id: "q-9", stem: "已共享", visibility: "school" })],
+    });
+    on("GET", "/api/bank/overview", () => jsonResponse(schoolCards));
+    on("POST", "/api/questions/visibility", () => jsonResponse({ updated: 1, items: [] }));
+
+    await renderPage("/bank");
+    expect(query('[data-question-card="q-9"] [data-origin-badge="school"]')?.textContent).toBe("校本");
+    expect(query('[data-question-card="q-9"] [data-unshare-action]')).toBeNull();
+    await click(query('[data-question-card="q-9"] .question-check'));
+    expect(query("[data-unshare-selected]")).toBeNull();
+    await mounted.unmount();
+
+    mounted = createUiMount();
+    client.clear();
+    await renderPage("/bank?scope=mine");
+    await click(query('[data-question-card="q-9"] .question-check'));
+    await click(query("[data-unshare-selected]"));
+    expect(queryDialog("取消共享")!.textContent).toContain("已经被同事组进试卷或作业的，仍可继续使用");
+    await confirmIn("取消共享");
+    await waitFor(() => callsTo("POST", "/api/questions/visibility").length === 1, "取消共享请求");
+    expect(callsTo("POST", "/api/questions/visibility")[0]!.body).toEqual({ questionIds: ["q-9"], visibility: "private" });
+    await waitFor(() => toastText().includes("已取消共享 1 道题"), "成功提示");
+  });
+
+  it("单题快捷操作：卡片上「共享到校本库」→ 同一份确认 → POST 单题；失败走页面级提示（中文）", async () => {
+    on("GET", "/api/bank/overview", () => jsonResponse(twoPrivate()));
+    on("POST", "/api/questions/visibility", () => problem(422, "question_not_in_bank"));
+    await renderPage("/bank");
+    await click(query('[data-question-card="q-2"] [data-share-action]'));
+    await confirmIn("共享到校本库");
+    await waitFor(() => callsTo("POST", "/api/questions/visibility").length === 1, "单题共享请求");
+    expect(callsTo("POST", "/api/questions/visibility")[0]!.body).toEqual({ questionIds: ["q-2"], visibility: "school" });
+    await waitFor(() => query(".bank-notice.error") !== null, "页面级错误");
+    expect(query(".bank-notice.error")!.textContent).toContain("还没入库");
+    // 没勾选任何题，所以浮动条不出现，错误不会串到条上
+    expect(query("[data-bulk-actions-error]")).toBeNull();
+  });
+});

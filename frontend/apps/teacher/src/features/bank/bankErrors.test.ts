@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@jianti/api-client";
 
-import { describeBankError } from "./bankErrors";
+import { describeBankError, describeVisibilityError } from "./bankErrors";
 
 function apiError(code: string, over: { detail?: string; extra?: Record<string, unknown>; status?: number } = {}): ApiError {
   return new ApiError(code, over.status ?? 422, over.detail ?? "服务端说明", over.extra ?? {});
@@ -84,5 +84,25 @@ describe("describeBankError", () => {
 
   it("其余 ApiError 没有 detail 时不附加冒号", () => {
     expect(describeBankError(apiError("something_new", { detail: "" }))).toBe("操作失败（something_new）");
+  });
+});
+
+describe("共享 / 取消共享的错误文案（14 D4）", () => {
+  it("question_not_in_bank → 固定文案（只看 code）", () => {
+    const message = describeBankError(apiError("question_not_in_bank", { detail: "不该出现" }));
+    expect(message).toContain("还没入库");
+    expect(message).not.toContain("不该出现");
+    expect(describeVisibilityError(apiError("question_not_in_bank"))).toBe(message);
+  });
+
+  it("not_found（404）在这个端点上映射成「只能动自己的题、整批没改动」", () => {
+    const message = describeVisibilityError(apiError("not_found", { status: 404, detail: "Not Found" }));
+    expect(message).toContain("不是你创建的题");
+    expect(message).toContain("都没有改动");
+  });
+
+  it("全局 describeBankError 不吞 not_found（别的端点上 404 语义不同）；其余错误照旧", () => {
+    expect(describeBankError(apiError("not_found", { status: 404, detail: "x" }))).toBe("操作失败（not_found）：x");
+    expect(describeVisibilityError(new TypeError("Failed to fetch"))).toBe("网络请求失败，请重试");
   });
 });

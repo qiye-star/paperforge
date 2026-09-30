@@ -16,22 +16,26 @@
  *   （组卷选题复用时）。
  * - `answerStatus`/`onAnswerStatusChange`：「答案」筛选，默认全部。
  * - `tags`/`activeTag`/`onTagChange`：知识点标签条，`activeTag` 为 `undefined` 时高亮「全部」。
+ * - `scope`/`onScopeChange`：题库范围（14 D4，「全部 / 我的 / 校本 / 公共」分段控件，`undefined` = 全部）；没传
+ *   `onScopeChange` 时不渲染（组卷选题复用时）。范围是位置不是筛选，不计入 `activeFilterCount`。
  * - `activeFilterCount`：由容器按 URL 状态算好传入（本组件不重算），非零时显示「清除 N 项」。
  */
 import { useEffect, useRef } from "react";
 import { Search, X } from "lucide-react";
 import { typeLabels, type QuestionType } from "@jianti/domain";
-import { Select, hueVar, questionTypeHue, type SelectOption } from "@jianti/ui";
+import { SegmentedControl, Select, hueVar, questionTypeHue, type SelectOption } from "@jianti/ui";
 
 import type { components } from "@jianti/api-client";
 
-import { UNSET } from "./bankFilters";
+import { UNSET, type BankRange } from "./bankFilters";
 import type { FacetCount } from "./FolderTree";
 
 export type BankSourceDocumentOut = components["schemas"]["BankSourceDocumentOut"];
 export type BankAnswerStatusFilter = "present" | "missing";
 
 export interface SearchBarProps {
+  scope?: BankRange;
+  onScopeChange?: (value: BankRange | undefined) => void;
   query: string;
   onQueryChange: (value: string) => void;
   type?: QuestionType;
@@ -54,6 +58,15 @@ export interface SearchBarProps {
 }
 
 const ALL = "__all__";
+
+/** 范围分段控件的取值（`all` = 不带 `scope` 参数）；文案见 14 D4。 */
+type RangeValue = BankRange | "all";
+const RANGE_OPTIONS = [
+  { value: "all", label: "全部" },
+  { value: "mine", label: "我的" },
+  { value: "school", label: "校本" },
+  { value: "public", label: "公共" },
+] as const satisfies readonly { value: RangeValue; label: string }[];
 
 /** 「来源」选项的副标题——年份/地区/教材/学校/考试类型，缺的段落跳过（文档名是主标题）。 */
 function sourceOptionSub(source: BankSourceDocumentOut): string {
@@ -91,6 +104,8 @@ function gradeOptions(grades: FacetCount[]): SelectOption[] {
 }
 
 export function SearchBar({
+  scope,
+  onScopeChange,
   query,
   onQueryChange,
   type,
@@ -129,6 +144,18 @@ export function SearchBar({
   return (
     <section className={["bank-toolbar", "glass-bar", className].filter(Boolean).join(" ")} aria-label="筛选题目">
       <div className="tool-row">
+        {onScopeChange ? (
+          <SegmentedControl<RangeValue>
+            id="bank-scope"
+            className="bank-scope-seg"
+            ariaLabel="题库范围"
+            role="radiogroup"
+            size="sm"
+            value={scope ?? "all"}
+            onChange={(value) => onScopeChange(value === "all" ? undefined : value)}
+            options={RANGE_OPTIONS}
+          />
+        ) : null}
         <label className="search-box">
           <Search size={16} aria-hidden="true" />
           <input

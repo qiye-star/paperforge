@@ -26,11 +26,14 @@ import {
   ImageIcon,
   Pencil,
   CopyPlus,
+  Share2,
+  Undo2,
 } from "lucide-react";
 import { AnimatedItem, Checkbox, Collapse, MathText, hueClass, questionTypeHue, useConfirm } from "@jianti/ui";
 import { formatQuestionSource, formatVariationSource, typeLabels } from "@jianti/domain";
 
 import type { components } from "@jianti/api-client";
+import { OriginBadge } from "./OriginBadge";
 import { stripLeadingQuestionNumber } from "./questionText";
 
 export type BankQuestionOut = components["schemas"]["BankQuestionOut"];
@@ -58,6 +61,14 @@ export interface QuestionCardProps {
   onEdit: (questionId: string) => void;
   /** 点来源链接：本卡片 id + 被点的那条来源的 `questionId`（T11 打开编辑面板 + 原卷对照）。 */
   onOpenSource: (questionId: string, sourceQuestionId: string) => void;
+  /**
+   * 「共享到校本库」（私人题，14 D4）：传了才显示；参数是本卡片 id。确认框与请求都在页面。
+   */
+  onShare?: (questionId: string) => void;
+  /** 「取消共享」（校本题）：只在页面确定这张卡片是自己的（「我的」范围）时才传。 */
+  onUnshare?: (questionId: string) => void;
+  /** 共享 / 取消共享请求在路上：两个按钮禁用防连点。 */
+  sharePending?: boolean;
   /** 刚在编辑面板里保存过：卡片轻闪一下（`.flash`）。 */
   flash?: boolean;
 }
@@ -110,11 +121,13 @@ function SourceLabel({
 
 function CardSourceRow({
   question,
+  readOnly,
   onSetMain,
   onOptOut,
   onOpenSource,
 }: {
   question: BankQuestionOut;
+  readOnly: boolean;
   onSetMain: (questionId: string) => void;
   onOptOut: (questionId: string) => void;
   onOpenSource: (questionId: string, sourceQuestionId: string) => void;
@@ -154,7 +167,7 @@ function CardSourceRow({
         {/* 主版本这一行本身就在组里（`merge` 非空）时也能拆开——同 10f 审核台 MergeNotice「本题是主版本」
             分支：没有「设为主版本」（它已经是），但「拆开」照给，否则教师永远没法把当前显示的这一份从
             合并卡片里拆出来（后端 optOutQuestionMerge 对主版本同样生效）。 */}
-        {question.merge ? (
+        {question.merge && !readOnly ? (
           <button
             type="button"
             className="linkish src-optout"
@@ -177,7 +190,7 @@ function CardSourceRow({
               <li key={source.questionId} data-question-source-other={source.questionId}>
                 <SourceLabel source={source} question={question} onOpenSource={onOpenSource} />
                 <small>{formatQuestionSource(source).detail}</small>
-                {source.questionId !== mainQuestionId ? (
+                {!readOnly && source.questionId !== mainQuestionId ? (
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
@@ -187,14 +200,16 @@ function CardSourceRow({
                     设为主版本
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  data-source-optout={source.questionId}
-                  onClick={() => void confirmOptOut(source.questionId)}
-                >
-                  拆开
-                </button>
+                {readOnly ? null : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    data-source-optout={source.questionId}
+                    onClick={() => void confirmOptOut(source.questionId)}
+                  >
+                    拆开
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -395,8 +410,13 @@ export function QuestionCard({
   onOptOut,
   onEdit,
   onOpenSource,
+  onShare,
+  onUnshare,
+  sharePending = false,
   flash = false,
 }: QuestionCardProps) {
+  // 平台公共题在题库里只读：不给编辑、拆开 / 设为主版本、变式（公共题不属于本校，服务端也不接受这些写操作）；仍可勾选、加入试卷。
+  const readOnly = question.visibility === "public";
   // 变式题住在合成文档里：题号（合成文档里的序号）不是原题的，不写「原题号」，出处交给底部来源行（「由《2021答案》
   // 数学部分第 11 题生成」）；年份 / 地区 / 教材 / 学校 / 考试类型是从原卷继承的，照常显示。文档名不在元信息里（09c §7.6）。
   const generated = question.document.origin === "generated";
@@ -439,6 +459,7 @@ export function QuestionCard({
           ) : null}
           {generated ? null : <span className="source-question-number">· 原题号 {question.number}</span>}
           <span className="badges">
+            <OriginBadge visibility={question.visibility} />
             <VariationBadges question={question} />
             {question.answerStatus === "missing" ? (
               <span className="tag attention" data-answer-missing>
@@ -465,27 +486,45 @@ export function QuestionCard({
           <QuestionExpandedDetails question={question} />
         </Collapse>
 
-        <CardSourceRow question={question} onSetMain={onSetMain} onOptOut={onOptOut} onOpenSource={onOpenSource} />
+        <CardSourceRow
+          question={question}
+          readOnly={readOnly}
+          onSetMain={onSetMain}
+          onOptOut={onOptOut}
+          onOpenSource={onOpenSource}
+        />
       </div>
 
       <div className="question-actions">
         <button
           type="button"
           className="row-action"
-          disabled={Boolean(blockedReason)}
-          title={blockedReason ? VARIATION_BLOCKED_TITLES[blockedReason] : undefined}
+          disabled={Boolean(blockedReason) || readOnly}
+          title={readOnly ? "公共题库的题目暂不能生成变式" : blockedReason ? VARIATION_BLOCKED_TITLES[blockedReason] : undefined}
           onClick={onGenerateVariation}
         >
           <CopyPlus size={13} /> 生成变式
         </button>
-        {blockedReason === "answer_missing" ? (
+        {blockedReason === "answer_missing" && !readOnly ? (
           <Link className="row-action" to={`/?answerImport=${encodeURIComponent(question.documentId)}`}>
             去补录答案
           </Link>
         ) : null}
-        <button type="button" className="row-action edit-action" onClick={() => onEdit(question.id)}>
-          <Pencil size={13} /> 编辑
-        </button>
+        {readOnly ? null : (
+          <button type="button" className="row-action edit-action" onClick={() => onEdit(question.id)}>
+            <Pencil size={13} /> 编辑
+          </button>
+        )}
+        {question.visibility === "private" && onShare ? (
+          <button type="button" className="row-action" data-share-action disabled={sharePending} onClick={() => onShare(question.id)}>
+            <Share2 size={13} /> 共享到校本库
+          </button>
+        ) : null}
+        {question.visibility === "school" && onUnshare ? (
+          <button type="button" className="row-action" data-unshare-action disabled={sharePending} onClick={() => onUnshare(question.id)}>
+            <Undo2 size={13} /> 取消共享
+          </button>
+        ) : null}
         <button type="button" className="row-action expand-action" onClick={onToggleExpand} aria-expanded={expanded}>
           {expanded ? "收起" : "展开"} <ChevronDown size={13} className="chev" />
         </button>

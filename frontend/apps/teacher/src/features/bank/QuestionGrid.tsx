@@ -41,6 +41,11 @@ export interface QuestionGridProps {
   onEdit: (questionId: string) => void;
   /** 点来源链接（T11 接到编辑面板 + 原卷对照）。 */
   onOpenSource: (questionId: string, sourceQuestionId: string) => void;
+  /** 单题「共享到校本库」（传了才在私人题卡片上显示，14 D4）。 */
+  onShare?: (questionId: string) => void;
+  /** 单题「取消共享」（页面确认是自己的校本题时才传）。 */
+  onUnshare?: (questionId: string) => void;
+  sharePending?: boolean;
   /** 换了它才算「新的一页」、卡片错峰进入；筛选与翻页不换。 */
   staggerKey: string;
   /** 列表头左侧的位置（页面传 `nav.explorer-addressbar`）。 */
@@ -64,6 +69,9 @@ const EMPTY_TITLES: Record<BankEmptyReason, string> = {
   folder: "这个文件夹还是空的",
   unfiled: "没有未分类的题目",
   filtered: "没有符合条件的题目",
+  mine: "你还没有自己的题目，上传试卷并审核入库后会出现在这里",
+  school: "校本库里还没有题目，在「我的」里选中题目点「共享到校本库」，同校教师就能用",
+  public: "公共题库暂时还没有题目",
 };
 
 export function QuestionGrid({
@@ -80,6 +88,9 @@ export function QuestionGrid({
   onOptOut,
   onEdit,
   onOpenSource,
+  onShare,
+  onUnshare,
+  sharePending = false,
   staggerKey,
   crumbs,
   isFirstLoad = false,
@@ -144,6 +155,9 @@ export function QuestionGrid({
               onOptOut={onOptOut}
               onEdit={onEdit}
               onOpenSource={onOpenSource}
+              onShare={onShare}
+              onUnshare={onUnshare}
+              sharePending={sharePending}
               flash={flashId === item.id}
             />
           ))}

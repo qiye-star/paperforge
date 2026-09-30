@@ -46,6 +46,7 @@ import {
   useMoveQuestions,
   useOptOutQuestionMerge,
   useSetQuestionMergeMain,
+  useSetQuestionsVisibility,
   useUpdateQuestionFolder,
   useUpdateTeacherProfile,
   type BankOverview,
@@ -68,13 +69,20 @@ import {
   writePref,
 } from "@jianti/ui";
 
-import { SelectionBar, type BankView } from "./SelectionBar";
+import {
+  SHARE_CONFIRM_TITLE,
+  SelectionBar,
+  UNSHARE_CONFIRM_TITLE,
+  buildShareConfirmMessage,
+  buildUnshareConfirmMessage,
+  type BankView,
+} from "./SelectionBar";
 import { FolderTree } from "./FolderTree";
 import { QuestionGrid } from "./QuestionGrid";
 import { SearchBar, type BankAnswerStatusFilter } from "./SearchBar";
 import { SelectionBasket } from "./SelectionBasket";
 import { TeacherProfileDialog, type TeacherProfileDraft } from "./TeacherProfileDialog";
-import { describeBankError } from "./bankErrors";
+import { describeBankError, describeVisibilityError } from "./bankErrors";
 import {
   UNFILED,
   UNSET,
@@ -84,6 +92,7 @@ import {
   patchBankUrl,
   toBankFilters,
   toSearchParams,
+  type BankRange,
   type BankUrlState,
   type SmartDimension,
 } from "./bankFilters";
@@ -107,6 +116,14 @@ const PROFILE_SAVED_NOTICE = "教学画像已保存，后续识题会自动使�
 const SMART_LABELS: Readonly<Record<SmartDimension, { label: string; unset: string }>> = {
   region: { label: "按地区", unset: "未设置地区" },
   textbook: { label: "按教材", unset: "未设置教材" },
+};
+
+/** 面包屑根节点的文案随范围变（14 D4）。 */
+const SCOPE_ROOT_LABELS: Readonly<Record<BankRange | "all", string>> = {
+  all: "题库",
+  mine: "我的题库",
+  school: "校本库",
+  public: "公共题库",
 };
 
 /** 页面级提示只剩错误（成功提示走 Toast）。 */
@@ -323,9 +340,20 @@ export function BankPage() {
   const deleteQuestions = useDeleteQuestions();
   const optOutMerge = useOptOutQuestionMerge();
   const setMergeMain = useSetQuestionMergeMain();
+  // 共享 / 取消共享：批量（浮动操作条，错误显示在条上）与单题（卡片 / 编辑面板，错误走页面级提示）各一个实例，互不串错。
+  const shareBatch = useSetQuestionsVisibility();
+  const shareSingle = useSetQuestionsVisibility();
 
-  const bulkPending = moveQuestions.isPending || deleteQuestions.isPending;
-  const bulkError = moveQuestions.error ?? deleteQuestions.error;
+  const bulkPending = moveQuestions.isPending || deleteQuestions.isPending || shareBatch.isPending;
+  const bulkErrorText = moveQuestions.error
+    ? describeBankError(moveQuestions.error)
+    : deleteQuestions.error
+      ? describeBankError(deleteQuestions.error)
+      : shareBatch.error
+        ? describeVisibilityError(shareBatch.error)
+        : null;
+  /** 「我的」范围里每张卡片都是自己创建的：只有这里能确定校本卡片属于自己，才给「取消共享」。 */
+  const ownedScope = urlState.scope === "mine";
 
   const activeFolderId = urlState.folderId || null;
   const activeSmart = urlState.smart?.value ? urlState.smart : null;
@@ -444,6 +472,7 @@ export function BankPage() {
     setSelected([]);
     moveQuestions.reset();
     deleteQuestions.reset();
+    shareBatch.reset();
   }
 
   // 批量移动 / 删除（确认已在 SelectionBar / SelectionBasket 里做过）
@@ -457,6 +486,7 @@ export function BankPage() {
     const ids = selected.map((question) => question.id);
     setNotice(null);
     deleteQuestions.reset();
+    shareBatch.reset();
     moveQuestions.mutate(
       { ids, folderId },
       {
@@ -473,6 +503,7 @@ export function BankPage() {
     const ids = selected.map((question) => question.id);
     setNotice(null);
     moveQuestions.reset();
+    shareBatch.reset();
     deleteQuestions.mutate(
       { ids },
       {
@@ -483,6 +514,40 @@ export function BankPage() {
           toast({ text: `已永久删除 ${result.deleted} 道题` });
         },
       },
+    );
+  }
+
+  // 共享到校本库 / 取消共享（14 D4）：确认在这里做（批量条与单题快捷操作同一份文案），成功后计数与徽标都以失效后重新请求的总览为准。
+  async function requestVisibility(ids: string[], visibility: "school" | "private", batch: boolean) {
+    if (ids.length === 0 || bulkPending || shareSingle.isPending) return;
+    const share = visibility === "school";
+    const confirmed = await confirm({
+      title: share ? SHARE_CONFIRM_TITLE : UNSHARE_CONFIRM_TITLE,
+      message: share ? buildShareConfirmMessage(ids.length) : buildUnshareConfirmMessage(ids.length),
+      confirmLabel: share ? "共享" : "取消共享",
+    });
+    if (!confirmed) return;
+    setNotice(null);
+    moveQuestions.reset();
+    deleteQuestions.reset();
+    const mutation = batch ? shareBatch : shareSingle;
+    mutation.mutate(
+      { questionIds: ids, visibility },
+      {
+        onSuccess: (result) => {
+          if (batch) dropFromSelection(ids);
+          toast({ text: share ? `已共享 ${result.updated} 道题到校本库` : `已取消共享 ${result.updated} 道题` });
+        },
+        onError: batch ? undefined : (error) => setNotice({ text: describeVisibilityError(error) }),
+      },
+    );
+  }
+
+  function handleBatchVisibility(visibility: "school" | "private") {
+    void requestVisibility(
+      selected.map((question) => question.id),
+      visibility,
+      true,
     );
   }
 
@@ -519,6 +584,11 @@ export function BankPage() {
   }
 
   // 检索栏
+  /** 换范围回到第 1 页；公共 / 校本范围里没有「我的文件夹」的内容，顺手退出当前文件夹（否则一定是空的）。 */
+  function changeScope(scope: BankRange | undefined) {
+    void guardedPatch(scope === "public" || scope === "school" ? { scope, folderId: undefined } : { scope });
+  }
+
   function clearFilters() {
     setQueryInput("");
     patchUrl({ q: "", type: undefined, tag: undefined, documentId: undefined, answerStatus: undefined, grade: undefined });
@@ -591,6 +661,9 @@ export function BankPage() {
         onDirtyChange={reportEditDirty}
         onWidthChange={setEditWidth}
         onLoaded={reportDetail}
+        onSetVisibility={(questionId, visibility) => void requestVisibility([questionId], visibility, false)}
+        canUnshare={ownedScope}
+        sharePending={shareSingle.isPending || shareBatch.isPending}
         subject={subject}
         stage={stage}
       />
@@ -621,7 +694,7 @@ export function BankPage() {
   const crumbs = (
     <nav className="explorer-addressbar" aria-label="当前位置">
       <button type="button" onClick={() => void guardedPatch({ folderId: undefined })}>
-        <House size={13} /> 题库
+        <House size={13} /> {SCOPE_ROOT_LABELS[urlState.scope ?? "all"]}
       </button>
       {trail.map((folder) => (
         <span key={folder.id}>
@@ -687,6 +760,8 @@ export function BankPage() {
         <main className="bank-explorer-main">
           <SearchBar
             className="explorer-toolbar"
+            scope={urlState.scope}
+            onScopeChange={changeScope}
             query={queryInput}
             onQueryChange={setQueryInput}
             type={urlState.type}
@@ -727,6 +802,9 @@ export function BankPage() {
             onOptOut={handleOptOut}
             onEdit={(questionId) => openEditor(questionId)}
             onOpenSource={(questionId, sourceQuestionId) => openEditor(questionId, true, sourceQuestionId)}
+            onShare={(questionId) => void requestVisibility([questionId], "school", false)}
+            onUnshare={ownedScope ? (questionId) => void requestVisibility([questionId], "private", false) : undefined}
+            sharePending={shareSingle.isPending || shareBatch.isPending}
             flashId={flashId}
             staggerKey={staggerKey}
             isFirstLoad={false}
@@ -758,12 +836,14 @@ export function BankPage() {
         folders={data.folders}
         selected={selected}
         pending={bulkPending}
-        error={bulkError && selected.length > 0 ? describeBankError(bulkError) : null}
+        error={bulkErrorText && selected.length > 0 ? bulkErrorText : null}
         basketOpen={basketOpen}
         onOpenBasket={() => setBasketOpen(true)}
         onMove={handleMoveQuestions}
         onDelete={handleDeleteQuestions}
         onClear={clearSelection}
+        ownedScope={ownedScope}
+        onSetVisibility={handleBatchVisibility}
       />
 
       {/* 抽屉开关在页面：选择清空时一并关上（见 basketOpen 的声明处）。 */}

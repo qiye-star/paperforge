@@ -46,10 +46,12 @@ export {
   patchBankUrl,
   toBankFilters,
   toSearchParams,
+  type BankRange,
   type BankScope,
   type BankUrlState,
   type SmartDimension,
 } from "./bankFilters";
-export { describeBankError } from "./bankErrors";
+export { describeBankError, describeVisibilityError } from "./bankErrors";
+export { OriginBadge, type OriginBadgeProps } from "./OriginBadge";
 export { useDebouncedValue } from "./useDebouncedValue";
 export { stripLeadingQuestionNumber } from "./questionText";

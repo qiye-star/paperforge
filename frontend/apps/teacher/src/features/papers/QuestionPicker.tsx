@@ -12,6 +12,7 @@ import { formatQuestionSource, stageLabel, typeLabels, type EducationStage, type
 import { useBankOverview, type BankQuestion } from "@jianti/api-client";
 
 import {
+  OriginBadge,
   SearchBar,
   stripLeadingQuestionNumber,
   toBankFilters,
@@ -44,6 +45,7 @@ function PickRow({ question, inPaper, onAdd }: { question: BankQuestion; inPaper
     <li className="pb-pick" data-question-id={question.id}>
       <div className="pb-pick-meta">
         <span className="pb-tag">{typeLabels[question.type]}</span>
+        <OriginBadge visibility={question.visibility} />
         {source ? <span className="pb-pick-source">{source}</span> : null}
       </div>
       <p className="pb-pick-stem">{stripLeadingQuestionNumber(question.stem)}</p>

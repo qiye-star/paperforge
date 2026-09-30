@@ -712,3 +712,73 @@ describe("QuestionCard 选择与展开", () => {
     expect(check.getAttribute("aria-label")).toBe("取消选择第 5 题");
   });
 });
+
+describe("QuestionCard 范围徽标与只读（14 D4）", () => {
+  it("私人题不标；校本 →「校本」、公共 →「公共」类别色徽标（不是红色 attention）", async () => {
+    await render(props());
+    expect(mounted.container.querySelector("[data-origin-badge]")).toBeNull();
+
+    await render(props({ question: { ...baseQuestion(), visibility: "school" } }));
+    const school = mounted.container.querySelector("[data-origin-badge]")!;
+    expect(school.getAttribute("data-origin-badge")).toBe("school");
+    expect(school.textContent).toBe("校本");
+    expect(school.className).toContain("k-teal");
+
+    await render(props({ question: { ...baseQuestion(), visibility: "public" } }));
+    const pub = mounted.container.querySelector("[data-origin-badge]")!;
+    expect(pub.textContent).toBe("公共");
+    expect(pub.className).toContain("k-sky");
+    expect(pub.className).not.toContain("attention");
+  });
+
+  it("公共题只读：没有「编辑」，生成变式置灰；仍可勾选、展开", async () => {
+    const value = props({ question: { ...baseQuestion(), visibility: "public" } });
+    await render(value);
+    expect(mounted.container.querySelector(".edit-action")).toBeNull();
+    const variation = [...mounted.container.querySelectorAll<HTMLButtonElement>(".row-action")].find((b) => b.textContent?.includes("生成变式"))!;
+    expect(variation.disabled).toBe(true);
+    await click(mounted.container.querySelector(".question-check"));
+    expect(value.onToggleSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("公共题的来源行没有「拆开」「设为主版本」", async () => {
+    const src = (id: string) => ({
+      documentId: `d-${id}`, documentName: "公共题库 · 数学", hasAnswer: true, number: "1", questionId: id,
+      sectionLabel: "", sourceRemoved: false, origin: "original" as const, generatedFrom: null, uploadedAt: UPLOADED_AT,
+    });
+    const question: BankQuestionOut = {
+      ...baseQuestion(),
+      visibility: "public",
+      sources: [src("q-main"), src("q-2")],
+      merge: { mainQuestionId: "q-main", answersDisagree: false, groupId: "g" } as BankQuestionOut["merge"],
+    };
+    await render(props({ question, expanded: true }));
+    expect(mounted.container.querySelector("[data-source-optout]")).toBeNull();
+    expect(mounted.container.querySelector("[data-source-set-main]")).toBeNull();
+  });
+
+  it("私人题有「共享到校本库」（传了 onShare 才有），点击回调本题 id；pending 禁用", async () => {
+    const onShare = vi.fn();
+    await render(props({ onShare }));
+    const button = mounted.container.querySelector<HTMLButtonElement>("[data-share-action]")!;
+    await click(button);
+    expect(onShare).toHaveBeenCalledWith("q-main");
+    expect(mounted.container.querySelector("[data-unshare-action]")).toBeNull();
+
+    await render(props({ onShare, sharePending: true }));
+    expect(mounted.container.querySelector<HTMLButtonElement>("[data-share-action]")!.disabled).toBe(true);
+    await render(props());
+    expect(mounted.container.querySelector("[data-share-action]")).toBeNull();
+  });
+
+  it("校本题：传了 onUnshare 才有「取消共享」；没有「共享到校本库」", async () => {
+    const onUnshare = vi.fn();
+    const question: BankQuestionOut = { ...baseQuestion(), visibility: "school" };
+    await render(props({ question, onUnshare, onShare: vi.fn() }));
+    expect(mounted.container.querySelector("[data-share-action]")).toBeNull();
+    await click(mounted.container.querySelector("[data-unshare-action]"));
+    expect(onUnshare).toHaveBeenCalledWith("q-main");
+    await render(props({ question }));
+    expect(mounted.container.querySelector("[data-unshare-action]")).toBeNull();
+  });
+});

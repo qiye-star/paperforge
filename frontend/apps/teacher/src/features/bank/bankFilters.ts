@@ -25,7 +25,13 @@ export const UNFILED = "unfiled";
 
 export type SmartDimension = "region" | "textbook";
 
+/** 题库范围（14 D4，URL `scope` 参数，缺省 = 全部）：我的 / 校本 / 公共；`GET /bank/overview` 的 `scope` 同名同值。 */
+export type BankRange = "mine" | "school" | "public";
+const RANGES: readonly BankRange[] = ["mine", "school", "public"];
+
 export interface BankUrlState {
+  /** 题库范围；`undefined` = 全部（默认，不写进地址栏也不进请求）。 */
+  scope?: BankRange;
   q: string;
   type?: QuestionType;
   tag?: string;
@@ -56,6 +62,10 @@ function isAnswerStatus(value: string): value is BankUrlState["answerStatus"] & 
   return (ANSWER_STATUSES as readonly string[]).includes(value);
 }
 
+function isRange(value: string): value is BankRange {
+  return (RANGES as readonly string[]).includes(value);
+}
+
 function isView(value: string): value is BankUrlState["view"] {
   return (VIEWS as readonly string[]).includes(value);
 }
@@ -84,6 +94,9 @@ export function parseBankUrl(params: URLSearchParams): BankUrlState {
     page: parsePage(params.get("page")),
     view: "list",
   };
+
+  const scope = params.get("scope");
+  if (scope !== null && isRange(scope)) state.scope = scope; // `all`、乱写的值都当默认
 
   const type = params.get("type");
   if (type !== null && isQuestionType(type)) state.type = type;
@@ -121,6 +134,7 @@ export function parseBankUrl(params: URLSearchParams): BankUrlState {
 export function toSearchParams(state: BankUrlState): URLSearchParams {
   const params = new URLSearchParams();
 
+  if (state.scope !== undefined) params.set("scope", state.scope);
   if (state.q !== "") params.set("q", state.q);
   if (state.type !== undefined) params.set("type", state.type);
   if (state.tag !== undefined) params.set("tag", state.tag);
@@ -152,7 +166,7 @@ export function patchBankUrl(state: BankUrlState, patch: Partial<BankUrlState>):
 }
 
 /** 列表为空时 `QuestionGrid` 说哪一句。 */
-export type BankEmptyReason = "folder" | "unfiled" | "filtered";
+export type BankEmptyReason = "folder" | "unfiled" | "filtered" | "mine" | "school" | "public";
 
 /**
  * 有任一检索条件（关键词 / 题型 / 标签 / 来源 / 答案 / 年级 / 智能目录）→ `filtered`（「没有符合条件的题目」），哪怕同时
@@ -169,8 +183,10 @@ export function bankEmptyReason(state: BankUrlState): BankEmptyReason {
       state.grade ||
       state.smart?.value,
   );
-  if (filtered || !state.folderId) return "filtered";
-  return state.folderId === UNFILED ? "unfiled" : "folder";
+  if (filtered) return "filtered";
+  if (state.folderId) return state.folderId === UNFILED ? "unfiled" : "folder";
+  // 没有任何条件、也不在文件夹里：按范围说话（我的 / 校本 / 公共各一句），全部范围沿用「没有符合条件的题目」。
+  return state.scope ?? "filtered";
 }
 
 /** 题库每页卡片数——后端 `pageSize` 的默认值（上限 100），显式带上让 query key 不依赖服务端缺省。 */
@@ -203,6 +219,7 @@ export function toBankFilters(state: BankUrlState, scope: BankScope): BankFilter
 
   const q = state.q.trim();
   if (q) filters.q = q;
+  if (state.scope) filters.scope = state.scope;
   if (state.type) filters.type = state.type;
   if (state.tag) filters.tag = state.tag;
   if (state.documentId) filters.documentId = state.documentId;

@@ -33,6 +33,7 @@ import {
   DELETE_CONFIRM_TITLE,
   SelectionBar,
   buildDeleteConfirmMessage,
+  selectionCapabilities,
   type QuestionFolderOut,
   type SelectionBarProps,
 } from "./SelectionBar";
@@ -225,5 +226,62 @@ describe("buildDeleteConfirmMessage", () => {
     expect(buildDeleteConfirmMessage(selected)).toBe(
       "确定永久删除已选的 4 道题吗？其中 2 道在题库里合并了多份来源，会一并删除，共 5 份。\n\n此操作无法撤销；原试卷仍会保留。",
     );
+  });
+});
+
+describe("SelectionBar 范围操作（14 D4）", () => {
+  const priv = () => makeQuestion({ id: "p", visibility: "private" });
+  const school = () => makeQuestion({ id: "s", visibility: "school" });
+  const pub = () => makeQuestion({ id: "u", visibility: "public" });
+
+  it("selectionCapabilities：公共题只读；私人题可共享；校本题只有「我的」范围才能共享 / 取消共享", () => {
+    expect(selectionCapabilities([pub()], true)).toEqual({ readOnly: true, canShare: false, canUnshare: false });
+    expect(selectionCapabilities([priv(), pub()], true)).toEqual({ readOnly: true, canShare: false, canUnshare: false });
+    expect(selectionCapabilities([priv()], false)).toEqual({ readOnly: false, canShare: true, canUnshare: false });
+    expect(selectionCapabilities([school()], false)).toEqual({ readOnly: false, canShare: false, canUnshare: false });
+    expect(selectionCapabilities([school()], true)).toEqual({ readOnly: false, canShare: true, canUnshare: true });
+    expect(selectionCapabilities([priv(), school()], true)).toEqual({ readOnly: false, canShare: true, canUnshare: false });
+    expect(selectionCapabilities([], true)).toEqual({ readOnly: false, canShare: false, canUnshare: false });
+  });
+
+  it("选中公共题：不出现「移动到…」与删除，仍有「去组卷」", async () => {
+    await render(baseProps({ selected: [pub()], onSetVisibility: vi.fn(), ownedScope: true }));
+    await flushMotion();
+    expect(toolbar()).not.toBeNull();
+    expect(mounted.container.querySelector(".move-selected")).toBeNull();
+    expect(deleteButton()).toBeNull();
+    expect(mounted.container.querySelector("[data-share-selected]")).toBeNull();
+    const link = [...mounted.container.querySelectorAll("a")].find((anchor) => anchor.textContent?.includes("去组卷"));
+    expect(link?.getAttribute("href")).toBe("/papers/new?ids=u");
+  });
+
+  it("选中私人题：有「共享到校本库」，点击回调 school；没有「取消共享」", async () => {
+    const onSetVisibility = vi.fn();
+    await render(baseProps({ selected: [priv()], onSetVisibility }));
+    await flushMotion();
+    await click(mounted.container.querySelector("[data-share-selected]"));
+    expect(onSetVisibility).toHaveBeenCalledWith("school");
+    expect(mounted.container.querySelector("[data-unshare-selected]")).toBeNull();
+  });
+
+  it("「我的」范围里选中校本题：有「取消共享」，回调 private；不在「我的」范围没有", async () => {
+    const onSetVisibility = vi.fn();
+    await render(baseProps({ selected: [school()], onSetVisibility, ownedScope: true }));
+    await flushMotion();
+    await click(mounted.container.querySelector("[data-unshare-selected]"));
+    expect(onSetVisibility).toHaveBeenCalledWith("private");
+
+    await render(baseProps({ selected: [school()], onSetVisibility, ownedScope: false }));
+    await flushMotion();
+    expect(mounted.container.querySelector("[data-unshare-selected]")).toBeNull();
+  });
+
+  it("pending 时共享按钮禁用；没传 onSetVisibility 则不显示", async () => {
+    await render(baseProps({ selected: [priv()], onSetVisibility: vi.fn(), pending: true }));
+    await flushMotion();
+    expect(mounted.container.querySelector<HTMLButtonElement>("[data-share-selected]")!.disabled).toBe(true);
+    await render(baseProps({ selected: [priv()] }));
+    await flushMotion();
+    expect(mounted.container.querySelector("[data-share-selected]")).toBeNull();
   });
 });
