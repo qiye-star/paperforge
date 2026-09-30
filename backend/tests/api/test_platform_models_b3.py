@@ -146,10 +146,11 @@ async def test_create_update_delete_are_audited_without_secrets(
         f"/platform/model-profiles/{created['id']}", headers=headers, json={"apiKey": "sk-new-key-123456"}
     )
     await client.delete(f"/platform/model-profiles/{created['id']}", headers=headers)
-    assert await _audit_actions(session_factory) == [
+    # 顺序无关比较：Windows 时钟粒度粗，同一刻写下的几行 created_at 可能相同，按它排序不稳定。
+    assert sorted(await _audit_actions(session_factory)) == [
         "model_profile.create",
-        "model_profile.update",
         "model_profile.delete",
+        "model_profile.update",
     ]
     async with session_factory() as session:
         details = str((await session.execute(select(AuditLog.detail))).scalars().all())

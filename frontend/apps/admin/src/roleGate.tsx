@@ -26,6 +26,32 @@ export function isBlockedFromAdmin(role: string | null): boolean {
   return role === "teacher" || role === "student";
 }
 
+/**
+ * 业务池会话已登录、却一个租户（学校 / 工作空间）都没有：校管菜单下的每一页都会 404，不如直接说明。
+ * 会话还没加载（没有用户）时不拦。
+ */
+export function hasNoSpace(user: unknown, tenants: readonly ShellSessionTenant[]): boolean {
+  return user != null && tenants.length === 0;
+}
+
+export function NoSpaceNotice({ userName, onLogout }: { userName: string; onLogout: () => void }) {
+  return (
+    <div className="page-shell" data-no-space="">
+      <EmptyState
+        title="这个账号还没有加入任何学校"
+        description={`你现在登录的是「${userName || "当前账号"}」。请联系学校管理员或平台运营发送邀请，接受后重新登录即可进入管理后台。`}
+        action={
+          <div className="not-admin-actions">
+            <button type="button" className="btn btn-primary" onClick={onLogout}>
+              退出登录
+            </button>
+          </div>
+        }
+      />
+    </div>
+  );
+}
+
 export function NotAdminNotice({ role, userName, onLogout }: { role: string; userName: string; onLogout: () => void }) {
   const roleLabel = ROLE_LABELS[role] ?? role;
   const home = role === "student" ? { href: "/student/", label: "去学生端" } : { href: "/teacher/", label: "去教师端" };

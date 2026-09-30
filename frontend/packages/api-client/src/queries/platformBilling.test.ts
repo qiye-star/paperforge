@@ -98,6 +98,28 @@ describe("platformBilling 请求形状", () => {
     await expect(fetchPlatformTenantOptions()).resolves.toEqual([{ id: "t-1", name: "一中", status: "active" }]);
   });
 
+  it("fetchPlatformTenantOptions：超过 100 个租户时逐页取完，不截断", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        const page = Number(new URL(url, "http://x").searchParams.get("page"));
+        const items = page === 1
+          ? Array.from({ length: 100 }, (_, i) => ({ id: `t-${i}`, name: `学校${i}`, status: "active" }))
+          : [{ id: "t-100", name: "第 101 所", status: "disabled" }];
+        return new Response(JSON.stringify({ items, pagination: { page, pageSize: 100, total: 101, pageCount: 2 } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    const options = await fetchPlatformTenantOptions();
+    expect(options).toHaveLength(101);
+    expect(options.at(-1)).toEqual({ id: "t-100", name: "第 101 所", status: "disabled" });
+    expect(calls).toEqual(["/api/platform/tenants?pageSize=100&page=1", "/api/platform/tenants?pageSize=100&page=2"]);
+  });
+
   it("错误保留 code（业务只认 code）", async () => {
     stubFetch({ code: "validation_failed", detail: "请求参数不合法", status: 422, extra: {} }, 422);
     await expect(putTenantQuota("t-1", "day", { onExceed: "block" })).rejects.toMatchObject({
@@ -112,5 +134,9 @@ describe("platform query keys", () => {
     expect(qk.platformQuotaList({ page: 1 }).slice(0, 2)).toEqual([...qk.platformQuotas()]);
     expect(qk.platformUsage("2026-09")).toEqual(["platform", "usage", "2026-09", null]);
     expect(qk.platformUsage("2026-09", "t")).not.toEqual(qk.platformUsage("2026-09"));
+  });
+
+  it("租户下拉 key 在 [\"platform\",\"tenants\"] 失效前缀之下（建 / 删租户后不留旧数据）", () => {
+    expect(qk.platformTenantOptions().slice(0, 2)).toEqual(["platform", "tenants"]);
   });
 });

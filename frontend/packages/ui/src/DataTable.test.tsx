@@ -59,12 +59,12 @@ describe("Pager", () => {
     const onPageChange = vi.fn();
     const view = await renderWithUi(<Pager page={1} pageCount={3} onPageChange={onPageChange} />);
     const [prev, next] = [...view.container.querySelectorAll("button")];
-    expect(prev.disabled).toBe(true);
+    expect(prev?.disabled).toBe(true);
     expect(view.container.textContent).toContain("第 1 / 3 页");
     await clickEl(next);
     expect(onPageChange).toHaveBeenCalledWith(2);
     await view.render(<Pager page={3} pageCount={3} onPageChange={onPageChange} />);
-    expect(view.container.querySelectorAll("button")[1].disabled).toBe(true);
+    expect(view.container.querySelectorAll("button")[1]?.disabled).toBe(true);
     await view.render(<Pager page={2} pageCount={0} onPageChange={onPageChange} disabled />);
     expect([...view.container.querySelectorAll("button")].every((b) => b.disabled)).toBe(true);
     await view.unmount();

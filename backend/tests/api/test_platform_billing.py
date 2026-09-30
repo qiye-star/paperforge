@@ -154,9 +154,11 @@ async def test_quota_negative_limit_rejected_delete_and_audits(
             .all()
         )
     assert remaining is None
-    assert [log.action for log in logs] == ["quota.upsert", "quota.delete"]
-    assert logs[0].actor_pool == "ops" and logs[0].target_id == "day"
-    assert logs[0].detail["period"] == "day"
+    # 顺序无关比较：Windows 时钟粒度粗，同一刻写下的几行 created_at 可能相同，按它排序不稳定。
+    assert sorted(log.action for log in logs) == ["quota.delete", "quota.upsert"]
+    [upsert] = [log for log in logs if log.action == "quota.upsert"]
+    assert upsert.actor_pool == "ops" and upsert.target_id == "day"
+    assert upsert.detail["period"] == "day"
 
 
 # ── 用量聚合 ──────────────────────────────────────────────────────────────

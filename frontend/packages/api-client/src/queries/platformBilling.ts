@@ -65,9 +65,18 @@ export async function fetchPlatformUsage(month: string, tenantId?: string): Prom
   return apiFetchJson<PlatformUsageSummary>(`/platform/usage?${params}`);
 }
 
+/** 翻页上限（每页 100 → 最多 5000 个租户）：只是防止服务端分页信息异常时死循环的保险丝。 */
+const TENANT_OPTION_MAX_PAGES = 50;
+
+/** 租户下拉的全部选项：逐页取完（服务端每页上限 100），不在第 100 个租户处悄悄截断。 */
 export async function fetchPlatformTenantOptions(): Promise<PlatformTenantOption[]> {
-  const page = await apiFetchJson<Schemas["Page_TenantAdminOut_"]>("/platform/tenants?pageSize=100");
-  return page.items.map((tenant) => ({ id: tenant.id, name: tenant.name, status: tenant.status }));
+  const options: PlatformTenantOption[] = [];
+  for (let page = 1; page <= TENANT_OPTION_MAX_PAGES; page += 1) {
+    const result = await apiFetchJson<Schemas["Page_TenantAdminOut_"]>(`/platform/tenants?pageSize=100&page=${page}`);
+    options.push(...result.items.map((tenant) => ({ id: tenant.id, name: tenant.name, status: tenant.status })));
+    if (page >= result.pagination.pageCount || result.items.length === 0) break;
+  }
+  return options;
 }
 
 export function usePlatformQuotas(query: PlatformQuotasQuery) {

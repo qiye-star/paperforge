@@ -119,6 +119,18 @@ describe("ShellLayout", () => {
     expect(session.onLogout).toHaveBeenCalledTimes(1);
   });
 
+  it("业务池账号一个学校都没有：不给菜单、不渲染页面，显示没有加入学校的说明", async () => {
+    await renderAs("biz", null);
+    expect(mounted.container.querySelector("#business-page")).toBeNull();
+    const notice = mounted.container.querySelector("[data-no-space]")!;
+    expect(notice.textContent).toContain("还没有加入任何学校");
+    expect(notice.textContent).not.toMatch(/AI/);
+    expect(navLabels()).not.toContain("班级与学生");
+    const logout = [...notice.querySelectorAll("button")].find((button) => button.textContent === "退出登录")!;
+    await act(async () => logout.click());
+    expect(session.onLogout).toHaveBeenCalledTimes(1);
+  });
+
   it("运营池的身份不看租户角色（即使误带 teacher 也不拦）", async () => {
     await renderAs("ops", "teacher");
     expect(mounted.container.querySelector("#business-page")).not.toBeNull();

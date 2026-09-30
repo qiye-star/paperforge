@@ -203,7 +203,8 @@ async def test_disable_blocks_next_request_and_enable_restores(
 
     async with session_factory() as session:
         logs = (await session.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars().all()
-    assert [log.action for log in logs] == ["user.disable", "user.enable"]
+    # 顺序无关比较：Windows 时钟粒度粗，同一刻写下的几行 created_at 可能相同，按它排序不稳定。
+    assert sorted(log.action for log in logs) == ["user.disable", "user.enable"]
     assert all(log.tenant_id == seeded_teacher.home_tenant.id for log in logs)
     assert all(log.actor_pool == "ops" and log.actor_user_id == ops_user.id for log in logs)
     assert all(log.target_id == str(seeded_teacher.user.id) for log in logs)

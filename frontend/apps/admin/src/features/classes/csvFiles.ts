@@ -59,7 +59,13 @@ export function safeFileName(name: string): string {
   return cleaned.trim() || "班级";
 }
 
-/** 触发浏览器下载（Blob URL，用完即释放）。 */
+/**
+ * 点击之后多久释放 Blob URL。`setTimeout(0)` 在部分浏览器（Firefox）里会赶在下载真正读取 Blob 之前撤销，
+ * 下载落空；等一会儿再释放，Blob 只多在内存里留几秒。
+ */
+export const CSV_URL_REVOKE_DELAY_MS = 10_000;
+
+/** 触发浏览器下载（Blob URL，下载开始后延时释放）。 */
 export function downloadCsv(fileName: string, text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
@@ -69,5 +75,5 @@ export function downloadCsv(fileName: string, text: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), CSV_URL_REVOKE_DELAY_MS);
 }

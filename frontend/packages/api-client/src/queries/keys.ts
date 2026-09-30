@@ -99,7 +99,8 @@ export const qk = {
   platformQuotas: () => ["platform", "quotas"] as const,
   platformQuotaList: (query: Record<string, unknown>) => ["platform", "quotas", "list", query] as const,
   platformUsage: (month: string, tenantId?: string) => ["platform", "usage", month, tenantId ?? null] as const,
-  platformTenantOptions: () => ["platform", "tenant-options"] as const,
+  // 挂在 ["platform","tenants"] 前缀下：建 / 改 / 删租户后随列表一起失效，下拉不会停在旧数据上。
+  platformTenantOptions: () => ["platform", "tenants", "options"] as const,
   // 14-FB2：运营端模型池（/platform/model-profiles、/platform/models/presets）。API Key 永不进 key。
   platformModelProfiles: () => ["platform", "model-profiles"] as const,
   platformModelPresets: () => ["platform", "model-presets"] as const,
