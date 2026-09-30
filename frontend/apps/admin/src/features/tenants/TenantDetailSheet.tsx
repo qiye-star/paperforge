@@ -18,7 +18,7 @@ import {
   type DataTableColumn,
 } from "@jianti/ui";
 
-import { ResetPasswordFlow, type ResetPasswordTarget } from "../users/ResetPasswordFlow";
+import { PlatformResetPasswordFlow, type ResetPasswordTarget } from "../users/PlatformResetPasswordFlow";
 import {
   buildPeopleGraph,
   filterMembers,
@@ -263,7 +263,7 @@ export function TenantDetailSheet({ tenant, onClose, busy = false, error = null,
           </div>
         ) : null}
       </Sheet>
-      <ResetPasswordFlow target={resetTarget} onClose={() => setResetTarget(null)} />
+      <PlatformResetPasswordFlow target={resetTarget} onClose={() => setResetTarget(null)} />
     </>
   );
 }

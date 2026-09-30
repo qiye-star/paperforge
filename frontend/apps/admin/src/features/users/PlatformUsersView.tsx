@@ -15,7 +15,7 @@ import {
 import { ConfirmDialog, DataTable, PageHeader, Pager, SegmentedControl, Select, useToast, type DataTableColumn, type SelectOption } from "@jianti/ui";
 
 import { describeUserError } from "./errorMessages";
-import { ResetPasswordFlow, type ResetPasswordTarget } from "./ResetPasswordFlow";
+import { PlatformResetPasswordFlow, type ResetPasswordTarget } from "./PlatformResetPasswordFlow";
 import { EMPTY_USER_FILTERS, formatDate, membershipRoleLabel, poolLabel, usersQuery, type PoolFilter, type UserFilters, type UserStatusFilter } from "./usersModel";
 import "./users.css";
 
@@ -222,7 +222,7 @@ export function PlatformUsersView() {
         </>
       )}
 
-      <ResetPasswordFlow target={resetTarget} onClose={() => setResetTarget(null)} />
+      <PlatformResetPasswordFlow target={resetTarget} onClose={() => setResetTarget(null)} />
 
       <ConfirmDialog
         open={confirming !== null}

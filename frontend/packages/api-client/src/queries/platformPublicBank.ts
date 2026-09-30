@@ -30,7 +30,6 @@ export type PublicQuestionPage = Schemas["Page_PublicQuestionOut_"];
 export type PublicQuestionsQuery = NonNullable<operations["listPublicQuestions"]["parameters"]["query"]>;
 export type PublicQuestionDetail = Schemas["PublicQuestionDetailOut"];
 export type SchoolPoolQuestionDetail = Schemas["SchoolCandidateDetailOut"];
-export type QuestionTrace = Schemas["QuestionTraceOut"];
 export type TraceStep = Schemas["TraceStepOut"];
 export type TraceDetail = Schemas["TraceDetailOut"];
 export type TraceReferences = Schemas["TraceReferencesOut"];

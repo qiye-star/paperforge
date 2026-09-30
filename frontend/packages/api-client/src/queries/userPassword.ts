@@ -7,10 +7,9 @@
  */
 import { useMutation } from "@tanstack/react-query";
 
-import type { components } from "../generated/schema";
 import { apiFetchJson } from "../http";
 
-export type PasswordReset = components["schemas"]["PasswordResetOut"];
+import type { PasswordReset } from "./schoolPassword";
 
 export async function resetPlatformUserPassword(userId: string): Promise<PasswordReset> {
   return apiFetchJson<PasswordReset>(`/platform/users/${encodeURIComponent(userId)}/reset-password`, { method: "POST" });
