@@ -1,0 +1,120 @@
+# 拣题 · 生产部署叠加层（域名 sunliang.cyou）。
+#
+# 与 docker-compose.yml 叠加使用，不单独运行：
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml   （.env.production.example 已写好）
+#
+# 相对开发环境的差异：
+#   1. 补上开发机复用宿主的三个服务：postgres / minio / casdoor
+#   2. 加 caddy 做唯一的公网入口，自动申请并续期 HTTPS 证书
+#   3. web(nginx) 不再发布 80 端口，只在 compose 内网被 caddy 访问
+#   4. 只有 80/443 对公网开放；postgres / minio / redis 都只监听 127.0.0.1 或根本不发布
+#
+# 三个域名（都要在 DNS 里指向这台服务器，见 docs/deploy/生产部署.md）：
+#   APP_DOMAIN   拣题本体（教师端 / 学生端 /student / 管理端 /admin / API /api）
+#   AUTH_DOMAIN  Casdoor 登录中心
+#   S3_DOMAIN    MinIO S3 接口——预签名 URL 里会出现它，浏览器直连，必须是 HTTPS
+#                （页面是 https，浏览器会拦截页面发往 http 地址的上传/下载）
+
+name: jianti
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?未设置 POSTGRES_SUPERUSER_PASSWORD}
+      # 传给 init-postgres.sh，只在数据目录为空的首次启动时执行一次
+      JIANTI_DB_PASSWORD: ${POSTGRES_PASSWORD:?未设置 POSTGRES_PASSWORD}
+      CASDOOR_DB_PASSWORD: ${CASDOOR_DB_PASSWORD:?未设置 CASDOOR_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./prod/init-postgres.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    ports:
+      - "127.0.0.1:5432:5432"   # 仅本机，备份用；不对公网开放
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?未设置 MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?未设置 MINIO_ROOT_PASSWORD}
+    volumes:
+      - miniodata:/data
+    ports:
+      # 仅本机：init-minio.sh 在宿主上跑；控制台用 SSH 隧道访问，不经公网
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  casdoor:
+    image: casbin/casdoor:3.164.0
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      # Casdoor 的配置项可以被同名环境变量覆盖，不需要挂 app.conf。
+      runmode: prod
+      driverName: postgres
+      dataSourceName: "user=casdoor password=${CASDOOR_DB_PASSWORD} host=postgres port=5432 sslmode=disable dbname=casdoor"
+      dbName: casdoor
+      # 必须与 .env 的 CASDOOR_ISSUER 逐字一致（JWT 的 iss claim 取自它）
+      origin: https://${AUTH_DOMAIN:?未设置 AUTH_DOMAIN}
+    # 不发布端口，只有 caddy 能连到
+
+  api:
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  worker:
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  grading-worker:
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  web:
+    # 覆盖开发环境的 80:80——公网入口交给 caddy
+    ports: !reset []
+    expose:
+      - "80"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?未设置 APP_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:?未设置 AUTH_DOMAIN}
+      S3_DOMAIN: ${S3_DOMAIN:?未设置 S3_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?未设置 ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      - ./prod/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data      # 证书存这里，丢了会重新申请（有速率限制），别删
+      - caddyconfig:/config
+    # 刻意不 depends_on web / casdoor / minio：首次部署要先靠 caddy 拿到证书，
+    # 才能打开 Casdoor 管理界面创建应用；此时 api/web 还起不来（缺 Casdoor 凭据）。
+    # reverse_proxy 在请求时才解析上游，上游没起来只会返回 502，不会阻止 caddy 启动。
+
+volumes:
+  pgdata:
+  miniodata:
+  caddydata:
+  caddyconfig:

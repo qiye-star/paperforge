@@ -1,0 +1,34 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# 拣题本体：Caddy 终结 HTTPS，转给容器内的 nginx（web），由它再分发
+# /api → api、/student、/admin、其余 → 教师端 SPA。
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:80 {
+		# 识题进度走 SSE，立刻刷出，不缓冲
+		flush_interval -1
+		transport http {
+			read_timeout 3600s
+			write_timeout 3600s
+		}
+	}
+	request_body {
+		max_size 110MB
+	}
+}
+
+# Casdoor 登录中心（必须独占一个域名，不能挂子路径，原因见 deploy/CLAUDE.md）
+{$AUTH_DOMAIN} {
+	reverse_proxy casdoor:8000
+}
+
+# MinIO S3 接口。预签名 URL 的 SigV4 签名覆盖 Host，reverse_proxy 默认原样保留
+# Host，所以这里不要加 header_up Host。
+{$S3_DOMAIN} {
+	reverse_proxy minio:9000
+	request_body {
+		max_size 200MB
+	}
+}
