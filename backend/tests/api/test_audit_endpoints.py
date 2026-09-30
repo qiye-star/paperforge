@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from httpx import AsyncClient
 from sqlalchemy import update
@@ -19,11 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from jianti_adapters.audit.repository import SqlAuditRepository
 from jianti_adapters.db.models.identity import AuditLog
-from jianti_api.audit import audit
 from jianti_core.time import now
-from jianti_core.types import PLATFORM_TENANT_ID, Role, TenantContext
 from jianti_domains.audit import AuditAction
-from tests.api.conftest import MintTokenFn, SeededTeacher, OPS_ORG, OPS_AUD
+from tests.api.conftest import OPS_AUD, OPS_ORG, MintTokenFn, SeededTeacher
 
 
 def _ops_token(mint_token: MintTokenFn) -> str:
@@ -74,6 +72,7 @@ async def _seed_audit_logs(
             actor_pool="biz",
             action=AuditAction.QUOTA_UPSERT,
             target_type="quota",
+            target_id=None,
         )
 
         # 为 other_tenant 记录 2 条日志
@@ -165,7 +164,7 @@ async def test_platform_audit_logs_filter_by_action(
     await _seed_audit_logs(session_factory, home, other)
 
     token = _ops_token(mint_token)
-    response = await client.get(f"/platform/audit-logs?action=tenant.create", headers=_auth(token))
+    response = await client.get("/platform/audit-logs?action=tenant.create", headers=_auth(token))
     assert response.status_code == 200
     body = response.json()
     assert body["pagination"]["total"] == 2

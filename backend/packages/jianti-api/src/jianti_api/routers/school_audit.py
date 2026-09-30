@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jianti_adapters.audit.repository import SqlAuditRepository
 from jianti_adapters.db.models.identity import Tenant, User
 from jianti_api.audit_schemas import AuditLogItemOut, AuditLogsOut
-from jianti_api.deps import current_tenant, get_session, require
+from jianti_api.deps import get_session, require
 from jianti_api.pagination import PageParams, Pagination
 from jianti_core.errors import NotFoundError
 from jianti_core.time import now
