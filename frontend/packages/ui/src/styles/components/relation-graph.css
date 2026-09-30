@@ -1,0 +1,35 @@
+/* 14-F0 RelationGraph：分层关系图。节点是按钮，连线是 SVG 覆盖层。只用令牌，无动画虚线。 */
+.ui-rg { position: relative; min-width: 0; }
+.ui-rg-cols { position: relative; display: grid; grid-template-columns: repeat(var(--rg-cols, 3), minmax(0, 1fr)); column-gap: 72px; align-items: start; }
+.ui-rg-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ui-rg-col-title { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--text-3); }
+.ui-rg-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.ui-rg-edge { fill: none; stroke: var(--line-strong); stroke-width: 1.5; transition: opacity var(--dur-2, .18s) linear; }
+.ui-rg-edge.is-on { stroke: var(--primary); stroke-width: 2; }
+.ui-rg-edge.is-dim, .ui-rg-label.is-dim { opacity: .32; }
+.ui-rg-label { font-size: 12px; fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; text-anchor: middle; dominant-baseline: middle; transition: opacity var(--dur-2, .18s) linear; }
+.ui-rg-node {
+  position: relative; display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; box-sizing: border-box;
+  padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--rg-tone, var(--c-slate));
+  border-radius: var(--radius); background: var(--surface); color: var(--text); text-align: left; cursor: pointer;
+  font: inherit; transition: opacity var(--dur-2, .18s) linear, border-color var(--dur-2, .18s) linear, background-color var(--dur-2, .18s) linear;
+}
+.ui-rg-node:hover { border-color: var(--line-hover); border-left-color: var(--rg-tone, var(--c-slate)); background: var(--row-hover); }
+.ui-rg-node:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ui-rg-node[aria-pressed="true"] { background: var(--rg-soft, var(--c-slate-soft)); border-color: var(--rg-tone, var(--c-slate)); }
+.ui-rg-node.is-dim { opacity: .32; }
+.ui-rg-node-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ui-rg-node-sub { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+.ui-rg-tone-blue { --rg-tone: var(--c-blue); --rg-soft: var(--c-blue-soft); }
+.ui-rg-tone-teal { --rg-tone: var(--c-teal); --rg-soft: var(--c-teal-soft); }
+.ui-rg-tone-plum { --rg-tone: var(--c-plum); --rg-soft: var(--c-plum-soft); }
+.ui-rg-tone-violet { --rg-tone: var(--c-violet); --rg-soft: var(--c-violet-soft); }
+.ui-rg-tone-slate { --rg-tone: var(--c-slate); --rg-soft: var(--c-slate-soft); }
+.ui-rg-tone-olive { --rg-tone: var(--c-olive); --rg-soft: var(--c-olive-soft); }
+.ui-rg-empty { min-width: 0; }
+/* 窄屏：分组列表，无 SVG */
+.ui-rg-list { display: flex; flex-direction: column; gap: 14px; }
+.ui-rg-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-rg-edge, .ui-rg-label, .ui-rg-node { transition: none; }
+}

@@ -1,0 +1,21 @@
+/* 14-F0 Stepper：竖向来源时间线。只用令牌。 */
+.ui-stepper { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ui-step { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 12px; min-width: 0; }
+.ui-step-rail { display: flex; flex-direction: column; align-items: center; }
+.ui-step-dot {
+  flex: none; display: grid; place-items: center; width: 20px; height: 20px; box-sizing: border-box;
+  border: 2px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--on-primary);
+}
+.is-done .ui-step-dot { border-color: var(--success); background: var(--success); }
+.is-current .ui-step-dot { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.ui-step-line { position: relative; flex: 1; width: 2px; min-height: 16px; margin: 4px 0; background: var(--line); border-radius: 1px; overflow: hidden; }
+.ui-step-fill { position: absolute; inset: 0; background: var(--success); transform-origin: top; transform: scaleY(0); }
+.ui-step-main { min-width: 0; padding-bottom: 18px; }
+.ui-step:last-child .ui-step-main { padding-bottom: 0; }
+.ui-step-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-height: 20px; }
+.ui-step-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.is-todo .ui-step-title { color: var(--text-3); font-weight: 500; }
+.ui-step-time { margin-left: auto; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ui-step-meta { margin: 2px 0 0; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.ui-step-content { margin-top: 8px; font-size: 13px; color: var(--text-2); }
+.ui-step-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

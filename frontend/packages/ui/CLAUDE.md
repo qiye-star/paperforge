@@ -54,6 +54,7 @@ src/
 ├─ SegmentedControl.tsx · CountUp.tsx · Collapse.tsx · AnimatedList.tsx（09c）
 ├─ Select.tsx · Checkbox.tsx（09c，列表框模式 + portal + 搜索 + 分组）
 ├─ Dialog.tsx · DialogProvider.tsx · Toast.tsx · ConfirmDialog / PromptDialog（09c）
+├─ Stepper.tsx · RelationGraph.tsx · OneTimeSecretPanel.tsx   14-F0：来源时间线 / 分层关系图 / 一次性密码面板（见下）
 ├─ Sheet.tsx · FloatingBar.tsx · DropOverlay.tsx · EmptyState.tsx · PageHeader.tsx · ThemeToggle.tsx（09c）
 ├─ *.test.tsx           每个组件一份，与组件同目录
 ├─ test-utils/{index.ts,mount.tsx,select.ts,dialog.ts}（09c）
@@ -84,6 +85,22 @@ grep -nE '@apply|@theme|@layer|@plugin|@utility' src/styles/globals.css   # 应�
 内容：`:root` 15 个 CSS 变量（`--ink` `--paper` `--navy` `--green` 等）、17 个分区、`.app-frame` 布局（208px 侧栏）、`.btn`/`.card`/`.pill` 等组件类、三个 `@media print` 块与 A4 `@page` 规则。
 
 约 30 个 `--paper-*` 变量由组卷的 `PaperSheet` 在 JSX 里计算注入，不在 CSS 里写死。
+
+## 14-F0 新增共用组件
+
+样式分别在 `styles/components/{stepper,relation-graph,secret}.css`，只用令牌，浅/深色通用，字号 ≥ 12px、字重 ≤ 600；
+管理端沿用同一套视觉系统（决策 53），没有光标聚光 / 流光文字 / 渐变或 WebGL 背景。
+
+- **`Stepper`**：竖向来源时间线。`steps: {key,title,meta?,time?,status:'done'|'current'|'todo',content?}[]`；`<ol>`，当前步
+  `aria-current="step"`；连接线（`m.span` scaleY）填到当前步；各步 40ms 依次淡入，减少动态效果时只留短淡入、无位移。
+- **`RelationGraph`**：分层关系图。`columns`（`nodes[].tone` ∈ blue/teal/plum/violet/slate/olive）+ `edges`（`from`/`to`/`label?`），
+  `selectedId`/`onSelect` 受控或非受控。节点是按钮（`aria-pressed`），边是 SVG 三次曲线覆盖层（`ResizeObserver` + `useLayoutEffect`
+  重算），标签在中点；选中后连通子图保留，其余 `.is-dim`（0.32）。< 640px 退化为分组列表（无 SVG，选中语义相同）。`empty` 是空态插槽。
+  纯函数 `highlightSet(edges, columnsOrder, selectedId)` 单独导出并有单测：一跳邻居 + 沿列方向继续（教师 → 班级 → 学生；学生 → 班级 → 教师）。
+- **`OneTimeSecretPanel`**：一次性密码面板（`label`/`secret`/`loginUrl?`/`onAcknowledge`）。等宽显示 + 复制（`navigator.clipboard`，失败时
+  选中文字提示 Ctrl+C）+ 琥珀色「仅显示一次，关闭后无法再次查看」+ 主按钮「我已保存，关闭」。密码只在 props 里，不写 storage、不进 query 缓存。
+  `useOneTimeSecretGuard(active, onClose)` 返回 `{dismissible, hideClose, onClose}`，直接铺给 `<Dialog>` 即可屏蔽 Esc / 遮罩 / 右上角关闭
+  （`Dialog` 本来就有 `dismissible`/`hideClose`，未改动），并在密码显示期间挂 `beforeunload` 离开确认。
 
 ## 硬规则
 
