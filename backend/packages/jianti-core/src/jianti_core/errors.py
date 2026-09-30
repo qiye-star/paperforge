@@ -463,17 +463,6 @@ class ExportBusyError(JiantiError):
 # ── 超出旧系统 14 条的补充（每条都有旧系统依据，见 docstring）──────────
 
 
-class UnsupportedMediaTypeError(JiantiError):
-    """内容类型或扩展名不受支持（旧系统 3 处 415：``documents/route.ts``、``pages/route.ts``）。
-
-    文档 §1.4 的表没有 415 这一档，但旧系统确实用了 415 而不是折进 422——折进去会让前端没法
-    区分「这题填错了」和「这个文件类型我们不支持」两种完全不同的用户提示。
-    """
-
-    code, status = "unsupported_media_type", 415
-    default_message = "不支持的文件类型"
-
-
 class DuplicateNameError(ConflictError):
     """名称唯一性冲突（旧系统 4 处靠嗅探 SQLite 错误消息里的 unique/UNIQUE 字符串）。"""
 

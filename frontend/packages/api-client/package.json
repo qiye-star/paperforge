@@ -7,7 +7,6 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "lint": "eslint .",
     "test": "vitest run",
     "codegen": "openapi-typescript openapi.json -o src/generated/schema.d.ts"
   },

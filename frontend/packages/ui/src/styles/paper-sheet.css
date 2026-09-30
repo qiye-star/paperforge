@@ -1,4 +1,4 @@
-/* 卷面与打印样式，从 legacy.css 原样迁来（docs/plan/12 R15）；这是印刷内容，不受 09b 的令牌 / 12px / 字重约束。
+/* 卷面与打印样式，自 09b 前的 legacy.css 原样迁来（该文件现仅剩几条名册/空态规则）（docs/plan/12 R15）；这是印刷内容，不受 09b 的令牌 / 12px / 字重约束。
    旧版 px 规则优先级高于变量规则是已知旧缺陷，为了新旧逐页比对一致不修。 */
 
 .paper-sheet { width: 794px; min-height: 1123px; margin: 0 auto; background: white; box-shadow: 0 18px 45px rgba(28,40,36,.17); padding: 62px 68px; color: #191919; font-family: "Songti SC", SimSun, serif; }.paper-sheet > header { text-align: center; border-bottom: 0; padding-bottom: 20px; }.paper-sheet > header h1 { font-size: 26px; margin: 0 0 10px; letter-spacing: .08em; }.paper-sheet > header p { margin: 0; font-size: 12px; }.paper-sheet > header div { display: flex; justify-content: space-between; margin-top: 25px; font-size: 11px; }

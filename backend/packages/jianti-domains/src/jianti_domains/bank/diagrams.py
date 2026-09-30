@@ -2,7 +2,9 @@
 
 逐函数照搬 ``lib/question-diagrams.ts``，与旧 JS 输出逐字节一致——黄金测试见
 ``tests/unit/test_diagrams.py`` + ``tests/unit/golden/variation_golden.json``（由
-``tag `legacy-nextjs-final` 里的 tests/unit/golden/make_variation_golden.mjs（脚本已随旧系统删除，JSON 为冻结夹具）`` 跑旧 JS 实现产出，不许手算/手改）。
+``tag `legacy-nextjs-final` 里的
+tests/unit/golden/make_variation_golden.mjs
+（脚本已随旧系统删除，JSON 为冻结夹具）`` 跑旧 JS 实现产出，不许手算/手改）。
 
 与旧实现的字面差异只有一处，刻意为之并记在这里：``_coordinate``/半径解析只接受 int/float
 （排除 ``bool``，Python 里 ``bool`` 是 ``int`` 子类）与可解析的非空数字字符串，**拒绝**
