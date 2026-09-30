@@ -45,7 +45,7 @@ function tenant(patch: Partial<PlatformTenant>): PlatformTenant {
 }
 
 function mutation(result: unknown = undefined) {
-  return { mutateAsync: vi.fn().mockResolvedValue(result), isPending: false };
+  return { mutateAsync: vi.fn().mockResolvedValue(result), isPending: false, reset: vi.fn() };
 }
 
 let mounted: UiMounted;
@@ -99,6 +99,31 @@ function buttonByText(root: ParentNode, text: string): HTMLButtonElement {
   if (!hit) throw new Error(`找不到按钮「${text}」`);
   return hit;
 }
+
+describe("TenantsPage create", () => {
+  it("resets the create mutation when the result dialog closes, so the one-time password leaves the cache", async () => {
+    const create = mutation({
+      tenant: tenant({ id: "t-new", name: "新学校", userCount: 0 }),
+      invitation: { id: "i-1", email: "admin@x.cn", role: "school_admin", status: "pending", expiresAt: "2026-10-30T00:00:00Z" },
+      initialPassword: "Once-Pass-9",
+    });
+    h.useCreatePlatformTenant.mockReturnValue(create);
+    await renderPage();
+    await clickEl(buttonByText(mounted.container, "创建租户"));
+    await flushMotion();
+    await typeValue($body('input[name="name"]'), "新学校");
+    await typeValue($body('input[name="adminEmail"]'), "admin@x.cn");
+    await clickEl($body('button[type="submit"][form="create-tenant-form"]'));
+    await flushMotion();
+    expect(document.body.textContent).toContain("Once-Pass-9");
+    expect(create.reset).not.toHaveBeenCalled();
+
+    await clickEl($body("[data-created-close]"));
+    await flushMotion();
+    expect(create.reset).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Once-Pass-9");
+  });
+});
 
 describe("TenantsPage filters", () => {
   it("passes q / status / kind / includeDeleted to the query and resets to page 1", async () => {

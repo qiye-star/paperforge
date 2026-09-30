@@ -76,6 +76,20 @@ async def _actions(factory: SessionFactory, tenant_id: str) -> list[str]:
 # ── 创建 ─────────────────────────────────────────────────────────────
 
 
+async def test_create_response_is_not_cacheable(
+    client: AsyncClient, mint_token: MintTokenFn, fake_casdoor: FakeCasdoorAdmin
+) -> None:
+    """终审 I5：回执带初始管理员的一次性初始密码，``Cache-Control: no-store``（与名册导入同口径）。"""
+    response = await client.post(
+        "/platform/tenants",
+        headers=_ops(mint_token),
+        json={"kind": "school", "name": "缓存头检查", "adminEmail": "c@new.test"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["initialPassword"]
+    assert response.headers["cache-control"] == "no-store"
+
+
 async def test_create_school_tenant_with_admin_invitation(
     client: AsyncClient,
     mint_token: MintTokenFn,

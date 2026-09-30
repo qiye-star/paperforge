@@ -75,6 +75,14 @@ export default function TenantsPage() {
   const selected = useMemo(() => rows.find((row) => row.id === selectedId) ?? null, [rows, selectedId]);
   const busy = disable.isPending || enable.isPending || restore.isPending || softDelete.isPending;
 
+  // 回执里有一次性初始密码：对话框一关就把 mutation 清掉，不让它留在 mutation 缓存里（`gcTime: 0` 只在
+  // observer 卸载后才生效，而这个 observer 挂在整页上）。
+  const resetCreate = createTenant.reset;
+  function closeCreate() {
+    setCreating(false);
+    resetCreate();
+  }
+
   function update(patch: Partial<TenantFilters>) {
     setFilters((current) => ({ ...current, ...patch }));
     setPage(1);
@@ -235,7 +243,7 @@ export default function TenantsPage() {
         </>
       )}
 
-      <CreateTenantDialog open={creating} onClose={() => setCreating(false)} create={(body) => createTenant.mutateAsync(body)} />
+      <CreateTenantDialog open={creating} onClose={closeCreate} create={(body) => createTenant.mutateAsync(body)} />
 
       <TenantDetailSheet
         tenant={selected}

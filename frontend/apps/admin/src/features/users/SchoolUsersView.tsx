@@ -70,6 +70,14 @@ export function SchoolUsersView() {
   const disable = useDisableSchoolMember();
   const enable = useEnableSchoolMember();
   const revoke = useRevokeSchoolInvitation();
+
+  // 回执里有一次性初始密码：对话框一关就把 mutation 清掉，不让它留在 mutation 缓存里（observer 挂在整页上，
+  // `gcTime: 0` 要等卸载才生效）。
+  const resetCreate = create.reset;
+  function closeInvite() {
+    setInviteOpen(false);
+    resetCreate();
+  }
   const busy = disable.isPending || enable.isPending;
 
   function update(patch: Partial<SchoolMemberFilters>) {
@@ -293,7 +301,7 @@ export function SchoolUsersView() {
         </>
       )}
 
-      <InviteTeacherDialog open={inviteOpen} onClose={() => setInviteOpen(false)} create={create.mutateAsync} />
+      <InviteTeacherDialog open={inviteOpen} onClose={closeInvite} create={create.mutateAsync} />
 
       <ConfirmDialog
         open={disabling !== null}

@@ -187,6 +187,7 @@ async def test_invite_create_list_revoke_flow_with_audit(
         "/school/invitations", headers=headers, json={"email": "New.Person@Example.com", "role": "teacher"}
     )
     assert created.status_code == 201, created.text
+    assert created.headers["cache-control"] == "no-store"  # 终审 I5：一次性初始密码不许被缓存
     body = created.json()
     assert body["invitation"]["email"] == "new.person@example.com"
     assert body["invitation"]["role"] == "teacher"
@@ -332,10 +333,12 @@ async def test_accepted_invitation_via_exchange_joins_school(
     headers = _h(mint_token, seeded_school_admin)
     created = await client.post("/school/invitations", headers=headers, json={"email": "Fresh@Example.com"})
     assert created.status_code == 201
-    invited_casdoor_id = fake_casdoor.calls_named("create_user")[0]["email"]  # 邮箱匹配即可，不依赖 id
-    assert invited_casdoor_id == "fresh@example.com"
+    [call] = fake_casdoor.calls_named("create_user")
+    assert call["email"] == "fresh@example.com"
+    # 终审 I1：接受只认邀请时存下的 Casdoor 账号 id（= 登录 token 的 sub），不按邮箱。
+    invited_casdoor_id = fake_casdoor.users[(call["organization"], call["username"])]["id"]
 
-    patched_auth["claims"] = _claims("sub-fresh", "Fresh@Example.com")
+    patched_auth["claims"] = _claims(invited_casdoor_id, "Fresh@Example.com")
     exchange = await client.post("/auth/exchange", json=_EXCHANGE_BODY)
     assert exchange.status_code == 200, exchange.text
     assert [(t["tenantId"], t["role"]) for t in exchange.json()["tenants"]] == [
@@ -407,7 +410,8 @@ async def test_disable_blocks_next_request_keeps_data_and_can_reenable(
         actions = (
             (await session.execute(select(AuditLog.action).order_by(AuditLog.created_at))).scalars().all()
         )
-    assert list(actions) == ["member.disable", "member.enable"]
+    # 顺序无关比较：Windows 时钟粒度粗，同一刻写下的几行 created_at 可能相同，按它排序不稳定。
+    assert sorted(actions) == ["member.disable", "member.enable"]
 
 
 async def test_cannot_disable_self(

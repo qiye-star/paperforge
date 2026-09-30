@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.auth.claims import TokenClaims
@@ -89,7 +89,10 @@ async def create_platform_tenant(
     claims: Annotated[TokenClaims, Depends(current_claims)],
     session: Annotated[AsyncSession, Depends(get_session)],
     casdoor: Annotated[CasdoorAdminPort, Depends(get_casdoor_admin)],
+    response: Response,
 ) -> TenantCreatedOut:
+    # 回执里可能带初始管理员的一次性初始密码（终审 I5，与名册导入同口径）：不许任何一层缓存。
+    response.headers["Cache-Control"] = "no-store"
     operator = await get_user_by_casdoor_id(session, claims.sub)
     tenant = await repo.create_tenant(
         session,

@@ -117,7 +117,10 @@ async def create_school_invitation(
     ctx: Manager,
     session: Session,
     casdoor: Annotated[CasdoorAdminPort, Depends(get_casdoor_admin)],
+    response: Response,
 ) -> InvitationCreatedOut:
+    # 回执里可能带一次性初始密码（终审 I5，与名册导入同口径）：不许任何一层缓存。
+    response.headers["Cache-Control"] = "no-store"
     role = MembershipRole(payload.role)
     if role is MembershipRole.SCHOOL_ADMIN and ctx.role != Role.SCHOOL_ADMIN:
         raise NotFoundError()

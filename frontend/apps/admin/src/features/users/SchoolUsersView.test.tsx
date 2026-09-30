@@ -45,7 +45,7 @@ const page = (items: unknown[]) => ({
   isPlaceholderData: false,
   refetch: vi.fn(),
 });
-const mutation = (result: unknown = {}) => ({ mutateAsync: vi.fn().mockResolvedValue(result), isPending: false });
+const mutation = (result: unknown = {}) => ({ mutateAsync: vi.fn().mockResolvedValue(result), isPending: false, reset: vi.fn() });
 const lastMembersQuery = () => h.useSchoolMembers.mock.calls.at(-1)![0] as Record<string, unknown>;
 
 function buttonByText(root: ParentNode, text: string): HTMLButtonElement {
@@ -143,5 +143,27 @@ describe("SchoolUsersView", () => {
     await clickEl(buttonByText(mounted.container, "邀请教师"));
     await flushMotion();
     expect($body('input[name="email"]')).not.toBeNull();
+  });
+
+  it("resets the invitation mutation when the result dialog closes, so the one-time password leaves the cache", async () => {
+    const create = mutation({
+      invitation: invitation({ email: "li@x.cn" }),
+      initialPassword: "Once-Pass-7",
+      loginUrl: "https://jianti.example/",
+    });
+    h.useCreateSchoolInvitation.mockReturnValue(create);
+    await mounted.render(<SchoolUsersView />);
+    await clickEl(buttonByText(mounted.container, "邀请教师"));
+    await flushMotion();
+    await typeValue($body('input[name="email"]'), "li@x.cn");
+    await clickEl($body('button[type="submit"][form="invite-teacher-form"]'));
+    await flushMotion();
+    expect(document.body.textContent).toContain("Once-Pass-7");
+    expect(create.reset).not.toHaveBeenCalled();
+
+    await clickEl(buttonByText(document.body, "我已保存，关闭"));
+    await flushMotion();
+    expect(create.reset).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Once-Pass-7");
   });
 });
