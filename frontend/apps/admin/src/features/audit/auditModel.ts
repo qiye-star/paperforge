@@ -21,6 +21,8 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "model_profile.reprice": "调整模型单价",
   "public_question.adopt": "采纳为公共题",
   "public_question.takedown": "下架公共题",
+  "public_question.republish": "重新上架公共题",
+  "public_question.update": "修正公共题",
   "school_question.takedown": "下架校本题",
   "preset.publish": "发布预设模板",
   "preset.retire": "停用预设模板",

@@ -318,13 +318,17 @@ async def get_platform_public_question(
 async def update_platform_public_question(
     question_id: UUID,
     payload: PublicQuestionPatchIn,
+    claims: Annotated[TokenClaims, Depends(require_ops)],
     session: Annotated[AsyncSession, Depends(get_session)],
     store: Annotated[StoragePort, Depends(storage)],
 ) -> PublicQuestionDetailOut:
     """内容字段交给租户侧 ``PATCH /questions/{id}`` 的同一份实现
     （``_apply_question_update``，平台租户上下文）；
     标签按名整集替换（平台租户的 ``tags`` 行 get-or-create）。引用它的试卷打印时读到的就是修正后的内容
-    （引用而非复制）；已布置作业用的是布置时的快照，不受影响。"""
+    （引用而非复制）；已布置作业用的是布置时的快照，不受影响。
+
+    写一条 ``public_question.update`` 审计（终审 M10，与采纳 / 下架 / 上架同口径），``detail.fields``
+    只记改了哪些字段名，不记内容。"""
     question = await _require_public_question(session, question_id)
     fields = payload.model_dump(exclude_unset=True, exclude={"tags"})
     if fields:
@@ -348,6 +352,17 @@ async def update_platform_public_question(
                 )
             )
         await session.flush()
+    changed_fields = sorted(payload.model_dump(exclude_unset=True, by_alias=True))
+    if changed_fields:
+        await audit(
+            session,
+            claims,
+            tenant_id=PLATFORM_TENANT_ID,
+            action=AuditAction.PUBLIC_QUESTION_UPDATE,
+            target_type="question",
+            target_id=question.id,
+            detail={"fields": changed_fields},
+        )
     return await _detail(session, store, question)
 
 

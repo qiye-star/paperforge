@@ -44,6 +44,7 @@ class AuditAction(StrEnum):
     TAG_CATALOG_CHANGE = "tag_catalog.change"
     TENANT_UPDATE = "tenant.update"
     PUBLIC_QUESTION_REPUBLISH = "public_question.republish"
+    PUBLIC_QUESTION_UPDATE = "public_question.update"
 
 
 AuditActorPool = Literal["biz", "ops"]

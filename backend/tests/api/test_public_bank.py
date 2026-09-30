@@ -580,7 +580,18 @@ async def test_two_schools_reference_the_same_public_question(
     assert reprinted.json()["items"][0]["stem"] == "修正后的题干"
     async with session_factory() as session:
         source = await session.get(Question, env.school_q)
+        # 终审 M10：修正写一条审计，detail 只记改了哪些字段。
+        [update_log] = (
+            await session.execute(
+                select(AuditLog).where(
+                    AuditLog.target_id == str(public_id), AuditLog.action == "public_question.update"
+                )
+            )
+        ).scalars()
     assert source is not None and source.stem == "源卷第 1 题：1 + 1 = ?"
+    assert update_log.actor_pool == "ops"
+    assert update_log.detail == {"fields": ["stem", "tags"]}
+    assert "修正后的题干" not in str(update_log.detail)
 
 
 async def test_takedown_hides_from_new_picks_but_old_papers_still_print(
@@ -631,7 +642,10 @@ async def test_takedown_hides_from_new_picks_but_old_papers_still_print(
                 )
             ).scalars()
         ]
-    assert actions == ["public_question.adopt", "public_question.takedown", "public_question.republish"]
+    # 只比集合：Windows 时钟粒度粗，同一毫秒的几行 created_at 可能相同，按它排序不稳定。
+    assert sorted(actions) == sorted(
+        ["public_question.adopt", "public_question.takedown", "public_question.republish"]
+    )
 
 
 async def test_tenants_cannot_edit_or_delete_public_questions(

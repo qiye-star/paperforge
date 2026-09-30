@@ -20,6 +20,7 @@ R7_ACTIONS = {
     "user.disable", "user.enable", "tag_catalog.change",
     "tenant.update",
     "public_question.republish",
+    "public_question.update",
 }  # fmt: skip
 
 
