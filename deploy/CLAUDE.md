@@ -107,6 +107,15 @@ diff <(grep -oE '^[A-Z][A-Z0-9_]*' deploy/.env.example | sort -u) \
        "from jianti_core.config import Settings; print(chr(10).join(sorted(k.upper() for k in Settings.model_fields)))")
 ```
 
+**6. `CASDOOR_MGMT_CLIENT_ID` / `CASDOOR_MGMT_CLIENT_SECRET`（阶段 14，可选）**
+后端建号（邀请教师、名册带账号导入）与停用同步 `isForbidden` 要调 Casdoor 管理 API。
+在你自己的 Casdoor 里**另建一个应用**（不要复用四个登录应用），赋予管理 `jianti-biz`
+组织用户的权限（admin API），把它的 Client ID / Secret 填进这两个变量。两者留空 =
+未配置，相关接口返回 503 `casdoor_admin_unavailable`，**不会静默降级**。后端只连
+`CASDOOR_ENDPOINT`（不接受任何用户提供的地址）。密钥按 Casdoor 约定放在请求 query
+里，所以 `jianti_core.logging` 对 `httpx`/`httpcore` 日志与 JSON 日志都做了
+`clientSecret=…` 脱敏；排障时也不要把带 query 的请求 URL 贴出去。
+
 ## MinIO bucket
 
 | Bucket | 用途 | 策略 |

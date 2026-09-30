@@ -76,6 +76,27 @@ def test_stage13_error_code_maps_to_expected_class_status_and_retryable(
     assert cls.retryable is retryable
 
 
+# docs/plan/14 A4：Casdoor 管理端口与邀请新增的错误码。
+_STAGE14_A4_CODE_TABLE: dict[str, tuple[type[JiantiError], int, bool]] = {
+    "casdoor_admin_unavailable": (errors_module.CasdoorAdminUnavailableError, 503, False),
+    "casdoor_admin_failed": (errors_module.CasdoorAdminError, 502, False),
+    "invitation_not_found": (errors_module.InvitationNotFoundError, 404, False),
+    "invitation_expired": (errors_module.InvitationExpiredError, 409, False),
+    "invitation_exists": (errors_module.InvitationExistsError, 409, False),
+    "invitation_not_pending": (errors_module.InvitationNotPendingError, 409, False),
+}
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"), _STAGE14_A4_CODE_TABLE.items(), ids=list(_STAGE14_A4_CODE_TABLE)
+)
+def test_stage14_a4_error_code_maps_to_expected_class_status_and_retryable(
+    code: str, expected: tuple[type[JiantiError], int, bool]
+) -> None:
+    cls, status, retryable = expected
+    assert (cls.code, cls.status, cls.retryable) == (code, status, retryable)
+
+
 def test_assignment_missing_answers_carries_count_in_extra() -> None:
     """``extra.missingAnswerCount`` 是布置确认框的数据来源（响应层把键转成 camelCase）。"""
     exc = errors_module.AssignmentMissingAnswersError(missing_answer_count=2)

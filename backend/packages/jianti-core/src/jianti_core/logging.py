@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from contextvars import ContextVar
 from typing import Any
@@ -32,6 +33,27 @@ tenant_id_var: ContextVar[str] = ContextVar("tenant_id", default="")
 _CONFIGURED = False
 
 
+#: URL/表单里以 ``key=value`` 形式出现的凭据（Casdoor 管理 API 把 ``clientSecret`` 放在 query 里，
+#: httpx 的 INFO 日志会打印完整 URL）。只抹值，保留键名方便排查。
+_SECRET_PARAM = re.compile(
+    r"(?i)((?:client[_-]?secret|password|access[_-]?token|refresh[_-]?token)=)[^&\s\"'>]+"
+)
+REDACTED = "***REDACTED***"
+
+
+def redact_url_secrets(text: str) -> str:
+    return _SECRET_PARAM.sub(lambda m: m.group(1) + REDACTED, text)
+
+
+class SecretParamFilter(logging.Filter):
+    """把日志记录里 ``clientSecret=...`` 之类的 query 参数值抹掉（挂在 httpx/httpcore 上）。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = redact_url_secrets(record.getMessage())
+        record.args = None
+        return True
+
+
 class JsonFormatter(logging.Formatter):
     """一行一个 JSON 对象，``ensure_ascii=False``——中文日志内容不要被转义成 Unicode 转义序列。"""
 
@@ -40,7 +62,7 @@ class JsonFormatter(logging.Formatter):
             "ts": now().isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "msg": record.getMessage(),
+            "msg": redact_url_secrets(record.getMessage()),
         }
         request_id = request_id_var.get()
         if request_id:
@@ -49,7 +71,7 @@ class JsonFormatter(logging.Formatter):
         if tenant_id:
             payload["tenantId"] = tenant_id
         if record.exc_info:
-            payload["excInfo"] = self.formatException(record.exc_info)
+            payload["excInfo"] = redact_url_secrets(self.formatException(record.exc_info))
         return json.dumps(payload, ensure_ascii=False)
 
 
@@ -78,5 +100,12 @@ def configure_logging(level: str = "INFO") -> None:
     jianti_logger.handlers = [handler]
     jianti_logger.setLevel(level.upper())
     jianti_logger.propagate = False
+
+    # httpx/httpcore 不在 jianti 命名空间下；它们的 INFO/DEBUG 日志含完整请求 URL，
+    # 而 Casdoor 管理 API 的凭据在 query 里，必须在任何 handler 之前抹掉。
+    for name in ("httpx", "httpcore"):
+        third_party = logging.getLogger(name)
+        if not any(isinstance(f, SecretParamFilter) for f in third_party.filters):
+            third_party.addFilter(SecretParamFilter())
 
     _CONFIGURED = True

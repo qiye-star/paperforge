@@ -806,3 +806,50 @@ class NotAPdfError(ValidationError):
 
     code = "not_a_pdf"
     default_message = "文件内容不是有效的 PDF"
+
+
+# ── 阶段 14 A4：Casdoor 管理端口与邀请 ───────────────────────────────
+
+
+class CasdoorAdminUnavailableError(JiantiError):
+    """未配置 Casdoor 管理凭据（``CASDOOR_MGMT_CLIENT_ID/SECRET``）。
+
+    不静默降级：需要在 Casdoor 里建号的操作（邀请、带账号名册导入）在没有管理凭据时
+    直接 503，也不会写任何本地数据（docs/plan/14 R3）。
+    """
+
+    code, status = "casdoor_admin_unavailable", 503
+    default_message = "账号服务未配置管理凭据，暂时无法创建账号"
+
+
+class CasdoorAdminError(JiantiError):
+    """调用 Casdoor 管理 API 失败（网络、超时、非 2xx、``status=error``）。上游响应体不进 ``extra``。"""
+
+    code, status = "casdoor_admin_failed", 502
+    default_message = "账号服务调用失败"
+
+
+class InvitationNotFoundError(NotFoundError):
+    """邀请不存在，或不属于当前租户（跨租户与不存在同一响应）。"""
+
+    code = "invitation_not_found"
+    default_message = "邀请不存在"
+
+
+class InvitationExpiredError(ConflictError):
+    code = "invitation_expired"
+    default_message = "邀请已过期"
+
+
+class InvitationExistsError(ConflictError):
+    """同一租户同一邮箱已有一条未过期的待接受邀请。"""
+
+    code = "invitation_exists"
+    default_message = "该邮箱已有待接受的邀请"
+
+
+class InvitationNotPendingError(ConflictError):
+    """邀请已被接受/撤销/过期，不能再次流转。"""
+
+    code = "invitation_not_pending"
+    default_message = "邀请已不在待接受状态"

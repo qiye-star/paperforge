@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     # 应用、两个登录入口，而不是一个应用挂两个 organization（见执行记录）。
     casdoor_client_id_admin_ops: str = ""
     casdoor_client_secret_admin_ops: SecretStr = SecretStr("")
+    # 阶段 14 A4：Casdoor 管理 API 凭据——一个在 Casdoor 里专门建的应用（需有管理用户的权限），
+    # 只用来建号/查号/停用账号，不参与登录，所以不进 ``casdoor_allowed_audiences``。
+    # 留空 = 未配置：邀请等需要建号的操作返回 503 ``casdoor_admin_unavailable``，不静默降级。
+    casdoor_mgmt_client_id: str | None = None
+    casdoor_mgmt_client_secret: SecretStr | None = None
     # JWT 的 iss claim。由 compose 里 casdoor 的 ``origin`` 环境变量决定，两者必须**逐字**一致，
     # 否则强校验 iss 会把所有 token 判为无效（docs/rebuild/05 风险 R2 的防线之一）。
     # 它不等于 CASDOOR_ENDPOINT：后者是服务间调用地址，容器内可能是 http://casdoor:8000。
