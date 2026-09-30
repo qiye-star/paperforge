@@ -6,16 +6,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, useState } from "react";
 
-import type { DiscoveredModel, DiscoverModelsResult } from "@jianti/api-client";
+import { clickEl as click, createUiMount, typeValue as typeInto, type UiMounted } from "../test-utils";
+import { ModelPicker, type PickerDiscovery, type PickerModel } from "./ModelPicker";
 
-import { buttonByText, click, createMount, typeInto, type Mounted } from "../shared/domTestUtils";
-import { ModelPicker } from "./ModelPicker";
-import { makeDiscovered, makeDiscovery } from "./testFixtures";
+interface TestModel extends PickerModel {
+  source?: "live" | "catalog";
+}
 
-let mounted: Mounted;
+function makeDiscovered(over: Partial<TestModel> = {}): TestModel {
+  return {
+    id: "gpt-4o",
+    displayName: "GPT-4o",
+    vision: true,
+    reasoning: false,
+    contextWindow: 128_000,
+    inputPriceCny: 18,
+    outputPriceCny: 72,
+    ...over,
+  };
+}
+
+function makeDiscovery(items: TestModel[], over: Partial<PickerDiscovery<TestModel>> = {}): PickerDiscovery<TestModel> {
+  return { listed: true, warningCode: null, items, ...over };
+}
+
+function buttonByText(root: ParentNode, text: string): HTMLButtonElement | undefined {
+  return [...root.querySelectorAll("button")].find((button) => button.textContent?.includes(text));
+}
+
+let mounted: UiMounted;
 
 beforeEach(() => {
-  mounted = createMount();
+  mounted = createUiMount({ providers: false });
 });
 
 afterEach(async () => {
@@ -27,8 +49,8 @@ function Harness({
   onSelect,
   onModelIdChange,
 }: {
-  result: DiscoverModelsResult | null;
-  onSelect: (model: DiscoveredModel) => void;
+  result: PickerDiscovery<TestModel> | null;
+  onSelect: (model: TestModel) => void;
   onModelIdChange: (value: string) => void;
 }) {
   const [modelId, setModelId] = useState("");
@@ -46,7 +68,7 @@ function Harness({
   });
 }
 
-async function renderPicker(result: DiscoverModelsResult | null) {
+async function renderPicker(result: PickerDiscovery<TestModel> | null) {
   const onSelect = vi.fn();
   const onModelIdChange = vi.fn();
   await mounted.render(createElement(Harness, { result, onSelect, onModelIdChange }));

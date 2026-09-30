@@ -12,6 +12,7 @@ export function makeProfile(over: Partial<ModelProfile> = {}): ModelProfile {
     apiKeyMask: "sk-****abcd",
     isMultimodal: true,
     enabled: true,
+    isDefault: false,
     timeoutMs: 90_000,
     inputPricePerMillion: 18,
     outputPricePerMillion: 72,

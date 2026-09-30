@@ -91,3 +91,7 @@ export * from "./answer/imageResize";
 export * from "./answer/autosave";
 export * from "./answer/mathSymbols";
 export * from "./answer/answerDraft";
+
+// 模型配置的价格/时间展示与模型列表拉取提示（教师端设置页与运营端模型池共用，14-FB2 从 apps/teacher 提升）。
+export * from "./model/price";
+export * from "./model/discoveryWarnings";

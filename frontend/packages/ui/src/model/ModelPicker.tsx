@@ -9,34 +9,54 @@
 import { useId, useMemo, useState } from "react";
 import { AlertTriangle, Search } from "lucide-react";
 
-import type { DiscoveredModel, DiscoverModelsResult } from "@jianti/api-client";
+import { contextWindowText, discoveryWarningMessage, formatPriceNumber } from "@jianti/domain";
 
-import { discoveryWarningMessage } from "../shared/errorMessages";
-import { contextWindowText, formatPriceNumber } from "../shared/format";
+/** 发现到的模型的展示字段（结构与 api-client 的 `DiscoveredModel` 兼容，本包不 import api-client）。 */
+export interface PickerModel {
+  id: string;
+  displayName: string | null;
+  vision: boolean | null;
+  reasoning: boolean | null;
+  contextWindow: number | null;
+  inputPriceCny: number | null;
+  outputPriceCny: number | null;
+}
+
+export interface PickerDiscovery<M extends PickerModel> {
+  listed: boolean;
+  warningCode: string | null;
+  items: readonly M[];
+}
 
 export const MODEL_RENDER_CAP = 200;
 
-interface ModelPickerProps {
-  result: DiscoverModelsResult | null;
+interface ModelPickerProps<M extends PickerModel> {
+  result: PickerDiscovery<M> | null;
   modelId: string;
   modelIdError?: string;
-  onSelect: (model: DiscoveredModel) => void;
+  onSelect: (model: M) => void;
   onModelIdChange: (value: string) => void;
 }
 
-function matchesQuery(model: DiscoveredModel, query: string): boolean {
+function matchesQuery(model: PickerModel, query: string): boolean {
   if (!query) return true;
   return model.id.toLowerCase().includes(query) || (model.displayName ?? "").toLowerCase().includes(query);
 }
 
-function referencePriceText(model: DiscoveredModel): string | null {
+function referencePriceText(model: PickerModel): string | null {
   const parts: string[] = [];
   if (model.inputPriceCny !== null) parts.push(`输入 ¥${formatPriceNumber(model.inputPriceCny)}`);
   if (model.outputPriceCny !== null) parts.push(`输出 ¥${formatPriceNumber(model.outputPriceCny)}`);
   return parts.length > 0 ? `参考价 ${parts.join(" · ")} / 百万 Token` : null;
 }
 
-export function ModelPicker({ result, modelId, modelIdError, onSelect, onModelIdChange }: ModelPickerProps) {
+export function ModelPicker<M extends PickerModel>({
+  result,
+  modelId,
+  modelIdError,
+  onSelect,
+  onModelIdChange,
+}: ModelPickerProps<M>) {
   const [query, setQuery] = useState("");
   const [visionOnly, setVisionOnly] = useState(true);
   const manualId = useId();

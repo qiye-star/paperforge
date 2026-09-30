@@ -2,19 +2,29 @@
  * 新增向导第 1 步：服务商模板卡片，按「国内 / 海外 / 本机」分组（docs/rebuild/10c §2.1）。
  * Base URL 为空的模板（「自定义」）单独放在最后一组——它不属于任何地区。
  */
-import type { ModelPreset } from "@jianti/api-client";
-
-import { dateText } from "../shared/format";
+import { dateText } from "@jianti/domain";
 import { ProviderAvatar } from "./ProviderAvatar";
 
-interface TemplatePickerProps {
-  presets: readonly ModelPreset[];
-  selectedId: string | null;
-  catalogFetchedAt: string | null;
-  onSelect: (preset: ModelPreset) => void;
+/** 服务商模板的展示字段（结构与 api-client 的 `ModelPreset` 兼容，本包不 import api-client）。 */
+export interface ProviderPresetItem {
+  id: string;
+  name: string;
+  logo: string | null;
+  note: string | null;
+  region: "cn" | "global" | "local";
+  baseUrl: string;
+  apiKeyUrl: string | null;
+  visionModelCount: number;
 }
 
-type GroupKey = ModelPreset["region"] | "other";
+interface TemplatePickerProps<P extends ProviderPresetItem> {
+  presets: readonly P[];
+  selectedId: string | null;
+  catalogFetchedAt: string | null;
+  onSelect: (preset: P) => void;
+}
+
+type GroupKey = ProviderPresetItem["region"] | "other";
 
 const GROUPS: readonly { key: GroupKey; label: string }[] = [
   { key: "cn", label: "国内" },
@@ -23,11 +33,16 @@ const GROUPS: readonly { key: GroupKey; label: string }[] = [
   { key: "other", label: "其他" },
 ];
 
-function groupOf(preset: ModelPreset): GroupKey {
+function groupOf(preset: ProviderPresetItem): GroupKey {
   return preset.baseUrl === "" ? "other" : preset.region;
 }
 
-export function TemplatePicker({ presets, selectedId, catalogFetchedAt, onSelect }: TemplatePickerProps) {
+export function TemplatePicker<P extends ProviderPresetItem>({
+  presets,
+  selectedId,
+  catalogFetchedAt,
+  onSelect,
+}: TemplatePickerProps<P>) {
   return (
     <div className="model-template-picker">
       {GROUPS.map(({ key, label }) => {

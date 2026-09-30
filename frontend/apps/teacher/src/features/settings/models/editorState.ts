@@ -16,6 +16,8 @@ import type {
   ModelProtocol,
 } from "@jianti/api-client";
 
+import { PRICE_FIELDS, type PriceField, type PriceMap } from "@jianti/domain";
+
 import {
   DEFAULT_TIMEOUT_SECONDS,
   formatPriceNumber,
@@ -26,15 +28,8 @@ import {
   secondsToMs,
 } from "../shared/format";
 
-export const PRICE_FIELDS = [
-  "inputPricePerMillion",
-  "outputPricePerMillion",
-  "cachedInputPricePerMillion",
-  "cachedOutputPricePerMillion",
-] as const;
-
-export type PriceField = (typeof PRICE_FIELDS)[number];
-export type PriceMap<T> = Record<PriceField, T>;
+// 价格字段表与类型已提升到 @jianti/domain（14-FB2，运营端模型池共用），这里转出。
+export { PRICE_FIELDS, type PriceField, type PriceMap };
 export type EditorScope = ModelProfileCreate["scope"];
 
 /** 不需要 Key 的服务商（本机 Ollama）：后端要求非空，发一个占位值。 */

@@ -54,3 +54,10 @@ export * from "./PageHeader";
 export * from "./ThemeToggle";
 export * from "./shellHues";
 export * from "./DataTable";
+
+// 14-FB2：从教师端设置页提升的模型配置展示件（服务商头像/图标、价格框、模板选择、模型选择）；数据由 app 层注入。
+export * from "./model/ProviderAvatar";
+export * from "./model/providerLogos";
+export * from "./model/PriceFields";
+export * from "./model/TemplatePicker";
+export * from "./model/ModelPicker";

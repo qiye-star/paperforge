@@ -4,11 +4,10 @@
  */
 import { LoaderCircle, Pencil, Power, Trash2, Wifi } from "lucide-react";
 
-import { StatusMark } from "@jianti/ui";
+import { ProviderAvatar, StatusMark } from "@jianti/ui";
 import type { ModelProfile } from "@jianti/api-client";
 
 import { cachedPriceText, dateTimeText, msToSeconds, PROTOCOL_LABELS, priceText } from "../shared/format";
-import { ProviderAvatar } from "./ProviderAvatar";
 
 export type CardAction = "test" | "toggle" | "delete";
 

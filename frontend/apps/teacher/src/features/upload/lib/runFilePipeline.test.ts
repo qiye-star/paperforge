@@ -214,6 +214,7 @@ function enabledProfile(): ModelProfile {
     createdBy: null,
     displayName: "测试模型",
     enabled: true,
+    isDefault: false,
     id: "profile-1",
     inputPricePerMillion: null,
     isMultimodal: true,

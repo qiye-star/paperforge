@@ -87,4 +87,7 @@ export const qk = {
   // 13 追加需求「评语模板」：按类别（逐题 / 总评）分条目缓存；不传 kind 是两类共用的前缀。
   commentTemplates: (kind?: CommentTemplateKind) =>
     kind ? (["commentTemplates", kind] as const) : (["commentTemplates"] as const),
+  // 14-FB2：运营端模型池（/platform/model-profiles、/platform/models/presets）。API Key 永不进 key。
+  platformModelProfiles: () => ["platform", "model-profiles"] as const,
+  platformModelPresets: () => ["platform", "model-presets"] as const,
 } as const;

@@ -11,7 +11,7 @@
 import { useEffect, useId, useReducer, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, Plus, RefreshCw, Save, ShieldCheck, X } from "lucide-react";
 
-import { Select } from "@jianti/ui";
+import { ModelPicker, PriceFields, ProviderAvatar, Select, TemplatePicker } from "@jianti/ui";
 import {
   useCreateModelProfile,
   useDiscoverModels,
@@ -34,10 +34,6 @@ import {
   type EditorErrors,
   type EditorScope,
 } from "./editorState";
-import { ModelPicker } from "./ModelPicker";
-import { PriceFields } from "./PriceFields";
-import { ProviderAvatar } from "./ProviderAvatar";
-import { TemplatePicker } from "./TemplatePicker";
 
 const SCOPE_LABELS: Readonly<Record<EditorScope, string>> = {
   tenant: "本校共享（全校教师可用）",
