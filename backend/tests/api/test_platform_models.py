@@ -155,3 +155,9 @@ async def test_reprice_and_platform_usage_summary_are_not_implemented_yet(
     usage_response = await client.get("/platform/usage", headers=_auth(token))
     assert usage_response.status_code == 501
     assert usage_response.json()["code"] == "not_implemented"
+
+_BIZ_BLOCKED_REQUESTS += [
+    ("GET", "/platform/users"),
+    ("POST", f"/platform/users/{uuid4()}/disable"),
+    ("POST", f"/platform/users/{uuid4()}/enable"),
+]

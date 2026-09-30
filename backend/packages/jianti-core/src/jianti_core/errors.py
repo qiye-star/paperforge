@@ -872,3 +872,13 @@ class InvitationNotPendingError(ConflictError):
 
     code = "invitation_not_pending"
     default_message = "邀请已不在待接受状态"
+
+
+# ── 阶段 14 B2：运营用户管理 ─────────────────────────────────────────
+
+
+class CannotDisableSelfError(ConflictError):
+    """运营不能停用自己的账号（会把自己锁在门外）。"""
+
+    code = "cannot_disable_self"
+    default_message = "不能停用自己的账号"
