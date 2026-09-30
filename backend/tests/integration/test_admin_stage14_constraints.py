@@ -9,7 +9,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, select, text, update
 
 from jianti_adapters.db.models import (
     AuditLog,
@@ -66,10 +66,20 @@ async def test_invitation_token_hash_unique(seed: SeedFactory) -> None:
 
 async def test_invitation_status_check(seed: SeedFactory) -> None:
     tenant = await seed.tenant()
-    bad = _invitation(tenant.id, "d@example.com", "bogus")
-    await assert_violates(
-        seed.session, insert(Invitation).values(bad), constraint="ck_invitations_invitations_status"
+    # ORM 的 Enum 会先拒绝非法值，要打到数据库的 CHECK 必须走原生 SQL。
+    bad = text(
+        "INSERT INTO invitations (id, tenant_id, email, role, token_hash, status, expires_at, created_at, "
+        "updated_at) VALUES (:id, :tenant_id, 'd@example.com', 'teacher', :token_hash, 'bogus', :expires_at, "
+        ":created_at, :updated_at)"
+    ).bindparams(
+        id=uuid4(),
+        tenant_id=tenant.id,
+        token_hash=uuid4().hex + uuid4().hex,
+        expires_at=now() + timedelta(days=7),
+        created_at=now(),
+        updated_at=now(),
     )
+    await assert_violates(seed.session, bad, constraint="ck_invitations_invitations_status")
 
 
 def _model_profile(name: str, *, is_default: bool) -> dict[str, Any]:

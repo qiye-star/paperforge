@@ -156,7 +156,10 @@ def _compare(sync_conn: Connection) -> list[Any]:
         opts={
             "include_object": _include_object,
             "compare_type": True,
-            "compare_server_default": True,
+            # 模型层禁止 server_default（test_timestamp_columns），而给已有行的 NOT NULL 新列加列的迁移
+            # （0019 join_code_enabled、0020 retry_*、0021 is_default/sort_order）必须带 server_default，
+            # 所以这里不比对它，只比对类型 / 可空 / 约束 / 索引。
+            "compare_server_default": False,
         },
     )
     diff: list[Any] = compare_metadata(context, Base.metadata)
