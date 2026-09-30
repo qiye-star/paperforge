@@ -16,7 +16,7 @@ from jianti_api.deps import task_queue
 from jianti_api.main import app
 from jianti_domains.ingestion.document_dedup import page_fingerprint
 from tests.api._fake_progress import FakeTaskQueue
-from tests.api.conftest import MintTokenFn, SeededTeacher
+from tests.api.conftest import MintTokenFn, SeededTeacher, seeded_uploader_id
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -191,6 +191,7 @@ async def _document_with_pages(
             mime_type="application/pdf",
             page_count=len(texts),
             status=status,
+            created_by=await seeded_uploader_id(session),  # 终审 C1：内容查重只比调用方自己的文档
         )
         if store_fingerprints:
             document.page_fingerprints = [page_fingerprint(t) if t else None for t in texts]

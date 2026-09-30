@@ -221,6 +221,7 @@ async def test_queue_multi_page_document_creates_per_page_extraction_run_placeho
             name="三页试卷",
             mime_type="application/pdf",
             page_count=3,
+            created_by=seeded_teacher.user.id,  # 终审 C1：原卷只对上传者可见
         )
         session.add(document)
         await session.flush()

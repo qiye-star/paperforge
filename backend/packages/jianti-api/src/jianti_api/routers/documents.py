@@ -64,7 +64,6 @@ from jianti_adapters.db.models.ingestion import (
     ExtractionRun,
     Page,
 )
-from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.ingestion.fingerprints import load_page_fingerprints
 from jianti_adapters.ingestion.repository import UNDECIDED_LOOSE_IMAGE, enqueue_document_extraction
@@ -72,6 +71,7 @@ from jianti_adapters.queue.events import ProgressSnapshot
 from jianti_adapters.queue.progress import ProgressBus, load_snapshot
 from jianti_adapters.storage.validation import confirm_uploaded_image, confirm_uploaded_pdf
 from jianti_api.deps import get_session, progress_bus, require, storage, task_queue
+from jianti_api.document_access import owned_document_conditions
 from jianti_api.files_acl import authorize_key, sign_download_urls
 
 # 分页信封的 ``Page`` 与本文件顶层 import 的 ORM 模型 ``Page``（jianti_adapters.db.models.
@@ -115,7 +115,7 @@ from jianti_core.errors import (
     ValidationError,
 )
 from jianti_core.time import now
-from jianti_core.types import Role, TenantContext
+from jianti_core.types import TenantContext
 from jianti_domains.bank.variations import GENERATED_DOCUMENT_MIME
 from jianti_domains.identity.policy import Action
 from jianti_domains.ingestion.document_dedup import (
@@ -179,10 +179,6 @@ class DocumentOut(CamelModel):
     error: str | None
 
 
-class _DocumentRepository(TenantRepository[Document]):
-    model = Document
-
-
 class DocumentCreateRequest(CamelModel):
     """``POST /documents`` 的请求体——docs/rebuild/10 §1.3 第 2 步。
 
@@ -218,9 +214,12 @@ class DocumentCreateResult(CamelModel):
 
 
 async def _find_non_failed_by_checksum(
-    session: AsyncSession, tenant_id: UUID, checksum: str
+    session: AsyncSession, tenant_id: UUID, checksum: str, created_by: UUID | None
 ) -> Document | None:
-    """去重候选查询：``tenant_id + checksum + status != 'failed'``，最新的一行。
+    """去重候选查询：``tenant_id + created_by + checksum + status != 'failed'``，最新的一行。
+
+    终审 C1：原卷归上传者所有，去重也按上传者——同校另一位老师传过同一份 PDF 时，调用方得到的是**自己的**
+    新文档，而不是一个自己打不开的别人的文档 id（迁移 0022 把唯一索引同步收窄到 ``created_by``）。
 
     ``status != 'failed'`` 是 ``decide_document_dedup`` 文档字符串里那条裁定谓词的字面
     实现——被 ``source_only`` 移除过来源的文档（行还在，``original_key`` 为空）**仍然**
@@ -231,6 +230,8 @@ async def _find_non_failed_by_checksum(
         select(Document)
         .where(
             Document.tenant_id == tenant_id,
+            # 与唯一索引同列（迁移 0022）。教师上下文恒有 user_id。
+            Document.created_by == created_by,
             Document.checksum == checksum,
             Document.status != DocumentStatus.FAILED,
         )
@@ -240,14 +241,17 @@ async def _find_non_failed_by_checksum(
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-async def _raise_if_same_name(session: AsyncSession, tenant_id: UUID, name: str) -> None:
-    """10f §2.2：同租户里已有同名（``name_key`` 相同）、不是 ``failed`` 的文档就 409，``extra`` 给最近一份。
+async def _raise_if_same_name(session: AsyncSession, ctx: TenantContext, name: str) -> None:
+    """10f §2.2：调用方自己的文档里已有同名（``name_key`` 相同）、不是 ``failed`` 的就 409，
+    ``extra`` 给最近一份。
+
+    只比调用方能打开的文档（``owned_document_conditions``，终审 C1）——别的老师的文档名不外泄、也不拦人。
 
     ``failed`` 不算：那是一次坏掉的尝试，与 checksum 查重同一条谓词（``document_dedup`` 模块文档）。
     """
     key = document_name_key(name)
     same_name = (
-        Document.tenant_id == tenant_id,
+        *owned_document_conditions(ctx),
         Document.name_key == key,
         Document.status != DocumentStatus.FAILED,
     )
@@ -284,11 +288,11 @@ async def create_document(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DocumentCreateResult:
     """先按 checksum 复用（同一个文件，现状）；没命中再按文件名拦（10f §2.2），拦下时**不建行**。"""
-    existing = await _find_non_failed_by_checksum(session, ctx.tenant_id, payload.checksum)
+    existing = await _find_non_failed_by_checksum(session, ctx.tenant_id, payload.checksum, ctx.user_id)
     if existing is not None and decide_document_dedup(existing.status) is DocumentDedupDecision.REUSE:
         return DocumentCreateResult(document_id=existing.id, dedup=True, status=existing.status)
     if not payload.allow_duplicate_name:
-        await _raise_if_same_name(session, ctx.tenant_id, payload.name)
+        await _raise_if_same_name(session, ctx, payload.name)
 
     document = Document(
         tenant_id=ctx.tenant_id,
@@ -330,7 +334,7 @@ async def create_document(
         await session.flush()
     except IntegrityError:
         await nested.rollback()
-        existing = await _find_non_failed_by_checksum(session, ctx.tenant_id, payload.checksum)
+        existing = await _find_non_failed_by_checksum(session, ctx.tenant_id, payload.checksum, ctx.user_id)
         if existing is None:
             raise
         return DocumentCreateResult(document_id=existing.id, dedup=True, status=existing.status)
@@ -399,7 +403,8 @@ async def list_documents(
         default=(SortKey(field="createdAt", descending=True),),
     )
 
-    filters = [Document.tenant_id == ctx.tenant_id, Document.mime_type != GENERATED_DOCUMENT_MIME]
+    # 终审 C1：教师只列自己上传的文档（``owned_document_conditions``），别的老师的不出现。
+    filters = [*owned_document_conditions(ctx), Document.mime_type != GENERATED_DOCUMENT_MIME]
     if params.status is not None:
         filters.append(Document.status == params.status)
     if params.subject is not None:
@@ -430,10 +435,7 @@ async def get_document(
     ctx: Annotated[TenantContext, Depends(require(Action.QUESTION_APPROVE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DocumentOut:
-    document = await _DocumentRepository(session, ctx.tenant_id).get(document_id)
-    if document is None:
-        raise NotFoundError()
-    return DocumentOut.model_validate(document)
+    return DocumentOut.model_validate(await _get_document_or_404(session, ctx, document_id))
 
 
 # ── 识题队列：入队 / SSE 进度 / 降级轮询（docs/rebuild/08 stage 08 T15） ─────────────
@@ -445,8 +447,15 @@ async def _get_document_or_404(session: AsyncSession, ctx: TenantContext, docume
     构造时传入的值，所以在构造任何仓储/发布器/队列调用之前，必须先用
     ``TenantRepository(session, ctx.tenant_id).get(document_id)`` 确认这份文档确实属于
     当前租户——不属于就是 404，不是 403，不泄露"这份文档是否存在"。
+
+    终审 C1（决策 E5）：教师只能碰**自己上传的**文档——谓词只有 ``owned_document_conditions`` 一处，
+    同校别的老师的文档与「不存在」同响应。
     """
-    document = await _DocumentRepository(session, ctx.tenant_id).get(document_id)
+    document = (
+        await session.execute(
+            select(Document).where(Document.id == document_id, *owned_document_conditions(ctx))
+        )
+    ).scalar_one_or_none()
     if document is None:
         raise NotFoundError()
     return document
@@ -1823,12 +1832,13 @@ _CONTENT_DEDUP_CANDIDATE_STATUSES: Final = (
 async def _raise_if_same_content(
     session: AsyncSession, ctx: TenantContext, document: Document, fingerprints: Sequence[str | None]
 ) -> None:
-    """10f §3.2：同租户、同页数、已入过队的文档里，按上传时间正序找第一份逐页 ≥ 90% 一致的，找到就 409。"""
+    """10f §3.2：调用方自己的（终审 C1）、同页数、已入过队的文档里，按上传时间正序找第一份逐页 ≥ 90% 一致的，
+    找到就 409。"""
     candidates = (
         await session.execute(
             select(Document)
             .where(
-                Document.tenant_id == ctx.tenant_id,
+                *owned_document_conditions(ctx),
                 Document.id != document.id,
                 Document.page_count == document.page_count,
                 Document.status.in_(_CONTENT_DEDUP_CANDIDATE_STATUSES),
@@ -2766,11 +2776,8 @@ async def get_document_review(
     租户作用域与 ``/sections`` 同一先例：``_get_document_or_404`` 把跨租户挡成 404，之后每条
     查询仍带 ``tenant_id`` 谓词（深度防御，不依赖调用方记得过滤）。
     """
+    # A5b / 终审 C1：审核台是上传者的工作区，别的老师的文档在 ``_get_document_or_404`` 里就是 404。
     document = await _get_document_or_404(session, ctx, document_id)
-    if ctx.role is Role.TEACHER and document.created_by != ctx.user_id:
-        # 题目可见性收紧（A5b）：审核台是上传者的工作区——页图、原卷、每道题的私人内容都在这一份载荷里。
-        # 同校别的老师即使能看到其中几道 ``school`` 题，也只能经题库看，不能打开别人的审核台（404）。
-        raise NotFoundError()
 
     pages = list(
         (

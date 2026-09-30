@@ -39,7 +39,7 @@ import pytest
 from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.db.models import Document
+from jianti_adapters.db.models import Document, User
 from jianti_api.routers import documents as documents_router
 from jianti_api.routers.documents import DocumentCreateRequest, DocumentCreateResult
 from jianti_core.types import Role, TenantContext
@@ -54,7 +54,8 @@ _DEDUP_INDEX = "ix_documents_tenant_id_checksum"
 async def test_partial_unique_blocks_second_active_row(seed) -> None:
     """同一租户两条活动（``status <> 'failed'``）同 checksum 行 → 撞这条唯一索引。"""
     tenant = await seed.tenant()
-    await seed.document(tenant.id, checksum="a" * 64, status="uploading")
+    owner = await seed.user()
+    await seed.document(tenant.id, checksum="a" * 64, status="uploading", created_by=owner.id)
 
     dup = insert(Document).values(
         tenant_id=tenant.id,
@@ -63,8 +64,25 @@ async def test_partial_unique_blocks_second_active_row(seed) -> None:
         page_count=1,
         checksum="a" * 64,
         status="uploading",
+        created_by=owner.id,
     )
     await assert_violates(seed.session, dup, constraint=_DEDUP_INDEX)
+
+
+async def test_partial_unique_is_per_uploader(seed) -> None:
+    """迁移 0022（终审 C1）：同校两位老师各传一次同一份 PDF 可以并存——唯一性按上传者。"""
+    tenant = await seed.tenant()
+    first, second = await seed.user(), await seed.user()
+    await seed.document(tenant.id, checksum="f" * 64, status="uploading", created_by=first.id)
+    # 不 assert_violates：这一条必须**成功**。
+    await seed.document(tenant.id, checksum="f" * 64, status="uploading", created_by=second.id)
+
+    count = (
+        await seed.session.execute(
+            select(func.count()).select_from(Document).where(Document.checksum == "f" * 64)
+        )
+    ).scalar_one()
+    assert count == 2
 
 
 async def test_partial_unique_ignores_failed_rows(seed) -> None:
@@ -112,7 +130,18 @@ async def test_concurrent_identical_creates_yield_one_row_one_dedup(
     INSERT（即真实竞态窗口）。
     """
     tenant = await committed_tenant.tenant()
-    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=None)
+    # 唯一性按上传者（迁移 0022）：两次请求来自同一位老师。
+    async with AsyncSession(committed_engine, expire_on_commit=False) as session, session.begin():
+        uploader = User(
+            casdoor_id=f"u-race-{tenant.id.hex[:12]}",
+            email="race@example.com",
+            display_name="并发上传者",
+            pool="biz",
+            status="active",
+        )
+        session.add(uploader)
+    committed_tenant._user_ids.append(uploader.id)
+    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=uploader.id)
     payload = DocumentCreateRequest(name="并发同卷", page_count=3, checksum="d" * 64)
 
     real_precheck = documents_router._find_non_failed_by_checksum
@@ -127,13 +156,13 @@ async def test_concurrent_identical_creates_yield_one_row_one_dedup(
     initial_prechecks = 0
     initial_lock = asyncio.Lock()
 
-    async def _precheck_then_rendezvous(session, tenant_id, checksum):
+    async def _precheck_then_rendezvous(session, tenant_id, checksum, created_by):
         """真实查重 + 一次会合。**不改变查询结果**，只保证两个协程的初次查重都先于 INSERT
 
         完成——否则协程可能先后执行、根本没制造出重叠，断言就空洞了。
         """
         nonlocal initial_prechecks
-        found = await real_precheck(session, tenant_id, checksum)
+        found = await real_precheck(session, tenant_id, checksum, created_by)
         async with initial_lock:
             initial_prechecks += 1
             is_initial = initial_prechecks <= 2

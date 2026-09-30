@@ -93,9 +93,15 @@ class Document(UUIDPrimaryKey, TenantScoped, CreatedByMixin, TimestampMixin, Bas
         # 只覆盖前两个，因为 ``failed`` 的行必须允许同 checksum 再建一行（重传）。这条
         # 索引同时是并发 ``POST /documents`` 竞态的结构性修复：数据库自己做原子的
         # "检查并占坑"，见迁移 0007 的 docstring。
+        # 迁移 0022（终审 C1）：原卷归上传者所有，唯一性收窄到 ``tenant_id + created_by + checksum``——
+        # 同校两位老师各传一次同一份 PDF 时各得一份自己的文档。``created_by`` 为空（上传者账号已删，外键
+        # SET NULL）的行按 PostgreSQL 默认的 NULL 互不相等不参与唯一性——这类行没人能再打开，也不会再被
+        # 去重命中。
+        # 索引名沿用旧名（``docs/plan/10`` 与 SQLite 测试替身按名登记）。
         Index(
             "ix_documents_tenant_id_checksum",
             "tenant_id",
+            "created_by",
             "checksum",
             unique=True,
             postgresql_where=text("status <> 'failed'"),

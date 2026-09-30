@@ -63,6 +63,7 @@ from jianti_adapters.db.models.ingestion import (
 from jianti_adapters.db.repository import TenantRepository
 from jianti_adapters.models.registry import resolve_profile
 from jianti_api.deps import get_session, model, require, storage
+from jianti_api.document_access import owned_document_conditions
 from jianti_api.routers.documents import _get_document_or_404
 from jianti_api.schemas import CamelModel
 from jianti_core.errors import (
@@ -469,12 +470,12 @@ async def create_answer_import_batch(
     """
     document = await _get_document_or_404(session, ctx, document_id)
 
-    # 答案卷本身必须也是当前租户的一份文档（跨租户 → 404，不泄露它存不存在）。
+    # 答案卷本身必须也是调用方能打开的一份文档（跨租户 / 别的老师上传的 → 404，终审 C1）。
     source = (
         await session.execute(
             select(Document).where(
                 Document.id == payload.source_document_id,
-                Document.tenant_id == ctx.tenant_id,
+                *owned_document_conditions(ctx),
             )
         )
     ).scalar_one_or_none()

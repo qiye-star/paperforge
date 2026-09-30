@@ -196,6 +196,7 @@ async def test_create_document_source_only_removed_still_dedups(
             status=DocumentStatus.REVIEWING,
             original_key=None,
             source_removed_at=now(),
+            created_by=seeded_teacher.user.id,  # 终审 C1：去重按上传者
         )
         session.add(removed)
         await session.commit()

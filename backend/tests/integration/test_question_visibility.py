@@ -233,8 +233,19 @@ async def test_files_acl_platform_images(seed: SeedFactory) -> None:
         await authorize_key(seed.session, ctx_a, parse_key(env.a_private_key), write=False)
         is Bucket.DOCUMENTS
     )
-    # 校管沿用「本租户即放行」。
+    # 校管（终审 I4）：老师的私人题图、原卷 404；共享到校本后题图可读。
     ctx_admin = TenantContext(tenant_id=env.school.id, role=Role.SCHOOL_ADMIN, user_id=None)
+    with pytest.raises(NotFoundError):
+        await authorize_key(seed.session, ctx_admin, parse_key(env.a_private_key), write=False)
+    with pytest.raises(NotFoundError):
+        await authorize_key(
+            seed.session,
+            ctx_admin,
+            parse_key(f"documents/{env.a_private.document_id}/original/source.pdf"),
+            write=False,
+        )
+    env.a_private.visibility = QuestionVisibility.SCHOOL
+    await seed.session.flush()
     assert (
         await authorize_key(seed.session, ctx_admin, parse_key(env.a_private_key), write=False)
         is Bucket.DOCUMENTS

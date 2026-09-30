@@ -15,13 +15,14 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any, NamedTuple, cast
+from uuid import UUID
 
 import jwt as pyjwt
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import Table
+from sqlalchemy import Table, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -497,6 +498,20 @@ async def client(
     app.dependency_overrides.pop(storage, None)
 
 
+SEEDED_TEACHER_CASDOOR_ID = "u-teacher-demo"
+
+
+async def seeded_uploader_id(session: AsyncSession) -> UUID | None:
+    """直接写库造原卷的夹具用：上传者 = ``seeded_teacher``。
+
+    终审 C1 起原卷只对上传者本人可见（``jianti_api.document_access``）——``created_by`` 为空的文档谁也打不开，
+    以 ``seeded_teacher`` 身份测文档端点的夹具要把它记成上传者（夹具还没建这位老师时返回 ``None``）。
+    """
+    return (
+        await session.execute(select(User.id).where(User.casdoor_id == SEEDED_TEACHER_CASDOOR_ID))
+    ).scalar_one_or_none()
+
+
 class SeededTeacher(NamedTuple):
     user: User
     home_tenant: Tenant
@@ -513,7 +528,7 @@ async def seeded_teacher(session_factory: async_sessionmaker[AsyncSession]) -> S
         await session.flush()
 
         user = User(
-            casdoor_id="u-teacher-demo",
+            casdoor_id=SEEDED_TEACHER_CASDOOR_ID,
             email="teacher@example.com",
             display_name="示例教师",
             pool=UserPool.BIZ,

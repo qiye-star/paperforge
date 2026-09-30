@@ -776,8 +776,13 @@ async def test_list_documents_excludes_generated_documents(
 ) -> None:
     tenant_id = seeded_teacher.home_tenant.id
     async with session_factory() as session:
+        # 两份都记在调用方名下（终审 C1：列表只列自己上传的），排除合成文档靠的只能是 mime_type。
         normal = Document(
-            tenant_id=tenant_id, name="正常原卷", mime_type="application/pdf", page_count=1
+            tenant_id=tenant_id,
+            name="正常原卷",
+            mime_type="application/pdf",
+            page_count=1,
+            created_by=seeded_teacher.user.id,
         )
         generated = Document(
             tenant_id=tenant_id,
@@ -785,6 +790,7 @@ async def test_list_documents_excludes_generated_documents(
             mime_type=GENERATED_DOCUMENT_MIME,
             page_count=0,
             status=DocumentStatus.COMPLETE,
+            created_by=seeded_teacher.user.id,
         )
         session.add_all([normal, generated])
         await session.commit()

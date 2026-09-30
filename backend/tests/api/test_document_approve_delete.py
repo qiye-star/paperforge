@@ -58,7 +58,7 @@ from jianti_core.types import Role, TenantContext
 from jianti_domains.ingestion.integrity import SectionIntegrity
 from jianti_domains.storage_keys import Bucket
 from jianti_domains.storage_keys import original_key as original_key_for
-from tests.api.conftest import MintTokenFn, SeededTeacher
+from tests.api.conftest import MintTokenFn, SeededTeacher, seeded_uploader_id
 
 _BBOX = {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}
 
@@ -130,6 +130,7 @@ async def _seed_document(
     completed = page_numbers if complete_pages is None else list(complete_pages)
 
     async with session_factory() as session:
+        document.created_by = await seeded_uploader_id(session)  # 终审 C1：原卷只对上传者可见
         session.add_all([document, section])
         await session.flush()
         session.add_all(questions)

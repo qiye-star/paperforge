@@ -66,7 +66,7 @@ from jianti_domains.ingestion.answer_import import ANSWER_IMPORT_SYSTEM_PROMPT, 
 from jianti_domains.model_calls import ModelProfileScope, ModelProtocol, TokenUsage
 from jianti_domains.ports import ModelCallResult
 from jianti_domains.storage_keys import Bucket, page_key
-from tests.api.conftest import MintTokenFn, SeededQuestions, SeededTeacher
+from tests.api.conftest import MintTokenFn, SeededQuestions, SeededTeacher, seeded_uploader_id
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
@@ -182,6 +182,7 @@ async def _seed_answer_sheet(
     )
     keys: list[str] = []
     async with session_factory() as session:
+        document.created_by = await seeded_uploader_id(session)  # 终审 C1：原卷只对上传者可见
         session.add(document)
         await session.flush()
         for number in page_numbers:
@@ -261,7 +262,11 @@ async def _seed_sibling_document(session_factory: SessionFactory, *, tenant_id: 
     否则跨租户校验会先一步 404，`row.document_id != document_id` 那条分支永远跑不到。"""
     async with session_factory() as session:
         document = Document(
-            tenant_id=tenant_id, name="另一份试卷", mime_type="application/pdf", page_count=1
+            tenant_id=tenant_id,
+            name="另一份试卷",
+            mime_type="application/pdf",
+            page_count=1,
+            created_by=await seeded_uploader_id(session),
         )
         session.add(document)
         await session.commit()

@@ -58,8 +58,8 @@ from jianti_core.types import Role, TenantContext
 from tests.integration._seed import SeedFactory
 
 
-def _ctx(tenant: Tenant) -> TenantContext:
-    return TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=None)
+def _ctx(tenant: Tenant, user_id: UUID) -> TenantContext:
+    return TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=user_id)
 
 
 async def _scalar_count(session: AsyncSession, statement: Any) -> int:
@@ -96,10 +96,16 @@ async def _row_counts(session: AsyncSession, document_id: UUID) -> dict[str, int
 async def _delete(
     seed: SeedFactory, document_id: UUID, tenant: Tenant, mode: Literal["with_questions", "source_only"]
 ) -> DeleteDocumentResult:
+    # 终审 C1：原卷只对上传者可见——以上传者身份删。
+    uploader = await seed.user()
+    document = await seed.session.get(Document, document_id)
+    assert document is not None
+    document.created_by = uploader.id
+    await seed.session.flush()
     return await documents_router.delete_document(
         document_id=document_id,
         payload=DeleteDocumentRequest(mode=mode),
-        ctx=_ctx(tenant),
+        ctx=_ctx(tenant, uploader.id),
         session=seed.session,
         store=InMemoryStorage(),
     )

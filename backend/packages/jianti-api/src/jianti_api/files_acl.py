@@ -8,8 +8,11 @@ document id 就放行整个前缀，``crops/``/``pages/``/``generated/`` 之类�
 **平台公共题库（docs/plan/14 A5，R5）**：平台租户的文档对象（在公开桶里）别的租户只能**读**，且只能读「平台里
 对调用方可读的题」挂着的图——题 ``public``（``question_visible_condition`` 的平台一支），或已被调用方租户的试卷
 条目 / 作业题引用（下架之后已进卷的题照常能打印）。原卷、页图、不可读的题的图一律 404，与跨租户同一个口径。
-桶按文档**自己的**租户推（``bucket_for(..., tenant_id=文档的租户)``），不按调用方。同租户的文档对象：教师只能读自己上传的文档里的对象，
-别的老师上传的文档只放行对其可见（或已被引用）的题的图（A5b，``_authorize_teacher_reads``）；校管沿用按租户放行。
+桶按文档**自己的**租户推（``bucket_for(..., tenant_id=文档的租户)``），不按调用方。同租户的文档对象：
+教师只能读自己上传的文档里的对象，别的老师上传的文档只放行对其可见（或已被引用）的题的图（A5b，
+``_authorize_teacher_reads``）；校管只放行本校 ``school`` 题或已被本租户试卷 / 作业引用的题的图，原卷与
+页图 404（终审 I4，``_authorize_school_admin_reads``）。文档对象的**写**只给上传者本人（终审 C1，
+``jianti_api.document_access.owned_document_conditions``）。
 
 跨租户/不存在的资源统一 404，不是 403——全系统规则（``docs/rebuild/01`` §2.3、
 ``jianti_core.errors.NotFoundError`` 的说明），旧系统的这个路由也已经是这么做的。
@@ -34,6 +37,7 @@ from jianti_adapters.db.models.bank import MaterialAsset, Question, QuestionAsse
 from jianti_adapters.db.models.ingestion import Document
 from jianti_adapters.db.models.teaching import Assignment, Student, Submission, SubmissionAnswer
 from jianti_adapters.teaching.students import taught_class_ids
+from jianti_api.document_access import owned_document_conditions
 from jianti_core.errors import InvalidStorageKeyError, NotFoundError, ResourceNotWritableError
 from jianti_core.time import now
 from jianti_core.types import PLATFORM_TENANT_ID, Role, TenantContext
@@ -83,9 +87,12 @@ async def _authorize_document_key(
             restrict_user=_restricted_user(ctx),
         )
         return buckets["key"]
+    # 写：只有上传者本人能往文档里写（终审 C1 / I4，与文档端点同一个 ``owned_document_conditions``）。
     document = (
         await session.execute(
-            select(Document).where(Document.id == parsed.document_id, Document.tenant_id == ctx.tenant_id)
+            select(Document).where(
+                Document.id == parsed.document_id, *owned_document_conditions(ctx, uploader_only=True)
+            )
         )
     ).scalar_one_or_none()
     if document is None:
@@ -209,18 +216,17 @@ async def _authorize_document_reads(
     foreign = {key: value for key, value in parsed.items() if owners[value.document_id] != tenant_id}
     if foreign:
         await _authorize_platform_reads(session, tenant_id=tenant_id, parsed=foreign)
+    own_tenant = {key: value for key, value in parsed.items() if key not in foreign}
     if restrict_user is not None:
-        await _authorize_teacher_reads(
-            session,
-            tenant_id=tenant_id,
-            user_id=restrict_user,
-            parsed={key: value for key, value in parsed.items() if key not in foreign},
-        )
+        await _authorize_teacher_reads(session, tenant_id=tenant_id, user_id=restrict_user, parsed=own_tenant)
+    elif role is Role.SCHOOL_ADMIN and own_tenant:
+        await _authorize_school_admin_reads(session, tenant_id=tenant_id, parsed=own_tenant)
     return {key: bucket_for(value, tenant_id=owners[value.document_id]) for key, value in parsed.items()}
 
 
 def _restricted_user(ctx: TenantContext) -> UUID | None:
-    """需要按题目可见性收紧文档对象读取的调用方：教师（A5b）。校管等其它角色沿用「本租户即放行」。"""
+    """需要按「自己上传的文档 + 可见的题」收紧文档对象读取的调用方：教师（A5b）。校管另见
+    ``_authorize_school_admin_reads``（终审 I4）；不带角色的内部调用（题库卡片 / 打印组装）不收紧。"""
     return ctx.user_id if ctx.role is Role.TEACHER else None
 
 
@@ -257,6 +263,23 @@ async def _authorize_teacher_reads(
             ),
             parsed=others,
         )
+
+
+async def _authorize_school_admin_reads(
+    session: AsyncSession, *, tenant_id: UUID, parsed: Mapping[str, DocumentKey]
+) -> None:
+    """本租户文档对象对校管的读授权（终审 I4，决策 E5）：只放行「本校 ``school`` 题，或已被本租户试卷 / 作业
+    引用（R5）的题」挂着的图（题图与材料图）。
+
+    教师的原卷、页图与私人题的图一律 404——校管管的是校本题库（下架端点），不是翻看每位老师的私人工作区。
+    ``question_visible_condition(tenant_id, None)`` 不带用户时，本租户里能命中的只有 ``school`` 这一支。
+    """
+    await _authorize_question_reads(
+        session,
+        doc_tenant=tenant_id,
+        condition=or_(question_visible_condition(tenant_id, None), referenced_by_tenant_condition(tenant_id)),
+        parsed=parsed,
+    )
 
 
 async def _authorize_platform_reads(

@@ -220,7 +220,8 @@ async def _count(seed: SeedFactory, model: Any, *criteria: Any) -> int:
 
 async def test_bind_rebind_and_unbind_keep_the_foreign_keys_consistent(seed: SeedFactory) -> None:
     tenant = await seed.tenant()
-    document = await seed.document(tenant.id)
+    uploader = await seed.user()  # 终审 C1：原卷只对上传者可见
+    document = await seed.document(tenant.id, created_by=uploader.id)
     section = await seed.section(document)
     page_key = f"documents/{document.id}/pages/0001-{'c' * 64}.jpg"
     page = await seed.page(document, 1, storage_key=page_key)
@@ -252,7 +253,7 @@ async def test_bind_rebind_and_unbind_keep_the_foreign_keys_consistent(seed: See
     seed.session.add(image)
     await seed.session.flush()
 
-    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=None)
+    ctx = TenantContext(tenant_id=tenant.id, role=Role.TEACHER, user_id=uploader.id)
     cropper = _FixedCropper()
 
     async def _call(endpoint: str, **payload: Any) -> LooseImageOut:
