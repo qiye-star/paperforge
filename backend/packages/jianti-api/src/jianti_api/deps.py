@@ -24,12 +24,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Annotated
+from typing import Annotated, Any, cast
 from uuid import UUID
 
+import redis.asyncio as redis_asyncio
 from fastapi import Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.admin.health import HealthRedis
 from jianti_adapters.auth.casdoor_admin import CasdoorAdminClient, UnconfiguredCasdoorAdmin
 from jianti_adapters.auth.claims import TokenClaims
 from jianti_adapters.auth.membership import SqlMembershipPort
@@ -128,7 +130,6 @@ async def model(
     )
 
 
-
 async def scoped_model(ctx: Annotated[TenantContext, Depends(current_tenant)]) -> ModelPort:
     """``model()`` 的长调用版本（docs/rebuild/11 Task 9）：配额读取与用量写入每次各开一个**短**会话。
 
@@ -148,6 +149,7 @@ async def scoped_model(ctx: Annotated[TenantContext, Depends(current_tenant)]) -
         ctx=ctx,
     )
 
+
 async def model_discovery() -> ModelListingPort:
     """拉取服务商模型列表（docs/rebuild/10c）。不计量、不经过 ``MeteredModel``——列模型不消耗
     token。测试用 ``app.dependency_overrides[model_discovery]`` 覆盖。
@@ -162,6 +164,17 @@ async def task_queue() -> TaskQueuePort:
     模块级 ``_pool``），这里不需要重复加一层缓存。
     """
     return await get_task_queue()
+
+
+_health_redis: Any = None
+
+
+async def health_redis() -> HealthRedis:
+    """平台健康检查用的 Redis 客户端（惰性单例，懒连接）；测试用 ``dependency_overrides`` 换假的。"""
+    global _health_redis
+    if _health_redis is None:
+        _health_redis = redis_asyncio.Redis.from_url(settings.redis_url, decode_responses=True)
+    return cast(HealthRedis, _health_redis)
 
 
 async def progress_bus() -> ProgressBus:
