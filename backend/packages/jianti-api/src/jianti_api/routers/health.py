@@ -14,7 +14,6 @@ from fastapi import APIRouter
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from jianti_api.schemas import CamelModel
-from jianti_core.config import settings
 from jianti_core.time import now
 
 router = APIRouter(tags=["health"])
@@ -22,12 +21,11 @@ router = APIRouter(tags=["health"])
 
 class HealthOut(CamelModel):
     status: str
-    env: str
 
 
 @router.get("/healthz", response_model=HealthOut, operation_id="getHealth", summary="健康检查")
 async def get_health() -> HealthOut:
-    return HealthOut(status="ok", env=settings.environment)
+    return HealthOut(status="ok")
 
 
 async def _healthz_ticks(count: int = 10, interval: float = 1.0) -> AsyncIterator[ServerSentEvent]:

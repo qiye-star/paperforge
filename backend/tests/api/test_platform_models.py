@@ -161,3 +161,4 @@ _BIZ_BLOCKED_REQUESTS += [
     ("POST", f"/platform/users/{uuid4()}/disable"),
     ("POST", f"/platform/users/{uuid4()}/enable"),
 ]
+_BIZ_BLOCKED_REQUESTS.append(("GET", "/platform/health"))  # 阶段 14 B5
