@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   usePlatformUsers: vi.fn(),
   usePlatformTenants: vi.fn(),
   useDisablePlatformUser: vi.fn(),
+  usePlatformResetPassword: vi.fn(),
   useEnablePlatformUser: vi.fn(),
   useSchoolMembers: vi.fn(),
   useSchoolInvitations: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("@jianti/api-client", async (importOriginal) => {
     usePlatformUsers: h.usePlatformUsers,
     usePlatformTenants: h.usePlatformTenants,
     useDisablePlatformUser: h.useDisablePlatformUser,
+    usePlatformResetPassword: h.usePlatformResetPassword,
     useEnablePlatformUser: h.useEnablePlatformUser,
     useSchoolMembers: h.useSchoolMembers,
     useSchoolInvitations: h.useSchoolInvitations,
@@ -78,6 +80,7 @@ beforeEach(() => {
   enable = { mutateAsync: vi.fn().mockResolvedValue({ id: "u-1", status: "active", casdoorSynced: true }), isPending: false };
   h.useDisablePlatformUser.mockReturnValue(disable);
   h.useEnablePlatformUser.mockReturnValue(enable);
+  h.usePlatformResetPassword.mockReturnValue({ mutateAsync: vi.fn(), isPending: false, reset: vi.fn() });
   h.usePlatformTenants.mockReturnValue({
     data: { items: [{ id: "t-1", name: "实验中学" }], pagination: { page: 1, pageSize: 100, total: 1, pageCount: 1 } },
   });

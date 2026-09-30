@@ -1,5 +1,8 @@
 /** 租户管理页的纯逻辑：标签、状态呈现、恢复窗口、金额与登录链接（无 React、无取数）。 */
-import type { PlatformTenant } from "@jianti/api-client";
+import type { AuditLogItem, PlatformTenant } from "@jianti/api-client";
+import type { StepperStep } from "@jianti/ui";
+
+import { actorLabel, auditActionLabel } from "../audit/auditModel";
 
 /** 软删除后的恢复窗口（天）；超过后 `jianti-admin purge-tenants` 才会真删（计划 R1）。 */
 export const RESTORE_WINDOW_DAYS = 90;
@@ -52,6 +55,20 @@ export function formatCost(value: string | null | undefined): string {
   return Number.isFinite(amount) ? `¥${amount.toFixed(2)}` : "—";
 }
 
+/** 本月成本的展示口径：没有任何已定价用量（null）写「未定价」，绝不写成 0。 */
+export function formatMonthCost(value: string | null | undefined): string {
+  const text = formatCost(value);
+  return text === "—" ? "未定价" : text;
+}
+
+/** 「09-30 14:05」：审计时间线用的短时间。 */
+export function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString("zh-CN");
 }
@@ -78,4 +95,26 @@ export function tenantsQuery(filters: TenantFilters, page: number) {
     kind: filters.kind || undefined,
     includeDeleted: filters.includeDeleted,
   };
+}
+
+/** 审计动作在后端已有、审计页标签表还没收录的几个（重置密码、共享 / 取消共享题目）；其余走审计页的表。 */
+const EXTRA_AUDIT_LABELS: Readonly<Record<string, string>> = {
+  "user.reset_password": "重置密码",
+  "question.share": "共享题目到校本库",
+  "question.unshare": "取消共享题目",
+};
+
+export function recentOperationLabel(action: string): string {
+  return EXTRA_AUDIT_LABELS[action] ?? auditActionLabel(action);
+}
+
+/** 最近操作时间线：接口已按时间倒序，全部标为已完成。 */
+export function recentOperationSteps(items: readonly AuditLogItem[]): StepperStep[] {
+  return items.map((item) => ({
+    key: item.id,
+    title: recentOperationLabel(item.action),
+    meta: actorLabel(item),
+    time: formatDateTime(item.createdAt),
+    status: "done" as const,
+  }));
 }

@@ -2,8 +2,8 @@
  * `/public-bank` 平台公共题库（docs/plan/14 Wave D · D1/D5，docs/rebuild/14 §4.1；仅平台运营）。
  *
  * - 「待采纳」：跨学校的校本共享池（服务端给出来源学校，仅在这个页签展示），多选后「采纳」一次最多 50 道，
- *   逐题结果汇总为 成功 / 已采纳 / 失败（失败带中文原因）。
- * - 「公共题库」：平台公共题，公共 / 已下架两种状态与引用数；点题干开修正面板；下架前确认，重新上架直接生效。
+ *   逐题结果汇总为 成功 / 已采纳 / 失败（失败带中文原因）。点行（或聚焦后回车）开详情面板：题目内容 + 来源追溯，面板里可直接采纳。
+ * - 「公共题库」：平台公共题，公共 / 已下架两种状态与引用数；点行开详情面板（修正、来源追溯、被引用清单）；下架前确认，重新上架直接生效。
  * 公共题被试卷与作业引用，所以没有删除，只有下架。权限由服务端逐端点校验，这里只做展示与流程。
  */
 import { useEffect, useMemo, useState, type FormEvent } from "react";
@@ -20,6 +20,7 @@ import {
   type AdoptResponse,
   type PublicQuestion,
   type SchoolPoolItem,
+  type SchoolPoolQuestionDetail,
 } from "@jianti/api-client";
 import {
   Checkbox,
@@ -49,6 +50,7 @@ import {
   summarizeAdopt,
 } from "./publicBankModel";
 import { PublicQuestionSheet } from "./PublicQuestionSheet";
+import { SchoolPoolQuestionSheet } from "./SchoolPoolQuestionSheet";
 import "./publicBank.css";
 
 type Tab = "pool" | "library";
@@ -135,6 +137,7 @@ function PoolTab({ onError }: { onError: (message: string | null) => void }) {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<ReadonlyMap<string, SchoolPoolItem>>(new Map());
   const [report, setReport] = useState<AdoptReport | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
 
   const tenantsQuery = usePlatformTenantOptions();
   const adopt = useAdoptPublicQuestions();
@@ -196,21 +199,47 @@ function PoolTab({ onError }: { onError: (message: string | null) => void }) {
   const pageSelected = selectable.filter((row) => selected.has(row.id)).length;
   const headState: boolean | "mixed" = selectable.length === 0 || pageSelected === 0 ? false : pageSelected === selectable.length ? true : "mixed";
 
-  async function submitAdopt() {
-    const snapshot = new Map(selected);
+  /** 采纳一批题（勾选的、或详情面板里的这一道）；整体失败时返回 null，错误已交给页面提示条。 */
+  async function runAdopt(snapshot: ReadonlyMap<string, SchoolPoolItem>): Promise<AdoptResponse | null> {
     const ids = [...snapshot.keys()];
-    if (ids.length === 0) return;
+    if (ids.length === 0) return null;
     onError(null);
     try {
       const result = await adopt.mutateAsync({ questionIds: ids });
       setReport({ result, snapshot });
       // 成功与已采纳的从选择里去掉；失败的保留，方便修完再试。
       const failedIds = new Set(result.results.filter((item) => item.status === "failed").map((item) => item.sourceQuestionId));
-      setSelected(new Map([...snapshot].filter(([id]) => failedIds.has(id))));
+      setSelected((current) => new Map([...current].filter(([id]) => !snapshot.has(id) || failedIds.has(id))));
       if (result.failed === 0) toast({ kind: "done", text: adoptSummaryText(summarizeAdopt(result)) });
+      return result;
     } catch (err) {
       onError(describeAdoptRequestError(err));
+      return null;
     }
+  }
+
+  async function submitAdopt() {
+    await runAdopt(new Map(selected));
+  }
+
+  async function adoptFromDetail(detail: SchoolPoolQuestionDetail) {
+    const item: SchoolPoolItem = rows.find((row) => row.id === detail.id) ?? {
+      id: detail.id,
+      adoptedQuestionId: detail.adoptedQuestionId,
+      answerStatus: detail.answerStatus,
+      grade: detail.grade,
+      number: detail.number,
+      sharedAt: new Date().toISOString(),
+      sourceLabel: null,
+      stemPreview: detail.stem.slice(0, 80),
+      subject: detail.subject,
+      tenantId: detail.tenantId,
+      tenantName: detail.tenantName,
+      type: detail.type,
+    };
+    const result = await runAdopt(new Map([[detail.id, item]]));
+    // 成功（或之前已采纳）就收起面板；有失败留在面板里，失败原因在页面顶部的结果里。
+    if (result && result.failed === 0) setDetailId(null);
   }
 
   const columns: DataTableColumn<SchoolPoolItem>[] = [
@@ -234,8 +263,11 @@ function PoolTab({ onError }: { onError: (message: string | null) => void }) {
       key: "stem",
       header: "题干",
       render: (row) => (
-        <span className="public-bank-stem" data-pool-question={row.id}>
-          <MathText text={row.stemPreview} />
+        <span className="public-bank-stem-cell">
+          <span className="public-bank-stem" data-pool-question={row.id}>
+            <MathText text={row.stemPreview} />
+          </span>
+          {row.sourceLabel ? <small className="public-bank-source">{row.sourceLabel}</small> : null}
         </span>
       ),
     },
@@ -297,6 +329,7 @@ function PoolTab({ onError }: { onError: (message: string | null) => void }) {
             loadingLabel="正在读取校本共享题…"
             stale={query.isPlaceholderData}
             minWidth="840px"
+            onRowClick={(row) => setDetailId(row.id)}
             empty={emptyState}
           />
           {pagination && pagination.pageCount > 1 ? (
@@ -304,6 +337,8 @@ function PoolTab({ onError }: { onError: (message: string | null) => void }) {
           ) : null}
         </>
       )}
+
+      <SchoolPoolQuestionSheet questionId={detailId} onClose={() => setDetailId(null)} onAdopt={(detail) => void adoptFromDetail(detail)} adopting={adopt.isPending} />
 
       <FloatingBar open={selected.size > 0} ariaLabel="采纳操作">
         <span className="public-bank-bar-count" data-adopt-count-label>
@@ -389,9 +424,12 @@ function LibraryTab({ onError }: { onError: (message: string | null) => void }) 
       key: "stem",
       header: "题干",
       render: (row) => (
-        <button type="button" className="public-bank-stem public-bank-stem-btn" data-open-public={row.id} onClick={() => setDetailId(row.id)}>
-          <MathText text={row.stemPreview} />
-        </button>
+        <span className="public-bank-stem-cell">
+          <button type="button" className="public-bank-stem public-bank-stem-btn" data-open-public={row.id} onClick={() => setDetailId(row.id)}>
+            <MathText text={row.stemPreview} />
+          </button>
+          {row.sourceLabel ? <small className="public-bank-source">{row.sourceLabel}</small> : null}
+        </span>
       ),
     },
     {
@@ -493,6 +531,7 @@ function LibraryTab({ onError }: { onError: (message: string | null) => void }) 
             loadingLabel="正在读取公共题…"
             stale={query.isPlaceholderData}
             minWidth="860px"
+            onRowClick={(row) => setDetailId(row.id)}
             empty={
               filtered
                 ? { title: "没有符合条件的公共题", description: "换个学科或关键词试试。" }

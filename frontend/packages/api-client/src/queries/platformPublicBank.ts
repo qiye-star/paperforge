@@ -5,6 +5,7 @@
  *   `usePublicQuestions(query)`         → GET  /platform/public-questions              公共题库（public | taken_down）
  *   `usePublicQuestion(id)`             → GET  /platform/public-questions/{id}         详情
  *   `useUpdatePublicQuestion()`         → PATCH /platform/public-questions/{id}        修正题干 / 选项 / 答案 / 解析 / 标签
+ *   `useSchoolQuestionDetail(id)`       → GET  /platform/school-questions/{id}         待采纳池单题详情 + 来源追溯
  *   `useTakedownPublicQuestion()`       → POST /platform/public-questions/{id}/takedown   下架
  *   `useRepublishPublicQuestion()`      → POST /platform/public-questions/{id}/republish  重新上架
  *
@@ -28,6 +29,13 @@ export type PublicQuestion = Schemas["PublicQuestionOut"];
 export type PublicQuestionPage = Schemas["Page_PublicQuestionOut_"];
 export type PublicQuestionsQuery = NonNullable<operations["listPublicQuestions"]["parameters"]["query"]>;
 export type PublicQuestionDetail = Schemas["PublicQuestionDetailOut"];
+export type SchoolPoolQuestionDetail = Schemas["SchoolCandidateDetailOut"];
+export type QuestionTrace = Schemas["QuestionTraceOut"];
+export type TraceStep = Schemas["TraceStepOut"];
+export type TraceDetail = Schemas["TraceDetailOut"];
+export type TraceReferences = Schemas["TraceReferencesOut"];
+export type TracePaperRef = Schemas["TracePaperRefOut"];
+export type TraceAssignmentRef = Schemas["TraceAssignmentRefOut"];
 export type PublicQuestionPatch = Schemas["PublicQuestionPatchIn"];
 export type PublicQuestionStatusResult = Schemas["PublicQuestionStatusOut"];
 
@@ -59,6 +67,10 @@ export async function fetchPublicQuestions(query: PublicQuestionsQuery = {}): Pr
 
 export async function fetchPublicQuestion(id: string): Promise<PublicQuestionDetail> {
   return apiFetchJson<PublicQuestionDetail>(questionPath(id));
+}
+
+export async function fetchSchoolQuestionDetail(id: string): Promise<SchoolPoolQuestionDetail> {
+  return apiFetchJson<SchoolPoolQuestionDetail>(`/platform/school-questions/${encodeURIComponent(id)}`);
 }
 
 export async function updatePublicQuestion(id: string, body: PublicQuestionPatch): Promise<PublicQuestionDetail> {
@@ -95,6 +107,17 @@ export function usePublicQuestion(id: string | null) {
   return useQuery({
     queryKey: qk.platformPublicQuestion(id ?? ""),
     queryFn: () => fetchPublicQuestion(id as string),
+    enabled: id !== null,
+  });
+}
+
+/** 与 `usePublicQuestion` 同一个钩子（含 `trace`），按 G1 约定的名字再导出一次。 */
+export const usePublicQuestionDetail = usePublicQuestion;
+
+export function useSchoolQuestionDetail(id: string | null) {
+  return useQuery({
+    queryKey: qk.platformSchoolPoolQuestion(id ?? ""),
+    queryFn: () => fetchSchoolQuestionDetail(id as string),
     enabled: id !== null,
   });
 }

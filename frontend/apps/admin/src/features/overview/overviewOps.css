@@ -1,0 +1,8 @@
+/* 运营概览「需要运营处理」（14 G1）：只引用令牌；红圈只由 StatusMark 的 attention 形态表达，行本身不着红。 */
+.overview-attention { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.overview-attention li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.overview-attention li[data-attention-kind="notice"] { border-color: var(--notice-line); background: var(--notice-soft); }
+.overview-attention-text { display: grid; gap: 2px; min-width: 0; }
+.overview-attention-text b { color: var(--text); font-size: 14px; font-weight: 600; }
+.overview-attention-text small { color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.overview-clear { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text-2); font-size: 13px; }

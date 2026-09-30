@@ -24,7 +24,7 @@ import { TenantDetailSheet } from "./TenantDetailSheet";
 import {
   canRestore,
   EMPTY_FILTERS,
-  formatCost,
+  formatMonthCost,
   formatDate,
   kindLabel,
   RESTORE_WINDOW_DAYS,
@@ -128,7 +128,7 @@ export default function TenantsPage() {
     { key: "users", header: "用户", align: "numeric", render: (row) => <Dim deleted={Boolean(row.deletedAt)}>{row.userCount}</Dim> },
     { key: "questions", header: "题目", align: "numeric", render: (row) => <Dim deleted={Boolean(row.deletedAt)}>{row.questionCount}</Dim> },
     { key: "papers", header: "试卷", align: "numeric", render: (row) => <Dim deleted={Boolean(row.deletedAt)}>{row.paperCount}</Dim> },
-    { key: "cost", header: "本月成本", align: "numeric", render: (row) => <Dim deleted={Boolean(row.deletedAt)}>{formatCost(row.monthUsageCostCny)}</Dim> },
+    { key: "cost", header: "本月成本", align: "numeric", render: (row) => <Dim deleted={Boolean(row.deletedAt)}>{formatMonthCost(row.monthUsageCostCny)}</Dim> },
     { key: "created", header: "创建时间", nowrap: true, render: (row) => <Dim deleted={Boolean(row.deletedAt)}>{formatDate(row.createdAt)}</Dim> },
     {
       key: "actions",
@@ -160,7 +160,7 @@ export default function TenantsPage() {
   const loadError = query.isError ? (query.error instanceof ApiError ? describeTenantError(query.error) : "租户列表读取失败，请检查网络后重试。") : null;
 
   return (
-    <div className="tenants-page">
+    <div className="page-shell tenants-page">
       <PageHeader
         title="租户管理"
         icon={<Building2 size={20} aria-hidden="true" />}

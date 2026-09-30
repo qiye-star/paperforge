@@ -1,16 +1,15 @@
 /**
  * 创建租户对话框（docs/rebuild/14 §2.1）：类型、名称、初始管理员邮箱 → 建租户 + 邀请 + 在账号服务里建号。
  *
- * **一次性初始密码**：创建成功后，对话框切到结果视图，显示初始密码与登录链接（各带复制键），
+ * **一次性初始密码**：创建成功后，对话框切到结果视图，用共享的 `OneTimeSecretPanel` 显示初始密码与登录地址，
  * 并明确写「仅显示一次」。密码只存在这个组件的局部 state 里——不进 query 缓存（`useCreatePlatformTenant`
- * 的 `gcTime` 为 0）、不写 localStorage；对话框关闭（含卸载）时清空。结果视图期间不允许 Esc / 点遮罩关闭，
- * 只能点「我已保存，关闭」，避免误触后密码再也找不回来。
+ * 的 `gcTime` 为 0）、不写 localStorage；对话框关闭（含卸载）时清空。显示期间 `useOneTimeSecretGuard` 屏蔽
+ * Esc / 点遮罩 / 右上角关闭，只能点「我已保存，关闭」，避免误触后密码再也找不回来。
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Copy } from "lucide-react";
 
 import type { PlatformTenantCreated, PlatformTenantCreateRequest } from "@jianti/api-client";
-import { Dialog, SegmentedControl } from "@jianti/ui";
+import { Dialog, OneTimeSecretPanel, SegmentedControl, useOneTimeSecretGuard } from "@jianti/ui";
 
 import { describeTenantError } from "./errorMessages";
 import { kindLabel, loginLink } from "./tenantsModel";
@@ -30,35 +29,6 @@ export interface CreateTenantDialogProps {
   origin?: string;
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function CopyRow({ label, value, secret = false }: { label: string; value: string; secret?: boolean }) {
-  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
-  return (
-    <div className="tenant-secret-row">
-      <span className="tenant-secret-label">{label}</span>
-      <code className={secret ? "tenant-secret-value is-secret" : "tenant-secret-value"} data-secret={secret ? "" : undefined}>
-        {value}
-      </code>
-      <button
-        type="button"
-        className="btn btn-small"
-        aria-label={`复制${label}`}
-        onClick={async () => setState((await copyText(value)) ? "done" : "failed")}
-      >
-        <Copy size={13} aria-hidden="true" /> {state === "done" ? "已复制" : state === "failed" ? "复制失败，请手动选中" : "复制"}
-      </button>
-    </div>
-  );
-}
-
 export function CreateTenantDialog({ open, onClose, create, origin }: CreateTenantDialogProps) {
   const [kind, setKind] = useState<"school" | "personal">("school");
   const [name, setName] = useState("");
@@ -67,6 +37,8 @@ export function CreateTenantDialog({ open, onClose, create, origin }: CreateTena
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PlatformTenantCreated | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const hasSecret = result?.initialPassword != null;
+  const guard = useOneTimeSecretGuard(hasSecret, onClose);
 
   // 每次打开都从空白开始；关闭（open 变 false）与卸载都清掉结果——初始密码不留在内存里。
   useEffect(() => {
@@ -109,30 +81,36 @@ export function CreateTenantDialog({ open, onClose, create, origin }: CreateTena
     return (
       <Dialog
         open={open}
-        onClose={onClose}
         title="租户已创建"
         size="md"
-        dismissible={false}
-        hideClose
         className="tenant-dialog"
+        {...guard}
         footer={
-          <button type="button" className="btn btn-primary" data-created-close onClick={onClose}>
-            我已保存，关闭
-          </button>
+          hasSecret ? undefined : (
+            <button type="button" className="btn btn-primary" data-created-close onClick={onClose}>
+              关闭
+            </button>
+          )
         }
       >
         <p className="tenant-created-lead">
           已创建{kindLabel(result.tenant.kind)}「{result.tenant.name}」，并向 {result.invitation.email} 发出管理员邀请。
         </p>
-        <div className="tenant-once-note" role="note">
-          初始密码仅显示一次，关闭后无法再次查看。请现在复制并通过安全渠道交给管理员；他首次登录后应立即修改密码。
-        </div>
         {result.initialPassword ? (
-          <CopyRow label="初始密码" value={result.initialPassword} secret />
+          <>
+            <p className="tenant-once-note" role="note">
+              请现在复制并通过安全渠道交给管理员；他首次登录后应立即修改密码。
+            </p>
+            <OneTimeSecretPanel label="初始密码" secret={result.initialPassword} loginUrl={link} onAcknowledge={onClose} />
+          </>
         ) : (
-          <p className="muted">没有生成初始密码：该邮箱的账号可能已存在，请让对方使用原密码登录。</p>
+          <p className="muted">
+            没有生成初始密码：该邮箱的账号可能已存在，请让对方使用原密码登录。登录地址：
+            <a href={link} target="_blank" rel="noreferrer">
+              {link}
+            </a>
+          </p>
         )}
-        <CopyRow label="登录链接" value={link} />
       </Dialog>
     );
   }

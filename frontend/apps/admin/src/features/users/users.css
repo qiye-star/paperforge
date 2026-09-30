@@ -17,3 +17,4 @@
 .user-memberships li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--text); font-size: 13px; }
 .user-memberships li small { color: var(--text-3); font-size: 12px; }
 .user-memberships li.is-inactive { color: var(--placeholder); }
+.user-actions { display: inline-flex; gap: 6px; }

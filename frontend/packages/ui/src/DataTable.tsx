@@ -59,6 +59,16 @@ function cellClass(column: { align?: DataTableColumn<unknown>["align"]; nowrap?:
   return parts.length ? parts.join(" ") : undefined;
 }
 
+/** 行内的可交互控件（勾选框、按钮、链接…）自己处理点击，不该同时触发整行的点击。 */
+const INTERACTIVE = 'button, a, input, select, textarea, label, [role="checkbox"], [role="button"], [role="switch"]';
+
+function fromInteractive(event: { target: EventTarget; currentTarget: Element }): boolean {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  const hit = target.closest(INTERACTIVE);
+  return hit !== null && event.currentTarget.contains(hit);
+}
+
 export function DataTable<T>({
   columns,
   rows,
@@ -109,7 +119,25 @@ export function DataTable<T>({
             <tr
               key={rowKey(row, index)}
               className={onRowClick ? "is-clickable" : undefined}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
+              tabIndex={onRowClick ? 0 : undefined}
+              onClick={
+                onRowClick
+                  ? (event) => {
+                      if (!fromInteractive(event)) onRowClick(row);
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                onRowClick
+                  ? (event) => {
+                      // 只响应行本身获得焦点时的 Enter / 空格；行内控件的按键交给控件。
+                      if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                        event.preventDefault();
+                        onRowClick(row);
+                      }
+                    }
+                  : undefined
+              }
             >
               {columns.map((column) => (
                 <td key={column.key} className={cellClass(column)}>
