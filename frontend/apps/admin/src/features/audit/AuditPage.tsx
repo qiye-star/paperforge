@@ -14,6 +14,7 @@ import {
 import { DataTable, PageHeader, Pager, Select, type DataTableColumn, type SelectOption } from "@jianti/ui";
 
 import { useAudience } from "../../audience";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import {
   AUDIT_ACTION_LABELS,
   EMPTY_AUDIT_FILTERS,
@@ -37,6 +38,7 @@ interface ListState {
   data?: { items: AuditLogItem[]; pagination: { pageCount: number; total: number } };
   isPending: boolean;
   isError: boolean;
+  error?: unknown;
   isPlaceholderData: boolean;
   refetch: () => unknown;
 }
@@ -85,14 +87,7 @@ function AuditTable({
   ];
 
   if (query.isError) {
-    return (
-      <div className="audit-banner" role="alert">
-        <span>审计日志读取失败，请检查网络后重试。</span>
-        <button type="button" className="btn btn-small" onClick={() => void query.refetch()}>
-          重试
-        </button>
-      </div>
-    );
+    return <QueryErrorBar error={query.error} what="审计日志" onRetry={() => void query.refetch()} />;
   }
   const pagination = query.data?.pagination;
   return (
@@ -177,7 +172,7 @@ function OpsAudit() {
     ...(tenants.data?.items ?? []).map((tenant) => ({ value: tenant.id, label: tenant.name })),
   ];
   return (
-    <div className="audit-page" data-audit-audience="ops">
+    <div className="page-shell audit-page" data-audit-audience="ops">
       <PageHeader
         title="审计日志"
         icon={<ScrollText size={20} aria-hidden="true" />}
@@ -193,7 +188,7 @@ function SchoolAudit() {
   const { filters, page, setPage, update } = useAuditFilters();
   const query = useSchoolAuditLogs(schoolAuditQuery(filters, page));
   return (
-    <div className="audit-page" data-audit-audience="school">
+    <div className="page-shell audit-page" data-audit-audience="school">
       <PageHeader
         title="审计日志"
         icon={<ScrollText size={20} aria-hidden="true" />}

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useSchoolReportClasses, useSchoolReportMastery, type SchoolReportRange } from "@jianti/api-client";
 import { EmptyState, Select, SkeletonRows, type SelectOption } from "@jianti/ui";
 
-import { QueryErrorBar } from "../billing/billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { Heatmap } from "./Heatmap";
 
 const ALL_CLASSES = "";

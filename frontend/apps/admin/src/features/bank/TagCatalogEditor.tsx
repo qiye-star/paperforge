@@ -19,6 +19,7 @@ import {
 } from "@jianti/api-client";
 import { ConfirmDialog, Dialog, EmptyState, PromptDialog, SegmentedControl, Select, SkeletonRows, useToast, type SelectOption } from "@jianti/ui";
 
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import {
   ROOT_VALUE,
   buildTree,
@@ -184,12 +185,7 @@ export function TagCatalogEditor({ scope }: { scope: TagCatalogScope }) {
       ) : null}
 
       {query.isError ? (
-        <div className="form-error tags-notice" role="alert">
-          <span>标签目录读取失败，请检查网络后重试。</span>
-          <button type="button" className="btn btn-small" onClick={() => void query.refetch()}>
-            重试
-          </button>
-        </div>
+        <QueryErrorBar error={query.error} what="标签目录" onRetry={() => void query.refetch()} />
       ) : query.isPending ? (
         <SkeletonRows rows={5} variant="question" label="正在读取标签目录…" />
       ) : flat.length === 0 ? (

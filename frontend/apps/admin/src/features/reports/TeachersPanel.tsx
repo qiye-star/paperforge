@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useSchoolReportTeachers, type SchoolReportRange, type SchoolTeacherUsage } from "@jianti/api-client";
 import { DataTable, type DataTableColumn } from "@jianti/ui";
 
-import { QueryErrorBar } from "../billing/billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { exactNumber, money } from "../billing/format";
 
 const ROLE_LABELS: Readonly<Record<string, string>> = { teacher: "教师", school_admin: "学校管理员" };

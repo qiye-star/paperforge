@@ -7,7 +7,6 @@
 .audit-date input:focus, .audit-actor input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ring); outline: none; }
 .audit-actor input[aria-invalid="true"] { border-color: var(--notice-line); }
 .audit-hint { color: var(--text-3); font-size: 12px; }
-.audit-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--notice-line); border-radius: var(--radius); background: var(--notice-soft); color: var(--text); font-size: 13px; }
 .audit-target { display: grid; gap: 2px; color: var(--text); font-size: 13px; }
 .audit-target small { color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
 .audit-detail summary { cursor: pointer; color: var(--primary); font-size: 13px; }

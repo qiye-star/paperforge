@@ -12,7 +12,7 @@ import {
 } from "@jianti/api-client";
 import { DataTable, type DataTableColumn } from "@jianti/ui";
 
-import { QueryErrorBar } from "../billing/billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { distributionData, distributionIsEmpty, NO_DATA_TEXT, rateText } from "./reportsModel";
 
 function RateBar({ rate, label }: { rate: number | null; label: string }) {

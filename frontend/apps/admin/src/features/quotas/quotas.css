@@ -2,7 +2,6 @@
 .quotas-page > * + * { margin-top: 16px; }
 .quota-section { padding: 16px 18px; }
 .quota-toolbar { display: flex; margin-bottom: 12px; }
-.quota-toolbar .input { max-width: 280px; }
 
 .quota-explain { display: flex; align-items: flex-start; gap: 8px; margin: 16px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-2); color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .quota-explain svg { flex: none; margin-top: 2px; color: var(--text-3); }

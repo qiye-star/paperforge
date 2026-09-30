@@ -3,12 +3,9 @@
    卡片、编辑器、价格框沿用 @jianti/ui 的 .model-* / .price-* / .security-note。
    ============================================================ */
 
-.model-pool-page { max-width: 1380px; padding-top: 29px; }
-.pool-notice { margin: -9px 0 18px; }
-.pool-section { margin-top: 24px; }
+.pool-notice { margin: 0 0 16px; }
+.pool-section { margin-top: 16px; }
 .pool-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.pool-list-error { display: grid; justify-items: center; gap: 8px; }
-.pool-list-error p { margin: 0; }
 
 /* ---- 卡片 ---- */
 .pool-card.disabled { background: var(--surface-2); }

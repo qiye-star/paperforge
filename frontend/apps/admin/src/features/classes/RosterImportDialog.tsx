@@ -19,7 +19,7 @@ import {
   type RosterImportResult,
   type RosterRowError,
 } from "@jianti/api-client";
-import { Dialog } from "@jianti/ui";
+import { DataTable, Dialog, OneTimeSecretPanel, useOneTimeSecretGuard, type DataTableColumn } from "@jianti/ui";
 
 import { ACCOUNT_UNAVAILABLE_MESSAGE, describeRosterError } from "./classErrors";
 import {
@@ -30,7 +30,7 @@ import {
   rosterFieldLabel,
   summarizeRosterErrors,
 } from "./classesModel";
-import { downloadCsv, initialPasswordsCsv, rosterTemplateCsv, safeFileName } from "./csvFiles";
+import { downloadCsv, initialPasswordsCsv, initialPasswordsText, rosterTemplateCsv, safeFileName } from "./csvFiles";
 
 export interface RosterImportDialogProps {
   open: boolean;
@@ -42,6 +42,21 @@ export interface RosterImportDialogProps {
 /** 预览表最多展示的行数（与服务端 `rows` 上限一致，多出的只计数）。 */
 const PREVIEW_ROWS = 50;
 
+const ERROR_COLUMNS: ReadonlyArray<DataTableColumn<RosterRowError>> = [
+  {
+    key: "line",
+    header: "行号",
+    nowrap: true,
+    render: (error) => (
+      <span className="roster-no" data-error-line={error.line}>
+        {error.line > 0 ? error.line : "—"}
+      </span>
+    ),
+  },
+  { key: "field", header: "字段", nowrap: true, render: (error) => rosterFieldLabel(error.field) },
+  { key: "message", header: "问题", render: (error) => error.message },
+];
+
 export function RosterErrorTable({ errors }: { errors: readonly RosterRowError[] }) {
   const { total, rows } = summarizeRosterErrors(errors);
   return (
@@ -49,26 +64,15 @@ export function RosterErrorTable({ errors }: { errors: readonly RosterRowError[]
       <p className="roster-errors-summary" role="alert">
         共 {total} 处错误{rows > 0 ? `，涉及 ${rows} 行` : ""}。文件里有错误时不能导入，请修改后重新选择文件。
       </p>
-      <div className="roster-scroll roster-errors-scroll">
-        <table className="roster-table">
-          <thead>
-            <tr>
-              <th scope="col">行号</th>
-              <th scope="col">字段</th>
-              <th scope="col">问题</th>
-            </tr>
-          </thead>
-          <tbody>
-            {errors.map((error, index) => (
-              <tr key={`${error.line}-${error.field}-${error.code}-${index}`} data-error-line={error.line}>
-                <td className="roster-no">{error.line > 0 ? error.line : "—"}</td>
-                <td>{rosterFieldLabel(error.field)}</td>
-                <td>{error.message}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        label="名册文件错误"
+        columns={ERROR_COLUMNS}
+        rows={errors}
+        rowKey={(error, index) => `${error.line}-${error.field}-${error.code}-${index}`}
+        stickyHeader
+        maxHeight="280px"
+        minWidth="420px"
+      />
     </div>
   );
 }
@@ -126,6 +130,8 @@ export function RosterImportDialog({ open, classId, className, onClose }: Roster
     resetAll();
     onClose();
   }
+  // 显示密码期间：屏蔽 Esc / 点遮罩 / 右上角关闭，只能点面板里的「我已保存，关闭」；刷新页面时浏览器会先确认。
+  const guard = useOneTimeSecretGuard(showingPasswords, close);
 
   async function runPreview(target: File, targetMode: RosterImportMode, keepImportError = false) {
     const mine = ++seq.current;
@@ -202,9 +208,10 @@ export function RosterImportDialog({ open, classId, className, onClose }: Roster
 
   let footer;
   if (result) {
-    footer = (
+    // 有密码时由面板自带的「我已保存，关闭」收尾，不再另放一个关闭键。
+    footer = showingPasswords ? null : (
       <button type="button" className="btn btn-primary" data-roster-done onClick={close}>
-        {showingPasswords ? "我已保存" : "完成"}
+        完成
       </button>
     );
   } else {
@@ -225,17 +232,16 @@ export function RosterImportDialog({ open, classId, className, onClose }: Roster
   return (
     <Dialog
       open={open}
-      onClose={close}
       title="导入名册"
       description={`导入到「${className}」。CSV 表头认「学号 / 姓名 / 座号」（也认 studentNo、name、seat 等写法），一次最多 2000 行。`}
       size="lg"
       className="roster-import-dialog"
-      dismissible={!busy && !showingPasswords}
-      hideClose={showingPasswords}
+      {...guard}
+      dismissible={guard.dismissible && !busy}
       footer={footer}
     >
       {result ? (
-        <ImportResult result={result} className={className} />
+        <ImportResult result={result} className={className} onAcknowledge={close} />
       ) : (
         <div className="roster-import">
           <div className="roster-import-pick">
@@ -337,6 +343,16 @@ function Count({ label, value, tone }: { label: string; value: number; tone?: "w
   );
 }
 
+type PreviewRow = RosterImportResult["rows"][number];
+
+const PREVIEW_COLUMNS: ReadonlyArray<DataTableColumn<PreviewRow>> = [
+  { key: "line", header: "行号", nowrap: true, render: (row) => <span className="roster-no">{row.line}</span> },
+  { key: "studentNo", header: "学号", nowrap: true, render: (row) => <span className="roster-no">{row.studentNo}</span> },
+  { key: "name", header: "姓名", render: (row) => row.name },
+  { key: "seat", header: "座号", nowrap: true, render: (row) => <span className="roster-seat">{row.seatNumber ?? "—"}</span> },
+  { key: "action", header: "导入后", nowrap: true, render: (row) => ROSTER_ACTION_LABEL[row.action] },
+];
+
 function PreviewBody({ preview, mode }: { preview: RosterImportResult; mode: RosterImportMode }) {
   const shown = preview.rows.slice(0, PREVIEW_ROWS);
   const total = preview.willCreate + preview.willUpdate + preview.unchanged;
@@ -352,35 +368,20 @@ function PreviewBody({ preview, mode }: { preview: RosterImportResult; mode: Ros
         {total > shown.length ? `共 ${total} 行，下表只列前 ${shown.length} 行。` : `共 ${total} 行。`}
         未发现错误，可以导入。
       </p>
-      <div className="roster-scroll roster-preview-scroll">
-        <table className="roster-table">
-          <thead>
-            <tr>
-              <th scope="col">行号</th>
-              <th scope="col">学号</th>
-              <th scope="col">姓名</th>
-              <th scope="col">座号</th>
-              <th scope="col">导入后</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((row) => (
-              <tr key={`${row.line}-${row.studentNo}`}>
-                <td className="roster-no">{row.line}</td>
-                <td className="roster-no">{row.studentNo}</td>
-                <td>{row.name}</td>
-                <td className="roster-seat">{row.seatNumber ?? "—"}</td>
-                <td>{ROSTER_ACTION_LABEL[row.action]}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        label="名册预览"
+        columns={PREVIEW_COLUMNS}
+        rows={shown}
+        rowKey={(row) => `${row.line}-${row.studentNo}`}
+        stickyHeader
+        maxHeight="280px"
+        minWidth="460px"
+      />
     </div>
   );
 }
 
-function ImportResult({ result, className }: { result: RosterImportResult; className: string }) {
+function ImportResult({ result, className, onAcknowledge }: { result: RosterImportResult; className: string; onAcknowledge: () => void }) {
   const hasAccounts = result.accounts.length > 0;
   return (
     <div className="roster-result" data-roster-result>
@@ -393,42 +394,24 @@ function ImportResult({ result, className }: { result: RosterImportResult; class
       </div>
 
       {hasAccounts ? (
-        <section className="roster-passwords" aria-label="初始密码">
-          <p className="roster-once-note" role="alert" data-roster-once-note>
-            仅显示一次，关闭后无法再次查看。请先下载初始密码清单，再点「我已保存」。
-          </p>
+        <section className="roster-passwords" aria-label="初始密码" data-roster-passwords>
           <div className="roster-passwords-actions">
             <button
               type="button"
-              className="btn btn-primary btn-small"
+              className="btn btn-small"
               data-roster-download-passwords
               onClick={() => downloadCsv(`初始密码-${safeFileName(className)}.csv`, initialPasswordsCsv(result.accounts))}
             >
               <Download size={14} aria-hidden="true" /> 下载初始密码
             </button>
+            <span className="muted">先下载清单再关闭；也可以复制下面的整份清单粘贴到表格里。</span>
           </div>
-          <div className="roster-scroll roster-passwords-scroll">
-            <table className="roster-table" data-roster-passwords>
-              <thead>
-                <tr>
-                  <th scope="col">学号</th>
-                  <th scope="col">姓名</th>
-                  <th scope="col">用户名</th>
-                  <th scope="col">初始密码</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.accounts.map((account) => (
-                  <tr key={account.studentNo}>
-                    <td className="roster-no">{account.studentNo}</td>
-                    <td>{account.name}</td>
-                    <td className="roster-mono">{account.username}</td>
-                    <td className="roster-mono">{account.initialPassword}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <OneTimeSecretPanel
+            className="roster-secret"
+            label={`已为 ${result.accounts.length} 名学生创建账号，初始密码清单（学号、姓名、用户名、初始密码）：`}
+            secret={initialPasswordsText(result.accounts)}
+            onAcknowledge={onAcknowledge}
+          />
         </section>
       ) : null}
 

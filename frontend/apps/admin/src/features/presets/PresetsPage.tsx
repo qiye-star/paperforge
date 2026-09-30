@@ -18,6 +18,7 @@ import { sharedTimeText } from "../bank/bankModel";
 import { PresetEditorSheet, type EditorTarget } from "./PresetEditorSheet";
 import { PresetStructurePreview } from "./PresetStructurePreview";
 import { STATUS_LABEL, describePresetError, groupByKey } from "./presetsModel";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import "./presets.css";
 
 type Pending = { kind: "publish" | "retire"; version: PlatformPresetVersion };
@@ -77,12 +78,7 @@ export default function PresetsPage() {
       ) : null}
 
       {query.isError ? (
-        <div className="form-error presets-error" role="alert">
-          <span>预设列表读取失败，请检查网络后重试。</span>
-          <button type="button" className="btn btn-small" onClick={() => void query.refetch()}>
-            重试
-          </button>
-        </div>
+        <QueryErrorBar error={query.error} what="预设列表" onRetry={() => void query.refetch()} />
       ) : query.isPending ? (
         <SkeletonRows rows={4} variant="question" label="正在读取预设…" />
       ) : groups.length === 0 ? (

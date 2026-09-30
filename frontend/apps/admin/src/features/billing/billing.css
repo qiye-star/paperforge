@@ -5,7 +5,6 @@
 .billing-section-head { margin-bottom: 14px; }
 .billing-section-head h2 { margin: 0 0 4px; font-family: inherit; font-size: 16px; }
 .billing-section-head p { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.55; }
-.billing-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
 .billing-model { display: grid; gap: 2px; }
 .billing-model small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-3); font-size: 12px; }

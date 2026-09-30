@@ -3,11 +3,13 @@
  * （任教教师、名册、导入名册、账号关联）。校管的 `GET /classes` 返回本校全部班级。
  */
 import { useMemo, useState } from "react";
-import { GraduationCap, Plus, Search } from "lucide-react";
+import { GraduationCap, Plus } from "lucide-react";
 
 import { useClasses, useCreateClass, type ClassSummary } from "@jianti/api-client";
 import { Checkbox, DataTable, PageHeader, Select, useToast, type DataTableColumn } from "@jianti/ui";
 
+import { QueryErrorBar } from "../../components/QueryErrorBar";
+import { SearchBox } from "../../components/SearchBox";
 import { ClassDetailSheet } from "./ClassDetailSheet";
 import { ClassFormDialog } from "./ClassFormDialog";
 import { describeClassError, describeLoadError } from "./classErrors";
@@ -69,7 +71,7 @@ export default function ClassesPage() {
   const filtered = filters.schoolYear || filters.grade || filters.q.trim();
 
   return (
-    <div className="classes-page">
+    <div className="page-shell classes-page">
       <PageHeader
         title="班级与学生"
         icon={<GraduationCap size={20} aria-hidden="true" />}
@@ -82,25 +84,19 @@ export default function ClassesPage() {
       />
 
       <div className="classes-filters" role="search">
-        <label className="roster-search">
-          <Search size={14} aria-hidden="true" />
-          <input
-            aria-label="搜索班级"
-            placeholder="搜索班级名称"
-            value={filters.q}
-            onChange={(event) => setFilters((current) => ({ ...current, q: event.target.value }))}
-          />
-        </label>
-        <Select variant="pill" label="学年" ariaLabel="学年" value={filters.schoolYear} options={yearOptions} neutralValue="" onChange={(schoolYear) => setFilters((current) => ({ ...current, schoolYear }))} />
-        <Select variant="pill" label="年级" ariaLabel="年级" value={filters.grade} options={gradeOptions} neutralValue="" onChange={(grade) => setFilters((current) => ({ ...current, grade }))} />
+        <SearchBox
+          ariaLabel="搜索班级"
+          placeholder="搜索班级名称"
+          value={filters.q}
+          onChange={(q) => setFilters((current) => ({ ...current, q }))}
+        />
+        <Select variant="sm" ariaLabel="学年" value={filters.schoolYear} options={yearOptions} neutralValue="" onChange={(schoolYear) => setFilters((current) => ({ ...current, schoolYear }))} />
+        <Select variant="sm" ariaLabel="年级" value={filters.grade} options={gradeOptions} neutralValue="" onChange={(grade) => setFilters((current) => ({ ...current, grade }))} />
         <Checkbox checked={includeArchived} onChange={setIncludeArchived} label="显示已归档" />
       </div>
 
       {query.isError ? (
-        <div className="card classes-status" role="alert">
-          <p>{describeLoadError(query.error)}</p>
-          <button type="button" className="btn btn-small" onClick={() => void query.refetch()}>重试</button>
-        </div>
+        <QueryErrorBar error={query.error} what="班级列表" message={describeLoadError(query.error)} onRetry={() => void query.refetch()} />
       ) : (
         <DataTable
           label="班级列表"

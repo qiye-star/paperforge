@@ -129,8 +129,8 @@ describe("预览", () => {
     const dialog = dialogByTitle("导入名册");
     const rows = dialog.querySelectorAll("[data-error-line]");
     expect(rows).toHaveLength(60);
-    expect(rows[0]!.textContent).toContain("第 2 行：学号不能为空");
-    expect(rows[59]!.textContent).toContain("第 61 行");
+    expect(rows[0]!.closest("tr")!.textContent).toContain("第 2 行：学号不能为空");
+    expect(rows[59]!.closest("tr")!.textContent).toContain("第 61 行");
     expect(dialog.textContent).toContain("共 60 处错误，涉及 60 行");
     expect(dialog.querySelector("[data-roster-confirm]")).toBeNull();
     expect(h.dry).toHaveBeenCalledWith(expect.objectContaining({ classId: "c1", mode: "roster" }));
@@ -202,8 +202,35 @@ describe("导入结果与一次性密码", () => {
     expect(h.imp).toHaveBeenCalledWith(expect.objectContaining({ mode: "account", classId: "c1" }));
     const dialog = dialogByTitle("导入名册");
     expect(dialog.querySelector("[data-roster-passwords]")!.textContent).toContain(PASSWORD);
-    expect(dialog.querySelector("[data-roster-once-note]")!.textContent).toContain("仅显示一次，关闭后无法再次查看");
+    expect(dialog.querySelector("[data-secret-note]")!.textContent).toContain("仅显示一次，关闭后无法再次查看");
     expect(dialog.querySelector("[data-roster-download-passwords]")).not.toBeNull();
+  });
+
+  it("密码由一次性密码面板展示：清单含每名学生的密码、有复制键，且不再另放「完成 / 关闭」按钮", async () => {
+    await importWithAccounts();
+    const dialog = dialogByTitle("导入名册");
+    const value = dialog.querySelector("[data-secret-value]")!.textContent!;
+    expect(value).toContain("学号	姓名	用户名	初始密码");
+    expect(value).toContain(`0901	张三	ab12cd34-0901	${PASSWORD}`);
+    expect(value).toContain("0902	李四	ab12cd34-0902	Qq7-otherPW");
+    expect(dialog.querySelector("[data-secret-copy]")).not.toBeNull();
+    expect(dialog.querySelector("[data-roster-done]")).toBeNull();
+    expect(dialog.querySelectorAll("[data-secret-ack]")).toHaveLength(1);
+  });
+
+  it("显示密码期间挂了离开页面确认；点「我已保存，关闭」后摘掉", async () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    try {
+      await importWithAccounts();
+      expect(add.mock.calls.some(([type]) => type === "beforeunload")).toBe(true);
+      await clickEl(dialogByTitle("导入名册").querySelector("[data-secret-ack]"));
+      await flushMotion();
+      expect(remove.mock.calls.some(([type]) => type === "beforeunload")).toBe(true);
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+    }
   });
 
   it("显示密码期间 Esc 与点遮罩都关不掉，没有右上角关闭，只能点「我已保存」", async () => {
@@ -219,7 +246,7 @@ describe("导入结果与一次性密码", () => {
     expect(closed).not.toHaveBeenCalled();
     expect(dialogByTitle("导入名册").querySelector("[aria-label=\"关闭\"]")).toBeNull();
 
-    await clickEl(dialogByTitle("导入名册").querySelector("[data-roster-done]"));
+    await clickEl(dialogByTitle("导入名册").querySelector("[data-secret-ack]"));
     await flushMotion();
     expect(closed).toHaveBeenCalledTimes(1);
     expect(queryDialog("导入名册")).toBeNull();
@@ -227,7 +254,7 @@ describe("导入结果与一次性密码", () => {
 
   it("关闭后清空：再次打开看不到结果，页面里也找不到密码，mutation 被 reset", async () => {
     await importWithAccounts();
-    await clickEl(dialogByTitle("导入名册").querySelector("[data-roster-done]"));
+    await clickEl(dialogByTitle("导入名册").querySelector("[data-secret-ack]"));
     await flushMotion();
     expect(document.body.textContent).not.toContain(PASSWORD);
     expect(h.reset).toHaveBeenCalled();

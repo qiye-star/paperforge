@@ -14,7 +14,7 @@ import {
 import { DataTable, Pager, SkeletonRows, type DataTableColumn } from "@jianti/ui";
 
 import { BillingMetrics, type BillingMetric } from "../billing/BillingMetrics";
-import { QueryErrorBar } from "../billing/billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { beijingDateTimeLabel } from "../billing/format";
 import { DistributionChart } from "./DistributionChart";
 import { NO_DATA_TEXT, rateText } from "./reportsModel";

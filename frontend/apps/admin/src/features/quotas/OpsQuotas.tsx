@@ -4,7 +4,8 @@ import { Gauge, Info, Pencil, Plus, Trash2 } from "lucide-react";
 import { useDeleteTenantQuota, usePlatformQuotas, type PlatformQuota } from "@jianti/api-client";
 import { DataTable, PageHeader, Pager, StatusMark, useConfirm, useToast, type DataTableColumn } from "@jianti/ui";
 
-import { QueryErrorBar } from "../billing/billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
+import { SearchBox } from "../../components/SearchBox";
 import { beijingDateTimeLabel } from "../billing/format";
 import { QuotaMeter } from "./QuotaMeter";
 import { QuotaSheet, type QuotaSheetTarget } from "./QuotaSheet";
@@ -188,14 +189,7 @@ export function OpsQuotas() {
 
       <section className="card quota-section" aria-label="租户配额列表">
         <div className="quota-toolbar">
-          <input
-            className="input"
-            type="search"
-            aria-label="搜索租户"
-            placeholder="搜索租户名称"
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-          />
+          <SearchBox ariaLabel="搜索租户" placeholder="搜索租户名称" value={searchText} onChange={setSearchText} />
         </div>
         {quotas.isError ? (
           <QueryErrorBar error={quotas.error} what="租户配额" onRetry={() => void quotas.refetch()} />

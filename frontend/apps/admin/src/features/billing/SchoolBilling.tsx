@@ -6,7 +6,7 @@ import { qk, useUsageRecords, useUsageSummary, type UsageProfileSummary, type Us
 import { DataTable, PageHeader, Pager, type DataTableColumn } from "@jianti/ui";
 
 import { BillingMetrics, type BillingMetric } from "./BillingMetrics";
-import { QueryErrorBar } from "./billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { DELETED_MODEL_LABEL, modelLabel } from "./billingRows";
 import { CostCell } from "./CostCell";
 import { beijingMonth, compactNumber, exactNumber, monthLabel, money, purposeLabel, recordTime } from "./format";

@@ -7,9 +7,9 @@
  * 卡片与编辑器复用运营模型池那套（`PlatformProfileCard` / `TenantProfileEditor`），差别只在文案与请求端口。
  */
 import { useCallback, useMemo, useState } from "react";
-import { LoaderCircle, Plus, KeyRound } from "lucide-react";
+import { Plus, KeyRound } from "lucide-react";
 
-import { ConfirmDialog, EmptyState, PageHeader, Sheet, useConfirm, useToast } from "@jianti/ui";
+import { ConfirmDialog, EmptyState, PageHeader, Sheet, SkeletonRows, useConfirm, useToast } from "@jianti/ui";
 import {
   useDeleteModelProfile,
   useModelPresets,
@@ -21,6 +21,7 @@ import {
   type ModelProfile,
 } from "@jianti/api-client";
 
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { describeApiError, describedErrorText } from "./platformErrors";
 import { PlatformProfileCard, type CardAction, type CardFeedback } from "./PlatformProfileCard";
 import { TenantProfileEditor } from "./PlatformProfileEditor";
@@ -216,18 +217,9 @@ export default function ByokPage() {
       )}
 
       <section className="pool-section" aria-label="学校模型配置列表">
-        {profilesQuery.isLoading && (
-          <div className="usage-empty">
-            <LoaderCircle className="spin" size={14} /> 正在读取模型配置…
-          </div>
-        )}
+        {profilesQuery.isLoading && <SkeletonRows rows={3} variant="doc" label="正在读取模型配置…" />}
         {profilesQuery.isError && (
-          <div className="usage-empty pool-list-error">
-            <p>模型配置读取失败。</p>
-            <button className="btn btn-small" type="button" onClick={() => void profilesQuery.refetch()}>
-              重试
-            </button>
-          </div>
+          <QueryErrorBar error={profilesQuery.error} what="模型配置" message="模型配置读取失败。" onRetry={() => void profilesQuery.refetch()} />
         )}
         {loaded && profiles.length === 0 && (
           <EmptyState

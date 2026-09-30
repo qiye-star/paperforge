@@ -77,3 +77,10 @@ export function downloadCsv(fileName: string, text: string): void {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), CSV_URL_REVOKE_DELAY_MS);
 }
+
+/** 初始密码清单的纯文本形式（制表符分隔，可直接粘进表格；用于一次性密码面板的显示与复制）。 */
+export function initialPasswordsText(accounts: readonly RosterAccount[]): string {
+  return [PASSWORD_CSV_HEADER, ...accounts.map((a) => [a.studentNo, a.name, a.username, a.initialPassword])]
+    .map((row) => row.join("\t"))
+    .join("\n");
+}

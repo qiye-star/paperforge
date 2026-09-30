@@ -3,11 +3,11 @@ import { ChartColumn, CircleDollarSign, Coins, FileText, RefreshCw } from "lucid
 import { useQueryClient } from "@tanstack/react-query";
 
 import { qk, usePlatformUsage } from "@jianti/api-client";
-import { DataTable, PageHeader, type DataTableColumn } from "@jianti/ui";
+import { DataTable, PageHeader, SkeletonRows, type DataTableColumn } from "@jianti/ui";
 
 import { BillingChart } from "./BillingChart";
 import { BillingMetrics, type BillingMetric } from "./BillingMetrics";
-import { QueryErrorBar } from "./billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { buildBillingRows, SCOPE_LABELS, sumCost, tenantCostBars, type BillingRow } from "./billingRows";
 import { CostCell } from "./CostCell";
 import { beijingMonth, compactNumber, exactNumber, monthLabel, money } from "./format";
@@ -112,7 +112,7 @@ export function OpsBilling() {
               <h2 id="billing-chart-heading">各租户估算费用</h2>
               <p>{monthLabel(month)}，按租户合计（含自带 Key 的调用）。</p>
             </div>
-            {usage.isPending ? <p className="muted">正在读取用量…</p> : <BillingChart bars={bars} month={month} />}
+            {usage.isPending ? <SkeletonRows rows={3} variant="question" label="正在读取用量…" /> : <BillingChart bars={bars} month={month} />}
           </section>
           <section className="card billing-section" aria-labelledby="billing-table-heading">
             <div className="billing-section-head">

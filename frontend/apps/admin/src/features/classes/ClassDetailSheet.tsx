@@ -4,7 +4,7 @@
  * 已归档的班级只读：名册 / 任教都不改，只留「编辑」以外的「恢复为在教」。
  */
 import { useMemo, useState } from "react";
-import { FileUp, Search } from "lucide-react";
+import { FileUp } from "lucide-react";
 
 import {
   useAddClassStudent,
@@ -18,8 +18,10 @@ import {
   type ClassStudent,
   type ClassSummary,
 } from "@jianti/api-client";
-import { EmptyState, Select, Sheet, SkeletonRows, useConfirm, useToast } from "@jianti/ui";
+import { DataTable, EmptyState, Select, Sheet, SkeletonRows, useConfirm, useToast, type DataTableColumn } from "@jianti/ui";
 
+import { QueryErrorBar } from "../../components/QueryErrorBar";
+import { SearchBox } from "../../components/SearchBox";
 import { ClassFormDialog } from "./ClassFormDialog";
 import { ClassTeachersDialog } from "./ClassTeachersDialog";
 import {
@@ -218,6 +220,71 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
     );
   }
 
+  const rosterColumns: ReadonlyArray<DataTableColumn<ClassStudent>> = [
+    {
+      key: "studentNo",
+      header: "学号",
+      nowrap: true,
+      render: (student) => (
+        <span className="roster-no" data-student-id={student.id}>
+          {student.studentNo}
+        </span>
+      ),
+    },
+    { key: "name", header: "姓名", render: (student) => <span className="roster-name" title={student.name}>{student.name}</span> },
+    { key: "seat", header: "座号", nowrap: true, render: (student) => <span className="roster-seat">{student.seatNumber ?? "—"}</span> },
+    {
+      key: "account",
+      header: "账号",
+      render: (student) =>
+        student.account ? (
+          <span className="account-state linked" data-account-state="linked" title={student.account.displayName}>
+            {student.account.displayName}
+          </span>
+        ) : (
+          <span className="account-state" data-account-state="unlinked">未关联</span>
+        ),
+    },
+    ...(readOnly
+      ? []
+      : [
+          {
+            key: "ops",
+            header: "操作",
+            align: "end",
+            nowrap: true,
+            render: (student: ClassStudent) => {
+              const busy = busyStudentId === student.id;
+              return (
+                <div className="roster-ops-inner">
+                  {student.account ? (
+                    <button type="button" className="roster-link" disabled={busy} onClick={() => void unlink(student)} data-unlink-account>
+                      解除关联
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="roster-link"
+                      disabled={busy}
+                      data-link-account
+                      onClick={() => {
+                        setLinkError(null);
+                        setLinkTarget(student);
+                      }}
+                    >
+                      关联账号
+                    </button>
+                  )}
+                  <button type="button" className="roster-link" disabled={busy} onClick={() => void remove(student)} data-remove-student>
+                    移出班级
+                  </button>
+                </div>
+              );
+            },
+          } satisfies DataTableColumn<ClassStudent>,
+        ]),
+  ];
+
   const headName = teaching.headTeacherId ? nameOf(teaching.headTeacherId) : null;
 
   return (
@@ -256,9 +323,9 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
           </button>
         </header>
         {membersQuery.isPending ? (
-          <p className="muted">正在加载…</p>
+          <SkeletonRows rows={2} variant="doc" label="正在加载任教教师…" />
         ) : membersQuery.isError ? (
-          <p className="field-error" role="alert">{describeLoadError(membersQuery.error)}</p>
+          <QueryErrorBar error={membersQuery.error} what="任教教师" message={describeLoadError(membersQuery.error)} onRetry={() => void membersQuery.refetch()} />
         ) : (
           <dl className="class-teachers-list">
             <div>
@@ -307,10 +374,7 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
         </header>
 
         <div className="roster-toolbar">
-          <label className="roster-search">
-            <Search size={14} aria-hidden="true" />
-            <input aria-label="搜索学生" placeholder="搜索姓名或学号" value={query} onChange={(event) => setQuery(event.target.value)} />
-          </label>
+          <SearchBox ariaLabel="搜索学生" placeholder="搜索姓名或学号" value={query} onChange={setQuery} />
           <Select<AccountFilter>
             variant="pill"
             label="账号"
@@ -328,10 +392,7 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
         {detailQuery.isPending ? (
           <SkeletonRows rows={6} variant="doc" label="正在加载名册…" />
         ) : detailQuery.isError ? (
-          <div className="roster-status" role="alert">
-            <p>{describeLoadError(detailQuery.error)}</p>
-            <button type="button" className="btn btn-small" onClick={() => void detailQuery.refetch()}>重试</button>
-          </div>
+          <QueryErrorBar error={detailQuery.error} what="名册" message={describeLoadError(detailQuery.error)} onRetry={() => void detailQuery.refetch()} />
         ) : students.length === 0 ? (
           <EmptyState
             className="roster-empty"
@@ -341,67 +402,7 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
         ) : visible.length === 0 ? (
           <EmptyState className="roster-empty" title="没有符合条件的学生" description="换个关键词，或把账号状态改回「全部」。" />
         ) : (
-          <div className="roster-scroll">
-            <table className="roster-table">
-              <thead>
-                <tr>
-                  <th scope="col">学号</th>
-                  <th scope="col">姓名</th>
-                  <th scope="col">座号</th>
-                  <th scope="col">账号</th>
-                  {readOnly ? null : <th scope="col" className="roster-ops-head">操作</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((student) => {
-                  const busy = busyStudentId === student.id;
-                  return (
-                    <tr key={student.id} data-student-id={student.id}>
-                      <td className="roster-no">{student.studentNo}</td>
-                      <td className="roster-name" title={student.name}>{student.name}</td>
-                      <td className="roster-seat">{student.seatNumber ?? "—"}</td>
-                      <td>
-                        {student.account ? (
-                          <span className="account-state linked" data-account-state="linked" title={student.account.displayName}>
-                            {student.account.displayName}
-                          </span>
-                        ) : (
-                          <span className="account-state" data-account-state="unlinked">未关联</span>
-                        )}
-                      </td>
-                      {readOnly ? null : (
-                        <td className="roster-ops">
-                          <div className="roster-ops-inner">
-                            {student.account ? (
-                              <button type="button" className="roster-link" disabled={busy} onClick={() => void unlink(student)} data-unlink-account>
-                                解除关联
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="roster-link"
-                                disabled={busy}
-                                data-link-account
-                                onClick={() => {
-                                  setLinkError(null);
-                                  setLinkTarget(student);
-                                }}
-                              >
-                                关联账号
-                              </button>
-                            )}
-                            <button type="button" className="roster-link" disabled={busy} onClick={() => void remove(student)} data-remove-student>
-                              移出班级
-                            </button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable label="学生名册" columns={rosterColumns} rows={visible} rowKey={(student) => student.id} minWidth="520px" />
         )}
       </section>
 

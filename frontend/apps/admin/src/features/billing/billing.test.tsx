@@ -209,8 +209,8 @@ describe("BillingPage", () => {
       error: new ApiError("not_found", 404, "找不到", {}),
     });
     await render();
-    expect(document.querySelector(".billing-error")?.textContent).toContain("没有查看平台用量的权限");
-    expect(document.querySelector(".billing-error button")).toBeNull();
+    expect(document.querySelector(".admin-query-error")?.textContent).toContain("没有查看平台用量的权限");
+    expect(document.querySelector(".admin-query-error button")).toBeNull();
   });
 });
 

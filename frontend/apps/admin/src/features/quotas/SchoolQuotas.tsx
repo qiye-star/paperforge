@@ -1,9 +1,9 @@
 import { Gauge, TriangleAlert } from "lucide-react";
 
 import { useQuotaStatus, type QuotaPeriodStatus } from "@jianti/api-client";
-import { EmptyState, PageHeader } from "@jianti/ui";
+import { EmptyState, PageHeader, SkeletonRows } from "@jianti/ui";
 
-import { QueryErrorBar } from "../billing/billingQueryError";
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { beijingDateTimeLabel } from "../billing/format";
 import { QuotaMeter } from "./QuotaMeter";
 import { metricBreach, ON_EXCEED_LABELS, PERIOD_LABELS, QUOTA_METRICS, quotaLevel } from "./quotaLogic";
@@ -60,7 +60,7 @@ export function SchoolQuotas() {
       {query.isError ? (
         <QueryErrorBar error={query.error} what="本校额度" onRetry={() => void query.refetch()} />
       ) : query.isPending ? (
-        <p className="muted">正在读取额度…</p>
+        <SkeletonRows rows={3} variant="question" label="正在读取额度…" />
       ) : quotas.length === 0 ? (
         <section className="card quota-section">
           <EmptyState title="本校没有额度限制" description="平台没有为本校设置模型额度；使用自己配置的模型也不占额度。" />

@@ -204,7 +204,7 @@ export default function HealthPage() {
   const retry = () => void query.refetch();
 
   return (
-    <div className="health-page">
+    <div className="page-shell health-page">
       <PageHeader
         title="系统健康"
         icon={<Activity />}

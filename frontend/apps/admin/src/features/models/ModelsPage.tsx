@@ -5,9 +5,9 @@
  * 只有平台运营会话能进这个页（`nav.ts`），后端逐端点校验；`ByokPage`（校级自带 Key）是另一个页面。
  */
 import { useCallback, useMemo, useState } from "react";
-import { LoaderCircle, Plus, SlidersHorizontal } from "lucide-react";
+import { Plus, SlidersHorizontal } from "lucide-react";
 
-import { ConfirmDialog, EmptyState, PageHeader, Sheet, useConfirm, useToast } from "@jianti/ui";
+import { ConfirmDialog, EmptyState, PageHeader, Sheet, SkeletonRows, useConfirm, useToast } from "@jianti/ui";
 import {
   repricePlatformModelProfile,
   useDeletePlatformModelProfile,
@@ -20,6 +20,7 @@ import {
   type ModelProfile,
 } from "@jianti/api-client";
 
+import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { describeApiError, describedErrorText } from "./platformErrors";
 import { PlatformProfileCard, type CardAction, type CardFeedback } from "./PlatformProfileCard";
 import { PlatformProfileEditor } from "./PlatformProfileEditor";
@@ -192,18 +193,9 @@ export default function ModelsPage() {
         ))}
 
       <section className="pool-section" aria-label="平台模型配置列表">
-        {profilesQuery.isLoading && (
-          <div className="usage-empty">
-            <LoaderCircle className="spin" size={14} /> 正在读取模型池…
-          </div>
-        )}
+        {profilesQuery.isLoading && <SkeletonRows rows={3} variant="doc" label="正在读取模型池…" />}
         {profilesQuery.isError && (
-          <div className="usage-empty pool-list-error">
-            <p>模型池读取失败。</p>
-            <button className="btn btn-small" type="button" onClick={() => void profilesQuery.refetch()}>
-              重试
-            </button>
-          </div>
+          <QueryErrorBar error={profilesQuery.error} what="模型池" message="模型池读取失败。" onRetry={() => void profilesQuery.refetch()} />
         )}
         {loaded && profiles.length === 0 && (
           <EmptyState
