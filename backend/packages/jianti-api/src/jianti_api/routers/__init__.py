@@ -93,6 +93,7 @@ from jianti_api.routers import (
     platform_billing,
     platform_health,
     platform_models_extra,
+    platform_tag_catalog,
     platform_tenants,
     platform_users,
     question_folders,
@@ -104,6 +105,7 @@ from jianti_api.routers import (
     school_members,
     school_bank,
     school_reports,
+    school_tag_catalog,
     student,
     student_learning,
     submissions,
@@ -184,6 +186,9 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     school_bank.router,
     # 14 阶段 Task C4：学校报表（``/school/assignments``、``/school/reports/*``，学校管理员专用）。
     school_reports.router,
+    # 14 阶段 D2：标签目录（运营 /platform/tag-catalog、校管 /school/tag-catalog）。
+    platform_tag_catalog.router,
+    school_tag_catalog.router,
 )
 
 __all__ = [
@@ -207,6 +212,7 @@ __all__ = [
     "platform_billing",
     "platform_health",
     "platform_models_extra",
+    "platform_tag_catalog",
     "platform_tenants",
     "question_folders",
     "question_visibility",
@@ -217,6 +223,7 @@ __all__ = [
     "school_members",
     "school_bank",
     "school_reports",
+    "school_tag_catalog",
     "student",
     "student_learning",
     "submissions",

@@ -36,6 +36,7 @@ from jianti_adapters.db.models.bank import (
     QuestionRegion,
     QuestionTag,
     Tag,
+    TagCatalog,
 )
 from jianti_adapters.db.models.billing import TenantSettings
 from jianti_adapters.db.models.ingestion import (
@@ -52,6 +53,7 @@ from jianti_adapters.queue.circuit import reset_extraction_failure_streak
 from jianti_adapters.queue.progress import progress_percent
 from jianti_core.config import settings
 from jianti_core.time import now
+from jianti_core.types import PLATFORM_TENANT_ID
 from jianti_domains.enums import (
     AnswerSource,
     ContentKind,
@@ -222,12 +224,21 @@ class SqlExtractionRepository:
             # 换算函数不在本任务范围内），这里退而求其次：整个租户的标签目录全量放行，
             # 比返回空集合（=完全不打标签）更接近"能用"，代价是不按学科/学段精确过滤——
             # 见任务报告 concerns 一节。
+            # 阶段 14 D2：平台租户 ∪ 本租户的目录行，已停用的不放行。
             tag_rows = (
-                await session.execute(
-                    text("SELECT DISTINCT name FROM tag_catalog WHERE tenant_id = :tenant_id"),
-                    {"tenant_id": str(self._tenant_id)},
+                (
+                    await session.execute(
+                        select(TagCatalog.name)
+                        .where(
+                            TagCatalog.tenant_id.in_([self._tenant_id, PLATFORM_TENANT_ID]),
+                            TagCatalog.retired_at.is_(None),
+                        )
+                        .distinct()
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
         pages = tuple(
             SourcePage(

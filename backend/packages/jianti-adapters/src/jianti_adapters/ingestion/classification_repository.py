@@ -23,7 +23,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.db.models.bank import Question, QuestionTag, QuestionTagSuggestion, Tag, TagCatalog
+from jianti_adapters.admin.tag_catalog import load_catalog_vocabulary
+from jianti_adapters.db.models.bank import Question, QuestionTag, QuestionTagSuggestion, Tag
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_adapters.db.session import session_scope
 from jianti_adapters.queue import lease
@@ -36,7 +37,7 @@ from jianti_domains.ingestion.classification import (
     SectionInput,
     TagAssignment,
 )
-from jianti_domains.taxonomy import stage_from_grade
+from jianti_domains.taxonomy import SUBJECTS, preset_tags, stage_from_grade
 
 
 def _option_text(option: Any) -> str:
@@ -108,17 +109,19 @@ class SqlClassificationRepository:
             )
             locked = await self._locked_question_ids(session, [question.id for question in questions])
             stage = stage_from_grade(document.grade)
-            catalog_rows = (
-                await session.execute(
-                    select(TagCatalog.subject, TagCatalog.name)
-                    .where(TagCatalog.tenant_id == self._tenant_id, TagCatalog.stage == stage)
-                    .order_by(TagCatalog.subject, TagCatalog.name)
-                )
-            ).all()
+            catalog = await load_catalog_vocabulary(session, tenant_id=self._tenant_id, stage=stage)
 
-        custom: dict[str, list[str]] = {}
-        for subject, name in catalog_rows:
-            custom.setdefault(subject, []).append(name)
+        # 目录追加 = 平台租户 ∪ 本租户在用行，去掉本来就在代码预置里的名字（词表本身再保序去重）；
+        # 已停用的名字单独带下去，从词表里剔除（阶段 14 D2）。
+        custom: dict[str, tuple[str, ...]] = {}
+        retired: dict[str, tuple[str, ...]] = {}
+        for subject, vocabulary in catalog.items():
+            presets = set(preset_tags(subject, stage)) if subject in SUBJECTS else set()
+            extras = tuple(name for name in vocabulary.active if name not in presets)
+            if extras:
+                custom[subject] = extras
+            if vocabulary.retired:
+                retired[subject] = vocabulary.retired
         ordered = sorted(
             questions, key=lambda q: (q.section_id, int(q.number) if q.number.isdigit() else 10**6, q.number)
         )
@@ -146,7 +149,8 @@ class SqlClassificationRepository:
                 )
                 for question in ordered
             ),
-            custom_vocabulary={subject: tuple(names) for subject, names in custom.items()},
+            custom_vocabulary=custom,
+            retired_vocabulary=retired,
         )
 
     async def _tag_ids(self, session: AsyncSession, names: set[str]) -> dict[str, UUID]:

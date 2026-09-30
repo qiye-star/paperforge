@@ -929,3 +929,25 @@ class QuestionNotInBankError(ValidationError):
     """共享到校本库的题必须是已入库（已通过、所属文档已完成审核）的题，``extra.questionIds`` 列出不合格的。"""
     code = "question_not_in_bank"
     default_message = "只有已入库的题目才能共享到校本库"
+
+
+# ── 阶段 14 D2：标签目录 ───────────────────────────────────────────────
+class TagInUseError(ConflictError):
+    """标签已被题目引用：不能改名、不能删除（只能停用）。"""
+
+    code = "tag_in_use"
+    default_message = "该标签已被题目使用，只能停用，不能改名或删除"
+
+
+class TagNameTakenError(ConflictError):
+    """同一学科学段下标签名重复（含与平台标签重名）。"""
+
+    code = "tag_name_taken"
+    default_message = "该学科学段下已有同名标签"
+
+
+class TagParentInvalidError(ValidationError):
+    """上级标签不合法：形成环，或与本标签不在同一学科学段。"""
+
+    code = "tag_parent_invalid"
+    default_message = "上级标签不合法"

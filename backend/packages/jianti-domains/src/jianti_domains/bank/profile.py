@@ -54,14 +54,20 @@ def validate_teacher_profile(region: str, textbook: str, grades: Sequence[str]) 
 
 
 def allowed_variation_tags(
-    subject: str, stage: EducationStage, profile: TeacherProfile, custom: Iterable[str]
+    subject: str,
+    stage: EducationStage,
+    profile: TeacherProfile,
+    custom: Iterable[str],
+    retired: Iterable[str] = (),
 ) -> tuple[str, ...]:
     """变式生成时命题模型可选的标签：情境预置标签（``contextual_preset_tags``，含地区/教材标签）在前，
     再接本租户 ``tag_catalog`` 里该学科学段的自定义标签，保序去重（旧 ``getTagCatalog``：自定义里与预置
     重名的不再重复）。``custom`` 的顺序由调用方决定（旧实现 ``ORDER BY name``，按码点排好再传进来）。
+    ``retired``（阶段 14 D2）：被运营/校管停用的标签名，从结果里去掉（题上已有的标签不受影响）。
     """
     presets = contextual_preset_tags(subject, stage, profile.region, profile.textbook)
-    return tuple(dict.fromkeys([*presets, *custom]))
+    hidden = set(retired)
+    return tuple(name for name in dict.fromkeys([*presets, *custom]) if name not in hidden)
 
 
 __all__ = ["DEFAULT_PROFILE", "TeacherProfile", "allowed_variation_tags", "validate_teacher_profile"]

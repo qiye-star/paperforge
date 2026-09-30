@@ -89,6 +89,8 @@ class ClassificationInput:
     questions: tuple[QuestionInput, ...]
     #: 学科 → 本租户在 ``tag_catalog`` 里自定义追加的标签名（系统预置之外的部分）。
     custom_vocabulary: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    #: 学科 → 目录里已停用（且没有同名在用行）的标签名，从词表中剔除（阶段 14 D2）。
+    retired_vocabulary: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,10 +198,16 @@ def decide_section_subject(candidate: str | None, model_subject: str | None) -> 
     return model_subject, True
 
 
-def vocabulary_for(subject: str, stage: EducationStage, custom: Sequence[str] = ()) -> tuple[str, ...]:
-    """系统预置（``taxonomy.preset_tags``）∪ 租户自定义，保序去重。"""
+def vocabulary_for(
+    subject: str, stage: EducationStage, custom: Sequence[str] = (), retired: Sequence[str] = ()
+) -> tuple[str, ...]:
+    """系统预置（``taxonomy.preset_tags``）∪ 目录追加（平台 + 本租户），保序去重，再去掉已停用的名字。
+
+    ``retired``（阶段 14 D2）：``tag_catalog`` 里被停用的标签名；只影响词表，题上已有的标签不变。
+    """
     extra = [name.strip() for name in custom if name.strip()]
-    return tuple(dict.fromkeys([*preset_tags(subject, stage), *extra]))
+    hidden = {name.strip() for name in retired}
+    return tuple(name for name in dict.fromkeys([*preset_tags(subject, stage), *extra]) if name not in hidden)
 
 
 def build_tag_prompt(
@@ -345,7 +353,12 @@ async def classify_document(
         subject = subject_by_section.get(section.id)
         if subject is None:
             continue
-        vocabulary = vocabulary_for(subject, stage, data.custom_vocabulary.get(subject, ()))
+        vocabulary = vocabulary_for(
+            subject,
+            stage,
+            data.custom_vocabulary.get(subject, ()),
+            data.retired_vocabulary.get(subject, ()),
+        )
         pending = [q for q in questions if q.section_id == section.id and not q.locked]
         for start in range(0, len(pending), BATCH_SIZE):
             chunk = pending[start : start + BATCH_SIZE]
