@@ -34,7 +34,7 @@ def _rgb_bytes(width: int, height: int, color: tuple[int, int, int] = (200, 30, 
 
 # ── percent_box_to_pixels：像素框夹逼与旧 sharp 实现对齐 ────────────
 #
-# 参照 app/api/extract/route.ts:54-57（旧系统唯一的裁剪像素算术）：
+# 参照旧系统（tag legacy-nextjs-final）app/api/extract/route.ts:54-57（旧系统唯一的裁剪像素算术）：
 #   left   = min(W-1, max(0, floor(W * x/100)))
 #   top    = min(H-1, max(0, floor(H * y/100)))
 #   width  = max(1, min(W-left, round(W * width/100)))

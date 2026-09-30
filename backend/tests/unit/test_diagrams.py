@@ -1,6 +1,6 @@
 """``jianti_domains.bank.diagrams``：受限题图 DSL 的解析与 SVG 渲染（docs/rebuild/11，风险项之一）。
 
-黄金值（``svgs`` 段）由 tests/unit/golden/make_variation_golden.mjs 跑旧 JS 实现
+黄金值（``svgs`` 段）由 tag `legacy-nextjs-final` 里的 tests/unit/golden/make_variation_golden.mjs（脚本已随旧系统删除，JSON 为冻结夹具） 跑旧 JS 实现
 （lib/question-diagrams.ts:parseQuestionDiagram/renderQuestionDiagramSvg）产出，逐字节比对，不手算不手改。
 其余测试覆盖旧 tests/question-diagrams.test.mjs 未覆盖到的边界（数量上限、字段白名单、坐标范围等）。
 """

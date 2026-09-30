@@ -1,6 +1,6 @@
 /**
  * 预设黄金测试：样式与板块数值逐字段等于旧 `lib/paper-templates.ts` 的对应模板
- * （`__golden__/paper-preset-golden.json`，由 `make-paper-preset-golden.mjs` 一次性生成，
+ * （`__golden__/paper-preset-golden.json`，由旧系统的一次性脚本生成（脚本随旧系统删除，见 tag `legacy-nextjs-final`），
  * 期望值不许手改）。黄金数据里的 `name` 是旧模板名，这里用新展示名覆盖后再比较——
  * 新旧名称的对应关系见 `docs/rebuild/12` 任务卡片。
  */

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 一次性跑完 docs/rebuild/03 验收清单里能自动化的部分，供开发时快速自检。
 # 不替代文档里手动实测的几项（跨池自助注册、Casdoor 控制台可访问、预签名 URL 浏览器
-# 可达、旧系统零影响）。
+# 可达、不影响现有服务）。
 #
 # 用法：Casdoor 的连通性探测要读 CASDOOR_PUBLIC_ENDPOINT，跑之前先
 #   set -a && source .env && set +a && ./scripts/healthcheck.sh

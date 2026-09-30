@@ -1,6 +1,6 @@
 """``jianti_domains.bank.variation_hash``：变式内容哈希（docs/rebuild/11 §3，风险 R3）。
 
-黄金值由 tests/unit/golden/make_variation_golden.mjs 跑旧 JS 实现
+黄金值由 tag `legacy-nextjs-final` 里的 tests/unit/golden/make_variation_golden.mjs（脚本已随旧系统删除，JSON 为冻结夹具） 跑旧 JS 实现
 （lib/variation-workflow.ts:variationSourceContentHash）产出，逐字节比对，不手算不手改。
 """
 
