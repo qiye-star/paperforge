@@ -27,6 +27,9 @@ _SECTION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 #: 存储态设置的版本号——只有这一个合法值，出现其他值一律当「不合 v1」回落。
 _STORED_VERSION: Final = 1
 
+#: 没有记录预设版本的旧试卷一律按 v1 渲染（阶段 14 D3，E4）。
+DEFAULT_PRESET_VERSION: Final = 1
+
 
 @dataclass(frozen=True)
 class SectionSettings:
@@ -46,6 +49,8 @@ class PaperSettings:
     show_candidate_info: bool
     notice: str
     sections: tuple[SectionSettings, ...]
+    #: 试卷创建时采用的预设版本（阶段 14 D3）。缺省 1 = 12 阶段内置常量；改预设只影响新建试卷。
+    preset_version: int = DEFAULT_PRESET_VERSION
 
 
 #: 课堂测试预设的默认板块（与前端 ``paper-presets.ts`` 的 ``classroom_quiz`` 一致，Task 7
@@ -141,6 +146,16 @@ def _parse_section(raw: object) -> SectionSettings:
     )
 
 
+def _parse_preset_version(raw: object) -> int:
+    """``presetVersion`` 是阶段 14 才加的可选字段：缺省、``null``、非正整数（含 bool）都当 v1，
+
+    不因它整体回落——它只决定渲染用哪版样式，读不懂时用内置 v1 是最保守的选择。
+    """
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        return raw
+    return DEFAULT_PRESET_VERSION
+
+
 def _fallback_settings(*, fallback_subject: str, fallback_stage: EducationStage) -> PaperSettings:
     return PaperSettings(
         preset_key=FALLBACK_PRESET,
@@ -204,6 +219,7 @@ def settings_from_stored(
         if not isinstance(sections_raw, list) or not (1 <= len(sections_raw) <= 12):
             raise _StoredSettingsError
         sections = tuple(_parse_section(item) for item in sections_raw)
+        preset_version = _parse_preset_version(raw.get("presetVersion"))
         section_ids = [section.id for section in sections]
         if len(set(section_ids)) != len(section_ids):
             raise _StoredSettingsError
@@ -217,6 +233,7 @@ def settings_from_stored(
         show_candidate_info=show_candidate_info,
         notice=notice,
         sections=sections,
+        preset_version=preset_version,
     )
 
 
@@ -225,6 +242,7 @@ def settings_to_stored(settings: PaperSettings) -> dict[str, object]:
     return {
         "version": _STORED_VERSION,
         "presetKey": settings.preset_key.value,
+        "presetVersion": settings.preset_version,
         "subject": settings.subject,
         "stage": settings.stage,
         "columns": settings.columns,

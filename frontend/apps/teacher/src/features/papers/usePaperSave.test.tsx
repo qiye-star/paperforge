@@ -67,6 +67,7 @@ function installFetch(): void {
 const SETTINGS: PaperDraft["settings"] = {
   version: 1,
   presetKey: "classroom_quiz",
+  presetVersion: 1,
   subject: "数学",
   stage: "middle",
   columns: 1,

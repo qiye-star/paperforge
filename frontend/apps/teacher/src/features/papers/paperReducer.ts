@@ -22,13 +22,16 @@ import {
   initialScore,
   insertItems,
   moveToSection,
+  latestPublishedVersion,
   moveUnit,
-  presetByKey,
+  newPaperSettingsFor,
   redistribute,
+  resolvePreset,
   removeItem as removeDraftItem,
   sectionForType,
   typeLabels,
   type DraftItem,
+  type FetchedPreset,
   type ItemMeta,
   type PaperPresetKey,
   type PaperSectionSettings,
@@ -49,6 +52,11 @@ export type PaperDraft = {
   questions: Record<string, BankQuestion>;
   /** 浮动工具条选中的题（不进指纹，R24）。 */
   selectedQuestionId: string | null;
+  /**
+   * `GET /paper-presets` 拉回来的预设版本（阶段 14 D3；渲染用，不进指纹）。缺省 = 还没拉到 / 拉取失败，
+   * 一律按内置 v1（`resolvePreset` 回落）。试卷按 `settings.presetVersion` 记录的版本解析，新选预设用最新已发布版本。
+   */
+  presets?: readonly FetchedPreset[];
   /**
    * 最近一次加题因为 500 题上限（`PAPER_ITEM_LIMIT`）被忽略了几道（M-4）；不进指纹、不进写入体，
    * 只给页面弹提示用。每次超出都换一个新对象（`seq` 递增），页面按引用变化弹提示；没超出时保持原引用。
@@ -84,6 +92,7 @@ function capToLimit<T>(state: PaperDraft, fresh: T[]): { kept: T[]; limitNotice:
 
 export type PaperAction =
   | { type: "hydrate"; paper: Paper }
+  | { type: "setPresets"; presets: readonly FetchedPreset[] | undefined }
   | { type: "setTitle"; value: string }
   | { type: "setSubtitle"; value: string }
   | { type: "setPreset"; value: PaperPresetKey }
@@ -150,6 +159,7 @@ function normalizeSettings(settings: Paper["settings"]): PaperSettings {
   return {
     version: 1,
     presetKey: settings.presetKey,
+    presetVersion: settings.presetVersion ?? 1,
     subject: settings.subject,
     stage: settings.stage,
     columns: settings.columns,
@@ -163,6 +173,16 @@ function normalizeSettings(settings: Paper["settings"]): PaperSettings {
       scoreSequence: section.scoreSequence ?? [],
     })),
   };
+}
+
+/** 全新一份该学科/学段/预设键的设置（版本 = 该键最新已发布）——判断「新卷是否还没动过」与就位替换用。 */
+export function freshSettings(settings: PaperSettings, presets: readonly FetchedPreset[] | undefined): PaperSettings {
+  return newPaperSettingsFor(settings.subject, settings.stage, settings.presetKey, presets);
+}
+
+/** 试卷记录的版本对应的预设定义（拉不到 / 未知版本 = 内置 v1）。 */
+function presetOf(state: PaperDraft) {
+  return resolvePreset(state.settings.presetKey, state.settings.presetVersion, state.presets);
 }
 
 export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft {
@@ -190,6 +210,7 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
       const questions: Record<string, BankQuestion> = {};
       for (const item of paper.items) questions[item.questionId] = item.question;
       return {
+        presets: state.presets,
         paperId: paper.id,
         folderId: paper.folderId,
         title: paper.title,
@@ -201,6 +222,20 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
       };
     }
 
+    case "setPresets": {
+      // 还没动过的新卷（没有 id、没有题、设置等于当前预设的全新设置）：拉到预设后就地换成最新已发布版本的
+      // 板块/注意事项/栏数，免得「新卷用最新版」被首帧的内置 v1 抢先。已经动过的卷不动，只更新缓存。
+      const untouched =
+        state.paperId === null &&
+        state.items.length === 0 &&
+        JSON.stringify(state.settings) === JSON.stringify(freshSettings(state.settings, state.presets));
+      return {
+        ...state,
+        presets: action.presets,
+        settings: untouched ? freshSettings(state.settings, action.presets) : state.settings,
+      };
+    }
+
     case "setTitle":
       return { ...state, title: action.value };
 
@@ -208,14 +243,17 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
       return { ...state, subtitle: action.value };
 
     case "setPreset": {
-      const oldPreset = presetByKey(state.settings.presetKey);
-      const newPreset = presetByKey(action.value);
+      // 显式换预设 = 用它当前最新已发布版本（阶段 14 D3）；注意事项只在教师没改过时跟着换。
+      const oldPreset = presetOf(state);
+      const version = latestPublishedVersion(action.value, state.presets);
+      const newPreset = resolvePreset(action.value, version, state.presets);
       const notice = state.settings.notice === oldPreset.notice ? newPreset.notice : state.settings.notice;
       return {
         ...state,
         settings: {
           ...state.settings,
           presetKey: action.value,
+          presetVersion: version,
           columns: newPreset.style.columns,
           showCandidateInfo: true,
           notice,
@@ -235,6 +273,11 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
       const settings: PaperSettings = {
         ...state.settings,
         presetKey: template.presetKey,
+        // 模板换了预设键 = 该键最新已发布版本；同一个键沿用本卷记录的版本。
+        presetVersion:
+          template.presetKey === state.settings.presetKey
+            ? state.settings.presetVersion
+            : latestPublishedVersion(template.presetKey, state.presets),
         columns: template.adjustables.columns,
         showCandidateInfo: template.adjustables.showCandidateInfo,
         notice: template.adjustables.notice,
@@ -245,7 +288,7 @@ export function paperReducer(state: PaperDraft, action: PaperAction): PaperDraft
     }
 
     case "resetSectionsToPreset": {
-      const preset = presetByKey(state.settings.presetKey);
+      const preset = presetOf(state);
       const sections = preset.sections.map(cloneSection);
       const items = redistribute(state.items, sections, metaLookup(state.questions));
       return { ...state, settings: { ...state.settings, sections }, items };
@@ -391,6 +434,7 @@ export function toWriteBody(state: PaperDraft): PaperWriteRequest {
     settings: {
       version: 1,
       presetKey: state.settings.presetKey,
+      presetVersion: state.settings.presetVersion ?? 1,
       subject: state.settings.subject,
       stage: state.settings.stage,
       columns: state.settings.columns,

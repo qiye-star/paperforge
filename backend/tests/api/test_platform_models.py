@@ -161,3 +161,10 @@ _BIZ_BLOCKED_REQUESTS += [
     ("POST", f"/platform/users/{uuid4()}/enable"),
 ]
 _BIZ_BLOCKED_REQUESTS.append(("GET", "/platform/health"))  # 阶段 14 B5
+_BIZ_BLOCKED_REQUESTS += [  # 阶段 14 D3：预设版本化
+    ("GET", "/platform/paper-presets"),
+    ("POST", "/platform/paper-presets/zhongkao_math/versions"),
+    ("PATCH", "/platform/paper-presets/zhongkao_math/versions/1"),
+    ("POST", "/platform/paper-presets/zhongkao_math/versions/1/publish"),
+    ("POST", "/platform/paper-presets/zhongkao_math/versions/1/retire"),
+]

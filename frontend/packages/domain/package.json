@@ -9,7 +9,8 @@
   },
   "scripts": {
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dump:paper-presets": "node scripts/dump-paper-presets.mjs"
   },
   "dependencies": {
     "pdfjs-dist": "^6.2.108"

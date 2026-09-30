@@ -6,24 +6,33 @@
 import {
   formatScore,
   moveUnit,
-  newPaperSettings,
+  newPaperSettingsFor,
   stageLabel,
   type DraftItem,
   type EducationStage,
+  type FetchedPreset,
 } from "@jianti/domain";
 
 import type { BankQuestion } from "@jianti/api-client";
 
 import { metaLookup, type PaperDraft, type SaveStatus } from "./paperReducer";
 
-/** R19：新卷的学科 / 学段取当前教学范围，标题 `{学段}{学科}练习卷`、副标题 `建议用时 90 分钟`。 */
-export function newPaperDraft(subject: string, stage: EducationStage): PaperDraft {
+/**
+ * R19：新卷的学科 / 学段取当前教学范围，标题 `{学段}{学科}练习卷`、副标题 `建议用时 90 分钟`。
+ * `presets`（阶段 14 D3）是已拉回来的预设版本：新卷用默认预设键的最新已发布版本；没有 = 内置 v1。
+ */
+export function newPaperDraft(
+  subject: string,
+  stage: EducationStage,
+  presets?: readonly FetchedPreset[],
+): PaperDraft {
   return {
+    presets,
     paperId: null,
     folderId: null,
     title: `${stageLabel(stage)}${subject}练习卷`,
     subtitle: "建议用时 90 分钟",
-    settings: newPaperSettings(subject, stage),
+    settings: newPaperSettingsFor(subject, stage, undefined, presets),
     items: [],
     questions: {},
     selectedQuestionId: null,
@@ -98,4 +107,15 @@ export function canMoveItem(
   if (!items.every((item) => questions[item.questionId])) return false;
   const moved = moveUnit(items, questionId, delta, metaLookup(questions));
   return moved.some((item, index) => item.questionId !== items[index]?.questionId);
+}
+
+/**
+ * 新卷「有没有动过」：有题、改了标题/副标题、或设置不等于「当前预设下的全新设置」都算。
+ * 设置的基线随预设拉取结果变化（`setPresets` 会就地换成最新版），所以不能只比初始指纹。
+ */
+export function isNewDraftEdited(draft: PaperDraft, initial: PaperDraft): boolean {
+  if (draft.items.length > 0) return true;
+  if (draft.title !== initial.title || draft.subtitle !== initial.subtitle) return true;
+  const baseline = newPaperSettingsFor(initial.settings.subject, initial.settings.stage, undefined, draft.presets);
+  return JSON.stringify(draft.settings) !== JSON.stringify(baseline);
 }

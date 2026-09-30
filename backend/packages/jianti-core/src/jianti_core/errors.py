@@ -929,3 +929,27 @@ class QuestionNotInBankError(ValidationError):
     """共享到校本库的题必须是已入库（已通过、所属文档已完成审核）的题，``extra.questionIds`` 列出不合格的。"""
     code = "question_not_in_bank"
     default_message = "只有已入库的题目才能共享到校本库"
+
+
+# ── 阶段 14 D3：预设版本化 ────────────────────────────────────────────
+
+
+class PresetVersionNotDraftError(ConflictError):
+    """只有草稿版本可以编辑或发布。"""
+
+    code = "preset_version_not_draft"
+    default_message = "只有草稿版本可以编辑或发布"
+
+
+class PresetVersionNotPublishedError(ConflictError):
+    """只有已发布版本可以停用。"""
+
+    code = "preset_version_not_published"
+    default_message = "只有已发布的版本可以停用"
+
+
+class PresetLastPublishedError(ConflictError):
+    """停用会让这套预设不剩任何已发布版本（新建试卷将无版本可用）。"""
+
+    code = "preset_last_published"
+    default_message = "该预设至少要保留一个已发布版本"

@@ -6,7 +6,7 @@
 
 import type { QuestionType } from "../question-types";
 import { formatQuestionNumber, sectionHeading, sectionScoreDetail } from "./paper-numbering";
-import { effectiveStyle, presetByKey, type PaperSettings } from "./paper-presets";
+import { effectiveStyle, presetByKey, type PaperPreset, type PaperSettings } from "./paper-presets";
 import type { PaperStyle } from "./paper-style";
 
 export type SheetVariant = "student" | "answers";
@@ -173,10 +173,12 @@ export function buildPaperSheetModel(input: {
   items: SheetItemInput[];
   materials: SheetMaterialInput[];
   variant: SheetVariant;
+  /** 按试卷记录的版本解析出来的预设（`resolvePreset`）；缺省 = 内置 v1（阶段 14 D3）。 */
+  preset?: PaperPreset;
 }): PaperSheetModel {
   const { title, subtitle, settings, items, materials, variant } = input;
-  const preset = presetByKey(settings.presetKey);
-  const style = effectiveStyle(settings);
+  const preset = input.preset ?? presetByKey(settings.presetKey);
+  const style = effectiveStyle(settings, preset);
   const infoFields = settings.showCandidateInfo ? preset.infoFields : [];
   const materialById = new Map(materials.map((material) => [material.id, material]));
 

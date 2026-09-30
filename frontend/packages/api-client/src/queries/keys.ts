@@ -47,6 +47,8 @@ export const qk = {
   paperPrintData: (id: string, variant: "student" | "answers") => ["papers", id, "print", variant] as const,
   // 我的模板按当前试卷的学科/学段过滤（R22）。
   paperTemplates: (subject: string, stage: string) => ["paper-templates", subject, stage] as const,
+  // 阶段 14 D3：组卷预设的全部可用版本（租户只读）。
+  paperPresets: () => ["paper-presets"] as const,
   // docs/rebuild/13 §4.1（Task 9）：班级、作业、批改、学生作答、错题、练习——追加式新增。
   // `classId`/`includeMastered` 等可选过滤参与 key，是为了不同过滤值各自独立缓存（同
   // `paperPrintData` 按 `variant` 分 key 的取舍）；失效时按不含这些尾部参数的前缀数组

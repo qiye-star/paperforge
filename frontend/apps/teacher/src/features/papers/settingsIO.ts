@@ -10,6 +10,7 @@ export function settingsFromIO(io: PaperSettingsIO): PaperSettings {
   return {
     version: 1,
     presetKey: io.presetKey,
+    presetVersion: io.presetVersion ?? 1,
     subject: io.subject,
     stage: io.stage,
     columns: io.columns,

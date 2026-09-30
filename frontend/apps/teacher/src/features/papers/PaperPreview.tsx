@@ -7,7 +7,7 @@
  * - `selection`（R24）：点题 = 选中，选中题块里渲染 `ItemToolbar`；选中变化时把那道题滚进视野。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { buildPaperSheetModel, effectiveStyle, pageSizeMm, type SheetVariant } from "@jianti/domain";
+import { buildPaperSheetModel, effectiveStyle, pageSizeMm, resolvePreset, type SheetVariant } from "@jianti/domain";
 
 import type { BankQuestion } from "@jianti/api-client";
 
@@ -19,7 +19,7 @@ import { fromDraft } from "./sheetInputs";
 const ZOOMS = [0.5, 0.75, 1] as const;
 
 export interface PaperPreviewProps {
-  draft: Pick<PaperDraft, "title" | "subtitle" | "settings" | "items" | "selectedQuestionId">;
+  draft: Pick<PaperDraft, "title" | "subtitle" | "settings" | "items" | "selectedQuestionId" | "presets">;
   questions: Record<string, BankQuestion>;
   onSelect: (id: string) => void;
   renderToolbar: (id: string) => ReactNode;
@@ -32,12 +32,17 @@ export function PaperPreview({ draft, questions, onSelect, renderToolbar }: Pape
   const scaleRef = useRef<HTMLDivElement>(null);
   const [sheetSize, setSheetSize] = useState({ width: 0, height: 0 });
 
-  const { title, subtitle, settings, items, selectedQuestionId } = draft;
-  const model = useMemo(
-    () => buildPaperSheetModel({ title, subtitle, settings, ...fromDraft(items, questions), variant }),
-    [title, subtitle, settings, items, questions, variant],
+  const { title, subtitle, settings, items, selectedQuestionId, presets } = draft;
+  // 按试卷记录的预设版本排版（阶段 14 D3）；没拉到 / 拉取失败 = 内置 v1。
+  const preset = useMemo(
+    () => resolvePreset(settings.presetKey, settings.presetVersion, presets),
+    [settings.presetKey, settings.presetVersion, presets],
   );
-  const style = effectiveStyle(settings);
+  const model = useMemo(
+    () => buildPaperSheetModel({ title, subtitle, settings, ...fromDraft(items, questions), variant, preset }),
+    [title, subtitle, settings, items, questions, variant, preset],
+  );
+  const style = effectiveStyle(settings, preset);
   const [pageWidthMm, pageHeightMm] = pageSizeMm(style);
 
   useLayoutEffect(() => {

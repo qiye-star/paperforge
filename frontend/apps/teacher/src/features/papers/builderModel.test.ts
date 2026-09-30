@@ -5,12 +5,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   canMoveItem,
+  isNewDraftEdited,
   newPaperDraft,
   pageGuides,
   parseScore,
   saveStatusLabel,
   smartFillMessage,
 } from "./builderModel";
+import { presetByKey } from "@jianti/domain";
+
 import { makeBankMaterial, makeBankQuestion } from "./paperFixtures";
 
 describe("newPaperDraft", () => {
@@ -111,5 +114,38 @@ describe("canMoveItem", () => {
   it("材料组按整组判断", () => {
     expect(canMoveItem(items, questions, "m2", -1)).toBe(true);
     expect(canMoveItem(items, questions, "m1", 1)).toBe(true);
+  });
+});
+
+describe("newPaperDraft：预设版本（阶段 14 D3）", () => {
+  const { key, ...definition } = presetByKey("zhongkao_math");
+  const v2 = { key, version: 2, status: "published", definition: { ...definition, notice: "v2 须知" } };
+
+  it("没拉到预设：内置 v1，presetVersion = 1", () => {
+    expect(newPaperDraft("数学", "middle").settings.presetVersion).toBe(1);
+  });
+
+  it("拉到了：默认预设键的最新已发布版本，presets 一并留在草稿里", () => {
+    const draft = newPaperDraft("数学", "middle", [v2]);
+    expect(draft.settings.presetVersion).toBe(2);
+    expect(draft.settings.notice).toBe("v2 须知");
+    expect(draft.presets).toEqual([v2]);
+  });
+});
+
+describe("isNewDraftEdited", () => {
+  it("刚建出来 = 没动过；预设晚到后就地换成新版仍然算没动过", () => {
+    const initial = newPaperDraft("数学", "middle");
+    expect(isNewDraftEdited(initial, initial)).toBe(false);
+    const { key, ...definition } = presetByKey("zhongkao_math");
+    const adopted = newPaperDraft("数学", "middle", [{ key, version: 2, definition: { ...definition, notice: "v2" } }]);
+    expect(isNewDraftEdited(adopted, initial)).toBe(false);
+  });
+
+  it("有题、改了标题或设置都算动过", () => {
+    const initial = newPaperDraft("数学", "middle");
+    expect(isNewDraftEdited({ ...initial, title: "别的" }, initial)).toBe(true);
+    expect(isNewDraftEdited({ ...initial, items: [{ questionId: "q", sectionId: "choice", score: 4 }] }, initial)).toBe(true);
+    expect(isNewDraftEdited({ ...initial, settings: { ...initial.settings, notice: "改" } }, initial)).toBe(true);
   });
 });

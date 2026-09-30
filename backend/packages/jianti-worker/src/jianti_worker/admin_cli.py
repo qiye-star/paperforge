@@ -81,6 +81,14 @@
 
     uv run jianti-admin purge-tenants
     uv run jianti-admin purge-tenants --apply --yes
+
+``jianti-admin seed-paper-presets``：阶段 14 D3，把前端冻结的 4 套组卷预设播种为 ``paper_preset_versions``
+的 v1（已发布，平台租户下），见 ``jianti_adapters.admin.seed_paper_presets``。幂等，只补缺、从不覆盖，
+production 环境同样可跑。
+
+用法::
+
+    uv run jianti-admin seed-paper-presets
 """
 
 from __future__ import annotations
@@ -112,6 +120,7 @@ from jianti_adapters.admin.seed_demo import (
     ensure_demo_tenants,
     ensure_school_mode,
 )
+from jianti_adapters.admin.seed_paper_presets import load_v1_presets, seed_paper_presets
 from jianti_adapters.admin.seed_tag_catalog import preset_catalog_rows, seed_tag_catalog
 from jianti_adapters.db.enums import MembershipRole
 from jianti_adapters.db.models.ingestion import Document, DocumentJob
@@ -218,6 +227,14 @@ async def _run_seed_tag_catalog() -> int:
     async with session_scope() as session:
         inserted = await seed_tag_catalog(session)
     print(f"平台预置标签：共 {len(preset_catalog_rows())} 条，本次新插入 {inserted} 条")
+    return 0
+
+
+async def _run_seed_paper_presets() -> int:
+    """幂等：只补缺的 v1 行，从不覆盖（见 ``jianti_adapters.admin.seed_paper_presets``）。"""
+    async with session_scope() as session:
+        inserted = await seed_paper_presets(session)
+    print(f"组卷预设 v1：共 {len(load_v1_presets())} 套，本次新插入 {inserted} 套")
     return 0
 
 
@@ -469,6 +486,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "seed-tag-catalog", help="把系统预置标签播种到平台租户的 tag_catalog（docs/rebuild/10d §四，幂等）"
     )
+    subparsers.add_parser(
+        "seed-paper-presets",
+        help="把前端冻结的 4 套组卷预设播种为平台预设 v1（阶段 14 D3，幂等）",
+    )
     reclassify = subparsers.add_parser(
         "reclassify", help="对已识别的文档重跑学科判定 + 标签分类（docs/rebuild/10d §四，会产生模型调用费用）"
     )
@@ -563,6 +584,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "seed-tag-catalog":
         return asyncio.run(_run_seed_tag_catalog())
+
+    if args.command == "seed-paper-presets":
+        return asyncio.run(_run_seed_paper_presets())
 
     if args.command == "reclassify":
         return asyncio.run(_run_reclassify(args.document_id))

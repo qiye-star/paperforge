@@ -46,6 +46,8 @@ export type PaperSectionSettings = {
 export type PaperSettings = {
   version: 1;
   presetKey: PaperPresetKey;
+  /** 试卷创建时采用的预设版本（阶段 14 D3）；缺省 = 1（旧试卷）。 */
+  presetVersion?: number;
   subject: string;
   stage: EducationStage;
   columns: 1 | 2;
@@ -180,12 +182,22 @@ function cloneSections(sections: PaperSectionSettings[]): PaperSectionSettings[]
   }));
 }
 
-export function newPaperSettings(subject: string, stage: EducationStage, key?: PaperPresetKey): PaperSettings {
+/**
+ * 新卷设置。`chosen`（版本 + 已解析的预设）给了就按它取板块/注意事项/栏数并记进 `presetVersion`；
+ * 没给 = 内置 v1。从拉回来的预设里挑「最新已发布」用 `paper-preset-resolve.ts` 的 `newPaperSettingsFor`。
+ */
+export function newPaperSettings(
+  subject: string,
+  stage: EducationStage,
+  key?: PaperPresetKey,
+  chosen?: { version: number; preset: PaperPreset },
+): PaperSettings {
   const presetKey = key ?? defaultPresetFor(subject, stage);
-  const preset = presetByKey(presetKey);
+  const preset = chosen?.preset ?? presetByKey(presetKey);
   return {
     version: 1,
     presetKey,
+    presetVersion: chosen?.version ?? 1,
     subject,
     stage,
     columns: preset.style.columns,
@@ -195,8 +207,7 @@ export function newPaperSettings(subject: string, stage: EducationStage, key?: P
   };
 }
 
-/** 预设样式 + `settings.columns` 覆盖。 */
-export function effectiveStyle(settings: PaperSettings): PaperStyle {
-  const preset = presetByKey(settings.presetKey);
+/** 预设样式 + `settings.columns` 覆盖。`preset` 给了就用它（按试卷记录的版本解析出来的），否则内置 v1。 */
+export function effectiveStyle(settings: PaperSettings, preset: PaperPreset = presetByKey(settings.presetKey)): PaperStyle {
   return { ...preset.style, columns: settings.columns };
 }

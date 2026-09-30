@@ -9,7 +9,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { ConfirmDialog } from "@jianti/ui";
-import { PAPER_PRESETS, presetByKey, type EducationStage, type PaperPresetKey } from "@jianti/domain";
+import {
+  latestPresets,
+  resolvePreset,
+  type EducationStage,
+  type FetchedPreset,
+  type PaperPresetKey,
+} from "@jianti/domain";
 
 import { useDeletePaperTemplate, usePaperTemplates, type PaperTemplate } from "@jianti/api-client";
 
@@ -19,13 +25,26 @@ export interface LayoutPickerProps {
   subject: string;
   stage: EducationStage;
   presetKey: PaperPresetKey;
+  /** 本卷记录的预设版本（缺省 = 1）；只用来显示当前版式的名字。 */
+  presetVersion?: number;
+  /** 已拉回来的预设版本；菜单列各预设的最新已发布版本，没有 = 内置 v1（阶段 14 D3）。 */
+  presets?: readonly FetchedPreset[];
   /** 最近一次套用的「我的模板」名（界面状态，套用后再换预设就清掉）。 */
   templateName: string | null;
   onPickPreset: (key: PaperPresetKey) => void;
   onPickTemplate: (template: PaperTemplate) => void;
 }
 
-export function LayoutPicker({ subject, stage, presetKey, templateName, onPickPreset, onPickTemplate }: LayoutPickerProps) {
+export function LayoutPicker({
+  subject,
+  stage,
+  presetKey,
+  presetVersion,
+  presets,
+  templateName,
+  onPickPreset,
+  onPickTemplate,
+}: LayoutPickerProps) {
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState<PaperTemplate | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +68,7 @@ export function LayoutPicker({ subject, stage, presetKey, templateName, onPickPr
     };
   }, [open]);
 
-  const label = templateName ?? presetByKey(presetKey).name;
+  const label = templateName ?? resolvePreset(presetKey, presetVersion, presets).name;
   const list = templates.data ?? [];
 
   return (
@@ -68,7 +87,7 @@ export function LayoutPicker({ subject, stage, presetKey, templateName, onPickPr
       {open ? (
         <div className="pb-layout-menu" role="menu">
           <div className="pb-layout-group">预设</div>
-          {PAPER_PRESETS.map((preset) => (
+          {latestPresets(presets).map((preset) => (
             <button
               key={preset.key}
               type="button"
