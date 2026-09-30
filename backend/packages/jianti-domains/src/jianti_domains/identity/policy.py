@@ -4,7 +4,7 @@
 
 ## 三处与 docs/rebuild/05 §4 示例代码的刻意偏离
 
-**1. 一行矩阵 = 一个 Action，共 27 个**（05 的示例只列了 11 个）。
+**1. 一行矩阵 = 一个 Action，共 32 个**（05 的示例只列了 11 个）。
 05 的示例把「创建/停用租户」（仅平台运营）和「管理本校教师账号」（平台运营 + 学校管理员）
 都塞进同一个 ``TENANT_MANAGE``，这两行在 01 的矩阵里权限分布并不相同，合并会让其中一格失真。
 而 05 的验收清单要求「单测覆盖 01 矩阵每一格」——一一对应才可能做到。
@@ -49,7 +49,7 @@ class Decision(StrEnum):
 
 
 class Action(StrEnum):
-    """27 个动作，与 docs/rebuild/01 §3 的 27 行**一一对应、顺序一致**。
+    """32 个动作，与 docs/rebuild/01 §3 的 32 行**一一对应、顺序一致**。
 
     改这里就要同步改 01 的表格和 ``tests/unit/test_policy.py`` 里内嵌的那份表格副本，
     三处对不上测试会红。
@@ -66,6 +66,7 @@ class Action(StrEnum):
     PUBLIC_BANK_MANAGE = "public_bank:manage"  # 维护平台公共题库
     VARIATION_GENERATE = "variation:generate"  # 生成变式题
     QUESTION_DELETE = "question:delete"  # 删除题目
+    QUESTION_MODERATE_SCHOOL = "question:moderate_school"  # 管理本校题目（下架/退回）
 
     # ── 3.2 组卷与作业 ──────────────────────────────────
     PAPER_CREATE = "paper:create"  # 组卷 / 编辑试卷
@@ -87,6 +88,10 @@ class Action(StrEnum):
     QUOTA_MANAGE = "quota:manage"  # 设置租户配额
     USAGE_VIEW = "usage:view"  # 查看用量与账单
     SYSTEM_HEALTH_VIEW = "system_health:view"  # 查看系统健康
+    SCHOOL_REPORT_VIEW = "school_report:view"  # 查看本校学情报表
+    TAG_CATALOG_MANAGE = "tag_catalog:manage"  # 维护标签目录
+    PRESET_MANAGE = "preset:manage"  # 维护组卷预设
+    PLATFORM_USER_MANAGE = "platform_user:manage"  # 管理平台运营账号
 
 
 _A = Decision.ALLOW
@@ -114,6 +119,7 @@ _MATRIX: dict[Action, dict[Role, Decision]] = {
     Action.VARIATION_GENERATE: {_PA: _D, _SA: _D, _TE: _A, _ST: _D},
     # 学校管理员：◐ 仅校本库　教师：◐ 仅自己创建
     Action.QUESTION_DELETE: {_PA: _D, _SA: _R, _TE: _R, _ST: _D},
+    Action.QUESTION_MODERATE_SCHOOL: {_PA: _D, _SA: _A, _TE: _D, _ST: _D},
     # ── 3.2 组卷与作业 ───────────────────  平台运营 学校管理员  教师   学生
     Action.PAPER_CREATE: {_PA: _D, _SA: _D, _TE: _A, _ST: _D},
     Action.PAPER_PRINT: {_PA: _D, _SA: _D, _TE: _A, _ST: _D},
@@ -141,6 +147,11 @@ _MATRIX: dict[Action, dict[Role, Decision]] = {
     # 平台运营：● 全平台　学校管理员：● 本校　教师：◐ 个人
     Action.USAGE_VIEW: {_PA: _A, _SA: _A, _TE: _R, _ST: _D},
     Action.SYSTEM_HEALTH_VIEW: {_PA: _A, _SA: _D, _TE: _D, _ST: _D},
+    Action.SCHOOL_REPORT_VIEW: {_PA: _D, _SA: _A, _TE: _D, _ST: _D},
+    # 学校管理员：● 仅本校（运营侧走 require_ops，不经 require(Action)）
+    Action.TAG_CATALOG_MANAGE: {_PA: _A, _SA: _A, _TE: _D, _ST: _D},
+    Action.PRESET_MANAGE: {_PA: _A, _SA: _D, _TE: _D, _ST: _D},
+    Action.PLATFORM_USER_MANAGE: {_PA: _A, _SA: _D, _TE: _D, _ST: _D},
 }
 
 
