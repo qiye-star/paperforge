@@ -73,10 +73,15 @@ export function resetSessionQueryCache(queryClient: QueryClient): void {
   void queryClient.resetQueries();
 }
 
-export function useShellSession(): ShellSessionResult {
+export interface UseShellSessionOptions {
+  /** 默认 true。运营会话（无租户）传 false：跳过 `/tenant/settings`，teacherMode 取默认值。 */
+  tenantSettings?: boolean;
+}
+
+export function useShellSession(options: UseShellSessionOptions = {}): ShellSessionResult {
   const [session, setSessionState] = useState<SessionState | null>(() => getSession());
   useEffect(() => subscribeSession(setSessionState), []);
-  const { teacherMode, isLoading: teacherModeLoading } = useTeacherMode();
+  const { teacherMode, isLoading: teacherModeLoading } = useTeacherMode({ enabled: options.tenantSettings ?? true });
   const queryClient = useQueryClient();
 
   const tenants = useMemo<ShellSessionTenant[]>(

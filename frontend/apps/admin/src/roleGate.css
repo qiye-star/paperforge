@@ -1,0 +1,2 @@
+/* 管理后台角色门（roleGate.tsx）：只有布局，无颜色。 */
+.not-admin-actions { display: flex; gap: 8px; justify-content: center; }
