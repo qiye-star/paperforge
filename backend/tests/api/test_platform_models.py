@@ -1,7 +1,7 @@
 """``/platform/model-profiles``、``/platform/tenants/{id}/quotas``：业务池 token 打
 
 这些端点一律 404（``require_ops`` 在 router 级挡住，不经过 ``current_tenant``）；运营池
-token 能正常增删改查；两个契约占位端点返回 501 ``not_implemented``。
+token 能正常增删改查（阶段 14 起不再有契约占位端点）。
 """
 
 from __future__ import annotations

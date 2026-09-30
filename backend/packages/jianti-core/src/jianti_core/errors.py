@@ -882,21 +882,33 @@ class CannotDisableSelfError(ConflictError):
 
     code = "cannot_disable_self"
     default_message = "不能停用自己的账号"
+
+
 # ── 阶段 14 B1：租户生命周期 ──────────────────────────────────────────
 class TenantNameMismatchError(ValidationError):
     """软删除的二次确认名称与租户名称不一致。"""
+
     code = "tenant_name_mismatch"
     default_message = "确认名称与租户名称不一致"
+
+
 class TenantDeletedError(ConflictError):
     """租户已被软删除：停用/启用/再次删除都无意义，要先恢复。"""
+
     code = "tenant_deleted"
     default_message = "租户已被删除，请先恢复"
+
+
 class TenantNotDeletedError(ConflictError):
     """恢复一个并未被删除的租户。"""
+
     code = "tenant_not_deleted"
     default_message = "租户并未被删除"
+
+
 class TenantRestoreWindowPassedError(ConflictError):
     """软删除超过 90 天，恢复窗口已过（数据随时会被 ``purge-tenants`` 清理）。"""
+
     code = "tenant_restore_window_passed"
     default_message = "已超过 90 天恢复期，无法恢复"
 
@@ -916,17 +928,23 @@ class ClassTeachersInvalidError(ValidationError):
 
     code = "class_teachers_invalid"
     default_message = "任教名单不合法"
+
+
 # ── 阶段 14 C2：名册导入 ──────────────────────────────────────────────
 class RosterInvalidError(ValidationError):
     """名册 CSV 有错（格式 / 逐行校验，或与花名册冲突 ``reason=rename_not_allowed``）。
     真实导入遇到任何一条错误都不写任何数据；``extra.errors`` 是**全部**行错误
     （``line`` / ``field`` / ``code`` / ``message`` / 可选 ``reason``），前端按行渲染。
     """
+
     code, status = "roster_invalid", 422
     default_message = "名册文件有错误，请修改后重新导入"
+
+
 # ── 阶段 14 C3：校本库 ────────────────────────────────────────────────
 class QuestionNotInBankError(ValidationError):
     """共享到校本库的题必须是已入库（已通过、所属文档已完成审核）的题，``extra.questionIds`` 列出不合格的。"""
+
     code = "question_not_in_bank"
     default_message = "只有已入库的题目才能共享到校本库"
 
@@ -951,22 +969,34 @@ class TagParentInvalidError(ValidationError):
 
     code = "tag_parent_invalid"
     default_message = "上级标签不合法"
+
+
 # ── 阶段 14 D1：平台公共题库 ──────────────────────────────────────────
 class AdoptAssetMissingError(ConflictError):
     """采纳时源题的某张题图 / 材料图在对象存储里找不到，整道题不采纳（已复制的对象清掉）。
     ``extra.key`` 是缺失的源对象 key。"""
+
     code = "adopt_asset_missing"
     default_message = "源题的图片文件缺失，无法采纳"
+
+
 # ── 阶段 14 D3：预设版本化 ────────────────────────────────────────────
 class PresetVersionNotDraftError(ConflictError):
     """只有草稿版本可以编辑或发布。"""
+
     code = "preset_version_not_draft"
     default_message = "只有草稿版本可以编辑或发布"
+
+
 class PresetVersionNotPublishedError(ConflictError):
     """只有已发布版本可以停用。"""
+
     code = "preset_version_not_published"
     default_message = "只有已发布的版本可以停用"
+
+
 class PresetLastPublishedError(ConflictError):
     """停用会让这套预设不剩任何已发布版本（新建试卷将无版本可用）。"""
+
     code = "preset_last_published"
     default_message = "该预设至少要保留一个已发布版本"
