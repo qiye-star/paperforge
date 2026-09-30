@@ -899,3 +899,20 @@ class TenantRestoreWindowPassedError(ConflictError):
     """软删除超过 90 天，恢复窗口已过（数据随时会被 ``purge-tenants`` 清理）。"""
     code = "tenant_restore_window_passed"
     default_message = "已超过 90 天恢复期，无法恢复"
+
+
+# ── 阶段 14 C1：学校成员与班级任教 ─────────────────────────────────────
+
+
+class LastSchoolAdminError(ConflictError):
+    """停用会让本校不剩任何可用的学校管理员。"""
+
+    code = "last_school_admin"
+    default_message = "本校至少要保留一名可用的学校管理员"
+
+
+class ClassTeachersInvalidError(ValidationError):
+    """班级任教名单不合法：成员不是本校可用教师、重复、或没有任课教师。"""
+
+    code = "class_teachers_invalid"
+    default_message = "任教名单不合法"
