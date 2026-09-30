@@ -53,6 +53,7 @@ from jianti_adapters.db.models.bank import (
 )
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_core.errors import ConflictError
+from jianti_core.types import PLATFORM_TENANT_ID
 from jianti_domains.bank.provenance import is_variation_question
 from jianti_domains.bank.question_groups import (
     MemberFacts,
@@ -710,8 +711,19 @@ class Provenance:
     answers_disagree: bool = False
 
 
+def _tenants(tenant_id: UUID, include_platform: bool) -> tuple[UUID, ...]:
+    """来源 / 合并信息的租户谓词：默认本租户；``include_platform`` 时再加平台租户（docs/plan/14 A5：题卡里的
+    平台
+    公共题）。与 ``jianti_adapters.bank.visibility.readable_tenant_ids`` 同一口径（那个模块 import 本模块，
+    这里不能反向
+    import）。"""
+    if include_platform and tenant_id != PLATFORM_TENANT_ID:
+        return (tenant_id, PLATFORM_TENANT_ID)
+    return (tenant_id,)
+
+
 async def load_source_rows(
-    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID], include_platform: bool = False
 ) -> dict[UUID, SourceRow]:
     """一次 join 取这批题各自的来源（文档名、节、题号、上传时间）；其中有合成文档里的变式题时，再一次 join
     取它们父题的出处（``generated_from``）——没有变式题就只有第一条查询。"""
@@ -734,7 +746,10 @@ async def load_source_rows(
             )
             .join(Document, Document.id == Question.document_id)
             .join(DocumentSection, DocumentSection.id == Question.section_id)
-            .where(Question.tenant_id == tenant_id, Question.id.in_(list(dict.fromkeys(question_ids))))
+            .where(
+                Question.tenant_id.in_(_tenants(tenant_id, include_platform)),
+                Question.id.in_(list(dict.fromkeys(question_ids))),
+            )
         )
     ).all()
     parent_ids = [
@@ -742,7 +757,9 @@ async def load_source_rows(
         for row in rows
         if row.mime_type == GENERATED_DOCUMENT_MIME and row.parent_question_id is not None
     ]
-    parents = await _load_generated_from(session, tenant_id=tenant_id, question_ids=parent_ids)
+    parents = await _load_generated_from(
+        session, tenant_id=tenant_id, question_ids=parent_ids, include_platform=include_platform
+    )
     result: dict[UUID, SourceRow] = {}
     for (
         question_id,
@@ -775,7 +792,7 @@ async def load_source_rows(
 
 
 async def _load_generated_from(
-    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID], include_platform: bool = False
 ) -> dict[UUID, GeneratedFrom]:
     """变式父题的出处（文档名、节、题号），按父题 id。父题一定是原卷题（变式不能再生成变式）。"""
     if not question_ids:
@@ -785,7 +802,10 @@ async def _load_generated_from(
             select(Question.id, Document.name, DocumentSection.label, Question.number)
             .join(Document, Document.id == Question.document_id)
             .join(DocumentSection, DocumentSection.id == Question.section_id)
-            .where(Question.tenant_id == tenant_id, Question.id.in_(list(dict.fromkeys(question_ids))))
+            .where(
+                Question.tenant_id.in_(_tenants(tenant_id, include_platform)),
+                Question.id.in_(list(dict.fromkeys(question_ids))),
+            )
         )
     ).all()
     return {
@@ -795,10 +815,12 @@ async def _load_generated_from(
 
 
 async def load_provenance(
-    session: AsyncSession, *, tenant_id: UUID, questions: Sequence[Question]
+    session: AsyncSession, *, tenant_id: UUID, questions: Sequence[Question], include_platform: bool = False
 ) -> dict[UUID, Provenance]:
     """这批题各自的来源与合并信息（§4.5 ``sources`` / ``merge``）。固定三条查询（其中有变式题时多一条
-    取父题出处），不随题数增长。"""
+    取父题出处），不随题数增长。``include_platform``：题卡里有平台公共题（合并组在同一租户内，平台题的组在平台
+    租户里）。"""
+    tenants = _tenants(tenant_id, include_platform)
     group_ids = list(
         {question.merge_group_id for question in questions if question.merge_group_id is not None}
     )
@@ -810,7 +832,7 @@ async def load_provenance(
             for group in (
                 await session.execute(
                     select(QuestionMergeGroup).where(
-                        QuestionMergeGroup.tenant_id == tenant_id, QuestionMergeGroup.id.in_(group_ids)
+                        QuestionMergeGroup.tenant_id.in_(tenants), QuestionMergeGroup.id.in_(group_ids)
                     )
                 )
             ).scalars()
@@ -818,7 +840,7 @@ async def load_provenance(
         for member_id, group_id in (
             await session.execute(
                 select(Question.id, Question.merge_group_id).where(
-                    Question.tenant_id == tenant_id, Question.merge_group_id.in_(group_ids)
+                    Question.tenant_id.in_(tenants), Question.merge_group_id.in_(group_ids)
                 )
             )
         ).all():
@@ -827,7 +849,9 @@ async def load_provenance(
     all_ids = [question.id for question in questions] + [
         member_id for members in members_by_group.values() for member_id in members
     ]
-    rows = await load_source_rows(session, tenant_id=tenant_id, question_ids=all_ids)
+    rows = await load_source_rows(
+        session, tenant_id=tenant_id, question_ids=all_ids, include_platform=include_platform
+    )
 
     result: dict[UUID, Provenance] = {}
     for question in questions:

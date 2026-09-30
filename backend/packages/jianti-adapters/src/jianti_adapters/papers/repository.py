@@ -5,8 +5,10 @@
 
 - ``load_library``：文件夹一条查询（``LEFT JOIN`` 直属试卷数）+ 试卷一条查询（三个标量子查询：题数、
   总分、被作业引用次数），``ORDER BY updated_at DESC, id``——查询条数与试卷数无关。
-- ``check_question_availability``（R8）：**新增**条目必须是题库里的卡片（``approved``、文档 ``complete``、
-  不在合并组里或是主版本）；``keep``（本卷已保存的题）即使后来离开题库也允许原样保留——卷是引用快照。
+- ``check_question_availability``（R8）：**新增**条目必须是调用方题库里的卡片（docs/plan/14 A5 可见、
+  ``approved``、文档 ``complete``、调用方的合并卡片）；``keep``（本卷已保存的题）即使后来离开题库、或平台公
+  共题
+  下架（R5）也允许原样保留——卷是引用快照。条目可以引用平台租户的题（公共题库），其余查询仍只认本租户。
   顺带返回每道题的 ``material_id``，供 ``check_items`` 判材料连续。
 - ``write_items``：保存是整表替换——先 ``DELETE`` 再按下标写 ``position``；
   ``uq_paper_items_paper_id_position`` 兜住并发写乱序（R3）。
@@ -30,7 +32,12 @@ from sqlalchemy import ColumnElement, ScalarSelect, and_, case, delete, func, in
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.bank.question_groups import card_condition, in_bank_condition
+from jianti_adapters.bank.question_groups import in_bank_condition
+from jianti_adapters.bank.visibility import (
+    question_visible_condition,
+    readable_tenant_ids,
+    visible_card_condition,
+)
 from jianti_adapters.db.models.bank import Question
 from jianti_adapters.db.models.ingestion import Document
 from jianti_adapters.db.models.papers import Paper, PaperFolder, PaperItem
@@ -193,24 +200,44 @@ async def get_folder(session: AsyncSession, *, tenant_id: UUID, folder_id: UUID)
     return folder
 
 
-def _card_expression() -> ColumnElement[bool]:
-    return case((and_(in_bank_condition(), card_condition()), literal(True)), else_=literal(False))
+def _bank_card_conditions(tenant_id: UUID, user_id: UUID | None) -> list[ColumnElement[bool]]:
+    """调用方此刻能**新加入**试卷的题：可见（A5）+ 在题库里 + 调用方的卡片。"""
+    return [
+        question_visible_condition(tenant_id, user_id),
+        in_bank_condition(),
+        visible_card_condition(tenant_id, user_id),
+    ]
+
+
+def _card_expression(tenant_id: UUID, user_id: UUID | None) -> ColumnElement[bool]:
+    return case((and_(*_bank_card_conditions(tenant_id, user_id)), literal(True)), else_=literal(False))
 
 
 async def check_question_availability(
-    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID], keep: Collection[UUID]
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    user_id: UUID | None,
+    question_ids: Sequence[UUID],
+    keep: Collection[UUID],
 ) -> dict[UUID, UUID | None]:
-    """``{question_id: material_id}``。不在 ``keep`` 里又不是题库卡片的（含不存在、别的租户的）→
+    """``{question_id: material_id}``。不在 ``keep`` 里又不是调用方的题库卡片的（含不存在、别的租户的、同校
+    别的
+    老师的私人题、平台里没公开或已下架的）→ ``PaperQuestionUnavailableError(extra={"questionIds": [...]})``，
+    按请求顺序列出。一条查询。
 
-    ``PaperQuestionUnavailableError(extra={"questionIds": [...]})``，按请求顺序列出。一条查询。
+    ``keep``（本卷已保存的题）只要求题属于本租户或平台租户（R5：已进卷的公共题下架后原样保留），不看可见性。
     """
     if not question_ids:
         return {}
     rows = (
         await session.execute(
-            select(Question.id, Question.material_id, _card_expression())
+            select(Question.id, Question.material_id, _card_expression(tenant_id, user_id))
             .join(Document, Document.id == Question.document_id)
-            .where(Question.tenant_id == tenant_id, Question.id.in_(list(dict.fromkeys(question_ids))))
+            .where(
+                Question.tenant_id.in_(readable_tenant_ids(tenant_id)),
+                Question.id.in_(list(dict.fromkeys(question_ids))),
+            )
         )
     ).all()
     found = {question_id: (material_id, bool(is_card)) for question_id, material_id, is_card in rows}
@@ -225,20 +252,16 @@ async def check_question_availability(
 
 
 async def in_bank_question_ids(
-    session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, question_ids: Sequence[UUID]
 ) -> set[UUID]:
-    """``question_ids`` 里此刻仍是题库卡片的那些（``PaperItemOut.inBank``）。一条查询。"""
+    """``question_ids`` 里此刻仍是调用方题库卡片的那些（``PaperItemOut.inBank``：能不能再次选入）。一条查询
+    。"""
     if not question_ids:
         return set()
     rows = await session.execute(
         select(Question.id)
         .join(Document, Document.id == Question.document_id)
-        .where(
-            Question.tenant_id == tenant_id,
-            Question.id.in_(list(question_ids)),
-            in_bank_condition(),
-            card_condition(),
-        )
+        .where(Question.id.in_(list(question_ids)), *_bank_card_conditions(tenant_id, user_id))
     )
     return set(rows.scalars())
 

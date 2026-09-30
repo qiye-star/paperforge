@@ -729,6 +729,10 @@ async def seeded_questions(
     """一份原卷 + 一个分节 + 三道题（home_tenant），外加另一租户的一份原卷 + 一道题——
 
     ``listQuestions``/``getQuestion``/``getDocument`` 的分页、排序、跨租户 404 都用这份数据。
+
+    home 原卷的上传者是 ``seeded_teacher``（docs/plan/14 A5：题目的有效创建者 =
+    ``COALESCE(questions.created_by, documents.created_by)``，私人题只有有效创建者看得见——
+    不写上传者，这三道题对谁都不可见）。
     """
     async with session_factory() as session:
         document = Document(
@@ -736,6 +740,7 @@ async def seeded_questions(
             name="示例试卷",
             mime_type="application/pdf",
             page_count=1,
+            created_by=seeded_teacher.user.id,
         )
         other_document = Document(
             tenant_id=seeded_teacher.other_tenant.id,

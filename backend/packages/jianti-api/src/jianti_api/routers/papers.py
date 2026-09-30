@@ -95,7 +95,9 @@ async def smart_fill_paper(
     （R16）。分配：先给没有题的板块，再按板块顺序轮转，每轮每板块补一道接受题型的题，分值按 R4，
     超过剩余差额的跳过；一整轮都补不进就停，``shortfall`` 报剩余差额。
     """
-    return await build_smart_fill_out(session, store, tenant_id=ctx.tenant_id, payload=payload)
+    return await build_smart_fill_out(
+        session, store, tenant_id=ctx.tenant_id, user_id=ctx.user_id, payload=payload
+    )
 
 
 async def _validated_write(
@@ -108,7 +110,11 @@ async def _validated_write(
     """可用性（R8）+ 领域条目规则；返回 ``(item_specs, stored_settings)``。"""
     specs = payload.item_specs()
     material_of = await check_question_availability(
-        session, tenant_id=ctx.tenant_id, question_ids=[spec.question_id for spec in specs], keep=keep
+        session,
+        tenant_id=ctx.tenant_id,
+        user_id=ctx.user_id,
+        question_ids=[spec.question_id for spec in specs],
+        keep=keep,
     )
     settings = settings_from_io(payload.settings)
     check_items(specs, section_ids=[section.id for section in settings.sections], material_of=material_of)
@@ -148,7 +154,7 @@ async def create_paper(
     await session.flush()
     await write_items(session, tenant_id=ctx.tenant_id, paper_id=paper.id, items=specs)
     record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper.id)
-    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, record=record)
+    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, user_id=ctx.user_id, record=record)
 
 
 @router.get(
@@ -165,7 +171,7 @@ async def get_paper(
 ) -> PaperOut:
     """设置不合 v1（旧数据）时回落课堂测试的默认设置，不在板块里的条目归入第一个板块（R2）。"""
     record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper_id)
-    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, record=record)
+    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, user_id=ctx.user_id, record=record)
 
 
 @router.put(
@@ -196,7 +202,7 @@ async def save_paper(
     await session.flush()
     await write_items(session, tenant_id=ctx.tenant_id, paper_id=paper.id, items=specs)
     record = await load_paper(session, tenant_id=ctx.tenant_id, paper_id=paper.id)
-    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, record=record)
+    return await build_paper_out(session, store, tenant_id=ctx.tenant_id, user_id=ctx.user_id, record=record)
 
 
 @router.patch(
@@ -276,6 +282,4 @@ async def get_paper_print_data(
     材料给正文 + 材料图。``answers``：全部题图；材料 ``content`` 为 ``null``、不给材料图（D2）。
     打印不过滤题库状态——卷里存的题原样打印，哪怕后来改回待复核。不存在 / 跨租户 → 404。
     """
-    return await build_print_data(
-        session, store, tenant_id=ctx.tenant_id, paper_id=paper_id, variant=variant
-    )
+    return await build_print_data(session, store, tenant_id=ctx.tenant_id, paper_id=paper_id, variant=variant)

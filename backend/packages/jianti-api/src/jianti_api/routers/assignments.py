@@ -29,7 +29,7 @@ from jianti_adapters.teaching import assignments_repository as repo
 from jianti_adapters.teaching import report_repository as report_repo
 from jianti_adapters.teaching import retry_repository as retries
 from jianti_adapters.teaching import review_repository as review
-from jianti_adapters.teaching.snapshots import build_assignment_items
+from jianti_adapters.teaching.snapshots import build_assignment_items, snapshot_signer
 from jianti_adapters.teaching.students import taught_class_ids
 from jianti_api.deps import get_session, require, storage
 from jianti_api.pagination import Page as PageResult
@@ -201,7 +201,10 @@ async def get_assignment(
         session, tenant_id=ctx.tenant_id, taught=taught, assignments=[assignment]
     )
     items = await repo.load_items(session, tenant_id=ctx.tenant_id, assignment_id=assignment.id)
-    return await detail_out(store, summary, items)
+    signer = await snapshot_signer(
+        session, store, tenant_id=ctx.tenant_id, snapshots=[item.snapshot for item in items]
+    )
+    return await detail_out(signer, summary, items)
 
 
 async def _set_status(
@@ -404,7 +407,8 @@ async def list_question_answers(
                 score=score_out(scores.get(question_id)),
             )
         )
-    return QuestionAnswersOut(item=await item_out(store, item), answers=result)
+    signer = await snapshot_signer(session, store, tenant_id=ctx.tenant_id, snapshots=[item.snapshot])
+    return QuestionAnswersOut(item=await item_out(signer, item), answers=result)
 
 
 @router.post(
@@ -538,5 +542,8 @@ async def get_assignment_student_retries(
         snapshots = await retries.load_retry_snapshots(
             session, tenant_id=ctx.tenant_id, row=row, enforce_visible=False
         )
-        details.append(await attempt_detail_out(store, row, snapshots))
+        signer = await snapshot_signer(
+            session, store, tenant_id=ctx.tenant_id, snapshots=[snapshot for _qid, snapshot in snapshots]
+        )
+        details.append(await attempt_detail_out(signer, row, snapshots))
     return RetryStudentDetailOut(student_id=student.id, name=student.name, attempts=details)

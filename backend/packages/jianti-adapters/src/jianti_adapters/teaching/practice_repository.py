@@ -2,12 +2,14 @@
 
 **练习可见集合**（``practice_pool_conditions``，隔离的唯一一处定义）——一道题能进练习，当且仅当：
 
-1. 本租户（``questions.tenant_id``）且 ``visibility = school``（校本库；某位教师的私人题永远不进，规格 §7.2。
-   14 加公共题库时把这一条改成 ``{school, public}`` 的跨租户查询）；
+1. 本租户 ``visibility = school``（校本库）∪ 平台租户 ``visibility = public``（公共题库，docs/plan/14 A5）——
+   ``jianti_adapters.bank.visibility.shared_visible_condition``；某位教师的私人题永远不进（规格 §7.2），学生
+   自己
+   不会有创建的题，所以不走「自己创建」那一支；
 2. 有标准答案：``answer_status = present`` 且答案去掉首尾空白后非空（只有空格的答案等于没有）；
 3. 题型 ∈ 单选 / 多选 / 填空（解答题没有自动给分就没有即时反馈）；
-4. 已入库：``in_bank_condition``（题 ``approved`` + 文档 ``complete``）且 ``card_condition``
-   （合并组只出主版本）——与 ``listApprovedQuestions`` / 题库检索同一份谓词；
+4. 已入库：``in_bank_condition``（题 ``approved`` + 文档 ``complete``）且 ``visible_card_condition``
+   （合并组每组只出一道：主版本进池就是它，否则组内进池的成员里 id 最小的）——与题库检索同一份谓词；
 5. **不在这名学生任何一份未发布作业里**（终审 A-I1）：该学生的提交里只要有一份 ``status ≠ published``，
    那份作业 ``assignment_items`` 里的题就不进练习。练习交卷会返回标准答案与解析——不排除的话，学生开一次
    「按知识点」、交一份空白卷，就拿到了自己正在做（或已交、还没发布成绩）的作业的答案。成绩发布之后答案本来
@@ -39,8 +41,9 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, Select, and_, distinct, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.bank.question_groups import card_condition, in_bank_condition
+from jianti_adapters.bank.question_groups import in_bank_condition
 from jianti_adapters.bank.search_repository import question_subject, strict_scope_conditions
+from jianti_adapters.bank.visibility import shared_visible_condition, visible_card_condition
 from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_adapters.db.models.teaching import AssignmentItem, MistakeBook, PracticeSession, Submission
@@ -53,7 +56,6 @@ from jianti_domains.enums import (
     MistakeSource,
     PracticeMode,
     QuestionType,
-    QuestionVisibility,
     SubmissionStatus,
 )
 from jianti_domains.taxonomy import EDUCATION_STAGES, EducationStage
@@ -100,13 +102,12 @@ def practice_pool_conditions(tenant_id: UUID, student_id: UUID) -> list[ColumnEl
     ``student_id`` 是必填的：练习可见集合按学生算，没有「不带学生」的版本可用。
     """
     return [
-        Question.tenant_id == tenant_id,
-        Question.visibility == QuestionVisibility.SCHOOL,
+        shared_visible_condition(tenant_id),
         Question.answer_status == AnswerStatus.PRESENT,
         func.trim(Question.answer) != "",
         Question.type.in_(sorted(PRACTICE_QUESTION_TYPES)),
         in_bank_condition(),
-        card_condition(),
+        visible_card_condition(tenant_id, None, shared_only=True),
         ~_in_unpublished_assignment(tenant_id, student_id),
     ]
 
@@ -124,15 +125,16 @@ def _pool_from[T: tuple[Any, ...]](stmt: Select[T]) -> Select[T]:
     )
 
 
-def _tag_condition(tenant_id: UUID, tags: Sequence[str]) -> ColumnElement[bool]:
-    """带有任一给定标签（按 ``tags.name``，R14「按知识点」）。"""
+def _tag_condition(tags: Sequence[str]) -> ColumnElement[bool]:
+    """带有任一给定标签（按 ``tags.name``，R14「按知识点」）。标签行与题目同租户（平台公共题的标签在平台租户
+    ）。"""
     return exists(
         select(QuestionTag.question_id)
         .join(Tag, Tag.id == QuestionTag.tag_id)
         .where(
-            QuestionTag.tenant_id == tenant_id,
+            QuestionTag.tenant_id == Question.tenant_id,
             QuestionTag.question_id == Question.id,
-            Tag.tenant_id == tenant_id,
+            Tag.tenant_id == Question.tenant_id,
             Tag.name.in_(list(tags)),
         )
     )
@@ -145,10 +147,10 @@ class PracticeFilters:
     stage: EducationStage | None = None
 
 
-def _filter_conditions(tenant_id: UUID, filters: PracticeFilters) -> list[ColumnElement[bool]]:
+def _filter_conditions(filters: PracticeFilters) -> list[ColumnElement[bool]]:
     conditions = strict_scope_conditions(subject=filters.subject, stage=filters.stage)
     if filters.tags:
-        conditions.append(_tag_condition(tenant_id, filters.tags))
+        conditions.append(_tag_condition(filters.tags))
     return conditions
 
 
@@ -158,7 +160,7 @@ async def draw_questions(
     """``by_tag`` / ``random``：从该学生的练习可见集合里按筛选随机取至多 ``limit`` 道。一条查询。"""
     rows = await session.execute(
         _pool_from(select(Question.id))
-        .where(*practice_pool_conditions(tenant_id, student_id), *_filter_conditions(tenant_id, filters))
+        .where(*practice_pool_conditions(tenant_id, student_id), *_filter_conditions(filters))
         .order_by(func.random())
         .limit(limit)
     )
@@ -192,7 +194,7 @@ async def draw_mistake_questions(
     stmt = (
         _pool_from(select(Question.id))
         .join(MistakeBook, _open_mistake_join(tenant_id, student_id))
-        .where(*practice_pool_conditions(tenant_id, student_id), *_filter_conditions(tenant_id, filters))
+        .where(*practice_pool_conditions(tenant_id, student_id), *_filter_conditions(filters))
     )
     if question_ids is not None:
         requested = list(dict.fromkeys(question_ids))
@@ -247,8 +249,11 @@ async def practice_options(session: AsyncSession, *, tenant_id: UUID, student_id
     pool = practice_pool_conditions(tenant_id, student_id)
     tag_rows = await session.execute(
         _pool_from(select(Tag.name, func.count(distinct(Question.id))))
-        .join(QuestionTag, and_(QuestionTag.question_id == Question.id, QuestionTag.tenant_id == tenant_id))
-        .join(Tag, and_(Tag.id == QuestionTag.tag_id, Tag.tenant_id == tenant_id))
+        .join(
+            QuestionTag,
+            and_(QuestionTag.question_id == Question.id, QuestionTag.tenant_id == Question.tenant_id),
+        )
+        .join(Tag, and_(Tag.id == QuestionTag.tag_id, Tag.tenant_id == Question.tenant_id))
         .where(*pool)
         .group_by(Tag.name)
     )

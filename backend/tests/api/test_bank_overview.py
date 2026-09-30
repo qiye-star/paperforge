@@ -591,7 +591,9 @@ async def test_variation_fields_and_blocked_reasons(
     async with session_factory() as session:
         r1 = await session.get(Question, bank.q["r1"])
         assert r1 is not None
-        [out] = await build_bank_questions(session, memory_storage, tenant_id=bank.tenant_id, questions=[r1])
+        [out] = await build_bank_questions(
+            session, memory_storage, tenant_id=bank.tenant_id, user_id=None, questions=[r1]
+        )
     assert out.variation_blocked_reason == "not_approved"
     assert [tag.name for tag in out.tags] == ["审核中标签"]
 

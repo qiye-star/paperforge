@@ -29,8 +29,8 @@ from pydantic import ConfigDict, Field, StringConstraints
 from jianti_adapters.db.models.teaching import AssignmentItem, SubmissionAnswer, SubmissionScore
 from jianti_adapters.teaching.answers_repository import MySubmission, MySubmissionSummary, answer_payload
 from jianti_adapters.teaching.snapshots import (
+    SnapshotSigner,
     result_snapshot_for_student,
-    sign_snapshot_assets,
     strip_snapshot_for_student,
 )
 from jianti_api.schemas import CamelModel
@@ -298,10 +298,8 @@ async def answer_out(store: StoragePort, row: SubmissionAnswer | None) -> Answer
     )
 
 
-async def student_question_out(store: StoragePort, snapshot: Mapping[str, Any]) -> StudentQuestionOut:
-    signed = await sign_snapshot_assets(
-        store, strip_snapshot_for_student(snapshot), expires=PRESIGN_GET_TTL_SECONDS
-    )
+async def student_question_out(signer: SnapshotSigner, snapshot: Mapping[str, Any]) -> StudentQuestionOut:
+    signed = await signer.sign(strip_snapshot_for_student(snapshot), expires=PRESIGN_GET_TTL_SECONDS)
     return StudentQuestionOut.model_validate(signed)
 
 
@@ -312,6 +310,7 @@ async def my_submission_out(
     answers: Mapping[UUID, SubmissionAnswer],
     *,
     now: datetime,
+    signer: SnapshotSigner,
 ) -> MySubmissionOut:
     submission, assignment = record.submission, record.assignment
     return MySubmissionOut(
@@ -327,7 +326,7 @@ async def my_submission_out(
                 question_id=item.question_id,
                 position=item.position,
                 max_score=float(item.max_score),
-                question=await student_question_out(store, item.snapshot),
+                question=await student_question_out(signer, item.snapshot),
                 answer=await answer_out(store, answers.get(item.question_id)),
             )
             for item in items
@@ -356,14 +355,16 @@ async def my_result_out(
     items: Sequence[AssignmentItem],
     answers: Mapping[UUID, SubmissionAnswer],
     scores: Mapping[UUID, SubmissionScore],
+    *,
+    signer: SnapshotSigner,
 ) -> MyResultOut:
     submission, assignment = record.submission, record.assignment
     result_items: list[MyResultItemOut] = []
     for item in items:
         score = scores.get(item.question_id)
         comment, key_points = _item_feedback(score)
-        signed = await sign_snapshot_assets(
-            store, result_snapshot_for_student(item.snapshot), expires=PRESIGN_GET_TTL_SECONDS
+        signed = await signer.sign(
+            result_snapshot_for_student(item.snapshot), expires=PRESIGN_GET_TTL_SECONDS
         )
         result_items.append(
             MyResultItemOut(

@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Final
@@ -41,7 +41,9 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.bank.visibility import readable_tenant_ids
 from jianti_adapters.db.models.bank import QuestionTag, Tag
+from jianti_adapters.db.models.ingestion import Document
 from jianti_adapters.papers.print_repository import load_print_rows
 from jianti_adapters.papers.repository import paper_settings
 from jianti_core.errors import InvalidStorageKeyError
@@ -49,7 +51,7 @@ from jianti_domains.enums import AnswerStatus, AssetRole, QuestionType
 from jianti_domains.papers.print_view import PrintAsset, PrintItem, PrintMaterial
 from jianti_domains.papers.settings import resolve_section
 from jianti_domains.ports import StoragePort
-from jianti_domains.storage_keys import Bucket, DocumentKey, parse_key
+from jianti_domains.storage_keys import Bucket, DocumentKey, bucket_for, parse_key
 
 #: 卷面 0 分的题布置后的满分（旧系统 ``maxScore = score > 0 ? score : 1``）。
 ZERO_SCORE_MAX: Final = Decimal(1)
@@ -112,7 +114,10 @@ async def _load_tags(
     rows = await session.execute(
         select(QuestionTag.question_id, Tag.name)
         .join(Tag, Tag.id == QuestionTag.tag_id)
-        .where(QuestionTag.tenant_id == tenant_id, QuestionTag.question_id.in_(list(question_ids)))
+        .where(
+            QuestionTag.tenant_id.in_(readable_tenant_ids(tenant_id)),
+            QuestionTag.question_id.in_(list(question_ids)),
+        )
         .order_by(QuestionTag.question_id, Tag.name)
     )
     tags: dict[UUID, list[str]] = {}
@@ -266,27 +271,69 @@ def result_snapshot_for_student(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     return projected
 
 
-def _bucket(key: str) -> Bucket | None:
-    """快照里的 key 都是本租户题目的文档对象（``load_print_rows`` 按租户取），一律私有文档桶。
-
-    14 阶段公共题库的题进卷之后，平台租户的对象在公开桶——届时快照要带上归属租户再用 ``bucket_for``。
-    不是文档对象的 key、或 key 语法不合法（都是脏数据）返回 ``None``，调用方丢掉这张图，不签。
-    """
+def _document_key(key: str) -> DocumentKey | None:
+    """不是文档对象的 key、或 key 语法不合法（都是脏数据）返回 ``None``，调用方丢掉这张图，不签。"""
     try:
         parsed = parse_key(key)
     except InvalidStorageKeyError:
         return None
-    return Bucket.DOCUMENTS if isinstance(parsed, DocumentKey) else None
+    return parsed if isinstance(parsed, DocumentKey) else None
+
+
+def _snapshot_keys(snapshot: Mapping[str, Any]) -> list[str]:
+    keys = [asset.get("key") for asset in _items(snapshot.get("assets")) if isinstance(asset, Mapping)]
+    material = snapshot.get("material")
+    if isinstance(material, Mapping):
+        keys.extend(
+            asset.get("key") for asset in _items(material.get("assets")) if isinstance(asset, Mapping)
+        )
+    return [key for key in keys if isinstance(key, str)]
+
+
+async def load_document_tenants(
+    session: AsyncSession, *, tenant_id: UUID, snapshots: Iterable[Mapping[str, Any]]
+) -> dict[UUID, UUID]:
+    """快照里的图各自属于哪个租户的文档（``{document_id: tenant_id}``），供 ``sign_snapshot_assets`` 选桶。
+
+    docs/plan/14 A5：公共题库的题进卷 / 进练习之后，快照里会有平台租户的对象（公开桶）。只认本租户与平台租户
+    （``readable_tenant_ids``）；查不到的文档由 ``sign_snapshot_assets`` 按本租户处理（与 14 之前一致）。一
+    条查询，
+    没有图时零条。
+    """
+    document_ids: set[UUID] = set()
+    for snapshot in snapshots:
+        for key in _snapshot_keys(snapshot):
+            parsed = _document_key(key)
+            if parsed is not None:
+                document_ids.add(parsed.document_id)
+    if not document_ids:
+        return {}
+    rows = await session.execute(
+        select(Document.id, Document.tenant_id).where(
+            Document.id.in_(list(document_ids)), Document.tenant_id.in_(readable_tenant_ids(tenant_id))
+        )
+    )
+    return {document_id: owner for document_id, owner in rows.all()}
 
 
 async def sign_snapshot_assets(
-    store: StoragePort, snapshot: Mapping[str, Any], *, expires: int
+    store: StoragePort,
+    snapshot: Mapping[str, Any],
+    *,
+    expires: int,
+    tenant_id: UUID,
+    document_tenants: Mapping[UUID, UUID] | None = None,
 ) -> dict[str, Any]:
     """把快照（完整或剥离后的都行）里每张图的 ``key`` 换成预签名 ``url``，题图与材料图都换。
 
     学生本身无权读 ``documents/`` 前缀（``files_acl``），所以学生看题不走 ``/files/url``：调用方先按提交归属
     校验，再用这里签名——签名只是本地 SigV4 计算，``asyncio.gather`` 并发算完。返回新字典，输入不被修改。
+
+    桶用 ``bucket_for``：按图所在文档的租户（``document_tenants``，``load_document_tenants`` 取；缺省 / 查不
+    到按
+    ``tenant_id``）——平台租户的对象在公开桶，其余在私有文档桶。
     """
+    owners = document_tenants or {}
     signed = copy.deepcopy(dict(snapshot))
     groups: list[list[dict[str, Any]]] = [signed.get("assets") or []]
     material = signed.get("material")
@@ -300,11 +347,13 @@ async def sign_snapshot_assets(
             key = asset.get("key")
             if not isinstance(key, str):
                 continue
-            bucket = _bucket(key)
-            if bucket is None:
+            parsed = _document_key(key)
+            if parsed is None:
                 continue
             kept.append(asset)
-            targets.append((asset, key, bucket))
+            targets.append(
+                (asset, key, bucket_for(parsed, tenant_id=owners.get(parsed.document_id, tenant_id)))
+            )
         group[:] = kept
 
     urls = await asyncio.gather(
@@ -316,13 +365,48 @@ async def sign_snapshot_assets(
     return signed
 
 
+@dataclass(frozen=True, slots=True)
+class SnapshotSigner:
+    """一次响应里签快照图用的上下文：存储 + 调用方租户 + 这批快照的 ``{document_id: tenant_id}``。
+
+    出参组装函数只拿到它（而不是 session），签名时按文档租户选桶（平台公共题在公开桶）。
+    """
+
+    store: StoragePort
+    tenant_id: UUID
+    document_tenants: Mapping[UUID, UUID]
+
+    async def sign(self, snapshot: Mapping[str, Any], *, expires: int) -> dict[str, Any]:
+        return await sign_snapshot_assets(
+            self.store,
+            snapshot,
+            expires=expires,
+            tenant_id=self.tenant_id,
+            document_tenants=self.document_tenants,
+        )
+
+
+async def snapshot_signer(
+    session: AsyncSession, store: StoragePort, *, tenant_id: UUID, snapshots: Iterable[Mapping[str, Any]]
+) -> SnapshotSigner:
+    """为这批快照建一个 ``SnapshotSigner``（``load_document_tenants`` 一条查询）。"""
+    return SnapshotSigner(
+        store=store,
+        tenant_id=tenant_id,
+        document_tenants=await load_document_tenants(session, tenant_id=tenant_id, snapshots=snapshots),
+    )
+
+
 __all__ = [
     "ZERO_SCORE_MAX",
     "AssignmentItemDraft",
+    "SnapshotSigner",
     "build_assignment_items",
     "item_max_score",
+    "load_document_tenants",
     "material_title",
     "result_snapshot_for_student",
     "sign_snapshot_assets",
+    "snapshot_signer",
     "strip_snapshot_for_student",
 ]

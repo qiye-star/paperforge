@@ -2,8 +2,9 @@
 
 规则（哪些题合格、怎么排、怎么分配）在 ``jianti_domains.papers.smart_fill``；这里只取数：
 
-- 候选池条件复用 ``jianti_adapters.bank.search_repository.fill_pool_conditions``（卡片 + 学科严格等于 +
-  年级非空且属于学段 + 不带材料）；
+- 候选池条件复用 ``jianti_adapters.bank.search_repository.fill_pool_conditions``（调用方的卡片 + 学科严格等
+于 +
+  年级非空且属于学段 + 不带材料；docs/plan/14 A5：只含调用方可见的题，含平台公共题）；
 - 排除已选的题目及它们所在合并组的全部成员（同一道题的另一份不该又被补进来）；
 - 每个题型一条查询（``ORDER BY 是否被任何试卷用过 ASC, created_at DESC, id``，``LIMIT
   limit_per_type``）——固定查询条数与候选池大小无关，不随题型数量之外的因素增长；
@@ -21,6 +22,7 @@ from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.search_repository import fill_pool_conditions
+from jianti_adapters.bank.visibility import readable_tenant_ids
 from jianti_adapters.db.models.bank import Question
 from jianti_adapters.db.models.ingestion import Document, DocumentSection
 from jianti_adapters.db.models.papers import PaperItem
@@ -36,6 +38,7 @@ async def load_fill_candidates(
     session: AsyncSession,
     *,
     tenant_id: UUID,
+    user_id: UUID | None,
     subject: str,
     stage: EducationStage,
     types: Sequence[QuestionType],
@@ -48,7 +51,7 @@ async def load_fill_candidates(
     exclusion_conditions = []
     if excluded:
         group_ids = select(Question.merge_group_id).where(
-            Question.tenant_id == tenant_id,
+            Question.tenant_id.in_(readable_tenant_ids(tenant_id)),
             Question.id.in_(excluded),
             Question.merge_group_id.is_not(None),
         )
@@ -56,7 +59,7 @@ async def load_fill_candidates(
             Question.id.not_in(excluded),
             or_(Question.merge_group_id.is_(None), Question.merge_group_id.not_in(group_ids)),
         ]
-    base_conditions = fill_pool_conditions(tenant_id, subject=subject, stage=stage)
+    base_conditions = fill_pool_conditions(tenant_id, user_id=user_id, subject=subject, stage=stage)
     used_before = exists(
         select(PaperItem.paper_id).where(
             PaperItem.tenant_id == tenant_id, PaperItem.question_id == Question.id

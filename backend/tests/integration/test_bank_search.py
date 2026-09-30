@@ -40,8 +40,10 @@ _T0 = datetime(2026, 9, 1, 8, 0, tzinfo=UTC)
 
 async def test_search_orders_numbers_naturally_and_treats_percent_literally(seed: SeedFactory) -> None:
     tenant = await seed.tenant(kind="school")
+    # docs/plan/14 A5：私人题只有有效创建者（文档上传者）看得见——检索以上传者身份进行。
+    uploader = await seed.user()
     document = await seed.document(
-        tenant.id, status="complete", subject="数学", grade="七年级", created_at=_T0
+        tenant.id, status="complete", subject="数学", grade="七年级", created_at=_T0, created_by=uploader.id
     )
     section = await seed.section(document)
     numbers = ["10", "1-1", "2", "1"]
@@ -56,24 +58,35 @@ async def test_search_orders_numbers_naturally_and_treats_percent_literally(seed
         for number in numbers
     }
 
-    rows, total = await search_cards(seed.session, tenant_id=tenant.id, query=BankQuery(page_size=100))
+    rows, total = await search_cards(
+        seed.session, tenant_id=tenant.id, user_id=uploader.id, query=BankQuery(page_size=100)
+    )
     assert total == 4
     assert [row.number for row in rows] == ["1", "2", "10", "1-1"]
 
-    hits, _ = await search_cards(seed.session, tenant_id=tenant.id, query=BankQuery(q="%"))
+    hits, _ = await search_cards(
+        seed.session, tenant_id=tenant.id, user_id=uploader.id, query=BankQuery(q="%")
+    )
     assert [row.id for row in hits] == [by_number["2"].id]
-    hits, _ = await search_cards(seed.session, tenant_id=tenant.id, query=BankQuery(q="第 1_"))
+    hits, _ = await search_cards(
+        seed.session, tenant_id=tenant.id, user_id=uploader.id, query=BankQuery(q="第 1_")
+    )
     assert hits == []  # ``_`` 不是单字符通配
 
 
 async def test_scope_aggregates_on_postgres(seed: SeedFactory) -> None:
     tenant = await seed.tenant(kind="school")
-    multi = await seed.document(tenant.id, status="complete", grade="高一", source_region="", created_at=_T0)
+    uploader = await seed.user()  # docs/plan/14 A5：以上传者身份检索（私人题只有有效创建者看得见）
+    multi = await seed.document(
+        tenant.id, status="complete", grade="高一", source_region="", created_at=_T0, created_by=uploader.id
+    )
     physics = await seed.section(multi, ordinal=1, subject="物理")
     chemistry = await seed.section(multi, ordinal=2, subject="化学")
     p1 = await seed.question(multi, physics, "1", status="approved", stem="匀速直线运动")
     await seed.question(multi, chemistry, "1", status="approved", stem="氧化还原")
-    blank = await seed.document(tenant.id, status="complete", created_at=_T0 + timedelta(minutes=1))
+    blank = await seed.document(
+        tenant.id, status="complete", created_at=_T0 + timedelta(minutes=1), created_by=uploader.id
+    )
     await seed.question(blank, await seed.section(blank), "1", status="approved", stem="空白")
     tag = Tag(tenant_id=tenant.id, name="运动学")
     seed.session.add(tag)
@@ -83,17 +96,19 @@ async def test_scope_aggregates_on_postgres(seed: SeedFactory) -> None:
 
     physics_scope = BankScope(subject="物理", stage="high")
     rows, _ = await search_cards(
-        seed.session, tenant_id=tenant.id, query=BankQuery(subject="物理", stage="high")
+        seed.session, tenant_id=tenant.id, user_id=uploader.id, query=BankQuery(subject="物理", stage="high")
     )
     assert [row.stem for row in rows] == ["空白", "匀速直线运动"]
 
-    facets = await scope_facets(seed.session, tenant_id=tenant.id, scope=BankScope())
+    facets = await scope_facets(seed.session, tenant_id=tenant.id, user_id=uploader.id, scope=BankScope())
     assert [(bucket.value, bucket.count) for bucket in facets.grades] == [("高一", 2), (None, 1)]
     assert [(bucket.value, bucket.count) for bucket in facets.regions] == [(None, 3)]  # '' 与 NULL 合并
-    assert await scope_tag_names(seed.session, tenant_id=tenant.id, scope=physics_scope) == ["运动学"]
-    sources = await scope_sources(seed.session, tenant_id=tenant.id, scope=physics_scope)
+    assert await scope_tag_names(
+        seed.session, tenant_id=tenant.id, user_id=uploader.id, scope=physics_scope
+    ) == ["运动学"]
+    sources = await scope_sources(seed.session, tenant_id=tenant.id, user_id=uploader.id, scope=physics_scope)
     assert [source.id for source in sources] == [blank.id, multi.id]
-    stats = await bank_stats(seed.session, tenant_id=tenant.id)
+    stats = await bank_stats(seed.session, tenant_id=tenant.id, user_id=uploader.id)
     assert (stats.total, stats.approved, stats.with_assets, stats.papers) == (3, 3, 0, 0)
 
 
@@ -156,9 +171,7 @@ async def test_variation_source_lock_blocks_a_concurrent_for_update_nowait(
         )
         seed_session.add(document)
         await seed_session.flush()
-        section = DocumentSection(
-            tenant_id=tenant.id, document_id=document.id, ordinal=1, label="第一节"
-        )
+        section = DocumentSection(tenant_id=tenant.id, document_id=document.id, ordinal=1, label="第一节")
         seed_session.add(section)
         await seed_session.flush()
         question = Question(
@@ -181,9 +194,7 @@ async def test_variation_source_lock_blocks_a_concurrent_for_update_nowait(
     locker = AsyncSession(committed_engine, expire_on_commit=False)
     await locker.begin()
     try:
-        locked = await load_variation_source(
-            locker, tenant_id=tenant.id, question_id=question_id, lock=True
-        )
+        locked = await load_variation_source(locker, tenant_id=tenant.id, question_id=question_id, lock=True)
         assert locked is not None
 
         async with AsyncSession(committed_engine) as other, other.begin():

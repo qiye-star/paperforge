@@ -8,7 +8,10 @@
   ``documentId`` 按组成员判定（``in_group_with_document``）。
 - **学科**＝``COALESCE(节学科, 文档学科)``（决策 18/30 多学科卷），空串当空；学科或年级为空的题在任何
   教学范围里都显示（R5）。
-- **聚合**（``stats`` 除外）只按教学范围（学科 + 学段）算，不含其余筛选；``stats`` 是全租户。
+- **聚合**（``stats`` 除外）只按教学范围（学科 + 学段）算，不含其余筛选；``stats`` 不看教学范围。
+- **可见性**（docs/plan/14 A5）：一切「题库里的题」都先过 ``jianti_adapters.bank.visibility`` 的单一谓词
+  （自己创建 ∪ 本校 ``school`` ∪ 平台 ``public``），卡片按 ``visible_card_condition`` 取这位调用方的卡片；
+  标签 / 材料 / 题图这些附属行跟着题目自己的租户走（``X.tenant_id == Question.tenant_id``）。
 - **排序**：``文档上传时间 DESC, 节序, 页码, length(题号), 题号, id``——可移植的自然序，替代旧
   ``CAST(number AS INTEGER)``（PostgreSQL 遇到 ``"1-1"`` 会直接报错）。
 
@@ -29,7 +32,12 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, Select, and_, exists, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jianti_adapters.bank.question_groups import card_condition, in_bank_condition, in_group_with_document
+from jianti_adapters.bank.question_groups import in_bank_condition, in_group_with_document
+from jianti_adapters.bank.visibility import (
+    question_visible_condition,
+    readable_tenant_ids,
+    visible_card_condition,
+)
 from jianti_adapters.db.enums import AnswerStatus, DocumentStatus, QuestionStatus, QuestionType
 from jianti_adapters.db.models.bank import (
     MaterialAsset,
@@ -37,7 +45,6 @@ from jianti_adapters.db.models.bank import (
     QuestionAsset,
     QuestionFolder,
     QuestionMaterial,
-    QuestionMergeGroup,
     QuestionTag,
     Tag,
 )
@@ -116,8 +123,14 @@ def _joined[T: tuple[Any, ...]](stmt: Select[T]) -> Select[T]:
     )
 
 
-def _card_conditions(tenant_id: UUID) -> list[ColumnElement[bool]]:
-    return [Question.tenant_id == tenant_id, in_bank_condition(), card_condition()]
+def _card_conditions(tenant_id: UUID, user_id: UUID | None) -> list[ColumnElement[bool]]:
+    """调用方（``tenant_id`` 里的 ``user_id``）的题库卡片：可见（A5 单一谓词）+ 在题库里 + 这位调用方的卡片
+    。"""
+    return [
+        question_visible_condition(tenant_id, user_id),
+        in_bank_condition(),
+        visible_card_condition(tenant_id, user_id),
+    ]
 
 
 def _stage_condition(stage: EducationStage) -> ColumnElement[bool]:
@@ -169,7 +182,7 @@ def strict_scope_conditions(
 
 
 def fill_pool_conditions(
-    tenant_id: UUID, *, subject: str, stage: EducationStage
+    tenant_id: UUID, *, user_id: UUID | None, subject: str, stage: EducationStage
 ) -> list[ColumnElement[bool]]:
     """智能补齐候选池（R16）：卡片 + 学科**严格等于** + 年级**非空且**属于学段 + 不带材料。
 
@@ -177,7 +190,7 @@ def fill_pool_conditions(
     补题不该把「学科/年级没填」的题也塞进来。
     """
     return [
-        *_card_conditions(tenant_id),
+        *_card_conditions(tenant_id, user_id),
         *strict_scope_conditions(subject=subject, stage=stage),
         Question.material_id.is_(None),
     ]
@@ -199,15 +212,20 @@ def _exact_or_unset(column: Any, value: str) -> ColumnElement[bool]:
     return column == value  # type: ignore[no-any-return]
 
 
-def _has_tag(tenant_id: UUID, name_condition: ColumnElement[bool]) -> ColumnElement[bool]:
+def _has_tag(name_condition: ColumnElement[bool]) -> ColumnElement[bool]:
+    """题目挂着满足条件的标签。标签行与题目同租户（平台公共题的标签在平台租户里）。"""
     return exists(
         select(QuestionTag.question_id)
         .join(Tag, Tag.id == QuestionTag.tag_id)
-        .where(QuestionTag.tenant_id == tenant_id, QuestionTag.question_id == Question.id, name_condition)
+        .where(
+            QuestionTag.tenant_id == Question.tenant_id,
+            QuestionTag.question_id == Question.id,
+            name_condition,
+        )
     )
 
 
-def _text_condition(term: str, tenant_id: UUID) -> ColumnElement[bool]:
+def _text_condition(term: str) -> ColumnElement[bool]:
     """旧 ``searchApprovedQuestions`` 的 11 个字段 + 材料正文（10d 增补）。
 
     ``ILIKE``，检索词里的 ``%``/``_`` 当字面量（``escape_like`` + ``ESCAPE '\\'``）。
@@ -219,7 +237,7 @@ def _text_condition(term: str, tenant_id: UUID) -> ColumnElement[bool]:
 
     material_hit = exists(
         select(QuestionMaterial.id).where(
-            QuestionMaterial.tenant_id == tenant_id,
+            QuestionMaterial.tenant_id == Question.tenant_id,
             QuestionMaterial.id == Question.material_id,
             hit(QuestionMaterial.content),
         )
@@ -236,11 +254,11 @@ def _text_condition(term: str, tenant_id: UUID) -> ColumnElement[bool]:
         hit(Document.source_school),
         hit(Document.source_textbook),
         material_hit,
-        _has_tag(tenant_id, hit(Tag.name)),
+        _has_tag(hit(Tag.name)),
     )
 
 
-def _filter_conditions(query: BankQuery, tenant_id: UUID) -> list[ColumnElement[bool]]:
+def _filter_conditions(query: BankQuery) -> list[ColumnElement[bool]]:
     conditions = _scope_conditions(query.scope)
     if query.type is not None:
         conditions.append(Question.type == query.type)
@@ -258,12 +276,12 @@ def _filter_conditions(query: BankQuery, tenant_id: UUID) -> list[ColumnElement[
     elif query.folder_id is not None:
         conditions.append(Question.folder_id == query.folder_id)
     if query.tag is not None:
-        conditions.append(_has_tag(tenant_id, Tag.name == query.tag))
+        conditions.append(_has_tag(Tag.name == query.tag))
     if query.answer_status is not None:
         conditions.append(Question.answer_status == query.answer_status)
     term = (query.q or "").strip()
     if term:
-        conditions.append(_text_condition(term, tenant_id))
+        conditions.append(_text_condition(term))
     return conditions
 
 
@@ -282,10 +300,10 @@ _CARD_ORDER: Final = (
 
 
 async def search_cards(
-    session: AsyncSession, *, tenant_id: UUID, query: BankQuery
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, query: BankQuery
 ) -> tuple[list[Question], int]:
     """一页卡片 + 命中总数（两条查询）。"""
-    where = [*_card_conditions(tenant_id), *_filter_conditions(query, tenant_id)]
+    where = [*_card_conditions(tenant_id, user_id), *_filter_conditions(query)]
     total = (
         await session.execute(_joined(select(func.count()).select_from(Question)).where(*where))
     ).scalar_one()
@@ -301,46 +319,67 @@ async def search_cards(
     return list(rows), int(total)
 
 
-async def list_cards(session: AsyncSession, *, tenant_id: UUID, limit: int) -> list[Question]:
+async def list_cards(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, limit: int
+) -> list[Question]:
     """全部卡片（组卷选题用，``listApprovedQuestions`` 不带 ids），检索同一排序，最多 ``limit`` 张。"""
     rows = await session.execute(
-        _joined(select(Question)).where(*_card_conditions(tenant_id)).order_by(*_CARD_ORDER).limit(limit)
+        _joined(select(Question))
+        .where(*_card_conditions(tenant_id, user_id))
+        .order_by(*_CARD_ORDER)
+        .limit(limit)
     )
     return list(rows.scalars())
 
 
-async def cards_for_ids(session: AsyncSession, *, tenant_id: UUID, ids: Sequence[UUID]) -> list[Question]:
-    """按 ``ids`` 顺序取卡片（R22）：组内非主版本换成主版本、去重（保留首次出现的位置），
-    跳过不存在或不在题库里的。
+async def cards_for_ids(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, ids: Sequence[UUID]
+) -> list[Question]:
+    """按 ``ids`` 顺序取调用方的卡片（R22）：组内的题换成这个组对调用方的卡片（``visible_card_condition``：
+    主版本
+    可见就是主版本）、去重（保留首次出现的位置），跳过不存在、不可见或不在题库里的。
 
-    两条查询：先把每个 id 映射到它所在组的主版本，再按映射后的 id 取卡片。
+    两条查询：先取每个 id 所在的组，再按「id 本身或同组」取调用方的卡片。
     """
     if not ids:
         return []
-    mapping = (
-        await session.execute(
-            select(Question.id, QuestionMergeGroup.main_question_id)
-            .outerjoin(
-                QuestionMergeGroup,
-                and_(
-                    QuestionMergeGroup.id == Question.merge_group_id,
-                    QuestionMergeGroup.tenant_id == tenant_id,
-                ),
+    requested = list(dict.fromkeys(ids))
+    mapping: dict[UUID, UUID | None] = {
+        question_id: group_id
+        for question_id, group_id in (
+            await session.execute(
+                select(Question.id, Question.merge_group_id).where(
+                    Question.tenant_id.in_(readable_tenant_ids(tenant_id)), Question.id.in_(requested)
+                )
             )
-            .where(Question.tenant_id == tenant_id, Question.id.in_(list(dict.fromkeys(ids))))
-        )
-    ).all()
-    card_of = {question_id: main_id or question_id for question_id, main_id in mapping}
-    ordered = list(dict.fromkeys(card_of[question_id] for question_id in ids if question_id in card_of))
-    if not ordered:
+        ).all()
+    }
+    if not mapping:
         return []
+    group_ids = list({group_id for group_id in mapping.values() if group_id is not None})
+    scope: ColumnElement[bool] = Question.id.in_(list(mapping))
+    if group_ids:
+        scope = or_(scope, Question.merge_group_id.in_(group_ids))
     rows = await session.execute(
         select(Question)
         .join(Document, Document.id == Question.document_id)
-        .where(*_card_conditions(tenant_id), Question.id.in_(ordered))
+        .where(*_card_conditions(tenant_id, user_id), scope)
     )
-    by_id = {row.id: row for row in rows.scalars()}
-    return [by_id[question_id] for question_id in ordered if question_id in by_id]
+    by_id: dict[UUID, Question] = {}
+    by_group: dict[UUID, Question] = {}
+    for row in rows.scalars():
+        by_id[row.id] = row
+        if row.merge_group_id is not None:
+            by_group[row.merge_group_id] = row
+    cards: dict[UUID, Question] = {}
+    for question_id in ids:
+        if question_id not in mapping:
+            continue
+        group_id = mapping[question_id]
+        card = by_group.get(group_id) if group_id is not None else by_id.get(question_id)
+        if card is not None:
+            cards.setdefault(card.id, card)
+    return list(cards.values())
 
 
 # ── 总览聚合 ──────────────────────────────────────────────────────────────────
@@ -348,7 +387,7 @@ async def cards_for_ids(session: AsyncSession, *, tenant_id: UUID, ids: Sequence
 
 @dataclass(frozen=True, slots=True)
 class BankStats:
-    #: 本租户任何状态的题目行数（含待审、未入库文档里的题、变式题）。
+    #: 调用方可见的、任何状态的题目行数（含待审、未入库文档里的题、变式题）。
     total: int
     #: 题库卡片数。
     approved: int
@@ -357,22 +396,23 @@ class BankStats:
     papers: int
 
 
-async def bank_stats(session: AsyncSession, *, tenant_id: UUID) -> BankStats:
-    """全租户统计（R5，与旧「N 道已入库」一致），一条查询里的四个标量子查询。"""
+async def bank_stats(session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None) -> BankStats:
+    """调用方可见范围内的统计（R5 的「全租户」在 A5 之后收窄为可见的题；试卷数仍是全租户），一条查询里的四个
+    标量子查询。"""
 
     def cards() -> Select[tuple[int]]:
         return (
             select(func.count())
             .select_from(Question)
             .join(Document, Document.id == Question.document_id)
-            .where(*_card_conditions(tenant_id))
+            .where(*_card_conditions(tenant_id, user_id))
         )
 
-    total = select(func.count()).select_from(Question).where(Question.tenant_id == tenant_id)
+    total = select(func.count()).select_from(Question).where(question_visible_condition(tenant_id, user_id))
     with_assets = cards().where(
         exists(
             select(QuestionAsset.id).where(
-                QuestionAsset.tenant_id == tenant_id, QuestionAsset.question_id == Question.id
+                QuestionAsset.tenant_id == Question.tenant_id, QuestionAsset.question_id == Question.id
             )
         )
     )
@@ -390,15 +430,21 @@ async def bank_stats(session: AsyncSession, *, tenant_id: UUID) -> BankStats:
     return BankStats(total=int(row[0]), approved=int(row[1]), with_assets=int(row[2]), papers=int(row[3]))
 
 
-async def scope_tag_names(session: AsyncSession, *, tenant_id: UUID, scope: BankScope) -> list[str]:
-    """教学范围内卡片上挂着的标签名（去重，码点序）。"""
+async def scope_tag_names(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, scope: BankScope
+) -> list[str]:
+    """教学范围内调用方卡片上挂着的标签名（去重，码点序）。"""
     stmt = _joined(
         select(Tag.name)
         .distinct()
         .select_from(QuestionTag)
         .join(Tag, Tag.id == QuestionTag.tag_id)
         .join(Question, Question.id == QuestionTag.question_id)
-    ).where(QuestionTag.tenant_id == tenant_id, *_card_conditions(tenant_id), *_scope_conditions(scope))
+    ).where(
+        QuestionTag.tenant_id == Question.tenant_id,
+        *_card_conditions(tenant_id, user_id),
+        *_scope_conditions(scope),
+    )
     return sorted_tag_names((await session.execute(stmt)).scalars())
 
 
@@ -413,8 +459,11 @@ class SourceDocument:
     school: str | None
 
 
-async def scope_sources(session: AsyncSession, *, tenant_id: UUID, scope: BankScope) -> list[SourceDocument]:
-    """「来源」筛选的选项：有在题库里、且落在教学范围内的题的文档，上传时间倒序。
+async def scope_sources(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, scope: BankScope
+) -> list[SourceDocument]:
+    """「来源」筛选的选项：有调用方可见、在题库里、且落在教学范围内的题的文档，上传时间倒序（平台公共题的文档
+    也在里面）。
 
     按**题**而不是按卡片：组内非主版本所在的文档也在里面——「来源」筛选按组成员命中（``in_group_with_document``），
     选了那份文档，列表里出现的是它所在组的主版本卡片。
@@ -423,7 +472,7 @@ async def scope_sources(session: AsyncSession, *, tenant_id: UUID, scope: BankSc
         select(Question.id)
         .join(DocumentSection, DocumentSection.id == Question.section_id)
         .where(
-            Question.tenant_id == tenant_id,
+            question_visible_condition(tenant_id, user_id),
             Question.document_id == Document.id,
             Question.status == QuestionStatus.APPROVED,
             *_scope_conditions(scope),
@@ -439,7 +488,11 @@ async def scope_sources(session: AsyncSession, *, tenant_id: UUID, scope: BankSc
             Document.source_textbook,
             Document.source_school,
         )
-        .where(Document.tenant_id == tenant_id, Document.status == DocumentStatus.COMPLETE, has_question)
+        .where(
+            Document.tenant_id.in_(readable_tenant_ids(tenant_id)),
+            Document.status == DocumentStatus.COMPLETE,
+            has_question,
+        )
         .order_by(Document.created_at.desc(), Document.id)
     )
     return [
@@ -465,11 +518,15 @@ class FolderCount:
     question_count: int
 
 
-async def scope_folders(session: AsyncSession, *, tenant_id: UUID, scope: BankScope) -> list[FolderCount]:
-    """本租户全部文件夹 + 直属卡片数（教学范围内），按名称 ``lower()`` 排序。一条查询。"""
+async def scope_folders(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, scope: BankScope
+) -> list[FolderCount]:
+    """本租户全部文件夹 + 直属的调用方卡片数（教学范围内），按名称 ``lower()`` 排序。一条查询。"""
     counts = (
         _joined(select(Question.folder_id.label("folder_id"), func.count().label("n")).select_from(Question))
-        .where(*_card_conditions(tenant_id), *_scope_conditions(scope), Question.folder_id.is_not(None))
+        .where(
+            *_card_conditions(tenant_id, user_id), *_scope_conditions(scope), Question.folder_id.is_not(None)
+        )
         .group_by(Question.folder_id)
         .subquery()
     )
@@ -505,7 +562,9 @@ def _ranked(counter: Counter[str | None], limit: int | None) -> list[FacetBucket
     return [FacetBucket(value=value, count=count) for value, count in ordered[:limit]]
 
 
-async def scope_facets(session: AsyncSession, *, tenant_id: UUID, scope: BankScope) -> BankFacets:
+async def scope_facets(
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, scope: BankScope
+) -> BankFacets:
     """智能目录的三个分面（按卡片计、教学范围内）。
 
     一条 ``GROUP BY (年级, 地区, 教材)``，在 Python 里拆成三份——组合数很少，比三条查询省。
@@ -515,7 +574,7 @@ async def scope_facets(session: AsyncSession, *, tenant_id: UUID, scope: BankSco
     textbook = func.nullif(Document.source_textbook, _EMPTY)
     rows = await session.execute(
         _joined(select(grade, region, textbook, func.count()).select_from(Question))
-        .where(*_card_conditions(tenant_id), *_scope_conditions(scope))
+        .where(*_card_conditions(tenant_id, user_id), *_scope_conditions(scope))
         .group_by(grade, region, textbook)
     )
     grades: Counter[str | None] = Counter()
@@ -590,14 +649,18 @@ class CardDetails:
 
 
 async def load_card_details(
-    session: AsyncSession, *, tenant_id: UUID, questions: Sequence[Question]
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, questions: Sequence[Question]
 ) -> CardDetails:
-    """一批题的文档与节、题图、材料（正文、材料图、同材料的卡片）。
+    """一批题的文档与节、题图、材料（正文、材料图、同材料的调用方卡片）。
+
+    ``questions`` 已经由调用方按可见性（题库）或引用（试卷条目，R5）选过；附属行按 ``readable_tenant_ids``
+    取——平台公共题的节、题图、材料都在平台租户里。
 
     查询条数固定：文档 1 + 题图 1，有材料时再加材料 / 材料图 / 同材料卡片 3 条——与这批有多少道题无关。
     """
     if not questions:
         return CardDetails(documents={}, assets={}, materials={})
+    readable = readable_tenant_ids(tenant_id)
     question_ids = [question.id for question in questions]
     section_ids = list({question.section_id for question in questions})
     document_rows = await session.execute(
@@ -618,7 +681,7 @@ async def load_card_details(
             Document.source_removed_at,
         )
         .join(Document, Document.id == DocumentSection.document_id)
-        .where(DocumentSection.tenant_id == tenant_id, DocumentSection.id.in_(section_ids))
+        .where(DocumentSection.tenant_id.in_(readable), DocumentSection.id.in_(section_ids))
     )
     documents = {
         row[0]: CardDocument(
@@ -641,7 +704,7 @@ async def load_card_details(
     assets: dict[UUID, list[QuestionAsset]] = {}
     asset_rows = await session.execute(
         select(QuestionAsset)
-        .where(QuestionAsset.tenant_id == tenant_id, QuestionAsset.question_id.in_(question_ids))
+        .where(QuestionAsset.tenant_id.in_(readable), QuestionAsset.question_id.in_(question_ids))
         .order_by(QuestionAsset.position, QuestionAsset.created_at, QuestionAsset.id)
     )
     for asset in asset_rows.scalars():
@@ -651,18 +714,21 @@ async def load_card_details(
     return CardDetails(
         documents=documents,
         assets=assets,
-        materials=await _load_materials(session, tenant_id=tenant_id, material_ids=material_ids),
+        materials=await _load_materials(
+            session, tenant_id=tenant_id, user_id=user_id, material_ids=material_ids
+        ),
     )
 
 
 async def _load_materials(
-    session: AsyncSession, *, tenant_id: UUID, material_ids: list[UUID]
+    session: AsyncSession, *, tenant_id: UUID, user_id: UUID | None, material_ids: list[UUID]
 ) -> dict[UUID, CardMaterial]:
     if not material_ids:
         return {}
+    readable = readable_tenant_ids(tenant_id)
     content_rows = await session.execute(
         select(QuestionMaterial.id, QuestionMaterial.content).where(
-            QuestionMaterial.tenant_id == tenant_id, QuestionMaterial.id.in_(material_ids)
+            QuestionMaterial.tenant_id.in_(readable), QuestionMaterial.id.in_(material_ids)
         )
     )
     contents = {material_id: content for material_id, content in content_rows.all()}
@@ -670,7 +736,7 @@ async def _load_materials(
     for asset in (
         await session.execute(
             select(MaterialAsset)
-            .where(MaterialAsset.tenant_id == tenant_id, MaterialAsset.material_id.in_(material_ids))
+            .where(MaterialAsset.tenant_id.in_(readable), MaterialAsset.material_id.in_(material_ids))
             .order_by(MaterialAsset.position, MaterialAsset.created_at, MaterialAsset.id)
         )
     ).scalars():
@@ -679,7 +745,7 @@ async def _load_materials(
         await session.execute(
             select(Question.material_id, Question.material_order, Question.id)
             .join(Document, Document.id == Question.document_id)
-            .where(*_card_conditions(tenant_id), Question.material_id.in_(material_ids))
+            .where(*_card_conditions(tenant_id, user_id), Question.material_id.in_(material_ids))
         )
     ).all()
     members: dict[UUID, list[tuple[int | None, UUID]]] = {}

@@ -200,8 +200,10 @@ async def accept_variation_run_candidates(
     run, question_ids = await accept_variation_candidates(
         session, ctx=ctx, storage=store, run_id=run_id, candidate_ids=payload.candidate_ids
     )
-    cards = await cards_for_ids(session, tenant_id=ctx.tenant_id, ids=question_ids)
-    questions = await build_bank_questions(session, store, tenant_id=ctx.tenant_id, questions=cards)
+    cards = await cards_for_ids(session, tenant_id=ctx.tenant_id, user_id=ctx.user_id, ids=question_ids)
+    questions = await build_bank_questions(
+        session, store, tenant_id=ctx.tenant_id, user_id=ctx.user_id, questions=cards
+    )
     return VariationAcceptOut(run_id=run.id, accepted=len(question_ids), questions=questions)
 
 

@@ -1,0 +1,170 @@
+"""题目可见性：谁能看见哪道题的**唯一**定义（docs/plan/14 A5，决策 E5，裁定 R5）。
+
+一道题对「租户 ``T`` 里的用户 ``U``」可见，当且仅当::
+
+    (tenant_id = T AND effective_creator = U)            -- 自己创建的（private / school / public 都算）
+    OR (tenant_id = T AND visibility = 'school')         -- 本校校本库
+    OR (tenant_id = PLATFORM_TENANT_ID AND visibility = 'public')   -- 平台公共题库
+
+``effective_creator = COALESCE(questions.created_by, documents.created_by)``——识题管道的 INSERT 从不写
+``questions.created_by``，导入题的「创建者」就是上传那份文档的人（10f 决策 42，``batchDeleteQuestions`` 早就
+这么
+认）。两列都是 NULL（上传者账号已删）的 private 题谁也看不见，只能靠 ``jianti-admin backfill-creator`` 补。
+
+「自己创建」一支**也限定在本租户**：规格原文没写 ``tenant_id = T``，但一位同时在两所学校任教的老师在 B 校的
+请求里
+不该看到自己在 A 校导入的私人题（跨租户一律 404 是全局硬规则）。
+
+**已进卷的题（R5）**：试卷 / 作业引用的题读取时只看 ``tenant_id ∈ {T, 平台}``（``readable_tenant_ids``），不看
+可见性——公共题下架（平台租户内改回 private）之后，已经组进卷、布置出去的仍然能打印、能作答；只有**新加入**
+要过 ``question_visible_condition``。
+
+**合并组（10f）与可见性**：合并组按租户建、不分上传者，同一道题 A、B 两位老师各导入一份，会进同一个组、只有
+一个
+主版本。``card_condition``（主版本才是卡片）直接叠在可见性上，主版本是 A 的私人题时 B 连自己导入的那份都看不
+到——
+所以题库检索用 ``visible_card_condition``：组的主版本对调用方可见就是它，否则取组内调用方可见的成员里
+``id`` 最小的
+那道当这位调用方的卡片（每个组对每位调用方至多一张卡片）。
+
+只产出 SQLAlchemy 条件，不决定 FROM；``effective_creator`` 用相关子查询读 ``documents.created_by``，调用方不必
+join ``documents``。
+"""
+
+from __future__ import annotations
+
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy import ColumnElement, and_, exists, false, or_, select
+from sqlalchemy.orm import aliased
+
+from jianti_adapters.bank.question_groups import QuestionEntity
+from jianti_adapters.db.enums import QuestionVisibility
+from jianti_adapters.db.models.bank import Question, QuestionMergeGroup
+from jianti_adapters.db.models.ingestion import Document
+from jianti_adapters.db.models.papers import PaperItem
+from jianti_adapters.db.models.teaching import AssignmentItem
+from jianti_core.types import PLATFORM_TENANT_ID
+
+#: 「可见」的三支里，跨租户只有这一种：平台租户 + ``public``。
+PUBLIC_VISIBILITY: Final = QuestionVisibility.PUBLIC
+
+
+def readable_tenant_ids(tenant_id: UUID) -> tuple[UUID, ...]:
+    """一道**已被本租户引用**的题（试卷条目 / 作业题 / 错题本）可能属于哪些租户：本租户与平台租户（R5）。
+
+    也用来收窄「按题 id 取附属行」（标签、题图、材料、来源）的租户谓词——题 id 已经过可见性或引用校验，这里只是
+    不让附属查询把平台租户的行漏掉，同时仍然挡住第三个租户。
+    """
+    if tenant_id == PLATFORM_TENANT_ID:
+        return (tenant_id,)
+    return (tenant_id, PLATFORM_TENANT_ID)
+
+
+def created_by_condition(user_id: UUID | None, question: QuestionEntity = Question) -> ColumnElement[bool]:
+    """``COALESCE(question.created_by, documents.created_by) = user_id``（``user_id`` 为空恒假）。
+
+    写成「``created_by`` 命中，或 ``created_by`` 为空且文档上传者命中」——与 ``COALESCE`` 逐行等价，且不需要
+    调用方 join ``documents``。
+    """
+    if user_id is None:
+        return false()
+    document = aliased(Document)  # 别名：外层常已 join documents，不能被自动关联吃掉 FROM
+    uploaded_by_user = exists(
+        select(document.id).where(document.id == question.document_id, document.created_by == user_id)
+    )
+    return or_(question.created_by == user_id, and_(question.created_by.is_(None), uploaded_by_user))
+
+
+def question_visible_condition(
+    tenant_id: UUID, user_id: UUID | None, question: QuestionEntity = Question
+) -> ColumnElement[bool]:
+    """E5 的单一谓词（见模块说明）。``question`` 可以是 ``aliased(Question)``。"""
+    return or_(
+        and_(question.tenant_id == tenant_id, created_by_condition(user_id, question)),
+        and_(question.tenant_id == tenant_id, question.visibility == QuestionVisibility.SCHOOL),
+        and_(question.tenant_id == PLATFORM_TENANT_ID, question.visibility == PUBLIC_VISIBILITY),
+    )
+
+
+def shared_visible_condition(tenant_id: UUID, question: QuestionEntity = Question) -> ColumnElement[bool]:
+    """不看「自己创建」的那两支：本校 ``school`` ∪ 平台 ``public``。
+
+    学生的自主练习池用（docs/plan/13 R14：教师的私人题永远不进练习；学生自己不会有创建的题）。
+    """
+    return or_(
+        and_(question.tenant_id == tenant_id, question.visibility == QuestionVisibility.SCHOOL),
+        and_(question.tenant_id == PLATFORM_TENANT_ID, question.visibility == PUBLIC_VISIBILITY),
+    )
+
+
+def referenced_by_tenant_condition(
+    tenant_id: UUID, question: QuestionEntity = Question
+) -> ColumnElement[bool]:
+    """这道题已被本租户的试卷条目或作业题引用（R5：已进卷的题下架后仍然可读）。"""
+    paper_item = aliased(PaperItem)
+    assignment_item = aliased(AssignmentItem)
+    return or_(
+        exists(
+            select(paper_item.paper_id).where(
+                paper_item.tenant_id == tenant_id, paper_item.question_id == question.id
+            )
+        ),
+        exists(
+            select(assignment_item.assignment_id).where(
+                assignment_item.tenant_id == tenant_id, assignment_item.question_id == question.id
+            )
+        ),
+    )
+
+
+def visible_card_condition(
+    tenant_id: UUID, user_id: UUID | None, question: QuestionEntity = Question, *, shared_only: bool = False
+) -> ColumnElement[bool]:
+    """这道题是不是**这位调用方**的卡片（调用方另外负责 ``question_visible_condition``）。
+
+    - 不在合并组里 → 是；
+    - 是组的主版本 → 是；
+    - 否则 → 组内没有「对调用方可见、且（是主版本 或 ``id`` 比它小）」的其他成员。
+
+    主版本可见时它挡住所有非主成员、自己是卡片（与 ``card_condition`` 相同）；主版本不可见时，可见成员里
+    ``id`` 最小
+    的那道是卡片。``shared_only`` 时成员可见性按 ``shared_visible_condition``（练习池）。
+    """
+    group = aliased(QuestionMergeGroup)
+    is_main = exists(
+        select(group.id).where(
+            group.id == question.merge_group_id,
+            group.main_question_id == question.id,
+        )
+    )
+    member = aliased(Question)
+    member_group = aliased(QuestionMergeGroup)
+    member_visible = (
+        shared_visible_condition(tenant_id, member)
+        if shared_only
+        else question_visible_condition(tenant_id, user_id, member)
+    )
+    better_member = exists(
+        select(member.id)
+        .join(member_group, member_group.id == member.merge_group_id)
+        .where(
+            member.merge_group_id == question.merge_group_id,
+            member.id != question.id,
+            or_(member.id == member_group.main_question_id, member.id < question.id),
+            member_visible,
+        )
+    )
+    return or_(question.merge_group_id.is_(None), is_main, ~better_member)
+
+
+__all__ = [
+    "PUBLIC_VISIBILITY",
+    "created_by_condition",
+    "question_visible_condition",
+    "readable_tenant_ids",
+    "referenced_by_tenant_condition",
+    "shared_visible_condition",
+    "visible_card_condition",
+]

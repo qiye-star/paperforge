@@ -33,6 +33,7 @@ from jianti_adapters.db.models.teaching import SubmissionScore
 from jianti_adapters.storage.validation import confirm_uploaded_image
 from jianti_adapters.teaching import answers_repository as answers
 from jianti_adapters.teaching import join_code
+from jianti_adapters.teaching.snapshots import snapshot_signer
 from jianti_adapters.teaching.students import require_current_student, resolve_current_student
 from jianti_adapters.teaching.submission_service import submit_submission
 from jianti_api.deps import get_session, require, storage, task_queue
@@ -89,7 +90,10 @@ async def _mine(
 async def _view(session: AsyncSession, store: StoragePort, record: answers.MySubmission) -> MySubmissionOut:
     items = await answers.load_submission_items(session, record)
     submitted = await answers.load_answers(session, submission_id=record.submission.id)
-    return await my_submission_out(store, record, items, submitted, now=now())
+    signer = await snapshot_signer(
+        session, store, tenant_id=record.submission.tenant_id, snapshots=[item.snapshot for item in items]
+    )
+    return await my_submission_out(store, record, items, submitted, now=now(), signer=signer)
 
 
 @router.get(
@@ -331,4 +335,7 @@ async def get_my_result(submission_id: UUID, ctx: StudentCtx, session: Session, 
             )
         ).scalars()
     }
-    return await my_result_out(store, record, items, submitted, scores)
+    signer = await snapshot_signer(
+        session, store, tenant_id=record.submission.tenant_id, snapshots=[item.snapshot for item in items]
+    )
+    return await my_result_out(store, record, items, submitted, scores, signer=signer)

@@ -9,6 +9,7 @@ from uuid import UUID
 
 from jianti_adapters.db.models.teaching import Assignment, PracticeSession
 from jianti_adapters.teaching import retry_repository as repo
+from jianti_adapters.teaching.snapshots import SnapshotSigner
 from jianti_api.schemas import CamelModel
 from jianti_api.student_learning_schemas import (
     PracticeAnswerOut,
@@ -16,7 +17,6 @@ from jianti_api.student_learning_schemas import (
     revealed_question,
 )
 from jianti_domains.enums import RetryQuestionMode, RetryReveal
-from jianti_domains.ports import StoragePort
 from jianti_domains.teaching.retry import UnlockState, retry_score
 
 
@@ -163,7 +163,7 @@ class RetryStudentDetailOut(CamelModel):
 
 
 async def attempt_detail_out(
-    store: StoragePort, row: PracticeSession, snapshots: Sequence[tuple[UUID, dict[str, Any]]]
+    signer: SnapshotSigner, row: PracticeSession, snapshots: Sequence[tuple[UUID, dict[str, Any]]]
 ) -> RetryAttemptDetailOut:
     meta = {str(item["questionId"]): item for item in (row.filters_json or {}).get("items", ())}
     answers = {str(item["questionId"]): item for item in row.answers or ()}
@@ -178,7 +178,7 @@ async def attempt_detail_out(
                 position=int(info.get("position", len(questions))),
                 origin="swapped" if info.get("origin") == "swapped" else "original",
                 original_question_id=UUID(str(info.get("originalQuestionId", key))),
-                question=await revealed_question(store, snapshot),
+                question=await revealed_question(signer, snapshot),
                 answer=None
                 if stored is None
                 else PracticeAnswerOut(

@@ -880,7 +880,11 @@ async def test_deleting_an_assigned_paper_is_409(
 
 
 async def test_strip_snapshot_for_student_removes_answers_and_answer_images(
-    client: AsyncClient, assign_env: AssignEnv, mint_token: MintTokenFn, session_factory: SessionFactory
+    client: AsyncClient,
+    assign_env: AssignEnv,
+    mint_token: MintTokenFn,
+    session_factory: SessionFactory,
+    seeded_teacher: SeededTeacher,
 ) -> None:
     created = await _create(
         client,
@@ -912,7 +916,9 @@ async def test_strip_snapshot_for_student_removes_answers_and_answer_images(
     assert snapshot["answer"] == SINGLE_ANSWER  # 输入不被修改
 
     storage = InMemoryStorage()
-    signed = await sign_snapshot_assets(storage, stripped, expires=300)
+    signed = await sign_snapshot_assets(
+        storage, stripped, expires=300, tenant_id=seeded_teacher.home_tenant.id
+    )
     assert [set(asset) for asset in signed["assets"]] == [{"role", "optionKey", "url", "width", "height"}]
     assert "expires=300" in signed["assets"][0]["url"]
     assert set(signed["material"]["assets"][0]) == {"url", "width", "height"}
@@ -926,7 +932,16 @@ async def test_strip_snapshot_for_student_removes_answers_and_answer_images(
             {"role": "question", "optionKey": None, "key": "not/a/valid key", "width": 1, "height": 1},
         ],
     }
-    assert len((await sign_snapshot_assets(storage, dirty, expires=300))["assets"]) == 1
+    assert (
+        len(
+            (
+                await sign_snapshot_assets(
+                    storage, dirty, expires=300, tenant_id=seeded_teacher.home_tenant.id
+                )
+            )["assets"]
+        )
+        == 1
+    )
 
 
 def test_strip_snapshot_for_student_projects_nested_items_to_fixed_keys() -> None:

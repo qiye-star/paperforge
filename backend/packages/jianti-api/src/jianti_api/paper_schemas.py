@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.search_repository import cards_for_ids
+from jianti_adapters.bank.visibility import readable_tenant_ids
 from jianti_adapters.db.models.bank import Question
 from jianti_adapters.db.models.papers import PaperFolder
 from jianti_adapters.papers.print_repository import load_print_rows
@@ -287,16 +288,19 @@ def summary_out(summary: LibrarySummary) -> PaperSummaryOut:
 async def _item_questions(
     session: AsyncSession, *, tenant_id: UUID, question_ids: Sequence[UUID]
 ) -> dict[UUID, Question]:
+    """试卷条目引用的题：本租户或平台租户（R5：已进卷的题不看可见性，公共题下架后照常显示）。"""
     if not question_ids:
         return {}
     rows = await session.execute(
-        select(Question).where(Question.tenant_id == tenant_id, Question.id.in_(list(question_ids)))
+        select(Question).where(
+            Question.tenant_id.in_(readable_tenant_ids(tenant_id)), Question.id.in_(list(question_ids))
+        )
     )
     return {question.id: question for question in rows.scalars()}
 
 
 async def build_paper_out(
-    session: AsyncSession, storage: StoragePort, *, tenant_id: UUID, record: PaperRecord
+    session: AsyncSession, storage: StoragePort, *, tenant_id: UUID, user_id: UUID | None, record: PaperRecord
 ) -> PaperOut:
     """``load_paper`` 的结果 → ``PaperOut``。查询条数固定：题目 1、``build_bank_questions`` 的固定几条、
     ``inBank`` 1。
@@ -310,10 +314,14 @@ async def build_paper_out(
     # 外键 RESTRICT 保证条目引用的题都在；防御性地跳过找不到的（总分与条目保持一致）。
     items = [item for item in record.items if item.question_id in by_id]
     cards = await build_bank_questions(
-        session, storage, tenant_id=tenant_id, questions=[by_id[item.question_id] for item in items]
+        session,
+        storage,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        questions=[by_id[item.question_id] for item in items],
     )
     in_bank = await in_bank_question_ids(
-        session, tenant_id=tenant_id, question_ids=[item.question_id for item in items]
+        session, tenant_id=tenant_id, user_id=user_id, question_ids=[item.question_id for item in items]
     )
     scores = [Decimal(str(item.score)) for item in items]
     return PaperOut(
@@ -380,7 +388,12 @@ class SmartFillOut(CamelModel):
 
 
 async def build_smart_fill_out(
-    session: AsyncSession, storage: StoragePort, *, tenant_id: UUID, payload: SmartFillIn
+    session: AsyncSession,
+    storage: StoragePort,
+    *,
+    tenant_id: UUID,
+    user_id: UUID | None,
+    payload: SmartFillIn,
 ) -> SmartFillOut:
     """R16 编排：当前总分（请求条目求和）→ 候选池（``load_fill_candidates``）→ 分配计划
     （``plan_smart_fill``）→ 补进的题卡（``cards_for_ids`` + ``build_bank_questions``，顺序 = 计划顺序）。
@@ -404,6 +417,7 @@ async def build_smart_fill_out(
     candidates = await load_fill_candidates(
         session,
         tenant_id=tenant_id,
+        user_id=user_id,
         subject=payload.subject,
         stage=payload.stage,
         types=types,
@@ -417,10 +431,12 @@ async def build_smart_fill_out(
         max_additions=MAX_ITEMS - len(payload.items),
     )
     picked_ids = [addition.question_id for addition in plan.additions]
-    picked = await cards_for_ids(session, tenant_id=tenant_id, ids=picked_ids)
+    picked = await cards_for_ids(session, tenant_id=tenant_id, user_id=user_id, ids=picked_ids)
     by_id = {question.id: question for question in picked}
     ordered_questions = [by_id[addition.question_id] for addition in plan.additions]
-    cards = await build_bank_questions(session, storage, tenant_id=tenant_id, questions=ordered_questions)
+    cards = await build_bank_questions(
+        session, storage, tenant_id=tenant_id, user_id=user_id, questions=ordered_questions
+    )
     return SmartFillOut(
         additions=[
             SmartFillAdditionOut(section_id=addition.section_id, score=float(addition.score), question=card)

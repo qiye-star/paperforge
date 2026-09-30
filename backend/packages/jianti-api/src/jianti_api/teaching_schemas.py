@@ -32,7 +32,7 @@ from jianti_adapters.db.models.teaching import (
 )
 from jianti_adapters.teaching.assignments_repository import AssignmentPreview, AssignmentSummary
 from jianti_adapters.teaching.review_repository import PublishResult, ReviewTarget, SubmissionRow
-from jianti_adapters.teaching.snapshots import sign_snapshot_assets
+from jianti_adapters.teaching.snapshots import SnapshotSigner
 from jianti_api.pagination import PageParams
 from jianti_api.schemas import CamelModel
 from jianti_api.student_schemas import AnswerOut, answer_out
@@ -349,7 +349,7 @@ def summary_out(summary: AssignmentSummary) -> AssignmentSummaryOut:
 
 
 async def detail_out(
-    store: StoragePort, summary: AssignmentSummary, items: Sequence[AssignmentItem]
+    signer: SnapshotSigner, summary: AssignmentSummary, items: Sequence[AssignmentItem]
 ) -> AssignmentDetailOut:
     """摘要 + 题目（完整快照，题图签成 300 秒的 URL）。"""
     return AssignmentDetailOut(
@@ -360,7 +360,7 @@ async def detail_out(
                 position=item.position,
                 max_score=float(item.max_score),
                 snapshot=AssignmentSnapshotOut.model_validate(
-                    await sign_snapshot_assets(store, item.snapshot, expires=PRESIGN_GET_TTL_SECONDS)
+                    await signer.sign(item.snapshot, expires=PRESIGN_GET_TTL_SECONDS)
                 ),
             )
             for item in items
@@ -606,18 +606,16 @@ def review_student_out(student: Student) -> ReviewStudentOut:
     return ReviewStudentOut(id=student.id, name=student.name, student_no=student.student_no)
 
 
-async def teacher_snapshot_out(store: StoragePort, snapshot: Mapping[str, Any]) -> AssignmentSnapshotOut:
-    return AssignmentSnapshotOut.model_validate(
-        await sign_snapshot_assets(store, snapshot, expires=PRESIGN_GET_TTL_SECONDS)
-    )
+async def teacher_snapshot_out(signer: SnapshotSigner, snapshot: Mapping[str, Any]) -> AssignmentSnapshotOut:
+    return AssignmentSnapshotOut.model_validate(await signer.sign(snapshot, expires=PRESIGN_GET_TTL_SECONDS))
 
 
-async def item_out(store: StoragePort, item: AssignmentItem) -> AssignmentItemOut:
+async def item_out(signer: SnapshotSigner, item: AssignmentItem) -> AssignmentItemOut:
     return AssignmentItemOut(
         question_id=item.question_id,
         position=item.position,
         max_score=float(item.max_score),
-        snapshot=await teacher_snapshot_out(store, item.snapshot),
+        snapshot=await teacher_snapshot_out(signer, item.snapshot),
     )
 
 
@@ -628,6 +626,8 @@ async def submission_review_out(
     answers: Mapping[UUID, SubmissionAnswer],
     scores: Mapping[UUID, SubmissionScore],
     run: GradingRun | None,
+    *,
+    signer: SnapshotSigner,
 ) -> SubmissionReviewOut:
     submission = target.submission
     return SubmissionReviewOut(
@@ -647,7 +647,7 @@ async def submission_review_out(
                 question_id=item.question_id,
                 position=item.position,
                 max_score=float(item.max_score),
-                snapshot=await teacher_snapshot_out(store, item.snapshot),
+                snapshot=await teacher_snapshot_out(signer, item.snapshot),
                 answer=await answer_out(store, answers.get(item.question_id)),
                 score=score_out(scores.get(item.question_id)),
             )

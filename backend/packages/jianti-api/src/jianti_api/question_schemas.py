@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.bank.question_groups import Provenance, SourceRow, load_provenance
+from jianti_adapters.bank.visibility import readable_tenant_ids
 from jianti_adapters.db.enums import AnswerStatus, QuestionStatus, QuestionType, QuestionVisibility, TagSource
 from jianti_adapters.db.models.bank import Question, QuestionTag, Tag
 from jianti_api.schemas import CamelModel
@@ -144,7 +145,7 @@ class QuestionOut(CamelModel):
 
 
 async def load_question_tags(
-    session: AsyncSession, question_ids: Sequence[UUID], *, tenant_id: UUID
+    session: AsyncSession, question_ids: Sequence[UUID], *, tenant_id: UUID, include_platform: bool = False
 ) -> dict[UUID, list[TagOut]]:
     """一次查询取回一批题目的标签，按 ``question_id`` 分组。
 
@@ -163,14 +164,18 @@ async def load_question_tags(
     ``tenant_id``），一个未来的调用方若把未过滤的 id 列表传进来，没有这个谓词就会把
     别的租户的标签名读出来——让查询**在它自己的条件上**就是租户作用域的，不依赖调用方
     记得先过滤。
+
+    ``include_platform``（docs/plan/14 A5）：题卡里可能有平台公共题（或已进卷的平台题，R5），它们的标签在平台
+    租户里——放宽到 ``{本租户, 平台}``，第三个租户仍然挡住。
     """
     if not question_ids:
         return {}
+    tenants = readable_tenant_ids(tenant_id) if include_platform else (tenant_id,)
     stmt = (
         select(QuestionTag.question_id, Tag.id, Tag.name, QuestionTag.source)
         .join(Tag, Tag.id == QuestionTag.tag_id)
         .where(
-            QuestionTag.tenant_id == tenant_id,
+            QuestionTag.tenant_id.in_(tenants),
             QuestionTag.question_id.in_(list(question_ids)),
         )
         .order_by(Tag.name, Tag.id)
