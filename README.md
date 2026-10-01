@@ -87,13 +87,117 @@
 
 - **交后重练**：作业交上去、看过解析后，老师允许的话可以再做一遍巩固。
 
+## 学校管理员和平台运营用它做什么
+
+老师和学生的账号不是自己注册的，而是由管理员开通。管理后台就是做这件事的地方，同一个后台里有两套菜单：
+
+**学校管理员**（管本校）
+
+- **老师与学生**：邀请老师加入学校，随时停用 / 启用，忘记密码时为他们**重置密码**（自己设一个新密码，输入两次确认）。
+- **班级与名册**：建班级、设任教老师；上传一份 CSV 名单，一次性导入整个班的学生，并可同时为每人开好登录账号。
+- **校本题库**：查看全校老师共享的题目，需要时下架。
+- **标签、模型和额度**：维护本校自己的知识点标签；配置学校自己的模型 Key，全校老师都能用；查看平台模型的额度。
+- **报表与审计**：作业完成率、平均得分率、班级对比、知识点掌握热力图、各位老师的使用情况；重要操作都有审计日志可查。
+
+**平台运营**（管所有学校）
+
+- **租户管理**：创建学校或个人空间，并为它开通第一位管理员；停用、软删除（保留 90 天可恢复）。
+- **用户、模型池与配额**：全平台用户；平台统一提供的识题模型；按学校设置每日 / 每月额度；全平台用量与账单。
+- **公共题库、标签体系、预设模板**：把各校的优质题采纳为公共题；维护统一的知识点标签；管理组卷版式预设的版本。
+- **系统健康**：数据库、对象存储、任务队列、磁盘、模型连接一页看全。
+
 ## 适合谁
 
-- **个人老师**：一个人备课、出卷，把自己积累的试卷变成随手可用的题库。
-- **备课组和学校**：多位老师、多个班级、学生各自登录，作业和成绩集中管理。
-- **学校管理员**：管理本校的老师、班级和学生名单（这部分还在完善中）。
+- **个人老师**：一个人备课、出卷，把自己积累的试卷变成随手可用的题库（个人模式：题库、组卷、卷库）。
+- **备课组和学校**：多位老师、多个班级、学生各自登录，作业和成绩集中管理（校本模式：多出班级、作业、批改）。
+- **学校管理员**：管理本校的老师、班级和学生名单，看全校的使用情况和作业报表。
+- **平台运营**：给多个学校开通空间，统一管理模型和额度。
+
+## 账号和登录
+
+卷匠**没有自助注册**，账号自上而下发放：平台运营创建学校并开通第一位管理员 → 学校管理员邀请老师、导入学生名册 → 老师、学生拿到账号登录。
+系统不发邮件，初始密码只在管理员的屏幕上显示一次，需要管理员自己转交；登录后每个人都可以点右上角姓名 →「修改密码」改成自己的。
+
+同一个网站，三个入口：
+
+| 谁用 | 地址 | 登录后 |
+|---|---|---|
+| 老师 | `https://你的域名/` | 导入、审核、题库、组卷、作业、批改 |
+| 学生 | `https://你的域名/student/` | 作业、成绩、错题本、自主练习 |
+| 学校管理员 / 平台运营 | `https://你的域名/admin/` | 登录页选择“学校管理员登录”或“平台运营登录” |
+
+完整的开通流程、忘记密码怎么办，见 [账号与邀请流程](docs/deploy/账号与邀请流程.md)；
+面向老师、学生和管理员的图文操作手册见 [卷匠使用说明书](docs/卷匠使用说明书-V1.1.docx)（Word）。
 
 ## 目前的进度
 
-老师端（导入、审核、题库、变式、组卷、作业、批改、用量）和学生端（作业、成绩、错题本、练习）已经可以使用；
-学校管理后台和平台运营后台还在开发中。
+老师端（导入、审核、题库、变式、组卷、作业、批改、用量）、学生端（作业、成绩、错题本、练习、交后重练）和
+管理后台（学校管理员与平台运营两套菜单）都已经可以使用。
+
+还在做的：质量保障与正式上线的收尾（自动化流水线、备份恢复演练），以及用真实题库做大规模导入验证。
+邀请老师、重置 / 修改密码等依赖账号服务管理接口的功能，首次上线请在真实环境里实测一遍。
+
+---
+
+## 快速开始（本地开发）
+
+需要：Python 3.12 + [uv](https://docs.astral.sh/uv/)、Node 20+ 与 pnpm、Docker，以及本机能访问的 PostgreSQL、Redis、MinIO 和一套 Casdoor（登录服务）。
+基础设施怎么准备、Casdoor 怎么初始化，见 [本地环境说明](docs/rebuild/03-基础设施与本地环境.md)。**请在 Git Bash 里运行 `make`。**
+
+```bash
+make install          # 后端 uv sync + 前端 pnpm install
+make api              # 后端 API，http://localhost:8000
+make worker           # 识题 worker（批改 worker 见 backend/CLAUDE.md）
+make web              # 教师端 dev server，http://localhost:5173
+pnpm --dir frontend --filter @jianti/student dev   # 学生端 http://localhost:5174/student/
+pnpm --dir frontend --filter @jianti/admin dev     # 管理端 http://localhost:5175/admin/
+```
+
+```bash
+make lint             # 后端 ruff + mypy + import-linter，前端 eslint
+make test             # 后端测试（unit + api 无需网络；integration 需要 PostgreSQL）
+make contract         # 后端导出 OpenAPI → 生成前端类型 → tsc 校验
+```
+
+## 部署上线
+
+用 Docker Compose 部署在一台 Linux 服务器上，前面放一层反向代理（Caddy 自动签发 HTTPS，或服务器上已有的 Nginx / 1Panel）。
+
+```bash
+cd deploy
+cp .env.production.example .env      # 填密码、域名、Casdoor 凭据
+docker compose build
+docker compose run --rm api alembic upgrade head   # 建表 / 迁移
+docker compose up -d
+```
+
+- 需要三个域名：应用本身、Casdoor 登录中心、对象存储（MinIO）的 S3 接口，都要 HTTPS。
+- 只放行 22、80、443；数据库、Redis、MinIO 控制台不要对公网开放。
+- 完整步骤、域名规划、Casdoor 配置、备份、更新和排错见 [生产部署手册](docs/deploy/生产部署.md)；
+  用 1Panel 管理反向代理的服务器，另见 `deploy/docker-compose.1panel.yml` 的说明。
+
+## 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 后端 | Python 3.12、FastAPI、SQLAlchemy + Alembic、PostgreSQL、Redis（arq 任务队列） |
+| 对象存储 | MinIO（原卷、页面图、题图；浏览器通过预签名 URL 直传） |
+| 登录 | Casdoor（OIDC + PKCE），业务池和运营池两套组织隔离 |
+| 前端 | React 19、Vite、React Router、TanStack Query；三个应用（教师 / 学生 / 管理）共享 UI、接口客户端和领域逻辑三个包 |
+| 模型 | OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种协议，用户自带 API Key（加密存储） |
+| 部署 | Docker Compose（api、两个 worker、web(nginx)、redis，生产再加 postgres / minio / casdoor / caddy） |
+
+目录结构：`backend/`（后端，五个可独立安装的包）、`frontend/`（三个应用 + 三个共享包）、`deploy/`（部署编排）、`docs/`（文档）。
+每个目录下都有 `CLAUDE.md`，写明该部分的职责、边界和常用命令。
+
+## 文档
+
+| 想了解 | 看这里 |
+|---|---|
+| 怎么用（老师、学生、管理员） | [卷匠使用说明书](docs/卷匠使用说明书-V1.1.docx) |
+| 怎么开通账号、邀请老师、导入学生 | [账号与邀请流程](docs/deploy/账号与邀请流程.md) |
+| 怎么部署到服务器 | [生产部署手册](docs/deploy/生产部署.md) |
+| 产品定义与角色权限 | [docs/rebuild/01](docs/rebuild/01-产品定义与角色权限.md) |
+| 路线图、已拍板的决策、各阶段验收 | [docs/rebuild/00-ROADMAP](docs/rebuild/00-ROADMAP.md) |
+| 各阶段设计与执行记录 | `docs/rebuild/` 下按编号排列（02 骨架 … 14 B 端，文末有执行记录） |
+| 旧版（Next.js 单机版）资料 | `docs/legacy/`，代码在 git tag `legacy-nextjs-final` |
