@@ -1,14 +1,11 @@
 /**
- * 重置密码流程（教师 / 学生共用）：确认 → 调用 → 一次性新密码。
+ * 重置密码流程（教师 / 学生共用）：管理员**自己设置新密码**，输入两次校验，提交即生效。
  *
- * **一次性密码**：结果只放在这个组件的局部 state 里（不进 query 缓存 / 存储 / URL）；
- * 显示期间 `useOneTimeSecretGuard` 屏蔽 Esc / 遮罩 / 右上角关闭，只能点「我已保存，关闭」；
- * 关闭、目标切换与卸载都清空，并调用 `onCleared`（页面把 mutation `reset()`，密码不留在 mutation 缓存里）。
+ * 密码只存在 `SetPasswordDialog` 的局部 state 里（不进 query 缓存 / 存储 / URL），也不再有「一次性初始密码」要展示——
+ * 新密码是管理员自己定的，服务端不回显。关闭 / 失败后页面把 mutation `reset()`（`onCleared`）。
  */
-import { useEffect, useState } from "react";
-
-import type { PasswordReset } from "@jianti/api-client";
-import { ConfirmDialog, Dialog, OneTimeSecretPanel, useOneTimeSecretGuard } from "@jianti/ui";
+import type { ResetPasswordVars } from "@jianti/api-client";
+import { SetPasswordDialog } from "@jianti/ui";
 
 import { describeResetPasswordError } from "./schoolErrors";
 
@@ -21,84 +18,31 @@ export interface ResetTarget {
 export interface ResetPasswordFlowProps {
   /** null = 流程关闭。 */
   target: ResetTarget | null;
-  /** 关闭整个流程（取消、失败后取消、确认已保存）。 */
+  /** 关闭整个流程（取消、成功后点「完成」）。 */
   onClose: () => void;
   /** 页面注入（`useSchoolMemberResetPassword().mutateAsync` 等）。 */
-  run: (id: string) => Promise<PasswordReset>;
-  /** 结果被清掉时调用（页面做 mutation.reset()）。 */
+  run: (vars: ResetPasswordVars) => Promise<unknown>;
+  /** 流程结束时调用（页面做 mutation.reset()）。 */
   onCleared?: () => void;
   /** 服务端拒绝后，页面需要刷新数据时用（如学生已无账号）。 */
   onFailed?: (err: unknown) => void;
 }
 
 export function ResetPasswordFlow({ target, onClose, run, onCleared, onFailed }: ResetPasswordFlowProps) {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
-
-  // 换目标 / 关闭 / 卸载：一律清空（初始密码不留在内存里）。
-  const targetId = target?.id ?? null;
-  useEffect(() => {
-    setPending(false);
-    setError(null);
-    setSecret(null);
-    return () => setSecret(null);
-  }, [targetId]);
-
   function close() {
-    setSecret(null);
-    setError(null);
     onCleared?.();
     onClose();
   }
 
-  async function confirm() {
-    if (!target || pending) return;
-    setPending(true);
-    setError(null);
+  async function submit(newPassword: string) {
+    if (!target) return;
     try {
-      const result = await run(target.id);
-      setSecret(result.initialPassword);
+      await run({ id: target.id, newPassword });
     } catch (err) {
-      setError(describeResetPasswordError(err));
       onFailed?.(err);
-    } finally {
-      setPending(false);
+      throw new Error(describeResetPasswordError(err));
     }
   }
 
-  const guard = useOneTimeSecretGuard(secret !== null, close);
-  const who = target ? `「${target.name}」` : "";
-  const kindLabel = target?.kind === "student" ? "学生" : "教师";
-
-  return (
-    <>
-      <ConfirmDialog
-        open={target !== null && secret === null}
-        title={`重置${kindLabel}密码`}
-        message={`重置后，${who}的旧密码立即失效，系统会生成一个新的初始密码，只显示一次。请通过安全渠道交给对方，并提醒对方登录后修改。`}
-        confirmLabel="重置密码"
-        pending={pending}
-        error={error}
-        onCancel={() => {
-          if (!pending) close();
-        }}
-        onConfirm={() => void confirm()}
-      />
-      <Dialog
-        open={target !== null && secret !== null}
-        title="密码已重置"
-        size="sm"
-        className="reset-secret-dialog"
-        {...guard}
-      >
-        {secret !== null ? (
-          <>
-            <p className="reset-secret-lead">已重置{who}的密码。</p>
-            <OneTimeSecretPanel label="新的初始密码" secret={secret} onAcknowledge={close} />
-          </>
-        ) : null}
-      </Dialog>
-    </>
-  );
+  return <SetPasswordDialog open={target !== null} onClose={close} targetName={target?.name ?? ""} onSubmit={submit} />;
 }

@@ -2336,6 +2336,40 @@
         "title": "Body_importClassRoster",
         "type": "object"
       },
+      "ChangePasswordIn": {
+        "description": "登录用户修改自己的密码：必须提供当前密码。",
+        "properties": {
+          "currentPassword": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Currentpassword",
+            "type": "string"
+          },
+          "newPassword": {
+            "maxLength": 64,
+            "minLength": 6,
+            "title": "Newpassword",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "title": "ChangePasswordIn",
+        "type": "object"
+      },
+      "ChangePasswordOut": {
+        "properties": {
+          "changed": {
+            "default": true,
+            "title": "Changed",
+            "type": "boolean"
+          }
+        },
+        "title": "ChangePasswordOut",
+        "type": "object"
+      },
       "ClassCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8485,12 +8519,39 @@
         "title": "PaperWriteIn",
         "type": "object"
       },
+      "PasswordResetIn": {
+        "description": "管理员重置时指定的新密码。\n\n请求体整体可省略，``newPassword`` 也可省略（``{}``）：都表示由系统生成一次性初始密码（旧行为）。",
+        "properties": {
+          "newPassword": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 6,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newpassword"
+          }
+        },
+        "title": "PasswordResetIn",
+        "type": "object"
+      },
       "PasswordResetOut": {
         "properties": {
           "initialPassword": {
-            "description": "新的一次性初始密码，仅本次响应可见",
-            "title": "Initialpassword",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅当请求体没有指定新密码、由系统生成时才有值（一次性明文，仅本次响应可见）；管理员自定义密码时为空。",
+            "title": "Initialpassword"
           },
           "userId": {
             "format": "uuid",
@@ -8499,8 +8560,7 @@
           }
         },
         "required": [
-          "userId",
-          "initialPassword"
+          "userId"
         ],
         "title": "PasswordResetOut",
         "type": "object"
@@ -18555,6 +18615,66 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/account/change-password": {
+      "post": {
+        "description": "任何已登录用户（教师 / 学生 / 校管 / 运营）都能改自己的密码，不依赖租户成员关系。\n\n账号只取 token 里的 ``sub`` / ``organization``：不接受请求体里的用户标识，改不了别人的。\n组织必须是业务池或运营池之一（防止别的 Casdoor 应用签发的 token 借道）。",
+        "operationId": "changeOwnPassword",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "登录用户修改自己的密码（需提供当前密码）",
+        "tags": [
+          "account"
+        ]
+      }
+    },
     "/assignments": {
       "get": {
         "description": "只含至少一个班是自己任教的作业；班级与各状态计数只算任教班级（R21）。排序固定，不接受 ``sort``。",
@@ -29305,6 +29425,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PasswordResetIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -32924,6 +33061,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PasswordResetIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -33838,6 +33992,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PasswordResetIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

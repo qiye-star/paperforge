@@ -22,7 +22,8 @@ export function describeSchoolMemberError(err: unknown): string {
 }
 
 const RESET_PASSWORD_ERRORS: Readonly<Record<string, string>> = {
-  cannot_reset_self: "不能重置自己的密码，请在账号服务里修改",
+  cannot_reset_self: "不能重置自己的密码，请点右上角头像里的「修改密码」",
+  validation_failed: "新密码不符合要求：6～64 位，不能包含空格",
   user_not_resettable: "这个账号在账号服务里找不到，无法重置密码；请让对方重新接受邀请",
   student_has_no_account: "该学生还没有账号，先开通账号",
   casdoor_admin_unavailable: "未配置账号服务，请联系平台运营",

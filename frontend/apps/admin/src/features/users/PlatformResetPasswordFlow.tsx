@@ -1,14 +1,13 @@
 /**
- * 运营重置密码流程（POST /platform/users/{id}/reset-password）：先确认（原密码立即失效、新密码只显示一次），
- * 成功后在对话框里用 `OneTimeSecretPanel` 显示新的初始密码。
+ * 运营重置密码流程（POST /platform/users/{id}/reset-password）：运营**自己设置新密码**，输入两次校验。
  *
- * 密码只存在本组件的 state 里：mutation `gcTime: 0`，关闭 / 卸载时清空 state 并 `reset()`；
- * 显示期间 `useOneTimeSecretGuard` 屏蔽 Esc / 遮罩 / 右上角关闭，只能点「我已保存，关闭」。
+ * 密码只存在 `SetPasswordDialog` 的局部 state 里：提交后 mutation `gcTime: 0`，关闭 / 卸载时 `reset()`；
+ * 新密码是运营自己定的，服务端不回显，也就没有「一次性初始密码」要展示。
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { usePlatformResetPassword } from "@jianti/api-client";
-import { ConfirmDialog, Dialog, OneTimeSecretPanel, useOneTimeSecretGuard } from "@jianti/ui";
+import { SetPasswordDialog } from "@jianti/ui";
 
 import { describeResetPasswordError } from "./passwordErrors";
 
@@ -19,63 +18,33 @@ export interface ResetPasswordTarget {
 
 export interface PlatformResetPasswordFlowProps {
   target: ResetPasswordTarget | null;
-  /** 确认框取消、或密码已保存后关闭时调用；调用方把 target 置空。 */
+  /** 取消、或重置完成点「完成」后调用；调用方把 target 置空。 */
   onClose: () => void;
 }
 
 export function PlatformResetPasswordFlow({ target, onClose }: PlatformResetPasswordFlowProps) {
   const mutation = usePlatformResetPassword();
-  const [secret, setSecret] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const resetRef = useRef(mutation.reset);
   resetRef.current = mutation.reset;
 
-  // 换目标 / 目标清空：丢掉旧的密码与错误。卸载时同样清 mutation。
-  const targetId = target?.id ?? null;
-  useEffect(() => {
-    setSecret(null);
-    setError(null);
-  }, [targetId]);
+  // 卸载时同样清 mutation。
   useEffect(() => () => resetRef.current(), []);
 
   function finish() {
-    setSecret(null);
-    setError(null);
     mutation.reset();
     onClose();
   }
 
-  async function confirm() {
+  async function submit(newPassword: string) {
     if (!target) return;
-    setError(null);
     try {
-      const result = await mutation.mutateAsync(target.id);
-      setSecret(result.initialPassword);
+      await mutation.mutateAsync({ id: target.id, newPassword });
     } catch (err) {
-      setError(describeResetPasswordError(err));
+      throw new Error(describeResetPasswordError(err));
     }
   }
 
-  const guard = useOneTimeSecretGuard(secret !== null, finish);
-  const name = target?.displayName ?? "";
-
   return (
-    <>
-      <ConfirmDialog
-        open={target !== null && secret === null}
-        title="重置密码"
-        message={`重置「${name}」的密码后，原密码立即失效；新的初始密码只显示一次，请当场复制并通过安全渠道交给本人。`}
-        confirmLabel="重置密码"
-        pending={mutation.isPending}
-        error={error}
-        onCancel={finish}
-        onConfirm={() => void confirm()}
-      />
-      <Dialog open={target !== null && secret !== null} title={`已重置「${name}」的密码`} size="md" className="reset-password-dialog" {...guard}>
-        {secret !== null ? (
-          <OneTimeSecretPanel label="新的初始密码" secret={secret} onAcknowledge={finish} />
-        ) : null}
-      </Dialog>
-    </>
+    <SetPasswordDialog open={target !== null} onClose={finish} targetName={target?.displayName ?? ""} onSubmit={submit} />
   );
 }

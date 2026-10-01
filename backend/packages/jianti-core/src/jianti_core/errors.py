@@ -1011,3 +1011,17 @@ class StudentHasNoAccountError(ValidationError):
 
     code = "student_has_no_account"
     default_message = "该学生还没有关联登录账号"
+
+
+class InvalidCurrentPasswordError(ValidationError):
+    """修改自己的密码时，账号服务拒绝了「当前密码」（最常见是填错；账号服务的拒绝原因不透出）。"""
+
+    code = "current_password_invalid"
+    default_message = "当前密码不正确"
+
+
+class PasswordUnchangedError(ValidationError):
+    """新密码与当前密码相同，没有修改的意义。"""
+
+    code = "password_unchanged"
+    default_message = "新密码不能与当前密码相同"

@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import httpx
 
-from jianti_core.errors import CasdoorAdminError, CasdoorAdminUnavailableError
+from jianti_core.errors import CasdoorAdminError, CasdoorAdminUnavailableError, InvalidCurrentPasswordError
 from jianti_domains.identity.ports import CasdoorUserRef
 
 _TIMEOUT_SECONDS: Final = 10.0
@@ -143,6 +143,29 @@ class CasdoorAdminClient:
             },
         )
 
+    async def change_password(
+        self, *, organization: str, username: str, current_password: str, new_password: str
+    ) -> None:
+        # 同一个 set-password 接口：``oldPassword`` 非空时账号服务会先核对旧密码。
+        # 密码只放请求体，绝不进 URL / 异常 / 日志。
+        try:
+            await self._call(
+                "POST",
+                "/api/set-password",
+                data={
+                    "userOwner": organization,
+                    "userName": username,
+                    "oldPassword": current_password,
+                    "newPassword": new_password,
+                },
+            )
+        except CasdoorAdminError as exc:
+            # 业务层面的拒绝（200 + status=error，典型是旧密码不对）→ 422，让用户知道该检查什么；
+            # 网络 / 非 2xx / 格式异常仍是 502，不冒充成"密码错"。
+            if exc.extra.get("reason") == "upstream_error":
+                raise InvalidCurrentPasswordError() from None
+            raise
+
     async def set_forbidden(self, organization: str, username: str, forbidden: bool) -> None:
         user_id = f"{organization}/{username}"
         user = await self._get_user({"id": user_id})
@@ -170,6 +193,11 @@ class UnconfiguredCasdoorAdmin:
         raise CasdoorAdminUnavailableError()
 
     async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
+        raise CasdoorAdminUnavailableError()
+
+    async def change_password(
+        self, *, organization: str, username: str, current_password: str, new_password: str
+    ) -> None:
         raise CasdoorAdminUnavailableError()
 
 
@@ -250,6 +278,30 @@ class FakeCasdoorAdmin:
         user = self.users.get((organization, username))
         if user is None:
             raise CasdoorAdminError(reason="user_not_found")
+        user["password"] = new_password
+
+    async def change_password(
+        self, *, organization: str, username: str, current_password: str, new_password: str
+    ) -> None:
+        # 记录调用时不存两个密码明文，只记长度，避免测试断言 / 日志意外带出密码。
+        self.calls.append(
+            (
+                "change_password",
+                {
+                    "organization": organization,
+                    "username": username,
+                    "current_len": len(current_password),
+                    "new_password": new_password,
+                },
+            )
+        )
+        self._maybe_fail()
+        user = self.users.get((organization, username))
+        if user is None:
+            raise CasdoorAdminError(reason="user_not_found")
+        # 用户没有设过密码（测试里直接塞的用户）时不校验当前密码，只要设过就必须匹配。
+        if "password" in user and user["password"] != current_password:
+            raise InvalidCurrentPasswordError()
         user["password"] = new_password
 
     def calls_named(self, name: str) -> list[dict[str, Any]]:

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as ApiClient from "@jianti/api-client";
 import type { PlatformTenant, TenantPeople } from "@jianti/api-client";
-import { $body, clickEl, createUiMount, flushMotion, type UiMounted } from "@jianti/ui/test-utils";
+import { $body, clickEl, createUiMount, fillPasswordDialog, flushMotion, type UiMounted } from "@jianti/ui/test-utils";
 
 const h = vi.hoisted(() => ({
   usePlatformTenantPeople: vi.fn(),
@@ -71,7 +71,7 @@ async function open(tenant: PlatformTenant = TENANT, props: Partial<Parameters<t
 
 beforeEach(() => {
   mounted = createUiMount();
-  reset = { mutateAsync: vi.fn().mockResolvedValue({ userId: "u-t", initialPassword: "Member-Pass-3" }), isPending: false, reset: vi.fn() };
+  reset = { mutateAsync: vi.fn().mockResolvedValue({ userId: "u-t", initialPassword: null }), isPending: false, reset: vi.fn() };
   h.usePlatformResetPassword.mockReturnValue(reset);
   peopleOf(PEOPLE);
   auditOf([]);
@@ -145,18 +145,16 @@ describe("TenantDetailSheet 人员与班级关系", () => {
 });
 
 describe("TenantDetailSheet 重置密码", () => {
-  it("member row → confirm → one-time password; the request carries that member's user id", async () => {
+  it("member row → set the new password twice; the request carries that member's user id and the password", async () => {
     await open();
     await clickEl($body('[data-reset-member="u-t"]'));
     await flushMotion();
-    await clickEl($body("[data-dialog-confirm]"));
-    await flushMotion();
-    expect(reset.mutateAsync).toHaveBeenCalledWith("u-t");
-    expect(document.body.textContent).toContain("Member-Pass-3");
-    await clickEl($body("[data-secret-ack]"));
+    await fillPasswordDialog("重置密码", { next: "Member-Pass-3", confirm: "Member-Pass-3" });
+    expect(reset.mutateAsync).toHaveBeenCalledWith({ id: "u-t", newPassword: "Member-Pass-3" });
+    expect(document.body.textContent).not.toContain("Member-Pass-3");
+    await clickEl($body("[data-password-done]"));
     await flushMotion();
     expect(reset.reset).toHaveBeenCalled();
-    expect(document.body.textContent).not.toContain("Member-Pass-3");
   });
 });
 

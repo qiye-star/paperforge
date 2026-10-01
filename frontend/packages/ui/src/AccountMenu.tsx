@@ -1,6 +1,7 @@
-import { ChevronDown, LogOut } from "lucide-react";
+import { ChevronDown, KeyRound, LogOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { ChangePasswordDialog, type ChangePasswordDialogProps } from "./PasswordDialog";
 import { TEACHER_MODE_LABEL } from "./teacherMode";
 
 /**
@@ -25,12 +26,17 @@ export interface AccountMenuProps {
   activeTenantId: string | null;
   onSwitchTenant: (tenantId: string) => void;
   onLogout: () => void;
+  /** 修改自己的密码（需当前密码）。不传则菜单里不出现「修改密码」。失败时抛 `Error`，`message` 直接展示。 */
+  onChangePassword?: ChangePasswordDialogProps["onSubmit"];
   /** 个人/学校模式，只读展示（契约里目前没有切换端点，见 docs/rebuild/09 范围决策 3）。 */
   teacherMode: string;
 }
 
-export function AccountMenu({ userName, email, tenants, activeTenantId, onSwitchTenant, onLogout, teacherMode }: AccountMenuProps) {
+export function AccountMenu({
+  userName, email, tenants, activeTenantId, onSwitchTenant, onLogout, onChangePassword, teacherMode,
+}: AccountMenuProps) {
   const [open, setOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const activeTenant = tenants.find((tenant) => tenant.id === activeTenantId);
 
@@ -91,12 +97,28 @@ export function AccountMenu({ userName, email, tenants, activeTenantId, onSwitch
               </div>
             </div>
           )}
+          {onChangePassword ? (
+            <button
+              type="button"
+              className="account-logout account-change-password"
+              onClick={() => {
+                setOpen(false);
+                setPasswordOpen(true);
+              }}
+            >
+              <KeyRound size={15} aria-hidden="true" />
+              修改密码
+            </button>
+          ) : null}
           <button type="button" className="account-logout" onClick={onLogout}>
             <LogOut size={15} aria-hidden="true" />
             退出登录
           </button>
         </div>
       )}
+      {onChangePassword ? (
+        <ChangePasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onSubmit={onChangePassword} />
+      ) : null}
     </div>
   );
 }

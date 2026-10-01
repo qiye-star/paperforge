@@ -4,6 +4,29 @@
  */
 
 export interface paths {
+    "/account/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 登录用户修改自己的密码（需提供当前密码）
+         * @description 任何已登录用户（教师 / 学生 / 校管 / 运营）都能改自己的密码，不依赖租户成员关系。
+         *
+         *     账号只取 token 里的 ``sub`` / ``organization``：不接受请求体里的用户标识，改不了别人的。
+         *     组织必须是业务池或运营池之一（防止别的 Casdoor 应用签发的 token 借道）。
+         */
+        post: operations["changeOwnPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assignments": {
         parameters: {
             query?: never;
@@ -4986,6 +5009,24 @@ export interface components {
              */
             mode: "roster" | "account";
         };
+        /**
+         * ChangePasswordIn
+         * @description 登录用户修改自己的密码：必须提供当前密码。
+         */
+        ChangePasswordIn: {
+            /** Currentpassword */
+            currentPassword: string;
+            /** Newpassword */
+            newPassword: string;
+        };
+        /** ChangePasswordOut */
+        ChangePasswordOut: {
+            /**
+             * Changed
+             * @default true
+             */
+            changed: boolean;
+        };
         /** ClassCreateRequest */
         ClassCreateRequest: {
             /** Grade */
@@ -7235,13 +7276,23 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * PasswordResetIn
+         * @description 管理员重置时指定的新密码。
+         *
+         *     请求体整体可省略，``newPassword`` 也可省略（``{}``）：都表示由系统生成一次性初始密码（旧行为）。
+         */
+        PasswordResetIn: {
+            /** Newpassword */
+            newPassword?: string | null;
+        };
         /** PasswordResetOut */
         PasswordResetOut: {
             /**
              * Initialpassword
-             * @description 新的一次性初始密码，仅本次响应可见
+             * @description 仅当请求体没有指定新密码、由系统生成时才有值（一次性明文，仅本次响应可见）；管理员自定义密码时为空。
              */
-            initialPassword: string;
+            initialPassword?: string | null;
             /**
              * Userid
              * Format: uuid
@@ -10769,6 +10820,41 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    changeOwnPassword: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePasswordOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listAssignments: {
         parameters: {
             query?: {
@@ -15507,7 +15593,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -16968,7 +17058,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -17295,7 +17389,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

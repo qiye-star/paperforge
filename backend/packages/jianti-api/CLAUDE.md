@@ -33,7 +33,7 @@ src/jianti_api/
 B 端（一任务一个模块）：`platform_{tenants,users,billing,health,audit,models_extra,public_bank,tag_catalog,paper_presets}`
 （`APIRouter(prefix="/platform", dependencies=[Depends(require_ops)])`，业务池令牌一律 404）、`school_{members,audit,bank,reports,tag_catalog}`
 （`require(Action.*)`，全部按 `ctx.tenant_id` 约束）、`roster_import`（multipart，需 `python-multipart`）、`question_visibility`（教师共享 / 取消共享）、
-`paper_presets`（租户读预设）。`deps.py` 另有 `get_casdoor_admin`（缺凭据返回 503 桩）、`ensure_user_active`、`ensure_has_usable_tenant`、`health_redis`，
+`paper_presets`（租户读预设）、`user_password`（三个重置密码端点 + `POST /account/change-password` 自助改密：只认 token 里的 `sub`，必须带当前密码，请求体可选 `newPassword` 即管理员自定义）。`deps.py` 另有 `get_casdoor_admin`（缺凭据返回 503 桩）、`ensure_user_active`、`ensure_has_usable_tenant`、`health_redis`，
 `current_tenant` 对停用 / 软删租户抛 `tenant_disabled`。
 
 ## 常用命令

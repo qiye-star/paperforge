@@ -49,6 +49,8 @@ src/
 ├─ Select.tsx · Checkbox.tsx（09c，列表框模式 + portal + 搜索 + 分组）
 ├─ Dialog.tsx · DialogProvider.tsx · Toast.tsx · ConfirmDialog / PromptDialog（09c）
 ├─ Stepper.tsx · RelationGraph.tsx · OneTimeSecretPanel.tsx   14-F0：来源时间线 / 分层关系图 / 一次性密码面板（见下）
+├─ PasswordDialog.tsx · passwordRules.ts   `ChangePasswordDialog`（用户改自己的密码：当前 + 新 + 确认，挂在 `AccountMenu`「退出登录」上方）与
+│                        `SetPasswordDialog`（管理员重置：新 + 确认）；规则 6～64 位、不含空白，与后端 `password_schemas.py` 一致；纯展示，提交由调用方注入
 ├─ Sheet.tsx · FloatingBar.tsx · DropOverlay.tsx · EmptyState.tsx · PageHeader.tsx · ThemeToggle.tsx（09c）
 ├─ *.test.tsx           每个组件一份，与组件同目录
 ├─ test-utils/{index.ts,mount.tsx,select.ts,dialog.ts}（09c）

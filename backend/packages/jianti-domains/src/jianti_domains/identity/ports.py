@@ -78,3 +78,9 @@ class CasdoorAdminPort(Protocol):
     async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
         """管理员直接设置新密码（无需旧密码）。"""
         ...
+
+    async def change_password(
+        self, *, organization: str, username: str, current_password: str, new_password: str
+    ) -> None:
+        """用户自己改密码：账号服务核对 ``current_password``，不对 → ``InvalidCurrentPasswordError``。"""
+        ...

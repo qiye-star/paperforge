@@ -100,6 +100,7 @@ export function tenantsQuery(filters: TenantFilters, page: number) {
 /** 审计动作在后端已有、审计页标签表还没收录的几个（重置密码、共享 / 取消共享题目）；其余走审计页的表。 */
 const EXTRA_AUDIT_LABELS: Readonly<Record<string, string>> = {
   "user.reset_password": "重置密码",
+  "user.change_password": "修改自己的密码",
   "question.share": "共享题目到校本库",
   "question.unshare": "取消共享题目",
 };

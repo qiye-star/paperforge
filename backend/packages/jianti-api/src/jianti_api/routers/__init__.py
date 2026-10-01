@@ -206,6 +206,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     # 14 阶段 R1：重置密码（运营 / 校管教师 / 学生三个端点，见 user_password.py）。
     user_password.platform_router,
     user_password.school_router,
+    user_password.account_router,
 )
 
 __all__ = [

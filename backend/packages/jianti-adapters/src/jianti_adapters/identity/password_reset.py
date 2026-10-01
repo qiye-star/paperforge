@@ -26,14 +26,23 @@ async def resolve_casdoor_username(
 
 
 async def reset_password(
-    casdoor: CasdoorAdminPort, *, organization: str, casdoor_id: str, email: str | None
+    casdoor: CasdoorAdminPort,
+    *,
+    organization: str,
+    casdoor_id: str,
+    email: str | None,
+    new_password: str | None = None,
 ) -> str:
-    """成功返回新的一次性初始密码；未配置管理凭据 / 上游失败由端口抛类型化错误。"""
+    """成功返回实际设置的密码；未配置管理凭据 / 上游失败由端口抛类型化错误。
+
+    ``new_password`` 为空 → 系统生成一次性初始密码（调用方要把它交给管理员，只显示一次）；
+    不为空 → 管理员自定义的密码，调用方**不要**再把它回显给任何人。
+    """
     username = await resolve_casdoor_username(
         casdoor, organization=organization, casdoor_id=casdoor_id, email=email
     )
     if username is None:
         raise UserNotResettableError()
-    password = generate_initial_password()
+    password = new_password if new_password is not None else generate_initial_password()
     await casdoor.set_password(organization=organization, username=username, new_password=password)
     return password

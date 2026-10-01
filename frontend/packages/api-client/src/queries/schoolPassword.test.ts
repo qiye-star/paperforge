@@ -40,6 +40,27 @@ describe("school password reset requests", () => {
   });
 });
 
+describe("custom password in reset requests", () => {
+  it("sends {newPassword} as JSON when the admin chooses one, to all three reset endpoints", async () => {
+    const calls = stubFetch({ userId: "u-1", initialPassword: null });
+    await resetSchoolMemberPassword("u-1", "Chosen-1");
+    await resetSchoolStudentPassword("s-1", "Chosen-2");
+    const { resetPlatformUserPassword } = await import("./userPassword");
+    await resetPlatformUserPassword("u-9", "Chosen-3");
+    expect(calls.map((c) => c.url.replace("/api", ""))).toEqual([
+      "/school/members/u-1/reset-password",
+      "/school/students/s-1/reset-password",
+      "/platform/users/u-9/reset-password",
+    ]);
+    const bodies = calls.map((c) => JSON.parse(String(c.init.body)));
+    expect(bodies).toEqual([{ newPassword: "Chosen-1" }, { newPassword: "Chosen-2" }, { newPassword: "Chosen-3" }]);
+    for (const c of calls) {
+      expect(c.init.method).toBe("POST");
+      expect(new Headers(c.init.headers).get("content-type")).toContain("application/json");
+    }
+  });
+});
+
 describe("school people request", () => {
   it("asks for archived classes only when requested, and keys the two variants apart", async () => {
     const calls = stubFetch({ members: [], classes: [], teacherClasses: [], counts: {}, truncated: false });

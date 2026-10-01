@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { getSession, getSessionApp, logout, setActiveTenantId, subscribeSession, type SessionState } from "../auth";
+import { describeChangePasswordError, useChangePassword, type ChangePasswordInput } from "./changePassword";
 import { useTeacherMode } from "./tenantSettings";
 
 export interface ShellSessionTenant {
@@ -25,6 +26,8 @@ export interface ShellSessionResult {
   activeTenantId: string | null;
   onSwitchTenant: (tenantId: string) => void;
   onLogout: () => void;
+  /** 修改自己的密码；失败时抛 `Error`，`message` 是可直接展示给用户的中文原因。 */
+  onChangePassword: (input: ChangePasswordInput) => Promise<void>;
   teacherMode: ReturnType<typeof useTeacherMode>["teacherMode"];
   teacherModeLoading: boolean;
 }
@@ -83,6 +86,7 @@ export function useShellSession(options: UseShellSessionOptions = {}): ShellSess
   useEffect(() => subscribeSession(setSessionState), []);
   const { teacherMode, isLoading: teacherModeLoading } = useTeacherMode({ enabled: options.tenantSettings ?? true });
   const queryClient = useQueryClient();
+  const { mutateAsync: changePassword } = useChangePassword();
 
   const tenants = useMemo<ShellSessionTenant[]>(
     () => (session?.tenants ?? []).map((membership) => ({
@@ -104,12 +108,24 @@ export function useShellSession(options: UseShellSessionOptions = {}): ShellSess
     void logout(app, "/");
   }, []);
 
+  const onChangePassword = useCallback(
+    async (input: ChangePasswordInput) => {
+      try {
+        await changePassword(input);
+      } catch (err) {
+        throw new Error(describeChangePasswordError(err));
+      }
+    },
+    [changePassword],
+  );
+
   return {
     user: session?.user ?? null,
     tenants,
     activeTenantId: session?.activeTenantId ?? null,
     onSwitchTenant,
     onLogout,
+    onChangePassword,
     teacherMode,
     teacherModeLoading,
   };

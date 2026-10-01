@@ -92,3 +92,5 @@ export * from "./schoolPassword";
 // 14 G1：运营端租户人员关系与重置密码。
 export * from "./platformPeople";
 export * from "./userPassword";
+// 登录用户修改自己的密码（需当前密码）。
+export * from "./changePassword";

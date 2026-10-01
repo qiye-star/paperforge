@@ -30,6 +30,7 @@ export function ShellLayout() {
         activeTenantId: session.activeTenantId,
         onSwitchTenant: session.onSwitchTenant,
         onLogout: session.onLogout,
+        onChangePassword: session.onChangePassword,
         teacherMode: "",
       }}
     >

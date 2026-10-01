@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as ApiClient from "@jianti/api-client";
 import { ApiError, type SchoolInvitation, type SchoolMember } from "@jianti/api-client";
-import { $body, clickEl, confirmIn, createUiMount, dialogByTitle, flushMotion, queryDialog, typeValue, type UiMounted } from "@jianti/ui/test-utils";
+import {
+  $body, clickEl, createUiMount, dialogByTitle, fillPasswordDialog, flushMotion, queryDialog, typeValue, type UiMounted,
+} from "@jianti/ui/test-utils";
 
 const h = vi.hoisted(() => ({
   useSchoolMembers: vi.fn(),
@@ -108,8 +110,8 @@ beforeEach(() => {
   h.useCreateSchoolInvitation.mockReturnValue(mutation());
   h.useSchoolMembers.mockReturnValue(page([member({})]));
   h.useSchoolInvitations.mockReturnValue(page([invitation()]));
-  resetMember = mutation({ userId: "u-1", initialPassword: "Fresh-Pass-9" });
-  resetStudent = mutation({ userId: "acc-1", initialPassword: "Stu-Pass-3" });
+  resetMember = mutation({ userId: "u-1", initialPassword: null });
+  resetStudent = mutation({ userId: "acc-1", initialPassword: null });
   h.useSchoolMemberResetPassword.mockReturnValue(resetMember);
   h.useSchoolStudentResetPassword.mockReturnValue(resetStudent);
   h.useSchoolPeople.mockReturnValue({ data: PEOPLE, isPending: false, isError: false, refetch: vi.fn() });
@@ -212,20 +214,20 @@ describe("SchoolUsersView", () => {
     expect(document.body.textContent).not.toContain("Once-Pass-7");
   });
 
-  it("resets a teacher password: confirm, one-time secret panel, and the mutation is cleared when it closes", async () => {
+  it("resets a teacher password: set it twice, nothing echoed, and the mutation is cleared when it closes", async () => {
     await mounted.render(<SchoolUsersView />);
     await clickEl(buttonByText(mounted.container, "重置密码"));
     await flushMotion();
     expect(resetMember.mutateAsync).not.toHaveBeenCalled();
-    await confirmIn("重置教师密码");
-    expect(resetMember.mutateAsync).toHaveBeenCalledWith("u-1");
-    expect(dialogByTitle("密码已重置").textContent).toContain("Fresh-Pass-9");
+    await fillPasswordDialog("重置密码", { next: "Fresh-Pass-9", confirm: "Fresh-Pass-9" });
+    expect(resetMember.mutateAsync).toHaveBeenCalledWith({ id: "u-1", newPassword: "Fresh-Pass-9" });
+    expect(dialogByTitle("重置密码").textContent).toContain("已重置");
+    expect(document.body.textContent).not.toContain("Fresh-Pass-9");
     expect(resetMember.reset).not.toHaveBeenCalled();
 
-    await clickEl($body("[data-secret-ack]"));
+    await clickEl($body("[data-password-done]"));
     await flushMotion();
     expect(resetMember.reset).toHaveBeenCalled();
-    expect(document.body.textContent).not.toContain("Fresh-Pass-9");
   });
 
   it("does not offer password reset for administrators or members who have not accepted the invitation", async () => {
@@ -241,8 +243,8 @@ describe("SchoolUsersView", () => {
     await mounted.render(<SchoolUsersView />);
     await clickEl(buttonByText(mounted.container, "重置密码"));
     await flushMotion();
-    await confirmIn("重置教师密码");
-    const text = dialogByTitle("重置教师密码").textContent ?? "";
+    await fillPasswordDialog("重置密码", { next: "Fresh-Pass-9", confirm: "Fresh-Pass-9" });
+    const text = dialogByTitle("重置密码").textContent ?? "";
     expect(text).toContain("不能重置自己的密码");
     expect(text).not.toContain("server text");
   });
@@ -282,9 +284,10 @@ describe("SchoolUsersView", () => {
 
     await clickEl(buttonByText(rows[0] as HTMLElement, "重置密码"));
     await flushMotion();
-    await confirmIn("重置学生密码");
-    expect(resetStudent.mutateAsync).toHaveBeenCalledWith("s-1");
-    expect(dialogByTitle("密码已重置").textContent).toContain("Stu-Pass-3");
+    await fillPasswordDialog("重置密码", { next: "Stu-Pass-3", confirm: "Stu-Pass-3" });
+    expect(resetStudent.mutateAsync).toHaveBeenCalledWith({ id: "s-1", newPassword: "Stu-Pass-3" });
+    expect(dialogByTitle("重置密码").textContent).toContain("已重置");
+    expect(document.body.textContent).not.toContain("Stu-Pass-3");
   });
 
   it("students tab: a 422 student_has_no_account from the server is explained and the roster is refreshed", async () => {
@@ -296,8 +299,8 @@ describe("SchoolUsersView", () => {
     await flushMotion();
     await clickEl(buttonByText(mounted.container, "重置密码"));
     await flushMotion();
-    await confirmIn("重置学生密码");
-    expect(dialogByTitle("重置学生密码").textContent).toContain("该学生还没有账号，先开通账号");
+    await fillPasswordDialog("重置密码", { next: "Stu-Pass-3", confirm: "Stu-Pass-3" });
+    expect(dialogByTitle("重置密码").textContent).toContain("该学生还没有账号，先开通账号");
     expect(refetch).toHaveBeenCalled();
   });
 
@@ -323,20 +326,20 @@ describe("SchoolUsersView", () => {
     expect(sheet.querySelector('[data-rg-node="t:a-1"]')).toBeNull();
   });
 
-  it("resets a teacher password: confirm, one-time secret panel, and the mutation is cleared when it closes", async () => {
+  it("resets a teacher password: set it twice, nothing echoed, and the mutation is cleared when it closes", async () => {
     await mounted.render(<SchoolUsersView />);
     await clickEl(buttonByText(mounted.container, "重置密码"));
     await flushMotion();
     expect(resetMember.mutateAsync).not.toHaveBeenCalled();
-    await confirmIn("重置教师密码");
-    expect(resetMember.mutateAsync).toHaveBeenCalledWith("u-1");
-    expect(dialogByTitle("密码已重置").textContent).toContain("Fresh-Pass-9");
+    await fillPasswordDialog("重置密码", { next: "Fresh-Pass-9", confirm: "Fresh-Pass-9" });
+    expect(resetMember.mutateAsync).toHaveBeenCalledWith({ id: "u-1", newPassword: "Fresh-Pass-9" });
+    expect(dialogByTitle("重置密码").textContent).toContain("已重置");
+    expect(document.body.textContent).not.toContain("Fresh-Pass-9");
     expect(resetMember.reset).not.toHaveBeenCalled();
 
-    await clickEl($body("[data-secret-ack]"));
+    await clickEl($body("[data-password-done]"));
     await flushMotion();
     expect(resetMember.reset).toHaveBeenCalled();
-    expect(document.body.textContent).not.toContain("Fresh-Pass-9");
   });
 
   it("does not offer password reset for administrators or members who have not accepted the invitation", async () => {
@@ -352,8 +355,8 @@ describe("SchoolUsersView", () => {
     await mounted.render(<SchoolUsersView />);
     await clickEl(buttonByText(mounted.container, "重置密码"));
     await flushMotion();
-    await confirmIn("重置教师密码");
-    const text = dialogByTitle("重置教师密码").textContent ?? "";
+    await fillPasswordDialog("重置密码", { next: "Fresh-Pass-9", confirm: "Fresh-Pass-9" });
+    const text = dialogByTitle("重置密码").textContent ?? "";
     expect(text).toContain("不能重置自己的密码");
     expect(text).not.toContain("server text");
   });
@@ -393,9 +396,10 @@ describe("SchoolUsersView", () => {
 
     await clickEl(buttonByText(rows[0] as HTMLElement, "重置密码"));
     await flushMotion();
-    await confirmIn("重置学生密码");
-    expect(resetStudent.mutateAsync).toHaveBeenCalledWith("s-1");
-    expect(dialogByTitle("密码已重置").textContent).toContain("Stu-Pass-3");
+    await fillPasswordDialog("重置密码", { next: "Stu-Pass-3", confirm: "Stu-Pass-3" });
+    expect(resetStudent.mutateAsync).toHaveBeenCalledWith({ id: "s-1", newPassword: "Stu-Pass-3" });
+    expect(dialogByTitle("重置密码").textContent).toContain("已重置");
+    expect(document.body.textContent).not.toContain("Stu-Pass-3");
   });
 
   it("students tab: a 422 student_has_no_account from the server is explained and the roster is refreshed", async () => {
@@ -407,8 +411,8 @@ describe("SchoolUsersView", () => {
     await flushMotion();
     await clickEl(buttonByText(mounted.container, "重置密码"));
     await flushMotion();
-    await confirmIn("重置学生密码");
-    expect(dialogByTitle("重置学生密码").textContent).toContain("该学生还没有账号，先开通账号");
+    await fillPasswordDialog("重置密码", { next: "Stu-Pass-3", confirm: "Stu-Pass-3" });
+    expect(dialogByTitle("重置密码").textContent).toContain("该学生还没有账号，先开通账号");
     expect(refetch).toHaveBeenCalled();
   });
 

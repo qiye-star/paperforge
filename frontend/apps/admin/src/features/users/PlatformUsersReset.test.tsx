@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
-/** 运营用户列表：每行的「重置密码」按钮接到确认 → 一次性密码流程（用户 id 进请求）。 */
+/** 运营用户列表：每行的「重置密码」按钮接到「自定义新密码（输入两次）」流程（用户 id 与新密码进请求）。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as ApiClient from "@jianti/api-client";
 import type { PlatformUser } from "@jianti/api-client";
-import { $body, clickEl, createUiMount, dialogByTitle, flushMotion, type UiMounted } from "@jianti/ui/test-utils";
+import {
+  $body, clickEl, createUiMount, dialogByTitle, fillPasswordDialog, flushMotion, type UiMounted,
+} from "@jianti/ui/test-utils";
 
 const h = vi.hoisted(() => ({
   usePlatformUsers: vi.fn(),
@@ -31,7 +33,7 @@ let reset: { mutateAsync: ReturnType<typeof vi.fn>; isPending: boolean; reset: R
 
 beforeEach(() => {
   mounted = createUiMount();
-  reset = { mutateAsync: vi.fn().mockResolvedValue({ userId: "u-2", initialPassword: "Row-Pass-7" }), isPending: false, reset: vi.fn() };
+  reset = { mutateAsync: vi.fn().mockResolvedValue({ userId: "u-2", initialPassword: null }), isPending: false, reset: vi.fn() };
   h.usePlatformResetPassword.mockReturnValue(reset);
   h.useDisablePlatformUser.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   h.useEnablePlatformUser.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
@@ -58,21 +60,20 @@ describe("PlatformUsersView 重置密码", () => {
     expect(mounted.container.querySelectorAll("[data-reset-password]")).toHaveLength(2);
   });
 
-  it("confirm → one-time password for the chosen row → acknowledge clears it", async () => {
+  it("set the new password twice for the chosen row → done clears the flow", async () => {
     await mounted.render(<PlatformUsersView />);
     await clickEl(mounted.container.querySelector('[data-reset-password="u-2"]'));
     await flushMotion();
     expect(dialogByTitle("重置密码").textContent).toContain("王老师");
     expect(reset.mutateAsync).not.toHaveBeenCalled();
 
-    await clickEl($body("[data-dialog-confirm]"));
-    await flushMotion();
-    expect(reset.mutateAsync).toHaveBeenCalledWith("u-2");
-    expect(document.body.textContent).toContain("Row-Pass-7");
+    await fillPasswordDialog("重置密码", { next: "Row-Pass-7", confirm: "Row-Pass-7" });
+    expect(reset.mutateAsync).toHaveBeenCalledWith({ id: "u-2", newPassword: "Row-Pass-7" });
+    expect(dialogByTitle("重置密码").textContent).toContain("已重置「王老师」的密码");
+    expect(document.body.textContent).not.toContain("Row-Pass-7");
 
-    await clickEl($body("[data-secret-ack]"));
+    await clickEl($body("[data-password-done]"));
     await flushMotion();
     expect(reset.reset).toHaveBeenCalled();
-    expect(document.body.textContent).not.toContain("Row-Pass-7");
   });
 });
