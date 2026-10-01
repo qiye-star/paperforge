@@ -1,0 +1,41 @@
+# 拣题 · 服务器部署（1Panel）覆盖层——示例。
+#
+# 用法（在服务器的 deploy/ 目录下）：
+#     cp docker-compose.override.example.yml docker-compose.override.yml
+# docker compose 会自动加载与 docker-compose.yml 同目录的 docker-compose.override.yml，
+# 之后不需要再写 -f。复制出来的 docker-compose.override.yml 已被 .gitignore 忽略，
+# 是每台机器自己的配置，**不要提交**；本示例文件才是入库的那份。
+#
+# ⚠️ 只适用于「PostgreSQL / MinIO 是 1Panel 里的容器、域名由 1Panel 反向代理」的服务器。
+#    本地开发机上不要复制它：本机没有外部网络 1panel-network，docker compose 会直接报错。
+#
+# 作用：
+#   1. web 不占宿主 80，只绑 127.0.0.1:8081，供 1Panel 的「反向代理」网站转发到 http://127.0.0.1:8081
+#   2. api / worker / grading-worker 加入 1Panel 的 Docker 网络，
+#      这样 .env 里的 DATABASE_URL、S3_ENDPOINT 可以直接写 1Panel 里的容器名
+#
+# 使用前先确认两件事：
+#   - 网络名：docker network ls | grep -i 1panel   （不叫 1panel-network 就改下面的 name）
+#   - 容器名：docker ps --format '{{.Names}}' | grep -iE 'postgres|minio'，
+#     把它们写进 .env 的 DATABASE_URL（…@<PG容器名>:5432/…）和 S3_ENDPOINT（http://<MinIO容器名>:9000）
+#
+# 改完 .env 后需要强制重建才会读到新值：docker compose up -d --force-recreate
+
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:8081:80"
+
+  api:
+    networks: [default, onepanel]
+
+  worker:
+    networks: [default, onepanel]
+
+  grading-worker:
+    networks: [default, onepanel]
+
+networks:
+  onepanel:
+    name: 1panel-network
+    external: true
