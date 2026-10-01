@@ -1,0 +1,26 @@
+# 拣题 · 1Panel（OpenResty）反代用叠加层。
+#
+# 1Panel 的 OpenResty 已经占用宿主 80/443 并负责 HTTPS，所以：
+#   - 不再启动 caddy（挂到一个永远不会启用的 profile 上）
+#   - 把 web / casdoor 的端口绑到 127.0.0.1，供 1Panel 的「反向代理」网站转发
+#     minio 的 127.0.0.1:9000 在 docker-compose.prod.yml 里已经绑好
+#
+# 使用：在 deploy/.env 里把 COMPOSE_FILE 改成
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.1panel.yml
+#
+# 1Panel 里三个网站的代理地址：
+#   paperforge.sunliang.cyou → http://127.0.0.1:8081
+#   auth.sunliang.cyou   → http://127.0.0.1:8082
+#   s3.sunliang.cyou     → http://127.0.0.1:9000
+
+services:
+  caddy:
+    profiles: ["caddy-disabled"]
+
+  web:
+    ports: !override
+      - "127.0.0.1:8081:80"
+
+  casdoor:
+    ports:
+      - "127.0.0.1:8082:8000"
