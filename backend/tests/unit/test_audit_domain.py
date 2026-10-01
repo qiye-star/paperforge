@@ -25,6 +25,8 @@ R7_ACTIONS = {
     "question.unshare",
     "user.reset_password",
     "user.change_password",
+    "user.update_profile",
+    "student.account_create",
 }  # fmt: skip
 
 

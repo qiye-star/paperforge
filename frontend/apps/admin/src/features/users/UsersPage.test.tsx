@@ -26,6 +26,7 @@ vi.mock("@jianti/api-client", async (importOriginal) => {
     useDisablePlatformUser: h.useDisablePlatformUser,
     usePlatformResetPassword: h.usePlatformResetPassword,
     useEnablePlatformUser: h.useEnablePlatformUser,
+    useUpdatePlatformUser: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useSchoolMembers: h.useSchoolMembers,
     useSchoolInvitations: h.useSchoolInvitations,
     useCreateSchoolInvitation: () => ({ mutateAsync: vi.fn(), isPending: false }),

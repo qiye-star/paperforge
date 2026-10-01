@@ -30,8 +30,36 @@ export function describeAddStudentError(err: unknown): string {
     if (err.extra.reason === "name_mismatch") return "这个学号在本校已属于另一名姓名不同的学生，请核对学号和姓名";
     return "没有加入：学号已在本班，或与本校已有学生的姓名不一致";
   }
+  if (err.code === "username_taken") return "这个登录用户名已被占用，请换一个";
+  if (err.code === "student_already_has_account") return "这名学生已经有登录账号了，不用再开通；要换登录方式请用「重置密码」或「绑定邮箱」";
+  if (err.code === "casdoor_admin_unavailable") return "未配置账号服务，没有加入；请联系平台运营，或先不填用户名只加入名册";
+  if (err.code === "casdoor_admin_failed") return "账号服务调用失败，学生没有加入；请稍后重试";
+  if (err.code === "validation_failed") return "填写的内容不符合要求，请检查学号、姓名和用户名";
   if (err.code === "not_found") return "班级不存在或已不可见";
   return fallback(err);
+}
+
+/** 绑定 / 解绑学生邮箱。 */
+export function describeStudentEmailError(err: unknown): string {
+  if (!(err instanceof ApiError)) return NETWORK;
+  switch (err.code) {
+    case "email_taken":
+      return "这个邮箱已被其他账号使用，请换一个";
+    case "validation_failed":
+      return "邮箱格式不正确，或使用了系统占位邮箱";
+    case "student_has_no_account":
+      return "这名学生还没有登录账号，先开通账号再绑定邮箱";
+    case "user_not_resettable":
+      return "这个账号在账号服务里找不到，无法修改邮箱";
+    case "casdoor_admin_unavailable":
+      return "未配置账号服务，请联系平台运营";
+    case "casdoor_admin_failed":
+      return "账号服务调用失败，邮箱没有改变；请稍后重试";
+    case "not_found":
+      return "这名学生已经不在本校，列表已刷新";
+    default:
+      return fallback(err);
+  }
 }
 
 export function describeLinkAccountError(err: unknown): string {

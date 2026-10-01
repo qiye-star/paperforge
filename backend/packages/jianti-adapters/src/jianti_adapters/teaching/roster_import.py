@@ -30,6 +30,7 @@ from jianti_adapters.teaching.classes_repository import (
     RosterSnapshotEntry,
 )
 from jianti_core.errors import CasdoorAdminError, CasdoorAdminUnavailableError
+from jianti_domains.identity.accounts import placeholder_email
 from jianti_domains.identity.invitations import generate_initial_password
 from jianti_domains.identity.ports import CasdoorAdminPort
 from jianti_domains.teaching.roster_csv import RosterRow
@@ -122,7 +123,7 @@ def account_username(tenant_id: UUID, student_no: str) -> str:
 
 
 def _synthetic_email(username: str) -> str:
-    return f"{username}@student.invalid".lower()
+    return placeholder_email(username)
 
 
 async def apply_roster(

@@ -10,10 +10,12 @@ import {
   useEnablePlatformUser,
   usePlatformTenants,
   usePlatformUsers,
+  useUpdatePlatformUser,
   type PlatformUser,
 } from "@jianti/api-client";
 import { ConfirmDialog, DataTable, PageHeader, Pager, SegmentedControl, Select, useToast, type DataTableColumn, type SelectOption } from "@jianti/ui";
 
+import { EditUserDialog } from "./EditUserDialog";
 import { describeUserError } from "./errorMessages";
 import { PlatformResetPasswordFlow, type ResetPasswordTarget } from "./PlatformResetPasswordFlow";
 import { EMPTY_USER_FILTERS, formatDate, membershipRoleLabel, poolLabel, usersQuery, type PoolFilter, type UserFilters, type UserStatusFilter } from "./usersModel";
@@ -37,6 +39,7 @@ export function PlatformUsersView() {
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<PlatformUser | null>(null);
   const [resetTarget, setResetTarget] = useState<ResetPasswordTarget | null>(null);
+  const [editing, setEditing] = useState<PlatformUser | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
@@ -45,6 +48,7 @@ export function PlatformUsersView() {
   const tenants = usePlatformTenants({ page: 1, pageSize: 100, includeDeleted: false });
   const disable = useDisablePlatformUser();
   const enable = useEnablePlatformUser();
+  const updateUser = useUpdatePlatformUser();
   const busy = disable.isPending || enable.isPending;
 
   const tenantOptions: SelectOption[] = [
@@ -138,6 +142,15 @@ export function PlatformUsersView() {
           <button
             type="button"
             className="btn btn-small"
+            data-edit-user={row.id}
+            aria-label={`编辑「${row.displayName}」的资料`}
+            onClick={() => setEditing(row)}
+          >
+            编辑
+          </button>
+          <button
+            type="button"
+            className="btn btn-small"
             data-reset-password={row.id}
             aria-label={`重置「${row.displayName}」的密码`}
             onClick={() => setResetTarget({ id: row.id, displayName: row.displayName })}
@@ -223,6 +236,13 @@ export function PlatformUsersView() {
       )}
 
       <PlatformResetPasswordFlow target={resetTarget} onClose={() => setResetTarget(null)} />
+
+      <EditUserDialog
+        user={editing}
+        save={(userId, body) => updateUser.mutateAsync({ userId, body })}
+        onSaved={(user) => toast({ kind: "done", text: `已保存「${user.displayName}」的资料` })}
+        onClose={() => setEditing(null)}
+      />
 
       <ConfirmDialog
         open={confirming !== null}

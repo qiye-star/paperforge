@@ -155,7 +155,11 @@ async def test_get_class_detail_includes_students_with_seat_and_account(
     assert student["id"] == str(seeded_student.student.id)
     assert student["studentNo"] == seeded_student.student.student_no
     assert student["seatNumber"] == "1"
-    assert student["account"] == {"userId": str(seeded_student.user.id), "displayName": "示例学生"}
+    assert student["account"] == {
+        "userId": str(seeded_student.user.id),
+        "displayName": "示例学生",
+        "email": "student@example.com",
+    }
 
 
 # ── PATCH /classes/{id} ───────────────────────────────────────────────────────
@@ -360,6 +364,7 @@ async def test_link_conflict_teacher_account_and_unlink_student_account(
     assert linked.json()["account"] == {
         "userId": str(seeded_student.user.id),
         "displayName": "示例学生",
+        "email": "student@example.com",
     }
 
     conflict = await client.put(

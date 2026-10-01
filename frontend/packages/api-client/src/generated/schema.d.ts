@@ -558,7 +558,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 加学生（按学号 upsert 花名册行，已在班 409） */
+        /** 加学生（按学号 upsert 花名册行，已在班 409；带 username 则同时开通登录账号） */
         post: operations["addClassStudent"];
         delete?: never;
         options?: never;
@@ -2159,7 +2159,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 修改租户名称 */
+        /** 修改租户名称与学校 / 个人模式 */
         patch: operations["updatePlatformTenant"];
         trace?: never;
     };
@@ -2321,6 +2321,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/platform/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 运营修改用户资料（显示名、邮箱） */
+        patch: operations["updatePlatformUser"];
         trace?: never;
     };
     "/platform/users/{user_id}/disable": {
@@ -3391,6 +3408,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/school/students/{student_id}/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 绑定 / 解绑学生账号的邮箱 */
+        put: operations["setStudentEmail"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/school/students/{student_id}/reset-password": {
         parameters: {
             query?: never;
@@ -4153,6 +4187,33 @@ export interface components {
             seatNumber?: string | null;
             /** Studentno */
             studentNo: string;
+            /** Username */
+            username?: string | null;
+        };
+        /**
+         * AddedClassStudentOut
+         * @description ``POST /classes/{id}/students`` 的响应：花名册行，外加本次开通账号时的登录凭据。
+         */
+        AddedClassStudentOut: {
+            account: components["schemas"]["ClassStudentAccountOut"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Initialpassword
+             * @description 仅当本次请求带了 username、由系统新建账号时才有值（一次性明文，仅本次响应可见）。
+             */
+            initialPassword?: string | null;
+            /** Name */
+            name: string;
+            /** Seatnumber */
+            seatNumber: string | null;
+            /** Studentno */
+            studentNo: string;
+            /** Username */
+            username?: string | null;
         };
         /** AdoptIn */
         AdoptIn: {
@@ -5102,6 +5163,8 @@ export interface components {
         ClassStudentAccountOut: {
             /** Displayname */
             displayName: string;
+            /** Email */
+            email?: string | null;
             /**
              * Userid
              * Format: uuid
@@ -7668,6 +7731,28 @@ export interface components {
             id: string;
             status: components["schemas"]["UserStatus"];
         };
+        /**
+         * PlatformUserUpdateIn
+         * @description 运营修改用户资料：两个字段都是可选的，至少给一个。
+         */
+        PlatformUserUpdateIn: {
+            /** Displayname */
+            displayName?: string | null;
+            /** Email */
+            email?: string | null;
+        };
+        /** PlatformUserUpdateOut */
+        PlatformUserUpdateOut: {
+            /** Displayname */
+            displayName: string;
+            /** Email */
+            email: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
         /** PracticeAnswerIn */
         PracticeAnswerIn: {
             /** Choicekeys */
@@ -9828,6 +9913,24 @@ export interface components {
             /** Width */
             width: number | null;
         };
+        /**
+         * StudentEmailIn
+         * @description ``email`` 必须出现在请求体里：给邮箱 = 绑定，``null`` = 解绑（换回系统占位邮箱）。
+         */
+        StudentEmailIn: {
+            /** Email */
+            email: string | null;
+        };
+        /** StudentEmailOut */
+        StudentEmailOut: {
+            /** Email */
+            email: string | null;
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+        };
         /** StudentMaterialAssetOut */
         StudentMaterialAssetOut: {
             /** Height */
@@ -10262,10 +10365,15 @@ export interface components {
          * @enum {string}
          */
         TenantStatus: "active" | "disabled";
-        /** TenantUpdateIn */
+        /**
+         * TenantUpdateIn
+         * @description 改租户：名称、学校 / 个人模式，两项都可选，至少给一项。
+         */
         TenantUpdateIn: {
+            /** Kind */
+            kind?: ("school" | "personal") | null;
             /** Name */
-            name: string;
+            name?: string | null;
         };
         /** TraceAssignmentRefOut */
         TraceAssignmentRefOut: {
@@ -11898,7 +12006,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ClassStudentOut"];
+                    "application/json": components["schemas"]["AddedClassStudentOut"];
                 };
             };
             /** @description Validation Error */
@@ -15516,6 +15624,43 @@ export interface operations {
             };
         };
     };
+    updatePlatformUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformUserUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformUserUpdateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     disablePlatformUser: {
         parameters: {
             query?: never;
@@ -17364,6 +17509,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SchoolTeachersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setStudentEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant-Id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentEmailIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentEmailOut"];
                 };
             };
             /** @description Validation Error */

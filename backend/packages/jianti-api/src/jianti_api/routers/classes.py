@@ -21,16 +21,20 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jianti_adapters.auth.casdoor_admin import UnconfiguredCasdoorAdmin
 from jianti_adapters.db.enums import ClassTeacherRole
 from jianti_adapters.db.models.teaching import Student, TeachingClass
 from jianti_adapters.teaching.classes_repository import ClassesRepository, ClassSummaryRow
+from jianti_adapters.teaching.student_accounts import create_student_account
 from jianti_adapters.teaching.students import taught_class_ids
-from jianti_api.deps import get_session, require
+from jianti_api.audit import audit
+from jianti_api.deps import get_casdoor_admin, get_session, require
 from jianti_api.teaching_schemas import (
     AddClassStudentRequest,
+    AddedClassStudentOut,
     ClassCreateRequest,
     ClassDetailOut,
     ClassStudentAccountOut,
@@ -40,9 +44,13 @@ from jianti_api.teaching_schemas import (
     LinkStudentAccountRequest,
     StudentAccountOut,
 )
-from jianti_core.errors import NotFoundError, UnauthenticatedError
+from jianti_core.config import settings
+from jianti_core.errors import CasdoorAdminUnavailableError, NotFoundError, UnauthenticatedError
 from jianti_core.types import Role, TenantContext
+from jianti_domains.audit import AuditAction
+from jianti_domains.identity.accounts import is_placeholder_email
 from jianti_domains.identity.policy import Action
+from jianti_domains.identity.ports import CasdoorAdminPort
 from jianti_domains.teaching.access import can_manage_class, can_manage_student
 
 router = APIRouter(prefix="/classes", tags=["classes"])
@@ -65,9 +73,14 @@ def _summary_out(row: ClassSummaryRow) -> ClassSummaryOut:
 async def _student_out(repo: ClassesRepository, student: Student, seat_number: str | None) -> ClassStudentOut:
     account = None
     if student.user_id is not None:
-        display_name = await repo.get_user_display_name(student.user_id)
-        if display_name is not None:
-            account = ClassStudentAccountOut(user_id=student.user_id, display_name=display_name)
+        brief = await repo.get_user_brief(student.user_id)
+        if brief is not None:
+            display_name, email = brief
+            account = ClassStudentAccountOut(
+                user_id=student.user_id,
+                display_name=display_name,
+                email=None if email is None or is_placeholder_email(email) else email,
+            )
     return ClassStudentOut(
         id=student.id,
         student_no=student.student_no,
@@ -229,20 +242,25 @@ async def update_class(
 
 @router.post(
     "/{class_id}/students",
-    response_model=ClassStudentOut,
+    response_model=AddedClassStudentOut,
     status_code=201,
     operation_id="addClassStudent",
-    summary="加学生（按学号 upsert 花名册行，已在班 409）",
+    summary="加学生（按学号 upsert 花名册行，已在班 409；带 username 则同时开通登录账号）",
 )
 async def add_class_student(
     class_id: UUID,
     payload: AddClassStudentRequest,
+    response: Response,
     ctx: Annotated[TenantContext, Depends(require(Action.CLASS_MANAGE))],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> ClassStudentOut:
+    casdoor: Annotated[CasdoorAdminPort, Depends(get_casdoor_admin)],
+) -> AddedClassStudentOut:
     taught = await _ensure_can_manage(session, ctx, class_id=class_id)
     repo = ClassesRepository(session, ctx.tenant_id)
     await _get_class_or_404(repo, class_id)
+    # 要开通账号但没配账号服务：在任何写入之前 503（与名册导入带账号模式同口径）。
+    if payload.username is not None and isinstance(casdoor, UnconfiguredCasdoorAdmin):
+        raise CasdoorAdminUnavailableError()
     student = await repo.add_student(
         class_id=class_id,
         student_no=payload.student_no,
@@ -252,7 +270,33 @@ async def add_class_student(
             ctx, taught_class_ids=taught, student_class_ids=student_class_ids
         ),
     )
-    return await _student_out(repo, student, payload.seat_number)
+    base = await _student_out(repo, student, payload.seat_number)
+    if payload.username is None:
+        return AddedClassStudentOut(**base.model_dump())
+
+    # 回执里带一次性初始密码：不许任何一层缓存。
+    response.headers["Cache-Control"] = "no-store"
+    created = await create_student_account(
+        session,
+        casdoor,
+        tenant_id=ctx.tenant_id,
+        student=student,
+        username=payload.username,
+        organization=settings.casdoor_org_biz,
+    )
+    await audit(
+        session,
+        ctx,
+        tenant_id=ctx.tenant_id,
+        action=AuditAction.STUDENT_ACCOUNT_CREATE,
+        target_type="student",
+        target_id=student.id,
+        detail={"classId": str(class_id), "username": created.username},
+    )
+    out = await _student_out(repo, student, payload.seat_number)
+    return AddedClassStudentOut(
+        **out.model_dump(), username=created.username, initial_password=created.initial_password
+    )
 
 
 @router.delete(

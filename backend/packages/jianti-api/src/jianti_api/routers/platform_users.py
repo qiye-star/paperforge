@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from jianti_adapters.auth.claims import TokenClaims
 from jianti_adapters.db.enums import UserPool, UserStatus
+from jianti_adapters.identity.password_reset import resolve_casdoor_username
 from jianti_adapters.platform.users_repository import SqlUsersRepository
 from jianti_api.audit import audit
 from jianti_api.deps import get_casdoor_admin, get_session, require_ops
@@ -86,15 +87,16 @@ async def _sync_casdoor(
     pool: UserPool,
     forbidden: bool,
 ) -> bool:
-    """尽力而为：任何失败都只返回 False。用邮箱在对应池里回查用户名，并核对 id 一致再动手。"""
-    if not email:
-        return False
+    """尽力而为：任何失败都只返回 False。先按 ``casdoor_id`` 在对应池里查用户名（没邮箱的学生账号也能同步），
+    查不到再按邮箱回查并核对 id 一致，然后才动手。"""
     organization = settings.casdoor_org_ops if pool == UserPool.OPS else settings.casdoor_org_biz
     try:
-        ref = await casdoor_admin.find_user_by_email(organization, email)
-        if ref is None or ref.casdoor_id != casdoor_id:
+        username = await resolve_casdoor_username(
+            casdoor_admin, organization=organization, casdoor_id=casdoor_id, email=email
+        )
+        if username is None:
             return False
-        await casdoor_admin.set_forbidden(organization, ref.username, forbidden)
+        await casdoor_admin.set_forbidden(organization, username, forbidden)
     except JiantiError:
         # 含未配置管理凭据（503）与上游失败（502）：本地状态已生效，不当作错误。
         return False

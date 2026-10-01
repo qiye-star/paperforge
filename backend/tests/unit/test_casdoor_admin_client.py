@@ -93,6 +93,62 @@ async def test_set_forbidden_updates_user_with_flag() -> None:
     assert posted[0]["name"] == "amy"
 
 
+async def test_find_user_by_username_looks_up_by_org_slash_name() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/get-user"
+        if request.url.params["id"] == "jianti-biz/lilei":
+            return httpx.Response(200, json={"status": "ok", "data": {"id": "u7", "name": "lilei"}})
+        return httpx.Response(200, json={"status": "ok", "data": None})
+
+    client = _client(handler)
+    ref = await client.find_user_by_username("jianti-biz", "lilei")
+    assert ref is not None and (ref.casdoor_id, ref.username) == ("u7", "lilei")
+    assert await client.find_user_by_username("jianti-biz", "nobody") is None
+
+
+async def test_update_user_changes_only_given_fields_and_keeps_the_rest() -> None:
+    posted: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/get-user":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "data": {
+                        "id": "u1",
+                        "name": "amy",
+                        "email": "old@x.cn",
+                        "displayName": "旧名",
+                        "isForbidden": True,
+                    },
+                },
+            )
+        assert request.url.path == "/api/update-user"
+        assert request.url.params["id"] == "jianti-biz/amy"
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": "ok", "data": "Affected"})
+
+    client = _client(handler)
+    await client.update_user(organization="jianti-biz", username="amy", email="new@x.cn")
+    assert (posted[0]["email"], posted[0]["displayName"], posted[0]["isForbidden"]) == (
+        "new@x.cn",
+        "旧名",
+        True,
+    )
+    await client.update_user(organization="jianti-biz", username="amy", display_name="新名")
+    assert (posted[1]["email"], posted[1]["displayName"]) == ("old@x.cn", "新名")
+
+
+async def test_update_user_missing_user_is_502_user_not_found() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "ok", "data": None})
+
+    with pytest.raises(CasdoorAdminError) as info:
+        await _client(handler).update_user(organization="o", username="ghost", email="a@b.cn")
+    assert info.value.extra["reason"] == "user_not_found"
+
+
 async def test_status_error_maps_to_502_without_leaking_body() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"status": "error", "msg": f"echo {_SECRET}"})
@@ -139,6 +195,10 @@ async def test_unconfigured_stub_raises_503_everywhere() -> None:
         await stub.create_user(organization="o", username="u", display_name="d", email="e", password="p")
     with pytest.raises(CasdoorAdminUnavailableError):
         await stub.set_forbidden("o", "u", True)
+    with pytest.raises(CasdoorAdminUnavailableError):
+        await stub.find_user_by_username("o", "u")
+    with pytest.raises(CasdoorAdminUnavailableError):
+        await stub.update_user(organization="o", username="u", email="a@b.cn")
 
 
 async def test_fake_records_calls_and_finds_by_email_case_insensitively() -> None:

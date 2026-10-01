@@ -49,6 +49,7 @@ from jianti_domains.enums import (
     RetryReveal,
     SubmissionStatus,
 )
+from jianti_domains.identity.accounts import USERNAME_PATTERN
 from jianti_domains.ports import StoragePort
 from jianti_domains.storage_keys import PRESIGN_GET_TTL_SECONDS
 from jianti_domains.teaching.analytics import AssignmentReport
@@ -79,6 +80,8 @@ class ClassStudentAccountOut(CamelModel):
 
     user_id: UUID
     display_name: str
+    #: 学生自己的真实邮箱；还没绑定（系统占位邮箱）时为 ``None``。
+    email: str | None = None
 
 
 class ClassStudentOut(CamelModel):
@@ -136,6 +139,19 @@ class AddClassStudentRequest(CamelModel):
     student_no: str = Field(min_length=1, max_length=40)
     name: str = Field(min_length=1, max_length=40)
     seat_number: str | None = Field(default=None, max_length=10)
+    #: 给了就同时为这名学生开通登录账号（用户名即登录名，由系统生成一次性初始密码）；不给则只进花名册。
+    username: str | None = Field(default=None, pattern=USERNAME_PATTERN)
+
+
+class AddedClassStudentOut(ClassStudentOut):
+    """``POST /classes/{id}/students`` 的响应：花名册行，外加本次开通账号时的登录凭据。"""
+
+    username: str | None = None
+    initial_password: str | None = Field(
+        default=None,
+        repr=False,
+        description="仅当本次请求带了 username、由系统新建账号时才有值（一次性明文，仅本次响应可见）。",
+    )
 
 
 class LinkStudentAccountRequest(CamelModel):

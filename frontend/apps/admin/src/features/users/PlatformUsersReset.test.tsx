@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   usePlatformTenants: vi.fn(),
   useDisablePlatformUser: vi.fn(),
   useEnablePlatformUser: vi.fn(),
+  useUpdatePlatformUser: vi.fn(),
   usePlatformResetPassword: vi.fn(),
 }));
 
@@ -37,6 +38,7 @@ beforeEach(() => {
   h.usePlatformResetPassword.mockReturnValue(reset);
   h.useDisablePlatformUser.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   h.useEnablePlatformUser.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+  h.useUpdatePlatformUser.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   h.usePlatformTenants.mockReturnValue({ data: { items: [], pagination: { page: 1, pageSize: 100, total: 0, pageCount: 0 } } });
   h.usePlatformUsers.mockReturnValue({
     data: { items: USERS, pagination: { page: 1, pageSize: 20, total: 2, pageCount: 1 } },

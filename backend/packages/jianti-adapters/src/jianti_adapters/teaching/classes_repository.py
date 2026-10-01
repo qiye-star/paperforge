@@ -145,6 +145,11 @@ class ClassesRepository:
         user = await self._session.get(User, user_id)
         return user.display_name if user is not None else None
 
+    async def get_user_brief(self, user_id: UUID) -> tuple[str, str | None] | None:
+        """``(显示名, 邮箱)``；用户不存在 → ``None``。"""
+        user = await self._session.get(User, user_id)
+        return None if user is None else (user.display_name, user.email)
+
     async def get_teacher_role(self, *, class_id: UUID, user_id: UUID | None) -> ClassTeacherRole | None:
         """当前账号在这一个班的任教角色；不是这个班的任课教师（含学校管理员旁观）→ ``None``。"""
         if user_id is None:

@@ -74,6 +74,7 @@
 from fastapi import APIRouter
 
 from jianti_api.routers import (
+    account_profile,
     answer_imports,
     assignments,
     auth,
@@ -204,6 +205,8 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     platform_tenant_people.router,
     school_people.router,
     # 14 阶段 R1：重置密码（运营 / 校管教师 / 学生三个端点，见 user_password.py）。
+    account_profile.platform_router,
+    account_profile.school_router,
     user_password.platform_router,
     user_password.school_router,
     user_password.account_router,
@@ -211,6 +214,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
 
 __all__ = [
     "ALL_ROUTERS",
+    "account_profile",
     "answer_imports",
     "assignments",
     "auth",

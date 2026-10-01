@@ -166,6 +166,23 @@ class CasdoorAdminClient:
                 raise InvalidCurrentPasswordError() from None
             raise
 
+    async def find_user_by_username(self, organization: str, username: str) -> CasdoorUserRef | None:
+        user = await self._get_user({"id": f"{organization}/{username}"})
+        return None if user is None else self._ref(user)
+
+    async def update_user(
+        self, *, organization: str, username: str, email: str | None = None, display_name: str | None = None
+    ) -> None:
+        user_id = f"{organization}/{username}"
+        user = await self._get_user({"id": user_id})
+        if user is None:
+            raise CasdoorAdminError(reason="user_not_found")
+        if email is not None:
+            user["email"] = email
+        if display_name is not None:
+            user["displayName"] = display_name
+        await self._call("POST", "/api/update-user", params={"id": user_id}, json=user)
+
     async def set_forbidden(self, organization: str, username: str, forbidden: bool) -> None:
         user_id = f"{organization}/{username}"
         user = await self._get_user({"id": user_id})
@@ -190,6 +207,14 @@ class UnconfiguredCasdoorAdmin:
         raise CasdoorAdminUnavailableError()
 
     async def find_user_by_id(self, organization: str, casdoor_id: str) -> CasdoorUserRef | None:
+        raise CasdoorAdminUnavailableError()
+
+    async def find_user_by_username(self, organization: str, username: str) -> CasdoorUserRef | None:
+        raise CasdoorAdminUnavailableError()
+
+    async def update_user(
+        self, *, organization: str, username: str, email: str | None = None, display_name: str | None = None
+    ) -> None:
         raise CasdoorAdminUnavailableError()
 
     async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
@@ -266,6 +291,35 @@ class FakeCasdoorAdmin:
             if org == organization and user["id"] == casdoor_id:
                 return CasdoorUserRef(casdoor_id=user["id"], username=username)
         return None
+
+    async def find_user_by_username(self, organization: str, username: str) -> CasdoorUserRef | None:
+        self.calls.append(("find_user_by_username", {"organization": organization, "username": username}))
+        self._maybe_fail()
+        user = self.users.get((organization, username))
+        return None if user is None else CasdoorUserRef(casdoor_id=user["id"], username=username)
+
+    async def update_user(
+        self, *, organization: str, username: str, email: str | None = None, display_name: str | None = None
+    ) -> None:
+        self.calls.append(
+            (
+                "update_user",
+                {
+                    "organization": organization,
+                    "username": username,
+                    "email": email,
+                    "display_name": display_name,
+                },
+            )
+        )
+        self._maybe_fail()
+        user = self.users.get((organization, username))
+        if user is None:
+            raise CasdoorAdminError(reason="user_not_found")
+        if email is not None:
+            user["email"] = email
+        if display_name is not None:
+            user["display_name"] = display_name
 
     async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
         self.calls.append(

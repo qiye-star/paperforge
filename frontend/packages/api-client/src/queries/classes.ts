@@ -6,7 +6,7 @@
  *   `createClass(body)`                                     → POST /classes                     建班；同学年重名 409 duplicate_name
  *   `fetchClass(id)`/`useClass(id)`                          → GET  /classes/{id}                班级详情（含花名册）
  *   `updateClass(id, patch)`                                 → PATCH /classes/{id}               改名/年级/学科/学年/归档
- *   `addClassStudent(id, body)`                              → POST /classes/{id}/students        手工加一名学生
+ *   `addClassStudent(id, body)`                              → POST /classes/{id}/students        手工加一名学生（带 `username` 则同时开通账号，响应含一次性初始密码）
  *   `removeClassStudent(id, studentId)`                      → DELETE /classes/{id}/students/{studentId}   204，只删班级关联
  *   `linkStudentAccount(id, studentId, body)`                → PUT  /classes/{id}/students/{studentId}/account   关联/解除账号
  *
@@ -28,6 +28,8 @@ export type StudentAccount = Schemas["StudentAccountOut"];
 export type ClassSummary = Schemas["ClassSummaryOut"];
 export type ClassDetail = Schemas["ClassDetailOut"];
 export type ClassStudent = Schemas["ClassStudentOut"];
+/** 加学生的响应：花名册行 + 本次开通账号时的 `username` / `initialPassword`（一次性，只此一次）。 */
+export type AddedClassStudent = Schemas["AddedClassStudentOut"];
 export type ClassCreateRequest = Schemas["ClassCreateRequest"];
 export type ClassUpdateRequest = Schemas["ClassUpdateRequest"];
 export type AddClassStudentRequest = Schemas["AddClassStudentRequest"];
@@ -59,9 +61,13 @@ export async function updateClass(classId: string, patch: ClassUpdateRequest): P
   return apiFetchJson<ClassSummary>(classPath(classId), jsonRequest(patch, "PATCH"));
 }
 
-/** 按 `(tenant, studentNo)` upsert 姓名；已在班 409 `duplicate_name`。 */
-export async function addClassStudent(classId: string, body: AddClassStudentRequest): Promise<ClassStudent> {
-  return apiFetchJson<ClassStudent>(`${classPath(classId)}/students`, jsonRequest(body, "POST"));
+/**
+ * 按 `(tenant, studentNo)` upsert 姓名；已在班 409 `duplicate_name`。
+ * 带 `username` 时同时在账号服务建号并返回一次性初始密码：用户名被占 409 `username_taken`、学生已有账号 409
+ * `student_already_has_account`、账号服务未配置 503 `casdoor_admin_unavailable`。
+ */
+export async function addClassStudent(classId: string, body: AddClassStudentRequest): Promise<AddedClassStudent> {
+  return apiFetchJson<AddedClassStudent>(`${classPath(classId)}/students`, jsonRequest(body, "POST"));
 }
 
 /** 204；只删 `class_students` 关联，不删学生档案。 */
@@ -134,6 +140,8 @@ export function useAddClassStudent() {
   return useMutation({
     mutationFn: (input: { classId: string; body: AddClassStudentRequest }) =>
       addClassStudent(input.classId, input.body),
+    // 结果里可能有一次性初始密码：不在 MutationCache 里多留一刻（调用方关闭对话框时自己清局部状态）。
+    gcTime: 0,
     onSuccess: () => invalidateClasses(queryClient),
   });
 }

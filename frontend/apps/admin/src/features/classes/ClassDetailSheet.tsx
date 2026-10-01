@@ -4,15 +4,18 @@
  * 已归档的班级只读：名册 / 任教都不改，只留「编辑」以外的「恢复为在教」。
  */
 import { useMemo, useState } from "react";
-import { FileUp } from "lucide-react";
+import { FileUp, KeyRound, Mail } from "lucide-react";
 
 import {
+  ApiError,
   useAddClassStudent,
   useClass,
   useLinkStudentAccount,
   useRemoveClassStudent,
   useReplaceClassTeachers,
+  useSchoolStudentResetPassword,
   useSchoolTeacherOptions,
+  useSetStudentEmail,
   useStudentAccounts,
   useUpdateClass,
   type ClassStudent,
@@ -22,6 +25,7 @@ import { DataTable, EmptyState, Select, Sheet, SkeletonRows, useConfirm, useToas
 
 import { QueryErrorBar } from "../../components/QueryErrorBar";
 import { SearchBox } from "../../components/SearchBox";
+import { ResetPasswordFlow, type ResetTarget } from "../users/ResetPasswordFlow";
 import { ClassFormDialog } from "./ClassFormDialog";
 import { ClassTeachersDialog } from "./ClassTeachersDialog";
 import {
@@ -30,10 +34,12 @@ import {
   describeLinkAccountError,
   describeLoadError,
   describeRemoveStudentError,
+  describeStudentEmailError,
   describeTeachersError,
 } from "./classErrors";
 import { classMeta, currentTeaching, filterRoster, linkedCount, TEACHER_ROLE_LABEL, type AccountFilter } from "./classesModel";
 import { RosterImportDialog } from "./RosterImportDialog";
+import { StudentEmailDialog } from "./StudentEmailDialog";
 import { AddStudentDialog, LinkAccountDialog } from "./StudentDialogs";
 
 const ACCOUNT_FILTERS: { value: AccountFilter; label: string }[] = [
@@ -71,6 +77,8 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
   const accountsQuery = useStudentAccounts();
   const addStudent = useAddClassStudent();
   const linkAccount = useLinkStudentAccount();
+  const resetPassword = useSchoolStudentResetPassword();
+  const setEmail = useSetStudentEmail();
   const removeStudent = useRemoveClassStudent();
   const updateClass = useUpdateClass();
   const replaceTeachers = useReplaceClassTeachers();
@@ -82,7 +90,8 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
   const [rowError, setRowError] = useState<string | null>(null);
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<ResetTarget | null>(null);
+  const [emailTarget, setEmailTarget] = useState<ClassStudent | null>(null);
   const [linkTarget, setLinkTarget] = useState<ClassStudent | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -102,20 +111,6 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
     const map = new Map((members ?? []).map((member) => [member.userId, member.displayName]));
     return (userId: string) => map.get(userId) ?? "该教师";
   }, [members]);
-
-  function submitAdd(body: Parameters<typeof addStudent.mutate>[0]["body"]) {
-    setAddError(null);
-    addStudent.mutate(
-      { classId, body },
-      {
-        onSuccess: (student) => {
-          setAddOpen(false);
-          toast({ kind: "done", text: `已把 ${student.name} 加入 ${live.name}` });
-        },
-        onError: (err) => setAddError(describeAddStudentError(err)),
-      },
-    );
-  }
 
   function submitLink(userId: string) {
     if (!linkTarget) return;
@@ -238,8 +233,13 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
       header: "账号",
       render: (student) =>
         student.account ? (
-          <span className="account-state linked" data-account-state="linked" title={student.account.displayName}>
-            {student.account.displayName}
+          <span className="account-cell">
+            <span className="account-state linked" data-account-state="linked" title={student.account.displayName}>
+              {student.account.displayName}
+            </span>
+            <small className={student.account.email ? "account-email" : "account-email is-empty"} data-account-email>
+              {student.account.email ?? "未绑定邮箱"}
+            </small>
           </span>
         ) : (
           <span className="account-state" data-account-state="unlinked">未关联</span>
@@ -258,9 +258,31 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
               return (
                 <div className="roster-ops-inner">
                   {student.account ? (
-                    <button type="button" className="roster-link" disabled={busy} onClick={() => void unlink(student)} data-unlink-account>
-                      解除关联
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="roster-link"
+                        disabled={busy}
+                        data-reset-student-password
+                        aria-label={`重置 ${student.name} 的密码`}
+                        onClick={() => setResetTarget({ id: student.id, name: student.name, kind: "student" })}
+                      >
+                        <KeyRound size={12} aria-hidden="true" /> 重置密码
+                      </button>
+                      <button
+                        type="button"
+                        className="roster-link"
+                        disabled={busy}
+                        data-bind-email
+                        aria-label={`${student.account.email ? "修改" : "绑定"} ${student.name} 的邮箱`}
+                        onClick={() => setEmailTarget(student)}
+                      >
+                        <Mail size={12} aria-hidden="true" /> {student.account.email ? "改邮箱" : "绑定邮箱"}
+                      </button>
+                      <button type="button" className="roster-link" disabled={busy} onClick={() => void unlink(student)} data-unlink-account>
+                        解除关联
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
@@ -366,7 +388,7 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
               <button type="button" className="btn btn-small" data-roster-import-open onClick={() => setImportOpen(true)}>
                 <FileUp size={14} aria-hidden="true" /> 导入名册
               </button>
-              <button type="button" className="btn btn-small btn-primary" onClick={() => { setAddError(null); setAddOpen(true); }} data-add-student-open>
+              <button type="button" className="btn btn-small btn-primary" onClick={() => setAddOpen(true)} data-add-student-open>
                 添加学生
               </button>
             </div>
@@ -409,10 +431,31 @@ function ClassDetailBody({ summary }: { summary: ClassSummary }) {
       <AddStudentDialog
         open={addOpen}
         classLabel={live.name}
-        pending={addStudent.isPending}
-        error={addError}
-        onSubmit={submitAdd}
+        create={(body) => addStudent.mutateAsync({ classId, body })}
+        describeError={describeAddStudentError}
+        onCreated={(student) =>
+          toast({ kind: "done", text: `已把 ${student.name} 加入 ${live.name}${student.initialPassword ? "，登录账号已开通" : ""}` })
+        }
         onClose={() => setAddOpen(false)}
+      />
+      <ResetPasswordFlow
+        target={resetTarget}
+        run={resetPassword.mutateAsync}
+        onCleared={resetPassword.reset}
+        onClose={() => setResetTarget(null)}
+        onFailed={(err) => {
+          // 名册在别处刚被改过（账号被解除 / 学生被移出）：刷新名册，按钮自然消失。
+          if (err instanceof ApiError && (err.code === "student_has_no_account" || err.code === "not_found")) void detailQuery.refetch();
+        }}
+      />
+      <StudentEmailDialog
+        student={emailTarget}
+        save={(studentId, email) => setEmail.mutateAsync({ studentId, email })}
+        describeError={describeStudentEmailError}
+        onSaved={(student, email) =>
+          toast({ kind: "done", text: email ? `已给 ${student.name} 绑定邮箱` : `已解除 ${student.name} 的邮箱绑定` })
+        }
+        onClose={() => setEmailTarget(null)}
       />
       <LinkAccountDialog
         student={linkTarget}

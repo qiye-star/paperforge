@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   useClass: vi.fn(),
   useSchoolTeacherOptions: vi.fn(),
   useStudentAccounts: vi.fn(),
+  setEmail: vi.fn().mockResolvedValue({ userId: "u9", email: null }),
 }));
 
 vi.mock("@jianti/api-client", async (importOriginal) => {
@@ -25,6 +26,8 @@ vi.mock("@jianti/api-client", async (importOriginal) => {
     useSchoolTeacherOptions: h.useSchoolTeacherOptions,
     useStudentAccounts: h.useStudentAccounts,
     useAddClassStudent: idle,
+    useSchoolStudentResetPassword: idle,
+    useSetStudentEmail: () => ({ mutate: vi.fn(), mutateAsync: h.setEmail, isPending: false, reset: vi.fn() }),
     useLinkStudentAccount: idle,
     useRemoveClassStudent: idle,
     useUpdateClass: idle,
@@ -56,7 +59,7 @@ beforeEach(async () => {
       ...CLASSES[0]!,
       students: [
         { id: "s1", studentNo: "0901", name: "张三", seatNumber: "1", account: null },
-        { id: "s2", studentNo: "0902", name: "李四", seatNumber: null, account: { userId: "u9", displayName: "li4" } },
+        { id: "s2", studentNo: "0902", name: "李四", seatNumber: null, account: { userId: "u9", displayName: "li4", email: null } },
       ],
     },
     isPending: false,
@@ -109,5 +112,25 @@ describe("ClassesPage", () => {
     expect(sheet.querySelector("[data-head-teacher]")!.textContent).toBe("王老师");
     expect(sheet.querySelector("[data-roster-import-open]")).not.toBeNull();
     expect(sheet.querySelector('[data-account-state="linked"]')!.textContent).toBe("li4");
+  });
+
+  it("名册：已关联账号的学生有「重置密码」「绑定邮箱」，未关联的没有；邮箱状态写在账号下面", async () => {
+    await clickEl(mounted.container.querySelector("tbody tr"));
+    await flushMotion();
+    const sheet = $body(".class-detail")!;
+    expect(sheet.querySelectorAll("[data-reset-student-password]")).toHaveLength(1);
+    expect(sheet.querySelectorAll("[data-bind-email]")).toHaveLength(1);
+    expect(sheet.querySelector("[data-bind-email]")!.textContent).toContain("绑定邮箱");
+    expect(sheet.querySelector("[data-account-email]")!.textContent).toBe("未绑定邮箱");
+  });
+
+  it("名册：点「绑定邮箱」打开对话框，保存时带学生 id 与邮箱", async () => {
+    await clickEl(mounted.container.querySelector("tbody tr"));
+    await flushMotion();
+    await clickEl($body("[data-bind-email]"));
+    await flushMotion();
+    await typeValue($body('input[name="email"]'), "li4@example.com");
+    await clickEl($body("[data-save-email]"));
+    expect(h.setEmail).toHaveBeenCalledWith({ studentId: "s2", email: "li4@example.com" });
   });
 });

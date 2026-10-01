@@ -48,6 +48,18 @@
             "minLength": 1,
             "title": "Studentno",
             "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
           }
         },
         "required": [
@@ -55,6 +67,77 @@
           "name"
         ],
         "title": "AddClassStudentRequest",
+        "type": "object"
+      },
+      "AddedClassStudentOut": {
+        "description": "``POST /classes/{id}/students`` 的响应：花名册行，外加本次开通账号时的登录凭据。",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassStudentAccountOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "initialPassword": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅当本次请求带了 username、由系统新建账号时才有值（一次性明文，仅本次响应可见）。",
+            "title": "Initialpassword"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seatNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seatnumber"
+          },
+          "studentNo": {
+            "title": "Studentno",
+            "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "id",
+          "studentNo",
+          "name",
+          "seatNumber",
+          "account"
+        ],
+        "title": "AddedClassStudentOut",
         "type": "object"
       },
       "AdoptIn": {
@@ -2562,6 +2645,17 @@
           "displayName": {
             "title": "Displayname",
             "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           },
           "userId": {
             "format": "uuid",
@@ -9565,6 +9659,72 @@
         "title": "PlatformUserStatusOut",
         "type": "object"
       },
+      "PlatformUserUpdateIn": {
+        "additionalProperties": false,
+        "description": "运营修改用户资料：两个字段都是可选的，至少给一个。",
+        "properties": {
+          "displayName": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          }
+        },
+        "title": "PlatformUserUpdateIn",
+        "type": "object"
+      },
+      "PlatformUserUpdateOut": {
+        "properties": {
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "displayName"
+        ],
+        "title": "PlatformUserUpdateOut",
+        "type": "object"
+      },
       "PracticeAnswerIn": {
         "additionalProperties": false,
         "properties": {
@@ -15705,6 +15865,57 @@
         "title": "StudentAssetOut",
         "type": "object"
       },
+      "StudentEmailIn": {
+        "additionalProperties": false,
+        "description": "``email`` 必须出现在请求体里：给邮箱 = 绑定，``null`` = 解绑（换回系统占位邮箱）。",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "StudentEmailIn",
+        "type": "object"
+      },
+      "StudentEmailOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "email"
+        ],
+        "title": "StudentEmailOut",
+        "type": "object"
+      },
       "StudentMaterialAssetOut": {
         "properties": {
           "height": {
@@ -16935,17 +17146,37 @@
       },
       "TenantUpdateIn": {
         "additionalProperties": false,
+        "description": "改租户：名称、学校 / 个人模式，两项都可选，至少给一项。",
         "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "school",
+                  "personal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "name": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           }
         },
-        "required": [
-          "name"
-        ],
         "title": "TenantUpdateIn",
         "type": "object"
       },
@@ -21205,7 +21436,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ClassStudentOut"
+                  "$ref": "#/components/schemas/AddedClassStudentOut"
                 }
               }
             },
@@ -21222,7 +21453,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "加学生（按学号 upsert 花名册行，已在班 409）",
+        "summary": "加学生（按学号 upsert 花名册行，已在班 409；带 username 则同时开通登录账号）",
         "tags": [
           "classes"
         ]
@@ -28530,7 +28761,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "修改租户名称",
+        "summary": "修改租户名称与学校 / 个人模式",
         "tags": [
           "platform"
         ]
@@ -29271,6 +29502,75 @@
           }
         },
         "summary": "运营端用户列表",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/platform/users/{user_id}": {
+      "patch": {
+        "operationId": "updatePlatformUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformUserUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformUserUpdateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "运营修改用户资料（显示名、邮箱）",
         "tags": [
           "platform"
         ]
@@ -33939,6 +34239,92 @@
           }
         },
         "summary": "教师使用情况：上传、入库题、组卷、布置作业、模型调用",
+        "tags": [
+          "school"
+        ]
+      }
+    },
+    "/school/students/{student_id}/email": {
+      "put": {
+        "operationId": "setStudentEmail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "student_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Student Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Tenant-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentEmailIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentEmailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "绑定 / 解绑学生账号的邮箱",
         "tags": [
           "school"
         ]

@@ -49,6 +49,8 @@ class AuditAction(StrEnum):
     QUESTION_UNSHARE = "question.unshare"
     USER_RESET_PASSWORD = "user.reset_password"  # noqa: S105
     USER_CHANGE_PASSWORD = "user.change_password"  # noqa: S105
+    USER_UPDATE_PROFILE = "user.update_profile"
+    STUDENT_ACCOUNT_CREATE = "student.account_create"
 
 
 AuditActorPool = Literal["biz", "ops"]

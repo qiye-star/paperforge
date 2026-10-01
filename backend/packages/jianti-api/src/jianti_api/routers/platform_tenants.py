@@ -159,7 +159,7 @@ async def get_platform_tenant(
     response_model=TenantAdminOut,
     status_code=200,
     operation_id="updatePlatformTenant",
-    summary="修改租户名称",
+    summary="修改租户名称与学校 / 个人模式",
 )
 async def update_platform_tenant(
     tenant_id: UUID,
@@ -168,18 +168,25 @@ async def update_platform_tenant(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> TenantAdminOut:
     tenant = await repo.get_managed_tenant(session, tenant_id)
-    previous = tenant.name
-    repo.rename(tenant, payload.name)
-    await session.flush()
-    await audit(
-        session,
-        claims,
-        tenant_id=tenant.id,
-        action=AuditAction.TENANT_UPDATE,
-        target_type="tenant",
-        target_id=tenant.id,
-        detail={"from": previous, "to": payload.name},
-    )
+    detail: dict[str, str] = {}
+    if payload.name is not None and payload.name != tenant.name:
+        detail["from"], detail["to"] = tenant.name, payload.name
+        repo.rename(tenant, payload.name)
+        await session.flush()
+    if payload.kind is not None:
+        previous_kind = tenant.kind.value
+        if await repo.set_kind(session, tenant, TenantKind(payload.kind)):
+            detail["kindFrom"], detail["kindTo"] = previous_kind, payload.kind
+    if detail:
+        await audit(
+            session,
+            claims,
+            tenant_id=tenant.id,
+            action=AuditAction.TENANT_UPDATE,
+            target_type="tenant",
+            target_id=tenant.id,
+            detail=detail,
+        )
     return _out(await repo.get_tenant_row(session, tenant_id))
 
 

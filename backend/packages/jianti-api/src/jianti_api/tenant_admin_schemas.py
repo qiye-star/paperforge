@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from jianti_adapters.db.enums import TenantStatus
 from jianti_api.pagination import PageParams
@@ -59,16 +59,27 @@ class TenantCreateIn(CamelModel):
 
 
 class TenantUpdateIn(CamelModel):
+    """改租户：名称、学校 / 个人模式，两项都可选，至少给一项。"""
+
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=100)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    kind: CreatableTenantKind | None = None
 
     @field_validator("name")
     @classmethod
-    def _strip_name(cls, value: str) -> str:
+    def _strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         stripped = value.strip()
         if not stripped:
             raise ValueError("名称不能为空")
         return stripped
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> TenantUpdateIn:
+        if self.name is None and self.kind is None:
+            raise ValueError("至少修改一项：名称或学校 / 个人模式")
+        return self
 
 
 class TenantSoftDeleteIn(CamelModel):

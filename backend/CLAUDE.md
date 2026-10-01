@@ -60,6 +60,11 @@ backend/
   `files_acl` 写分支的唯一归属谓词（教师只碰自己上传的，别人的 404）；迁移 `0022` 把去重唯一索引收窄到
   `tenant_id + created_by + checksum`。题目写路径只给有效创建者（`created_by_condition`），校管读文档对象只放行本校 `school`
   或已被引用的题图；邀请接受只认 `casdoor_id`；派发查询排除停用 / 软删租户。
+- 账号资料（`routers/account_profile.py`）：`PATCH /platform/users/{id}`（运营改显示名 / 邮箱）、`PUT /school/students/{id}/email`（校管 / 任教教师绑定或解绑学生邮箱）；
+  `POST /classes/{id}/students` 带 `username` 时同时开通学生登录账号（响应 `AddedClassStudentOut` 含一次性 `initialPassword`，`Cache-Control: no-store`）；
+  `PATCH /platform/tenants/{id}` 的 `kind` 切换学校 / 个人模式（`tenants.kind` 与 `tenant_settings.teacher_mode` 成对改）。
+  **账号服务是事实来源**：登录时 `auth.sync.upsert_user` 会用 token 的 email / 显示名覆盖本地镜像，所以改资料必须先 `CasdoorAdminPort.update_user` 再改本地（`identity/profile_update.py`）。
+  学生占位邮箱 `{用户名}@student.invalid`（`jianti_domains/identity/accounts.py`）；新错误码 `username_taken` / `email_taken` / `student_already_has_account`（409），新审计 `user.update_profile` / `student.account_create`。
 - 已知问题与未验证项（Casdoor 管理 API 语义、真实栈验收）见 `docs/rebuild/14` 执行记录。
 
 ## 依赖方向（由工具强制，不靠自觉）

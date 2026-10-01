@@ -1013,6 +1013,27 @@ class StudentHasNoAccountError(ValidationError):
     default_message = "该学生还没有关联登录账号"
 
 
+class UsernameTakenError(ConflictError):
+    """账号服务里已有同名的登录用户名（业务池里用户名全局唯一）。"""
+
+    code = "username_taken"
+    default_message = "这个用户名已被占用，请换一个"
+
+
+class EmailTakenError(ConflictError):
+    """邮箱已被同一个池里的另一个账号使用。"""
+
+    code = "email_taken"
+    default_message = "这个邮箱已被其他账号使用，请换一个"
+
+
+class StudentAlreadyHasAccountError(ConflictError):
+    """学生已经关联了登录账号，不能再为他创建一个。"""
+
+    code = "student_already_has_account"
+    default_message = "该学生已经有登录账号，不能重复创建"
+
+
 class InvalidCurrentPasswordError(ValidationError):
     """修改自己的密码时，账号服务拒绝了「当前密码」（最常见是填错；账号服务的拒绝原因不透出）。"""
 

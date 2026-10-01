@@ -1,22 +1,28 @@
 /**
- * 名册里的两个小对话框（校管）：手工添加学生、关联学生账号。纯展示 + 回调，提交与 pending / error 由详情抽屉驱动。
+ * 名册里的两个小对话框（校管）：手工添加学生、关联学生账号。添加学生自带 pending / error / 一次性密码结果视图；关联账号仍是纯展示 + 回调。
  * 与教师端同名对话框同一套交互（apps 之间不能互相 import，各写一份）。
  */
 import { useEffect, useId, useState, type FormEvent } from "react";
 
-import type { AddClassStudentRequest, ClassStudent, StudentAccount } from "@jianti/api-client";
-import { Dialog, Select } from "@jianti/ui";
+import type { AddClassStudentRequest, AddedClassStudent, ClassStudent, StudentAccount } from "@jianti/api-client";
+import { Dialog, OneTimeSecretPanel, Select, useOneTimeSecretGuard } from "@jianti/ui";
 
 import { linkableAccounts, submitOnEnter } from "./classesModel";
 
 // ---- 添加学生 --------------------------------------------------------------------------------
 
+/** 用户名规则与后端 `jianti_domains.identity.accounts.USERNAME_PATTERN` 一致。 */
+export const USERNAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/;
+export const USERNAME_HINT = "3～32 位，字母或数字开头，可含字母、数字、下划线、点和短横线";
+
 export interface AddStudentDialogProps {
   open: boolean;
   classLabel: string;
-  pending?: boolean;
-  error?: string | null;
-  onSubmit: (body: AddClassStudentRequest) => void;
+  /** 页面注入（`useAddClassStudent().mutateAsync`）；失败时抛出，由页面的错误文案函数转成中文。 */
+  create: (body: AddClassStudentRequest) => Promise<AddedClassStudent>;
+  describeError: (err: unknown) => string;
+  /** 学生已加入班级（无论是否开通了账号）；页面在这里提示成功。 */
+  onCreated?: (student: AddedClassStudent) => void;
   onClose: () => void;
 }
 
@@ -24,8 +30,9 @@ interface Draft {
   studentNo: string;
   name: string;
   seatNumber: string;
+  username: string;
 }
-const EMPTY: Draft = { studentNo: "", name: "", seatNumber: "" };
+const EMPTY: Draft = { studentNo: "", name: "", seatNumber: "", username: "" };
 
 function validate(draft: Draft): string | null {
   if (!draft.studentNo.trim()) return "请填写学号";
@@ -33,35 +40,86 @@ function validate(draft: Draft): string | null {
   if (draft.studentNo.trim().length > 40) return "学号最多 40 个字符";
   if (draft.name.trim().length > 40) return "姓名最多 40 个字";
   if (draft.seatNumber.trim().length > 10) return "座号最多 10 个字符";
+  const username = draft.username.trim();
+  if (username && !USERNAME_PATTERN.test(username)) return `用户名不符合要求：${USERNAME_HINT}`;
   return null;
 }
 
-export function AddStudentDialog({ open, classLabel, pending = false, error = null, onSubmit, onClose }: AddStudentDialogProps) {
+/** 学生登录入口：学生端挂在 `/student/` 下。 */
+function studentLoginUrl(): string {
+  return `${window.location.origin}/student/`;
+}
+
+/**
+ * 添加学生。填了「登录用户名」就同时开通登录账号：成功后切到结果视图，用共享的 `OneTimeSecretPanel` 显示
+ * 用户名与系统生成的初始密码（仅显示一次）。密码只存在这个组件的局部 state 里——不进 query 缓存
+ * （`useAddClassStudent` 的 `gcTime` 为 0）、不写存储；显示期间 Esc / 点遮罩 / × 都不能关，只能点「我已保存，关闭」。
+ */
+export function AddStudentDialog({ open, classLabel, create, describeError, onCreated, onClose }: AddStudentDialogProps) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState<AddedClassStudent | null>(null);
+  const secret = result?.initialPassword ?? null;
+  const guard = useOneTimeSecretGuard(secret !== null, onClose);
 
+  // 每次打开都从空白开始；关闭与卸载都清掉结果——初始密码不留在内存里。
   useEffect(() => {
     if (open) {
       setDraft(EMPTY);
       setLocalError(null);
+      setPending(false);
     }
+    setResult(null);
+    return () => setResult(null);
   }, [open]);
 
-  function submit(event?: FormEvent) {
+  async function submit(event?: FormEvent) {
     event?.preventDefault();
     if (pending) return;
     const problem = validate(draft);
     setLocalError(problem);
     if (problem) return;
     const seat = draft.seatNumber.trim();
-    onSubmit({ studentNo: draft.studentNo.trim(), name: draft.name.trim(), seatNumber: seat ? seat : null });
+    const username = draft.username.trim();
+    setPending(true);
+    try {
+      const created = await create({
+        studentNo: draft.studentNo.trim(),
+        name: draft.name.trim(),
+        seatNumber: seat ? seat : null,
+        ...(username ? { username } : {}),
+      });
+      onCreated?.(created);
+      if (created.initialPassword) setResult(created);
+      else onClose();
+    } catch (err) {
+      setLocalError(describeError(err));
+    } finally {
+      setPending(false);
+    }
   }
 
   const field = (key: keyof Draft) => ({
     value: draft[key],
     onChange: (event: { target: { value: string } }) => setDraft((value) => ({ ...value, [key]: event.target.value })),
   });
-  const shownError = localError ?? error;
+
+  if (result && secret !== null) {
+    return (
+      <Dialog open={open} title="学生已添加，账号已开通" size="md" className="class-form-dialog" {...guard}>
+        <div className="class-form">
+          <p className="class-account-lead">
+            已把 <b>{result.name}</b>（学号 {result.studentNo}）加入「{classLabel}」。请把下面的登录信息交给学生，登录后建议学生点右上角「修改密码」。
+          </p>
+          <p className="class-account-username">
+            登录用户名：<code data-new-username>{result.username}</code>
+          </p>
+          <OneTimeSecretPanel label="初始密码" secret={secret} loginUrl={studentLoginUrl()} onAcknowledge={onClose} />
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog
@@ -79,13 +137,13 @@ export function AddStudentDialog({ open, classLabel, pending = false, error = nu
           <button type="button" className="btn" disabled={pending} onClick={onClose}>
             取消
           </button>
-          <button type="button" className="btn btn-primary" disabled={pending} data-add-student-submit onClick={() => submit()}>
+          <button type="button" className="btn btn-primary" disabled={pending} data-add-student-submit onClick={() => void submit()}>
             {pending ? "添加中…" : "添加"}
           </button>
         </>
       }
     >
-      <form className="class-form" onSubmit={submit} onKeyDown={submitOnEnter(submit)} noValidate>
+      <form className="class-form" onSubmit={(event) => void submit(event)} onKeyDown={submitOnEnter(() => void submit())} noValidate>
         <div className="class-field-row">
           <label className="class-field">
             <span>学号</span>
@@ -100,9 +158,23 @@ export function AddStudentDialog({ open, classLabel, pending = false, error = nu
           <span>座号（可不填）</span>
           <input className="input" name="seatNumber" maxLength={10} {...field("seatNumber")} />
         </label>
-        {shownError ? (
+        <label className="class-field">
+          <span>登录用户名（可不填）</span>
+          <input
+            className="input"
+            name="username"
+            maxLength={32}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="如 zhangsan2026"
+            {...field("username")}
+          />
+          <small className="field-hint">填写后会同时开通登录账号，并自动生成初始密码（仅显示一次）。{USERNAME_HINT}。不填则只加入名册，之后可以再关联账号。</small>
+        </label>
+        {localError ? (
           <p className="field-error" role="alert">
-            {shownError}
+            {localError}
           </p>
         ) : null}
       </form>

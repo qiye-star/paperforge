@@ -63,7 +63,7 @@ function auditOf(items: unknown[]) {
 async function open(tenant: PlatformTenant = TENANT, props: Partial<Parameters<typeof TenantDetailSheet>[0]> = {}) {
   await mounted.render(
     <MemoryRouter>
-      <TenantDetailSheet tenant={tenant} onClose={noop} onDisable={noop} onEnable={noop} onDelete={noop} onRestore={noop} {...props} />
+      <TenantDetailSheet tenant={tenant} onClose={noop} onDisable={noop} onEnable={noop} onDelete={noop} onRestore={noop} onChangeKind={noop} {...props} />
     </MemoryRouter>,
   );
   await flushMotion();
@@ -200,5 +200,33 @@ describe("TenantDetailSheet 页脚操作", () => {
     await open({ ...TENANT, status: "disabled", deletedAt: new Date().toISOString() });
     expect($body(".tenant-detail-actions")?.textContent).toContain("恢复租户");
     expect($body(".tenant-detail-actions")?.textContent).not.toContain("删除…");
+  });
+});
+
+describe("TenantDetailSheet 运营模式", () => {
+  const radio = (text: string) =>
+    [...$body("[data-kind-section]")!.querySelectorAll<HTMLElement>('[role="radio"], button')].find((node) => node.textContent?.trim() === text);
+
+  it("shows the current mode and asks the page to switch when the other one is picked", async () => {
+    const onChangeKind = vi.fn();
+    await open(TENANT, { onChangeKind });
+    expect($body("[data-kind-hint]")?.textContent).toContain("学校模式：教师端有班级、作业与批改");
+    await clickEl(radio("个人模式"));
+    expect(onChangeKind).toHaveBeenCalledWith(TENANT, "personal");
+  });
+
+  it("does nothing when the current mode is picked again, and explains personal mode", async () => {
+    const onChangeKind = vi.fn();
+    await open({ ...TENANT, kind: "personal" }, { onChangeKind });
+    expect($body("[data-kind-hint]")?.textContent).toContain("个人模式：教师端只有题库与组卷");
+    await clickEl(radio("个人模式"));
+    expect(onChangeKind).not.toHaveBeenCalled();
+    await clickEl(radio("学校模式"));
+    expect(onChangeKind).toHaveBeenCalledWith({ ...TENANT, kind: "personal" }, "school");
+  });
+
+  it("is hidden for a deleted tenant", async () => {
+    await open({ ...TENANT, deletedAt: new Date().toISOString() });
+    expect($body("[data-kind-section]")).toBeNull();
   });
 });

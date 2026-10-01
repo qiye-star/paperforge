@@ -13,6 +13,7 @@ import {
   usePlatformTenants,
   useRestorePlatformTenant,
   useSoftDeletePlatformTenant,
+  useUpdatePlatformTenant,
   type PlatformTenant,
 } from "@jianti/api-client";
 import { Checkbox, ConfirmDialog, DataTable, PageHeader, Pager, SegmentedControl, Select, useToast, type DataTableColumn } from "@jianti/ui";
@@ -62,6 +63,7 @@ export default function TenantsPage() {
   const [deleting, setDeleting] = useState<PlatformTenant | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [kindChange, setKindChange] = useState<{ tenant: PlatformTenant; kind: "school" | "personal" } | null>(null);
 
   const query = usePlatformTenants(tenantsQuery(filters, page));
   const createTenant = useCreatePlatformTenant();
@@ -69,11 +71,12 @@ export default function TenantsPage() {
   const enable = useEnablePlatformTenant();
   const softDelete = useSoftDeletePlatformTenant();
   const restore = useRestorePlatformTenant();
+  const updateTenant = useUpdatePlatformTenant();
 
   const rows = useMemo(() => query.data?.items ?? [], [query.data]);
   const pagination = query.data?.pagination;
   const selected = useMemo(() => rows.find((row) => row.id === selectedId) ?? null, [rows, selectedId]);
-  const busy = disable.isPending || enable.isPending || restore.isPending || softDelete.isPending;
+  const busy = disable.isPending || enable.isPending || restore.isPending || softDelete.isPending || updateTenant.isPending;
 
   // 回执里有一次性初始密码：对话框一关就把 mutation 清掉，不让它留在 mutation 缓存里（`gcTime: 0` 只在
   // observer 卸载后才生效，而这个 observer 挂在整页上）。
@@ -260,6 +263,30 @@ export default function TenantsPage() {
           setDeleting(tenant);
         }}
         onRestore={(tenant) => void run(() => restore.mutateAsync(tenant.id), `已恢复「${tenant.name}」`)}
+        onChangeKind={(tenant, kind) => setKindChange({ tenant, kind })}
+      />
+
+      <ConfirmDialog
+        open={kindChange !== null}
+        title={kindChange?.kind === "personal" ? "切换为个人模式" : "切换为学校模式"}
+        message={
+          kindChange
+            ? kindChange.kind === "personal"
+              ? `把「${kindChange.tenant.name}」切换为个人模式后，教师端不再显示班级、作业与批改入口。已有的班级、作业、成员和学生账号都保留，切回学校模式即可恢复。`
+              : `把「${kindChange.tenant.name}」切换为学校模式后，教师端会出现班级、作业与批改入口，学校管理员可以邀请教师、导入学生名册。`
+            : undefined
+        }
+        confirmLabel="确认切换"
+        pending={updateTenant.isPending}
+        onCancel={() => setKindChange(null)}
+        onConfirm={() => {
+          const change = kindChange;
+          if (!change) return;
+          void run(
+            () => updateTenant.mutateAsync({ tenantId: change.tenant.id, body: { kind: change.kind } }),
+            `已把「${change.tenant.name}」切换为${change.kind === "personal" ? "个人" : "学校"}模式`,
+          ).then(() => setKindChange(null));
+        }}
       />
 
       <ConfirmDialog

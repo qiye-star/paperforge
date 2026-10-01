@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   useEnablePlatformTenant: vi.fn(),
   useSoftDeletePlatformTenant: vi.fn(),
   useRestorePlatformTenant: vi.fn(),
+  useUpdatePlatformTenant: vi.fn(),
   usePlatformTenantPeople: vi.fn(),
   usePlatformAuditLogs: vi.fn(),
   usePlatformResetPassword: vi.fn(),
@@ -56,6 +57,7 @@ let restore: ReturnType<typeof mutation>;
 let softDelete: ReturnType<typeof mutation>;
 let disable: ReturnType<typeof mutation>;
 let enable: ReturnType<typeof mutation>;
+let update: ReturnType<typeof mutation>;
 
 function listOf(items: PlatformTenant[]) {
   h.usePlatformTenants.mockReturnValue({
@@ -83,6 +85,8 @@ beforeEach(() => {
   softDelete = mutation(tenant({}));
   disable = mutation(tenant({ status: "disabled" }));
   enable = mutation(tenant({}));
+  update = mutation(tenant({ kind: "personal" }));
+  h.useUpdatePlatformTenant.mockReturnValue(update);
   h.useCreatePlatformTenant.mockReturnValue(mutation());
   h.useDisablePlatformTenant.mockReturnValue(disable);
   h.useEnablePlatformTenant.mockReturnValue(enable);
@@ -250,6 +254,33 @@ describe("TenantsPage detail sheet", () => {
     await openDetail();
     await clickEl(buttonByText($body(".tenant-sheet")!, "启用"));
     expect(enable.mutateAsync).toHaveBeenCalledWith("t-1");
+  });
+
+  it("switching to personal mode asks first, then sends {kind}; cancelling sends nothing", async () => {
+    await openDetail();
+    const personal = () => buttonByText($body("[data-kind-section]")!, "个人模式");
+    await clickEl(personal());
+    await flushMotion();
+    expect(document.body.textContent).toContain("不再显示班级、作业与批改入口");
+    expect(update.mutateAsync).not.toHaveBeenCalled();
+    await clickEl($body("[data-dialog-cancel]"));
+    await flushMotion();
+    expect(update.mutateAsync).not.toHaveBeenCalled();
+
+    await clickEl(personal());
+    await flushMotion();
+    await clickEl($body("[data-dialog-confirm]"));
+    expect(update.mutateAsync).toHaveBeenCalledWith({ tenantId: "t-1", body: { kind: "personal" } });
+  });
+
+  it("maps a failed mode switch to Chinese copy and keeps the sheet open", async () => {
+    update.mutateAsync.mockRejectedValue(new ApiError("tenant_deleted", 409, "server text", {}));
+    await openDetail();
+    await clickEl(buttonByText($body("[data-kind-section]")!, "个人模式"));
+    await flushMotion();
+    await clickEl($body("[data-dialog-confirm]"));
+    await flushMotion();
+    expect($body(".tenant-sheet")?.textContent).toContain("已被删除");
   });
 });
 

@@ -75,6 +75,16 @@ class CasdoorAdminPort(Protocol):
         """按 Casdoor 用户 id（token 的 ``sub`` = ``users.casdoor_id``）查用户。"""
         ...
 
+    async def find_user_by_username(self, organization: str, username: str) -> CasdoorUserRef | None:
+        """按 Casdoor 用户名（登录名）查用户；该组织里没有这个用户名 → ``None``。"""
+        ...
+
+    async def update_user(
+        self, *, organization: str, username: str, email: str | None = None, display_name: str | None = None
+    ) -> None:
+        """改 Casdoor 里的邮箱 / 显示名；为 ``None`` 的字段保持不变。用户不存在 → ``CasdoorAdminError``。"""
+        ...
+
     async def set_password(self, *, organization: str, username: str, new_password: str) -> None:
         """管理员直接设置新密码（无需旧密码）。"""
         ...

@@ -207,6 +207,29 @@ def rename(tenant: Tenant, name: str) -> None:
     tenant.name = name
 
 
+async def set_kind(session: AsyncSession, tenant: Tenant, kind: TenantKind) -> bool:
+    """切换学校 / 个人模式：``tenants.kind`` 与 ``tenant_settings.teacher_mode`` 一起改（创建时成对设置）。
+
+    教师端的导航（班级、作业批改）按 ``teacher_mode`` 显示，``kind`` 则是运营看到的租户类型——
+    两者必须一致，否则会出现「运营看是学校、教师看是个人」的分叉。不动任何业务数据：
+    已有的班级、作业、成员都原样保留，只是入口隐藏 / 显示。返回是否真的变了。
+    平台租户不可管理（调用方 ``get_managed_tenant`` 已挡掉），这里也不接受把租户改成 platform。
+    """
+    if kind is TenantKind.PLATFORM:
+        raise NotFoundError()
+    mode = TeacherMode.SCHOOL if kind is TenantKind.SCHOOL else TeacherMode.PERSONAL
+    settings_row = await session.get(TenantSettings, tenant.id)
+    changed = tenant.kind is not kind
+    tenant.kind = kind
+    if settings_row is None:
+        session.add(TenantSettings(tenant_id=tenant.id, teacher_mode=mode))
+    else:
+        changed = changed or settings_row.teacher_mode is not mode
+        settings_row.teacher_mode = mode
+    await session.flush()
+    return changed
+
+
 def set_status(tenant: Tenant, status: TenantStatus) -> bool:
     """停用/启用。已软删除 → 409 ``tenant_deleted``（要先恢复）。返回状态是否真的变了。"""
     if tenant.deleted_at is not None:

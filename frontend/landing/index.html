@@ -27,7 +27,7 @@
         <a href="#student"><i style="--c: var(--student)"></i>学生端</a>
         <a href="#admin"><i style="--c: var(--admin)"></i>管理端</a>
       </nav>
-      <div class="log" data-changelog data-version="2026-10-01">
+      <div class="log" data-changelog data-version="2026-10-01.2">
         <button class="log-btn" type="button" aria-expanded="false" aria-controls="changelog">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2" /><circle cx="12" cy="12" r="8.5" /></svg>
           版本日志<i class="log-new">新</i>
@@ -36,6 +36,11 @@
           <h3>版本日志</h3>
           <h4>2026-10-01</h4>
           <ul>
+            <li><b class="add">新增</b>添加学生时可填登录用户名，自动生成初始密码</li>
+            <li><b class="add">新增</b>学生名册里可重置密码、绑定或解绑学生邮箱</li>
+            <li><b class="add">新增</b>运营可编辑用户的显示名和邮箱</li>
+            <li><b class="add">新增</b>运营可在租户管理里切换学校 / 个人模式</li>
+            <li><b class="fix">修复</b>没有邮箱的学生账号被停用时，账号服务里没有同步</li>
             <li><b class="fix">修复</b>审核台「采纳全部文字层 / 视觉」点了没反应</li>
             <li><b class="fix">修复</b>本页教师端最后一张截图不显示</li>
             <li><b class="add">新增</b>审核台保存并通过后，自动跳到下一题</li>

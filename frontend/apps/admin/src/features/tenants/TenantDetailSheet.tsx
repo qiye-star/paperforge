@@ -38,8 +38,17 @@ export interface TenantDetailSheetProps {
   onEnable: (tenant: PlatformTenant) => void;
   onDelete: (tenant: PlatformTenant) => void;
   onRestore: (tenant: PlatformTenant) => void;
+  /** 在「学校 / 个人」模式之间切换（确认框与请求由页面持有）。 */
+  onChangeKind: (tenant: PlatformTenant, kind: TenantKind) => void;
   now?: Date;
 }
+
+export type TenantKind = "school" | "personal";
+
+const KIND_OPTIONS = [
+  { value: "school" as const, label: "学校模式" },
+  { value: "personal" as const, label: "个人模式" },
+];
 
 const ROLE_FILTERS = [
   { value: "" as const, label: "全部" },
@@ -180,7 +189,7 @@ function RecentOperations({ tenantId }: { tenantId: string }) {
   );
 }
 
-export function TenantDetailSheet({ tenant, onClose, busy = false, error = null, onDisable, onEnable, onDelete, onRestore, now }: TenantDetailSheetProps) {
+export function TenantDetailSheet({ tenant, onClose, busy = false, error = null, onDisable, onEnable, onDelete, onRestore, onChangeKind, now }: TenantDetailSheetProps) {
   const [resetTarget, setResetTarget] = useState<ResetPasswordTarget | null>(null);
   const view = tenant ? statusView(tenant) : null;
   const deleted = Boolean(tenant?.deletedAt);
@@ -257,6 +266,30 @@ export function TenantDetailSheet({ tenant, onClose, busy = false, error = null,
                 {error}
               </p>
             ) : null}
+
+            {deleted ? null : (
+              <section className="tenant-section" aria-label="运营模式" data-kind-section>
+                <div className="tenant-section-head">
+                  <h3>运营模式</h3>
+                  <SegmentedControl
+                    id="tenant-kind"
+                    ariaLabel="学校或个人模式"
+                    role="radiogroup"
+                    value={tenant.kind === "personal" ? "personal" : "school"}
+                    onChange={(value: TenantKind) => {
+                      if (!busy && value !== tenant.kind) onChangeKind(tenant, value);
+                    }}
+                    options={KIND_OPTIONS}
+                  />
+                </div>
+                <p className="tenant-section-sub" data-kind-hint>
+                  {tenant.kind === "personal"
+                    ? "个人模式：教师端只有题库与组卷，没有班级、作业与批改入口，适合单个教师使用。"
+                    : "学校模式：教师端有班级、作业与批改，学校管理员可以邀请教师、导入学生名册。"}
+                  切换不会删除任何数据，只改变入口的显示。
+                </p>
+              </section>
+            )}
 
             <PeopleSection key={tenant.id} tenantId={tenant.id} onReset={setResetTarget} />
             <RecentOperations key={`${tenant.id}-ops`} tenantId={tenant.id} />

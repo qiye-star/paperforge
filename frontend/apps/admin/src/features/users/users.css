@@ -18,3 +18,8 @@
 .user-memberships li small { color: var(--text-3); font-size: 12px; }
 .user-memberships li.is-inactive { color: var(--placeholder); }
 .user-actions { display: inline-flex; gap: 6px; }
+
+/* 编辑用户（运营） */
+.edit-user-form { display: grid; gap: 12px; }
+.edit-user-form .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
+.edit-user-note { margin: 0; font-size: 12px; line-height: 1.5; }

@@ -61,13 +61,20 @@ admin **不用** `<RequireAuth>`（那个组件无条件自动跳单一 `app`，
 - 提供复制键；名册导入结果额外提供「下载初始密码」CSV（`classes/csvFiles.ts`：UTF-8 BOM、CRLF、转义；公式防护只作用于学号 / 姓名 / 用户名，初始密码列原样）；
 - 密码为 `null`（账号已存在）时提示「账号已存在」，不显示空密码框。
 
-涉及组件：`tenants/CreateTenantDialog`、`users/InviteTeacherDialog`、`classes/RosterImportDialog`。改动它们时保持对应的测试（`*.test.tsx`）绿。
+涉及组件：`tenants/CreateTenantDialog`、`users/InviteTeacherDialog`、`classes/RosterImportDialog`、`classes/StudentDialogs` 的 `AddStudentDialog`（填了登录用户名才开通账号并显示一次性初始密码）。改动它们时保持对应的测试（`*.test.tsx`）绿。
 
 建号 / 邀请的一次性初始密码走 `@jianti/ui` 的 `OneTimeSecretPanel` + `useOneTimeSecretGuard`（`CreateTenantDialog`、`InviteTeacherDialog`）。
 **重置密码改为管理员自定义**：`users/ResetPasswordFlow`（教师 / 学生）与 `users/PlatformResetPasswordFlow`（运营）都是 `@jianti/ui` 的 `SetPasswordDialog`
 （新密码 + 确认新密码，规则见 `@jianti/ui` 的 `passwordRules`，与后端 `password_schemas.py` 一致），请求体 `{newPassword}`，响应不回显密码，
 租户详情抽屉的成员行与用户列表每行共用；错误码映射在 `users/passwordErrors.ts` / `schoolErrors.ts`。租户详情抽屉（`tenants/TenantDetailSheet`）另含人员关系图（纯映射 `tenants/peopleGraph.ts`）与最近操作 Stepper；
 公共题库的两个详情面板共用 `bank/TraceSections`（纯映射 `bank/traceModel.ts`）。`DataTable` 的 `onRowClick` 行现在可聚焦（回车 / 空格），行内按钮与勾选的点击不触发整行。
+
+## 账号资料与租户模式
+
+- 名册里已关联账号的学生行有「重置密码」（`users/ResetPasswordFlow`）与「绑定 / 改邮箱」（`classes/StudentEmailDialog`，`PUT /school/students/{id}/email`，`email: null` = 解绑回占位邮箱）。
+  占位邮箱 `*@student.invalid` 后端不会外露（`account.email` 为 `null` 即"未绑定邮箱"）；用户名规则 `USERNAME_PATTERN` 与后端 `jianti_domains.identity.accounts` 一致。
+- 运营用户列表每行「编辑」（`users/EditUserDialog`，`PATCH /platform/users/{id}`，只提交改动的字段；邮箱框留空 = 不改）。错误码映射 `users/profileErrors.ts`。
+- 租户详情抽屉「运营模式」分段控件在学校 / 个人之间切换（`PATCH /platform/tenants/{id}` 的 `kind`，页面持有二次确认）；后端同时改 `tenants.kind` 与 `tenant_settings.teacher_mode`，不删任何业务数据。
 
 ## 数据层与共享件
 
