@@ -202,7 +202,7 @@ describe("ReviewStatusMeta / ReviewStatusActions", () => {
     await render(doc("with_answers"), stats(), { dispatch });
 
     await clickBatchAdopt("text");
-    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异字段统一采纳「文字层」的取值？");
+    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异统一采纳「文字层」？");
     await cancelIn("采纳全部");
     expect(dispatch).not.toHaveBeenCalled();
 

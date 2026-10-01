@@ -1367,12 +1367,23 @@ describe("ADOPT_ALL", () => {
     expect(q(next, "q-1").answer).toBe("C");
   });
 
-  it("没有任何待处理差异时是空操作", () => {
+  it("没有任何待处理差异时不改题目，但仍产出一条「采纳结果」（0 题）让界面能说一声", () => {
     const clean = run(HYDRATED, { type: "ADOPT_ALL", source: "text" });
-    expect(run(clean, { type: "ADOPT_ALL", source: "vision" })).toBe(clean);
+    const again = run(clean, { type: "ADOPT_ALL", source: "vision" });
+    expect(again.questions).toBe(clean.questions);
+    expect(again.dirtyQuestionIds).toEqual(clean.dirtyQuestionIds);
+    expect(again.adoptNotice).toEqual({ seq: 2, source: "vision", questions: 0, fields: 0 });
   });
 
-  it("只落定能写回的字段：images 这类纯服务端维度保持未处理，题目不翻成 both_agree", () => {
+  it("每次派发都推进 adoptNotice.seq，并如实记下采纳了几题几处", () => {
+    const first = run(HYDRATED, { type: "ADOPT_ALL", source: "text" });
+    expect(first.adoptNotice?.seq).toBe(1);
+    expect(first.adoptNotice?.source).toBe("text");
+    expect(first.adoptNotice?.questions).toBeGreaterThan(0);
+    expect(first.adoptNotice?.fields).toBeGreaterThanOrEqual(first.adoptNotice?.questions ?? 0);
+  });
+
+  it("结构性维度（images 等）与逐条点「用文字层」同一口径：记下裁决、不改正文，题目随之处理完", () => {
     const state = initReviewState(
       makePayload({
         sections: [
@@ -1395,14 +1406,14 @@ describe("ADOPT_ALL", () => {
     );
     const next = run(state, { type: "ADOPT_ALL", source: "text" });
     const diff = q(next, "q-diff");
-    // 能自动写回的 stem 落定；`images` 不是 `applyFieldResolution` 能写的维度 → 保持 null。
-    expect(diff.fieldDiffs.map((entry) => entry.resolution)).toEqual(["text", null]);
+    // stem 写回；`images` 不是 `applyFieldResolution` 能写的维度——只记裁决、正文不动。
+    expect(diff.fieldDiffs.map((entry) => entry.resolution)).toEqual(["text", "text"]);
     expect(diff.stem).toBe("文字层题干");
-    // 仍有未处理维度 → 不得降级为 both_agree（docs/rebuild/08b §6.3 的逐维度仲裁）。
-    expect(diff.consistency).toBe("conflict");
+    expect(diff.consistency).toBe("both_agree");
+    expect(next.adoptNotice).toMatchObject({ questions: 1, fields: 2 });
   });
 
-  it("唯一待处理差异是 images 时 ADOPT_ALL 是空操作（不算已落定，返回原 state）", () => {
+  it("唯一待处理差异是 images / 选项数这类结构性维度时，也会被采纳——不再是点了没反应的空操作", () => {
     const state = initReviewState(
       makePayload({
         sections: [
@@ -1420,8 +1431,14 @@ describe("ADOPT_ALL", () => {
         ],
       }),
     );
-    expect(run(state, { type: "ADOPT_ALL", source: "text" })).toBe(state);
-    expect(run(state, { type: "ADOPT_ALL", source: "vision" })).toBe(state);
+    const text = run(state, { type: "ADOPT_ALL", source: "text" });
+    expect(q(text, "q-img").fieldDiffs[0]?.resolution).toBe("text");
+    expect(q(text, "q-img").consistency).toBe("both_agree");
+    expect(text.dirtyQuestionIds.has("q-img")).toBe(true);
+    expect(text.adoptNotice).toMatchObject({ questions: 1, fields: 1 });
+    const vision = run(state, { type: "ADOPT_ALL", source: "vision" });
+    expect(q(vision, "q-img").fieldDiffs[0]?.resolution).toBe("vision");
+    // 原 state 没被改动（纯函数）。
     expect(q(state, "q-img").fieldDiffs[0]?.resolution).toBeNull();
     expect(q(state, "q-img").consistency).toBe("conflict");
   });

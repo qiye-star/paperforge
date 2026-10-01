@@ -20,6 +20,6 @@ export async function confirmAdoptAll(
   confirm: (options: ConfirmOptions) => Promise<boolean>,
 ): Promise<void> {
   const label = source === "text" ? "文字层" : "视觉";
-  if (!(await confirm({ title: "采纳全部", message: `将本卷所有未处理的差异字段统一采纳「${label}」的取值？`, confirmLabel: "全部采纳" }))) return;
+  if (!(await confirm({ title: "采纳全部", message: `将本卷所有未处理的差异统一采纳「${label}」？题干、答案、解析、题号、分值、选项会改成「${label}」的内容；选项数、是否存在、分节、配图这类结构性差异只记为已处理、不改动正文。采纳后需点顶部「保存」才会落库。`, confirmLabel: "全部采纳" }))) return;
   dispatch({ type: "ADOPT_ALL", source });
 }

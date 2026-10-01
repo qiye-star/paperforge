@@ -436,6 +436,22 @@ async function flush(): Promise<void> {
   }
 }
 
+/**
+ * 点左侧列表里的题。当前这道题还没保存并通过时，审核台会先弹「这道题还没有保存并通过」——
+ * 这里按「直接切换」放行，让不关心这个提示的老用例保持原意；提示本身另有专门的用例。
+ */
+async function pickQuestion(questionId: string): Promise<void> {
+  await act(async () => {
+    requireElement(`.question-list-item[data-question-id="${questionId}"]`).click();
+  });
+  const discard = document.body.querySelector<HTMLElement>("[data-leave-discard]");
+  if (discard) {
+    await act(async () => {
+      discard.click();
+    });
+  }
+}
+
 async function waitFor(predicate: () => boolean, label = "条件"): Promise<void> {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     if (predicate()) return;
@@ -592,11 +608,8 @@ describe("ReviewPage（T18 容器）", () => {
     expect(callsOf("GET", `/documents/${DOC_ID}/review`)).toHaveLength(1);
 
     // 选中第 2 题（在第 2 页）→ 当前页跟着变；再改一处**未保存**的题干。
-    const items = container.querySelectorAll(".question-list-item");
-    expect(items).toHaveLength(2);
-    await act(async () => {
-      (items[1] as HTMLElement).click();
-    });
+    expect(container.querySelectorAll(".question-list-item")).toHaveLength(2);
+    await pickQuestion("q-2");
     expect(requireElement(".editor-title h2").textContent).toContain("第 2 题");
     const answerBox = requireElement<HTMLTextAreaElement>('textarea[aria-label="答案"]');
     await setControlValue(answerBox, "B（本地未保存）");
@@ -975,7 +988,9 @@ describe("ReviewPage（T18 容器）", () => {
       "通过后脏标记收起",
     );
     expect(requireElement("[data-save-status]").dataset.saveStatus).toBe("saved");
-    // 已在库中 → 按钮置灰（不给第二次无意义写入）。
+    // 通过之后自动跳到下一道未通过的题（第 2 题）；回到已通过的第 1 题，按钮置灰（不给第二次无意义写入）。
+    await waitFor(() => requireElement(".editor-title h2").textContent!.includes("第 2 题"), "通过后跳到第 2 题");
+    await pickQuestion("q-1");
     expect(requireElement<HTMLButtonElement>("[data-review-approve-question]").disabled).toBe(true);
   });
 
@@ -1117,9 +1132,7 @@ describe("ReviewPage · 10d 定位与反向同步", () => {
     const tops = stubStageLayout();
     stageScrollTo().mockClear();
 
-    await act(async () => {
-      requireElement('.question-list-item[data-question-id="q-2"]').click();
-    });
+    await pickQuestion("q-2");
     await settleReveal();
 
     expect(editorTitle()).toContain("第 2 题");
@@ -1360,9 +1373,7 @@ describe("ReviewPage · 10d 漏题检查条与编辑器简化", () => {
     // q-1 两路一致（但带一条差异）→ 差异面板收起。
     expect(requireElement("[data-diff-toggle]").getAttribute("aria-expanded")).toBe("false");
 
-    await act(async () => {
-      requireElement('.question-list-item[data-question-id="q-2"]').click();
-    });
+    await pickQuestion("q-2");
     // q-2 冲突 → 默认展开。
     expect(requireElement("[data-diff-toggle]").getAttribute("aria-expanded")).toBe("true");
   });
@@ -1732,9 +1743,7 @@ describe("ReviewPage · 10e 回归：没动过的框绝不 PUT（一次通过不
     addRoute("PATCH", "/questions/q-2", { body: {} });
     await renderPage({ createEventSource: fakeFactory });
 
-    await act(async () => {
-      requireElement('.question-list-item[data-question-id="q-2"]').click();
-    });
+    await pickQuestion("q-2");
     await settleReveal();
     expect(editorTitle()).toContain("第 2 题");
     await pressKey(document.body, "Enter");
@@ -1825,9 +1834,7 @@ describe("ReviewPage · 10e §四.4 答案区落库", () => {
     addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload10e([]) });
     addRoute("PUT", "/questions/q-2/regions", { body: { questionId: "q-2", part: "answer", regions: [] } });
     await renderPage({ createEventSource: fakeFactory });
-    await act(async () => {
-      requireElement('.question-list-item[data-question-id="q-2"]').click();
-    });
+    await pickQuestion("q-2");
     await act(async () => {
       requireElement("[data-add-answer-region]").click();
     });
@@ -2229,9 +2236,7 @@ describe("ReviewPage · 10e §八.2.4 右栏排版（决策 39）", () => {
     expect(order.indexOf("diff-panel")).toBeLessThan(order.indexOf("editor-column-actions"));
     expect(order.indexOf("editor-column-actions")).toBeLessThan(order.indexOf("editor-panel"));
 
-    await act(async () => {
-      requireElement('.question-list-item[data-question-id="q-2"]').click();
-    });
+    await pickQuestion("q-2");
     expect(column.querySelector(".diff-panel")).toBeNull();
     expect(column.firstElementChild!.classList.contains("editor-column-actions")).toBe(true);
   });
@@ -2527,9 +2532,7 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
     addRoute("POST", "/questions/q-2/merge/main", { body: receiptOf(mergedPayload(main), 1) });
     addRoute("POST", "/questions/q-2/merge/opt-out", { body: receiptOf(mergedPayload(null, true), 1) });
     await renderPage({ createEventSource: fakeFactory });
-    await act(async () => {
-      requireElement('.question-list-item[data-question-id="q-2"]').click();
-    });
+    await pickQuestion("q-2");
 
     expect(mergeBadge("q-2")!.textContent).toBe("已合并");
     const notice = requireElement('[data-merge-notice="merged"]');
@@ -2573,9 +2576,7 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
       },
     });
     await renderPage({ createEventSource: fakeFactory });
-    await act(async () => {
-      requireElement('.question-list-item[data-question-id="q-2"]').click();
-    });
+    await pickQuestion("q-2");
     const reviewGets = callsOf("GET", `/documents/${DOC_ID}/review`).length;
 
     await act(async () => {
@@ -2646,5 +2647,189 @@ describe("ReviewPage · 10f 深链与同一道题合并显示", () => {
       "那一份的这道题被选中",
     );
     expect(requireElement(".review-title strong").textContent).toBe("2021答案.pdf");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 保存并通过后自动跳下一题 / 离开未通过的题先提示 / 「采纳全部」要有反应
+// ---------------------------------------------------------------------------
+
+describe("ReviewPage · 保存并通过后自动跳到下一题", () => {
+  it("点「保存并通过此题」→ 落库成功后选中下一道未通过的题", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+    expect(requireElement(".editor-title h2").textContent).toContain("第 1 题");
+
+    await act(async () => {
+      requireElement("[data-review-approve-question]").click();
+    });
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length === 1, "单题通过落库");
+    await waitFor(() => requireElement(".editor-title h2").textContent!.includes("第 2 题"), "通过后跳到第 2 题");
+    expect(requireElement('.question-list-item[data-question-id="q-2"]').classList.contains("active")).toBe(true);
+  });
+
+  it("落库失败时停在原题上，不替教师跳", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { status: 500, body: { code: "internal_error", detail: "boom", status: 500 } });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement("[data-review-approve-question]").click();
+    });
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length >= 1, "尝试落库");
+    await flush();
+    expect(requireElement(".editor-title h2").textContent).toContain("第 1 题");
+  });
+});
+
+describe("ReviewPage · 离开一道没保存并通过的题", () => {
+  const leaveDialog = () => document.body.querySelector<HTMLElement>(".leave-question-dialog");
+  const clickQ2 = async () => {
+    await act(async () => {
+      requireElement('.question-list-item[data-question-id="q-2"]').click();
+    });
+  };
+  const press = async (selector: string) => {
+    await act(async () => {
+      document.body.querySelector<HTMLElement>(selector)!.click();
+    });
+  };
+
+  it("上一题还没通过：点别的题先弹提示，不直接切走；「留在这题」什么都不发生", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await clickQ2();
+    expect(leaveDialog()).not.toBeNull();
+    expect(leaveDialog()!.textContent).toContain("第 1 题");
+    expect(leaveDialog()!.textContent).toContain("还没有通过审核");
+    expect(requireElement(".editor-title h2").textContent).toContain("第 1 题");
+
+    await press("[data-leave-stay]");
+    await flush();
+    expect(leaveDialog()).toBeNull();
+    expect(requireElement(".editor-title h2").textContent).toContain("第 1 题");
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
+  });
+
+  it("有未保存的修改时，提示里说明「有未保存的修改」", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+    await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="题干"]'), "题干一（改过）");
+    await flush();
+
+    await clickQ2();
+    expect(leaveDialog()!.textContent).toContain("有未保存的修改");
+  });
+
+  it("「直接切换」：去点的那道题，不发任何保存请求，修改仍留在草稿里", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+    await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="题干"]'), "题干一（改过）");
+    await flush();
+
+    await clickQ2();
+    await press("[data-leave-discard]");
+    await flush();
+    expect(requireElement(".editor-title h2").textContent).toContain("第 2 题");
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
+    // 第 1 题的修改没丢：顶栏仍显示 1 道未保存。
+    expect(requireElement("[data-review-save]").textContent).toContain("（1）");
+  });
+
+  it("「保存并通过」：这道题带着修改落库并通过，成功后再切到点的那道题", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+    await setControlValue(requireElement<HTMLTextAreaElement>('textarea[aria-label="题干"]'), "题干一（改过）");
+    await flush();
+
+    await clickQ2();
+    await press("[data-leave-save]");
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length === 1, "保存并通过落库");
+    expect(callsOf("PATCH", "/questions/q-1")[0]?.body).toEqual({ stem: "题干一（改过）", status: "approved" });
+    await waitFor(() => requireElement(".editor-title h2").textContent!.includes("第 2 题"), "落库后切到第 2 题");
+    expect(leaveDialog()).toBeNull();
+  });
+
+  it("保存失败：留在原题上（错误贴在编辑器），不切走", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { status: 500, body: { code: "internal_error", detail: "boom", status: 500 } });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await clickQ2();
+    await press("[data-leave-save]");
+    await waitFor(() => callsOf("PATCH", "/questions/q-1").length >= 1, "尝试落库");
+    await flush();
+    expect(leaveDialog()).toBeNull();
+    expect(requireElement(".editor-title h2").textContent).toContain("第 1 题");
+  });
+
+  it("上一题已通过且没有未保存修改：照旧直接切，不打扰", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    addRoute("PATCH", "/questions/q-1", { body: {} });
+    await renderPage({ createEventSource: fakeFactory });
+
+    // 先通过第 1 题（自动跳到第 2 题），再点回第 1 题（此时第 2 题没通过 → 弹提示，放行）。
+    await act(async () => {
+      requireElement("[data-review-approve-question]").click();
+    });
+    await waitFor(() => requireElement(".editor-title h2").textContent!.includes("第 2 题"), "通过后跳到第 2 题");
+    await pickQuestion("q-1");
+    expect(requireElement(".editor-title h2").textContent).toContain("第 1 题");
+
+    // 现在站在已通过的第 1 题上，点第 2 题：不应该有提示。
+    await clickQ2();
+    expect(leaveDialog()).toBeNull();
+    expect(requireElement(".editor-title h2").textContent).toContain("第 2 题");
+  });
+});
+
+describe("ReviewPage · 「采纳全部」要有反应", () => {
+  it("采纳后弹提示，说明采纳了几道题几处差异，并提醒还没保存", async () => {
+    addTagsRoute();
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: payload() });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement("[data-batch-adopt-menu]").click();
+    });
+    await act(async () => {
+      requireElement('[data-batch-adopt="vision"]').click();
+    });
+    await confirmIn("采纳全部");
+    await flush();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("已采纳「视觉」");
+    expect(text).toContain("还没保存");
+    // 草稿已改：顶栏有未保存标记。
+    expect(requireElement("[data-review-save]").textContent).toContain("（");
+  });
+
+  it("什么都没有可采纳时也说一声，而不是毫无反应", async () => {
+    addTagsRoute();
+    const value = payload();
+    for (const section of value.sections) for (const q of section.questions) q.fieldDiff = [];
+    addRoute("GET", `/documents/${DOC_ID}/review`, { body: value });
+    await renderPage({ createEventSource: fakeFactory });
+
+    await act(async () => {
+      requireElement("[data-batch-adopt-menu]").click();
+    });
+    await act(async () => {
+      requireElement('[data-batch-adopt="vision"]').click();
+    });
+    await confirmIn("采纳全部");
+    await flush();
+    expect(document.body.textContent).toContain("没有待处理的差异可以采纳");
   });
 });

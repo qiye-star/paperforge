@@ -320,7 +320,7 @@ describe("DiffPanel", () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-diff-batch="text"]')!.click();
     });
-    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异字段统一采纳「文字层」的取值？");
+    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异统一采纳「文字层」？");
     await cancelIn("采纳全部");
     expect(dispatch).not.toHaveBeenCalled();
 
@@ -328,7 +328,7 @@ describe("DiffPanel", () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-diff-batch="vision"]')!.click();
     });
-    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异字段统一采纳「视觉」的取值？");
+    expect(dialogByTitle("采纳全部").textContent).toContain("将本卷所有未处理的差异统一采纳「视觉」？");
     await confirmIn("采纳全部");
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledWith({ type: "ADOPT_ALL", source: "vision" });

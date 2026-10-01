@@ -72,6 +72,7 @@ const COMPARED_FIELDS = {
   adjustedQuestionIds: true,
   saveState: true,
   bulk: true,
+  adoptNotice: true,
   documentMetaDraft: true,
   documentMetaMessage: true,
   answerImport: true,

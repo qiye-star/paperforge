@@ -439,6 +439,14 @@ export interface AnswerImportMatch {
 // 状态
 // ---------------------------------------------------------------------------
 
+export interface AdoptNotice {
+  seq: number;
+  source: "text" | "vision";
+  /** 有差异被落定的题数 / 落定的差异条数（含只记录裁决、不改正文的结构性维度）。 */
+  questions: number;
+  fields: number;
+}
+
 export interface ReviewState {
   // 数据（按 id 建 map + order 数组，docs/plan/10 §3.2）
   document: ReviewDocument;
@@ -494,6 +502,11 @@ export interface ReviewState {
   // 保存 / 批量操作的 UI 状态
   saveState: SaveUiState;
   bulk: BulkUiState;
+  /**
+   * 最近一次「采纳全部…」的结果。`seq` 每次派发 `ADOPT_ALL` 都 +1（哪怕什么都没采纳到），
+   * 容器据此弹一条提示——批量采纳只改草稿、没有网络往返，没有这条提示教师看不到任何反应。
+   */
+  adoptNotice: AdoptNotice | null;
 
   // 文档元信息编辑器
   documentMetaDraft: DocumentMetaDraft;
@@ -1186,6 +1199,7 @@ export function createEmptyReviewState(document: ReviewDocument): ReviewState {
     adjustedQuestionIds: new Set(),
     saveState: IDLE_SAVE,
     bulk: { action: null, notice: "", showUnapprovedSummary: false },
+    adoptNotice: null,
     documentMetaDraft: metaDraftFromDocument(document),
     documentMetaMessage: "",
     answerImport: EMPTY_ANSWER_IMPORT,
@@ -2151,51 +2165,46 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       const source = action.source;
       const questions: Record<string, ReviewQuestion> = { ...state.questions };
       const dirty = new Set(state.dirtyQuestionIds);
-      let changed = false;
+      let questionCount = 0;
+      let fieldCount = 0;
       for (const id of state.questionOrder) {
         const question = state.questions[id];
         if (!question) continue;
         const pending = question.fieldDiffs.filter((diff) => diff.resolution === null);
         if (pending.length === 0) continue;
-        // 只落定**能自动写回**的字段。`images`/`option_count`/`existence`/`section_label`
-        // 这类纯服务端维度不在 `applyFieldResolution` 里（docs/rebuild/08b §6.3：位置用 A、
-        // 语义用 B），把它们也标成已处理会让题目带着未解决的冲突静默翻成 `both_agree`。
-        // 所以这些条目保持 `resolution: null`，题目继续停在冲突态等人工裁决。
-        const applicable = pending.filter(
-          (entry) =>
-            applyFieldResolution(
-              question,
-              entry.field,
-              source === "text" ? entry.textValue : entry.visionValue,
-            ) !== null,
-        );
-        // 这一题一条能落定的都没有 → 完全不动它。
-        if (applicable.length === 0) continue;
-        const resolvableFields = new Set(applicable.map((entry) => entry.field));
+        // 与逐条点「用文字层 / 用视觉」(`RESOLVE_CONFLICT_FIELD`) 完全同一口径：每条待处理差异都按所选来源落定。
+        // 能写回正文的字段（题干 / 答案 / 解析 / 题号 / 分值 / 选项）写回；`images` / `option_count` / `existence` /
+        // `section_label` 这类结构性维度 `applyFieldResolution` 返回 null——只记下裁决、正文不动（其正文本来就是
+        // 服务端按「位置用 A、语义用 B」仲裁好的，docs/rebuild/08b §6.3）。
+        //
+        // 以前这里把结构性维度留在「待处理」里：一道题只剩选项数之类的差异时「采纳全部」是纯空操作，
+        // 按钮点下去毫无反应，题目还永远停在冲突态。教师点「采纳全部…」并确认，就是要把它们都处理掉。
         let next: ReviewQuestion = {
           ...question,
-          fieldDiffs: question.fieldDiffs.map((diff) =>
-            diff.resolution === null && resolvableFields.has(diff.field)
-              ? { ...diff, resolution: source }
-              : diff,
-          ),
+          fieldDiffs: question.fieldDiffs.map((diff) => (diff.resolution === null ? { ...diff, resolution: source } : diff)),
         };
-        for (const entry of applicable) {
+        for (const entry of pending) {
           const value = source === "text" ? entry.textValue : entry.visionValue;
           next = { ...next, ...(applyFieldResolution(next, entry.field, value) ?? {}) };
         }
-        if (next.fieldDiffs.every((diff) => diff.resolution !== null)) {
-          next = { ...next, consistency: "both_agree" };
-        }
+        next = { ...next, consistency: "both_agree" };
         questions[id] = next;
         dirty.add(id);
-        changed = true;
+        questionCount += 1;
+        fieldCount += pending.length;
       }
-      if (!changed) return state;
+      const adoptNotice: AdoptNotice = {
+        seq: (state.adoptNotice?.seq ?? 0) + 1,
+        source,
+        questions: questionCount,
+        fields: fieldCount,
+      };
+      if (questionCount === 0) return withState(state, { adoptNotice });
       return withState(state, {
         questions,
         dirtyQuestionIds: dirty,
         saveState: IDLE_SAVE,
+        adoptNotice,
       });
     }
 

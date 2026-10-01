@@ -115,6 +115,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ArrowLeft, Check, FilePlus2, Layers, MoreHorizontal, RefreshCw, Save } from "lucide-react";
 import { Dialog, StatusMark, useConfirm, usePrompt, useToast, type StatusKind } from "@jianti/ui";
+import { LeaveQuestionDialog } from "./LeaveQuestionDialog";
 
 import {
   LOOSE_IMAGE_STATUS_CONFLICT,
@@ -651,6 +652,8 @@ function ReviewSession({
   const [reextractingId, setReextractingId] = useState<string | null>(null);
   /** 单题「保存并通过此题」进行中——给按钮一个 disabled/文案状态，与批量入库互不干扰。 */
   const [approvingQuestion, setApprovingQuestion] = useState(false);
+  /** 点了别的题、而当前这道题还没保存并通过：等教师选「留下 / 直接切换 / 保存并通过」。 */
+  const [pendingSwitch, setPendingSwitch] = useState<{ fromId: string; toId: string } | null>(null);
   const [answerOpen, setAnswerOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [boundNumbers, setBoundNumbers] = useState<string[]>([]);
@@ -1216,6 +1219,23 @@ function ReviewSession({
     }
   }, [rawDispatch, saveNow, toast]);
 
+  // 「采纳全部…」只改草稿、没有网络往返——用一条提示告诉教师采纳了什么（或者什么都没有可采纳）。
+  const adoptSeq = state.adoptNotice?.seq ?? 0;
+  useEffect(() => {
+    const notice = stateRef.current.adoptNotice;
+    if (!notice) return;
+    const label = notice.source === "text" ? "文字层" : "视觉";
+    if (notice.questions === 0) {
+      toast({ kind: "notice", text: "没有待处理的差异可以采纳" });
+    } else {
+      toast({
+        kind: "done",
+        text: `已采纳「${label}」：${notice.questions} 道题、${notice.fields} 处差异。还没保存，点顶部「保存」落库`,
+        duration: 6000,
+      });
+    }
+  }, [adoptSeq, toast]);
+
   /**
    * 选中一道题并在舞台上定位到它（10d §二.2）：左侧列表点题、键盘切题、漏题检查条、就绪提示条的
    * 「跳转修正」都走这一个出口。首段框滚到视口 20% 处 + 高亮脉冲；没有框的题由 `PageStage` 退回
@@ -1735,18 +1755,21 @@ function ReviewSession({
     const questionId = current.selectedQuestionId;
     const question = questionId ? current.questions[questionId] : undefined;
     if (!questionId || !question) return false;
-    if (question.status === "approved") {
+    if (question.status === "approved" && !current.dirtyQuestionIds.has(questionId)) {
       rawDispatch({ type: "SET_SAVE_STATE", status: "saved", message: "本题已在题库中" });
       return true;
     }
     setApprovingQuestion(true);
     try {
-      applyDispatch({
-        type: "PATCH_QUESTION_FIELD",
-        questionId,
-        field: "status",
-        value: "approved",
-      });
+      // 已通过、但之后又改过字段：不必再改 status，直接把这些修改落库。
+      if (question.status !== "approved") {
+        applyDispatch({
+          type: "PATCH_QUESTION_FIELD",
+          questionId,
+          field: "status",
+          value: "approved",
+        });
+      }
       return await persistQuestions([questionId], {
         batch: false,
         emptyMessage: "已通过此题",
@@ -1770,13 +1793,52 @@ function ReviewSession({
     const question = questionId ? before.questions[questionId] : undefined;
     if (!questionId || !question) return;
     const order = questionListOrder(before);
-    if (question.status !== "approved") {
+    if (question.status !== "approved" || before.dirtyQuestionIds.has(questionId)) {
       const approved = await approveSelectedQuestion();
       if (!approved || stateRef.current.selectedQuestionId !== questionId) return;
     }
     const next = nextUnapprovedQuestionId(stateRef.current, order, questionId);
     if (next) revealQuestion(next);
   }, [approveSelectedQuestion, revealQuestion]);
+
+  /**
+   * 左侧列表点了别的题：当前这道题还没保存并通过（有未保存的修改，或还没通过审核）→ 先问一声，
+   * 不直接切走；已通过且没有未保存修改的题照旧直接切。键盘切题（↑↓ / J K / Enter）是教师明确的
+   * 连续操作，不弹这个提示。
+   */
+  const requestSelectQuestion = useCallback(
+    (toId: string) => {
+      const current = stateRef.current;
+      const fromId = current.selectedQuestionId;
+      const from = fromId ? current.questions[fromId] : undefined;
+      const onQuestion = fromId && !current.selectedMaterialId && !current.selectedLooseImageId;
+      if (onQuestion && from && fromId !== toId && (from.status !== "approved" || current.dirtyQuestionIds.has(fromId))) {
+        setPendingSwitch({ fromId, toId });
+        return;
+      }
+      revealQuestion(toId);
+    },
+    [revealQuestion],
+  );
+
+  const saveAndSwitch = useCallback(async () => {
+    const pending = pendingSwitch;
+    if (!pending) return;
+    const ok = await approveSelectedQuestion();
+    // 保存失败（错误已贴在编辑器上方）或教师期间自己切走了：留在原地，不替他跳。
+    if (!ok || stateRef.current.selectedQuestionId !== pending.fromId) {
+      setPendingSwitch(null);
+      return;
+    }
+    setPendingSwitch(null);
+    revealQuestion(pending.toId);
+  }, [approveSelectedQuestion, pendingSwitch, revealQuestion]);
+
+  const discardAndSwitch = useCallback(() => {
+    const pending = pendingSwitch;
+    setPendingSwitch(null);
+    if (pending) revealQuestion(pending.toId);
+  }, [pendingSwitch, revealQuestion]);
 
   // ---- 键盘（全页唯一一个 keydown 监听）：删除框选 + 10d 切题 / 通过 -----------
 
@@ -2095,9 +2157,20 @@ function ReviewSession({
           onJumpToLooseImage={revealLooseImage}
         />
 
+        <LeaveQuestionDialog
+          open={pendingSwitch !== null}
+          questionNumber={pendingSwitch ? (state.questions[pendingSwitch.fromId]?.number ?? "") : ""}
+          dirty={pendingSwitch ? state.dirtyQuestionIds.has(pendingSwitch.fromId) : false}
+          approved={pendingSwitch ? state.questions[pendingSwitch.fromId]?.status === "approved" : false}
+          busy={approvingQuestion}
+          onStay={() => setPendingSwitch(null)}
+          onDiscard={discardAndSwitch}
+          onSaveAndApprove={() => void saveAndSwitch()}
+        />
+
         <div className="review-body">
           <DataQuestionList
-            onSelectQuestion={revealQuestion}
+            onSelectQuestion={requestSelectQuestion}
             onConfirmSectionSubject={confirmSectionSubject}
             onSelectMaterial={revealMaterial}
             onSelectLooseImage={revealLooseImage}
@@ -2136,7 +2209,7 @@ function ReviewSession({
               error={editorError}
               onManualInsert={manualInsert}
               onReExtract={reExtractSelected}
-              onApproveQuestion={approveSelectedQuestion}
+              onApproveQuestion={approveAndAdvance}
               onCreateMaterial={openMaterialCreate}
             />
             <DataMaterialCreatePanel
