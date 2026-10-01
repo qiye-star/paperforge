@@ -37,6 +37,12 @@ B 端（14）在各包里的落点：
   （`usePaperPresets` 失败立刻回落 v1，不阻断组卷）。
 - 生成类型缺字段时先 `make contract`（如后端新增 `isDefault` 会让教师端两处模型配置夹具 `tsc` 报错）。
 
+## 产品介绍页 `landing/`
+
+`frontend/landing/` 是**纯静态**的产品介绍页（`index.html` + `style.css` + `main.js` + `img/*.webp`，无构建、无依赖、无外部字体），不在 pnpm workspace 里。
+聚合三个端的入口链接（`/`、`/student/`、`/admin/`）和每个端的截图轮播（左右切换 / 圆点 / 键盘 / 触摸 / 点击放大）。`deploy/web.Dockerfile` 把它拷到 nginx 的 `/html/`，
+线上地址是 `https://<域名>/html/`。换截图：直接替换 `img/` 下的 webp（1440×900，同名即可；要新增一张就在 `index.html` 对应轮播里加一个 `<figure class="slide">`，圆点、计数、大图自动生成）。
+
 ## 结构与端口
 
 | 包 | 名称 | 使用者 | dev 端口 | 生产 `base` |

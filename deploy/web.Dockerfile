@@ -59,6 +59,8 @@ RUN rm -rf /usr/share/nginx/html/* /etc/nginx/conf.d/*
 COPY --from=builder /build/apps/teacher/dist/  /usr/share/nginx/html/
 COPY --from=builder /build/apps/student/dist/  /usr/share/nginx/html/student/
 COPY --from=builder /build/apps/admin/dist/    /usr/share/nginx/html/admin/
+# 产品介绍页：纯静态（无构建），直接从构建上下文拷进 /html/，nginx 在 /html/ 提供。
+COPY frontend/landing/                         /usr/share/nginx/html/html/
 
 COPY deploy/nginx/nginx.conf          /etc/nginx/nginx.conf
 COPY deploy/nginx/conf.d/jianti.conf  /etc/nginx/conf.d/jianti.conf

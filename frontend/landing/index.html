@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>卷匠 · 老师的题库和作业助手</title>
+  <meta name="description" content="把堆在电脑里的 PDF 试卷，变成随时能搜、能改、能出卷、能布置、能批改的题库。教师端、学生端、管理后台，一个入口。" />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+
+  <header class="site-header">
+    <div class="wrap bar">
+      <a class="brand" href="./" aria-label="卷匠 首页">
+        <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+          <path d="M74 20C56 10 24 14 15 38C8 60 26 86 52 86C78 86 93 66 88 44C85 30 76 20 60 17" fill="none" stroke="#B03A24" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+          <rect x="29" y="35" width="44" height="11" rx="5.5" fill="#1E4F91" />
+          <rect x="29" y="54" width="29" height="11" rx="5.5" fill="#1E4F91" />
+        </svg>
+        <span class="word">卷匠</span>
+      </a>
+      <nav class="nav" aria-label="三个入口">
+        <a href="#teacher"><i style="--c: var(--teacher)"></i>教师端</a>
+        <a href="#student"><i style="--c: var(--student)"></i>学生端</a>
+        <a href="#admin"><i style="--c: var(--admin)"></i>管理端</a>
+      </nav>
+      <div class="log" data-changelog data-version="2026-10-01">
+        <button class="log-btn" type="button" aria-expanded="false" aria-controls="changelog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2" /><circle cx="12" cy="12" r="8.5" /></svg>
+          版本日志<i class="log-new">新</i>
+        </button>
+        <section class="log-panel" id="changelog" aria-label="版本日志" hidden>
+          <h3>版本日志</h3>
+          <h4>2026-10-01</h4>
+          <ul>
+            <li><b class="fix">修复</b>审核台「采纳全部文字层 / 视觉」点了没反应</li>
+            <li><b class="fix">修复</b>本页教师端最后一张截图不显示</li>
+            <li><b class="add">新增</b>审核台保存并通过后，自动跳到下一题</li>
+            <li><b class="add">新增</b>离开没保存或没通过的题时，先给出提示</li>
+            <li><b class="add">新增</b>管理员可自定义重置密码（输入两次）</li>
+            <li><b class="add">新增</b>右上角「修改密码」，自己就能改</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ───────── 首屏 ───────── -->
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">老师的题库和作业助手</p>
+          <h1>
+            旧试卷，<br />
+            变成一个会用的
+            <span class="loop">题库<svg viewBox="0 0 200 80" preserveAspectRatio="none" aria-hidden="true"><path d="M14 42C10 18 70 7 118 10C170 13 197 30 189 53C180 73 120 77 70 73C28 70 8 60 13 38" fill="none" stroke="#B03A24" stroke-width="3.6" stroke-linecap="round" /></svg></span>
+          </h1>
+          <p class="lead">
+            拖进一份 PDF，卷匠帮你认出每一道题。<br class="hide-s" />
+            搜题、出卷、布置作业、批改、错题本，一个地方做完。
+          </p>
+          <div class="cta">
+            <a class="btn btn-teacher" target="_blank" rel="noopener" href="/">我是老师 <span aria-hidden="true">→</span></a>
+            <a class="btn btn-student" target="_blank" rel="noopener" href="/student/">我是学生 <span aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" target="_blank" rel="noopener" href="/admin/">管理后台 <span aria-hidden="true">→</span></a>
+          </div>
+          <ol class="flow" aria-label="使用流程">
+            <li>导入试卷</li><li>对照核对</li><li>组卷 · 布置</li><li>批改 · 练习</li>
+          </ol>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="device main">
+            <div class="chrome"><span></span><span></span><span></span></div>
+            <img decoding="async" src="./img/teacher-1-workbench.webp" width="1440" height="900" alt="" fetchpriority="high" />
+          </div>
+          <div class="device float">
+            <div class="chrome"><span></span><span></span><span></span></div>
+            <img decoding="async" src="./img/student-1-result.webp" width="1440" height="900" alt="" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 教师端 ───────── -->
+    <section class="end" id="teacher" style="--accent: var(--teacher)">
+      <div class="wrap end-grid">
+        <div class="end-copy">
+          <p class="tag"><i></i>教师端</p>
+          <h2>从一份旧试卷，<br />到一次作业</h2>
+          <p class="desc">备课、出卷、布置、批改，老师只负责最需要判断的部分。</p>
+          <ul class="points">
+            <li>拖入 PDF，自动认出题目、选项、配图和答案</li>
+            <li>原卷与识别结果并排核对，放心入库</li>
+            <li>题库检索、变式题、一键组卷并导出 PDF</li>
+            <li>布置给班级，客观题自动判分，解答题快速复核</li>
+          </ul>
+          <a class="btn btn-accent" target="_blank" rel="noopener" href="/">进入教师端 <span aria-hidden="true">→</span></a>
+        </div>
+
+        <div class="carousel" data-carousel aria-roledescription="carousel" data-url="教师端 /" aria-label="教师端截图">
+          <div class="viewport">
+              <div class="track" tabindex="0" aria-live="off">
+                <figure class="slide"><img decoding="async" src="./img/teacher-1-workbench.webp" width="1440" height="900" alt="工作台｜批量拖入 PDF 试卷，后台自动识题" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/teacher-2-review.webp" width="1440" height="900" alt="审核台｜原卷与识别结果并排，只看有分歧的题" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/teacher-3-bank.webp" width="1440" height="900" alt="题库｜按题型、知识点、来源快速找题" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/teacher-4-paper.webp" width="1440" height="900" alt="组卷｜挑题、排序，实时预览 A4 并导出 PDF" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/teacher-5-grading.webp" width="1440" height="900" alt="批改台｜客观题自动判分，解答题老师复核" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/teacher-6-usage.webp" width="1440" height="900" alt="用量与费用｜每天花了多少，心里有数" /></figure>
+              </div>
+              <button class="step prev" type="button" aria-label="上一张"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg></button>
+              <button class="step next" type="button" aria-label="下一张"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
+            </div>
+          <div class="meta">
+            <div class="dots" role="tablist" aria-label="选择截图"></div>
+            <p class="cap"><span class="cap-text"></span><span class="count"></span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 学生端 ───────── -->
+    <section class="end alt rev" id="student" style="--accent: var(--student)">
+      <div class="wrap end-grid">
+        <div class="end-copy">
+          <p class="tag"><i></i>学生端</p>
+          <h2>做作业，看成绩，<br />把错题练会</h2>
+          <p class="desc">打开就是今天要做的事，做错的题自动留下来。</p>
+          <ul class="points">
+            <li>在线作答自动保存，也可以拍照上传手写答案</li>
+            <li>成绩、标准答案、解析和老师评语逐题可看</li>
+            <li>错题本自动收集，连续做对两次算掌握</li>
+            <li>按知识点、错题重做或随机来一组自主练习</li>
+          </ul>
+          <a class="btn btn-accent" target="_blank" rel="noopener" href="/student/">进入学生端 <span aria-hidden="true">→</span></a>
+        </div>
+
+        <div class="carousel" data-carousel aria-roledescription="carousel" data-url="学生端 /student/" aria-label="学生端截图">
+          <div class="viewport">
+              <div class="track" tabindex="0" aria-live="off">
+                <figure class="slide"><img decoding="async" src="./img/student-1-result.webp" width="1440" height="900" alt="成绩｜总分、做对几道、逐题回顾与解析" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/student-2-mistakes.webp" width="1440" height="900" alt="错题本｜自动收集，掌握进度一目了然" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/student-3-practice.webp" width="1440" height="900" alt="自主练习｜按知识点、错题重做或随机来一组" /></figure>
+              </div>
+              <button class="step prev" type="button" aria-label="上一张"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg></button>
+              <button class="step next" type="button" aria-label="下一张"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
+            </div>
+          <div class="meta">
+            <div class="dots" role="tablist" aria-label="选择截图"></div>
+            <p class="cap"><span class="cap-text"></span><span class="count"></span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 管理端 ───────── -->
+    <section class="end" id="admin" style="--accent: var(--admin)">
+      <div class="wrap end-grid">
+        <div class="end-copy">
+          <p class="tag"><i></i>管理端</p>
+          <h2>给学校开通空间，<br />把人和班级理清楚</h2>
+          <p class="desc">学校管理员管本校，平台运营管所有学校，同一个后台两套菜单。</p>
+          <ul class="points">
+            <li>邀请老师、导入学生名册并一键开通账号</li>
+            <li>班级、校本题库、作业报表、使用情况一览</li>
+            <li>平台运营：多学校、模型池、额度与账单</li>
+            <li>重要操作留有审计日志，随时可查</li>
+          </ul>
+          <a class="btn btn-accent" target="_blank" rel="noopener" href="/admin/">进入管理后台 <span aria-hidden="true">→</span></a>
+        </div>
+
+        <div class="carousel" data-carousel aria-roledescription="carousel" data-url="管理后台 /admin/" aria-label="管理端截图">
+          <div class="viewport">
+              <div class="track" tabindex="0" aria-live="off">
+                <figure class="slide"><img decoding="async" src="./img/admin-1-overview.webp" width="1440" height="900" alt="概览｜作业完成率、得分率与薄弱知识点" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/admin-2-users.webp" width="1440" height="900" alt="教师与学生｜邀请、停用、重置密码" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/admin-3-classes.webp" width="1440" height="900" alt="班级与名册｜CSV 一键导入并开通账号" /></figure>
+                <figure class="slide"><img decoding="async" src="./img/admin-4-tenants.webp" width="1440" height="900" alt="租户管理｜为学校开通空间（平台运营）" /></figure>
+              </div>
+              <button class="step prev" type="button" aria-label="上一张"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg></button>
+              <button class="step next" type="button" aria-label="下一张"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
+            </div>
+          <div class="meta">
+            <div class="dots" role="tablist" aria-label="选择截图"></div>
+            <p class="cap"><span class="cap-text"></span><span class="count"></span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap foot">
+      <p><b>卷匠</b> · 老师的题库和作业助手</p>
+      <p class="links"><a target="_blank" rel="noopener" href="/">教师端</a><a target="_blank" rel="noopener" href="/student/">学生端</a><a target="_blank" rel="noopener" href="/admin/">管理端</a></p>
+      <p class="note">账号由学校管理员开通，暂不支持自助注册。截图为演示数据。</p>
+    </div>
+  </footer>
+
+  <!-- 大图查看 -->
+  <dialog id="lightbox" aria-label="截图大图">
+    <button class="lb-close" type="button" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+    <button class="step prev" type="button" aria-label="上一张"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg></button>
+    <img alt="" />
+    <button class="step next" type="button" aria-label="下一张"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
+    <p class="lb-cap"></p>
+  </dialog>
+
+  <script src="./main.js"></script>
+</body>
+</html>

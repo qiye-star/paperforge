@@ -56,6 +56,7 @@ Docker Compose 部署编排，两套用法共用一份基础 compose：
 | `/api/*` | api:8080（FastAPI，`root_path="/api"` 接住前缀） |
 | `/student/*` | student SPA |
 | `/admin/*` | admin SPA |
+| `/html/` | 产品介绍页（静态，源码在 `frontend/landing/`，`web.Dockerfile` 直接拷进镜像；`^~` 压过一年强缓存的扩展名正则，用 1 小时短缓存，因为截图文件名没有内容哈希） |
 | `/*` | teacher SPA（含 OIDC 回调 `/auth/callback`） |
 
 **⚠️ 这里没有 `/auth/*` → casdoor，也没有 `/files/*` → minio**，两条都是
